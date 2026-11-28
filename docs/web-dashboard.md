@@ -76,13 +76,14 @@ ssh -L 8080:localhost:8080 user@your-server
 
 | Card | Description |
 |---|---|
-| **Server Overview** | All servers with live status (green/red dots), CPU, memory, uptime |
-| **System Status** | CPU, memory, disk with color-coded progress bars |
-| **Docker Containers** | Running/stopped with friendly status ("Running · 4d") |
-| **Top Processes** | Top 10 by CPU usage with PID, CPU%, MEM% |
-| **Alerts** | Threshold monitoring with OK / WARNING / CRITICAL |
-| **Network Ports** | Open ports with process names |
-| **Wake-on-LAN** | One-click wake buttons |
+| **Needs attention** | Servers not answering, thresholds at warning or critical, Proxmox problems — one sentence each, worst first |
+| **Server overview** | All servers with live status dots, CPU, memory, uptime |
+| **System status** | CPU, memory, disk with progress bars that turn yellow at 70% and red at 90% |
+| **Docker containers** | Running/stopped, with Restart and Stop behind each running row's ⋯ (with a token) |
+| **Top processes** | Top 10 by CPU usage with PID, CPU%, MEM% |
+| **Alerts** | Threshold monitoring with OK / Warning / Critical |
+| **Network ports** | Open ports with process names |
+| **Wake-on-LAN** | One-click wake buttons (with a token) |
 | **Proxmox VE** | Cluster quorum, nodes, QEMU/LXC guests, storage, and collector warnings |
 
 ## Tabs
