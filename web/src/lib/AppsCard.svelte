@@ -1,4 +1,5 @@
 <script>
+  import Icon from './Icon.svelte';
   import { onMount } from 'svelte';
   import {
     getInstallable,
@@ -104,12 +105,12 @@
   {#if error}
     <div class="card"><p class="error">{error}</p></div>
   {:else if !apps}
-    <div class="card"><p class="empty">Loading the catalogue…</p></div>
+    <div class="card"><p class="loading">Loading the catalogue…</p></div>
   {:else}
     <div class="card">
       <div class="card-header">
         <h2>Apps</h2>
-        <span class="badge">{apps.length}</span>
+        <span class="sub">{apps.length}</span>
       </div>
       <p class="lead">
         Each one installs as a Docker compose project under
@@ -120,9 +121,12 @@
         {#each apps as app}
           <div class="app" class:open={openApp === app.name}>
             <button class="app-head" onclick={() => open(app)} aria-expanded={openApp === app.name}>
-              <span class="name">{app.name}</span>
-              <span class="detail">{app.description}</span>
-              <span class="port">:{app.default_port}</span>
+              <span class="text">
+                <span class="name">{app.name}</span>
+                <span class="detail">{app.description}</span>
+              </span>
+              <span class="port meta num">:{app.default_port}</span>
+              <span class="chev"><Icon name="chevron" size={16} /></span>
             </button>
 
             {#if openApp === app.name}
@@ -130,22 +134,24 @@
                 {#if statusError}
                   <p class="error">{statusError}</p>
                 {:else if !status}
-                  <p class="empty">Checking…</p>
+                  <p class="loading">Checking…</p>
                 {:else if status.installed}
-                  <p class="state">Installed · {status.state}</p>
+                  <p class="state"><span class="pill" class:ok={status.state === 'running'}>Installed · {status.state}</span></p>
                 {:else}
-                  <p class="state">Not installed</p>
+                  <p class="state"><span class="pill">Not installed</span></p>
                 {/if}
 
                 {#if canAct && status && !status.installed}
-                  <div class="row">
-                    <label for="port-{app.name}">Host port</label>
-                    <input id="port-{app.name}" bind:value={port} disabled={!!busy} />
-                    <button onclick={() => install(app)} disabled={!!busy || !port.trim()}>
+                  <div class="controls">
+                    <label class="field port-field" for="port-{app.name}">
+                      <span class="label">Host port</span>
+                      <input id="port-{app.name}" inputmode="numeric" bind:value={port} disabled={!!busy} />
+                    </label>
+                    <button class="btn primary" onclick={() => install(app)} disabled={!!busy || !port.trim()}>
                       {busy === 'install' ? 'Installing…' : 'Install'}
                     </button>
                   </div>
-                  <p class="note">
+                  <p class="hint">
                     It binds {port || app.default_port} on this host to
                     {app.container_port} in the container. The check runs first and
                     says so if something already has that port.
@@ -153,7 +159,7 @@
                 {/if}
 
                 {#if result && result.status === 'failed'}
-                  <div class="preflight">
+                  <div class="notice warn preflight">
                     <strong>Not installed — the check found something first.</strong>
                     <ul>
                       {#each result.issues ?? [] as issue}<li>{issue}</li>{/each}
@@ -185,18 +191,18 @@
                 {/if}
 
                 {#if canAct && status && status.installed}
-                  <div class="row">
-                    <button onclick={() => uninstall(app)} disabled={!!busy}>
+                  <div class="controls">
+                    <button class="btn" onclick={() => uninstall(app)} disabled={!!busy}>
                       {busy === 'uninstall' ? 'Removing…' : 'Uninstall'}
                     </button>
                     <button
-                      class="danger"
+                      class="btn danger"
                       aria-label="Remove {app.name} and its data"
                       onclick={() => (purging = purging === app.name ? '' : app.name)}
                       disabled={!!busy}
-                    >Remove with data</button>
+                    >Remove with data…</button>
                   </div>
-                  <p class="note">
+                  <p class="hint">
                     Uninstall stops it and leaves its data, so installing it again
                     finds it. Remove with data does not.
                   </p>
@@ -225,186 +231,135 @@
 </div>
 
 <style>
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-  }
-
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.5rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
   .lead {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    margin-bottom: 0.75rem;
+    font-size: 14px;
+    color: var(--text-2);
+    margin-bottom: 8px;
   }
 
-  .app {
-    border-bottom: 1px solid var(--border);
-  }
-
-  .app:last-child {
-    border-bottom: none;
+  .app + .app {
+    border-top: 1px solid var(--line);
   }
 
   .app-head {
     display: flex;
-    align-items: baseline;
-    gap: 0.625rem;
-    width: 100%;
-    padding: 0.5rem 0;
+    align-items: center;
+    gap: 12px;
+    width: calc(100% + 16px);
+    margin: 0 -8px;
+    min-height: 56px;
+    padding: 10px 8px;
+    border: 0;
+    border-radius: var(--radius-s);
     background: none;
-    border: none;
+    color: inherit;
+    font: inherit;
     text-align: left;
     cursor: pointer;
-    color: inherit;
+  }
+
+  .app-head:hover {
+    background: var(--row-hover);
+  }
+
+  .text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 2px 12px;
   }
 
   .name {
-    font-size: 0.8rem;
-    font-weight: 500;
-    color: var(--text-heading);
-    flex-shrink: 0;
+    flex: none;
   }
 
   .detail {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    color: var(--text-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .port {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    flex-shrink: 0;
+    flex: none;
+  }
+
+  .chev {
+    display: inline-flex;
+    color: var(--text-3);
+    transition: transform 0.15s ease;
+  }
+
+  .open .chev {
+    transform: rotate(90deg);
   }
 
   .app-body {
-    padding: 0 0 0.75rem;
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 4px 0 18px;
   }
 
   .state {
-    font-size: 0.75rem;
-    color: var(--text-heading);
-  }
-
-  .row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+
+  .controls {
+    display: flex;
+    align-items: flex-end;
     flex-wrap: wrap;
+    gap: 8px;
   }
 
-  label {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-  }
-
-  input {
-    font-size: 0.75rem;
-    padding: 0.25rem 0.5rem;
-    width: 6rem;
-    border-radius: 5px;
-    border: 1px solid var(--border);
-    background: var(--bg-primary);
-    color: var(--text-heading);
-  }
-
-  button {
-    font-size: 0.7rem;
-    padding: 0.25rem 0.55rem;
-    border-radius: 5px;
-    border: 1px solid var(--border);
-    background: var(--bg-primary);
-    color: var(--text-heading);
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .danger {
-    border-color: color-mix(in srgb, var(--red) 50%, var(--border));
-    color: var(--red);
+  .port-field input {
+    width: 7rem;
   }
 
   .preflight {
-    border: 1px solid var(--yellow);
-    border-radius: 6px;
-    padding: 0.5rem 0.625rem;
-    font-size: 0.75rem;
-    color: var(--text-heading);
-    display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    align-items: flex-start;
+    gap: 4px;
   }
 
-  .preflight ul {
-    margin: 0;
-    padding-left: 1rem;
+  .preflight ul,
+  .partial ul {
+    margin-left: 1.1rem;
   }
 
   .preflight span {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-  }
-
-  .note {
-    font-size: 0.68rem;
-    color: var(--text-secondary);
+    font-size: 13px;
+    color: var(--text-2);
   }
 
   .ok {
-    font-size: 0.75rem;
-    color: var(--green);
+    font-size: 14px;
+    color: var(--ok-text);
+    overflow-wrap: anywhere;
   }
 
   .partial {
-    font-size: 0.75rem;
-    color: var(--yellow);
+    font-size: 14px;
+    color: var(--warn-text);
+    overflow-wrap: anywhere;
   }
 
-  .partial ul {
-    margin: 0;
-    padding-left: 1rem;
-    word-break: break-all;
-  }
+  @media (max-width: 600px) {
+    .text {
+      flex-direction: column;
+      align-items: flex-start;
+    }
 
-  .error {
-    font-size: 0.75rem;
-    color: var(--red);
-  }
-
-  .empty {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
+    .detail {
+      white-space: normal;
+    }
   }
 </style>

@@ -1,4 +1,5 @@
 <script>
+  import Icon from './Icon.svelte';
   import { onMount } from 'svelte';
   import {
     getWatch,
@@ -118,62 +119,73 @@
 
 <div class="watch-view">
   {#if error}
-    <div class="card"><p class="error">{error}</p></div>
+    <div class="card wide"><p class="error">{error}</p></div>
   {:else if !overview}
-    <div class="card"><p class="empty">Loading watch state...</p></div>
+    <div class="card wide"><p class="loading">Loading watch state…</p></div>
   {:else}
     {#if overview.targets.length > 0 && !overview.service.installed}
       <!-- The same state doctor warns about, in the same words: a list with
            entries and nothing installed to poll it records no incidents and
            sends no notifications. -->
-      <div class="banner warn">
-        <strong>{overview.targets.length} target(s) on the watch list and no service installed to check them</strong>
-        <span>Nothing is polling them, so a restart records no incident and sends no notification.</span>
-        <code>homebutler watch install</code>
+      <div class="card wide banner">
+        <span class="icon-tile warn"><Icon /></span>
+        <div class="grow">
+          <strong>{overview.targets.length} target(s) on the watch list and no service installed to check them</strong>
+          <span class="say">Nothing is polling them, so a restart records no incident and sends no notification.</span>
+          <code class="command">homebutler watch install</code>
+        </div>
+        <span class="pill warn">Not installed</span>
       </div>
     {:else if overview.targets.length > 0}
-      <div class="banner ok">
-        <strong>{overview.targets.length} target(s) watched by an installed service</strong>
-        <span>Unit: <code class="inline">{overview.service.unit}</code></span>
+      <div class="card wide banner">
+        <span class="icon-tile ok"><Icon name="check" /></span>
+        <div class="grow">
+          <strong>{overview.targets.length} target(s) watched by an installed service</strong>
+          <span class="say">Unit: <code>{overview.service.unit}</code></span>
+        </div>
+        <span class="pill ok">Installed</span>
       </div>
     {/if}
 
-    <div class="section">
-      <div class="section-header">
+    <div class="card watched">
+      <div class="card-header">
         <h2>Watched</h2>
-        <span class="badge">{overview.targets.length}</span>
+        <span class="sub">{overview.targets.length}</span>
         {#if canAct && overview.targets.length > 0}
-          <button class="action" onclick={checkNow} disabled={!!busy}>
+          <button class="btn end" onclick={checkNow} disabled={!!busy}>
             {busy === 'check' ? 'Checking…' : 'Check now'}
           </button>
         {/if}
       </div>
 
       {#if checked}
-        <p class="note">{checked}</p>
+        <p class="saved note">{checked}</p>
       {/if}
       {#if actionError}
-        <p class="error">{actionError}</p>
+        <p class="error note">{actionError}</p>
       {/if}
+
       {#if overview.targets.length === 0}
         <p class="empty">
-          Nothing is being watched. <code class="inline">homebutler watch add &lt;container&gt;</code>
+          Nothing is being watched. <code>homebutler watch add &lt;container&gt;</code>
         </p>
       {:else}
-        <div class="target-grid">
+        <div class="list">
           {#each overview.targets as target}
-            <div class="mini-card">
-              <div class="mini-head">
-                <span class="name">{target.container}</span>
-                <span class="kind">{target.kind || 'docker'}</span>
+            <div class="row mini-card">
+              <div class="grow">
+                <div class="head">
+                  <span class="name">{target.container}</span>
+                  <span class="pill kind">{target.kind || 'docker'}</span>
+                </div>
+                {#if target.unit && target.unit !== target.container}
+                  <code class="unit">{target.unit}</code>
+                {/if}
+                <div class="meta">watched since {exact(target.added_at)}</div>
               </div>
-              {#if target.unit && target.unit !== target.container}
-                <code class="unit">{target.unit}</code>
-              {/if}
-              <span class="since">watched since {exact(target.added_at)}</span>
               {#if canAct}
                 <button
-                  class="remove"
+                  class="btn text remove"
                   aria-label="Stop watching {target.container}"
                   disabled={!!busy}
                   onclick={() => run('remove', () => removeWatchTarget(target.container))}
@@ -198,22 +210,22 @@
             <option value="systemd">systemd</option>
             <option value="pm2">pm2</option>
           </select>
-          <button type="submit" disabled={!!busy || !newContainer.trim()}>
+          <button class="btn primary" type="submit" disabled={!!busy || !newContainer.trim()}>
             {busy === 'add' ? 'Adding…' : 'Watch it'}
           </button>
         </form>
         {#if overview.targets.length > 0 && !overview.service.installed}
-          <p class="note">
+          <p class="hint note-after">
             Adding it records nothing until a service is installed to poll the list.
           </p>
         {/if}
       {/if}
     </div>
 
-    <div class="section">
-      <div class="section-header">
+    <div class="card incidents-card">
+      <div class="card-header">
         <h2>Incidents</h2>
-        <span class="badge">
+        <span class="sub">
           {#if overview.retention.max > 0}
             {overview.retention.kept} of {overview.retention.max} kept
           {:else}
@@ -223,28 +235,33 @@
       </div>
 
       {#if !incidents}
-        <p class="empty">Loading incidents...</p>
+        <p class="loading">Loading incidents…</p>
       {:else if incidents.length === 0}
         <p class="empty">No incidents recorded. Nothing being watched has restarted.</p>
       {:else}
         <div class="incidents">
           {#each incidents as incident}
             <div class="incident" class:open={openId === incident.id}>
-              <button class="incident-head" onclick={() => toggle(incident.id)}>
+              <button
+                class="incident-head"
+                aria-expanded={openId === incident.id}
+                onclick={() => toggle(incident.id)}
+              >
                 <span class="container">{incident.container}</span>
                 <span class="tags">
                   {#if flapping(incident)}
-                    <span class="tag flap">flapping · {incident.flapping.count} in {incident.flapping.window}</span>
+                    <span class="pill warn">flapping · {incident.flapping.count} in {incident.flapping.window}</span>
                   {/if}
                   {#if incident.oom_killed}
-                    <span class="tag oom">OOM killed</span>
+                    <span class="pill bad">OOM killed</span>
                   {/if}
                   {#if incident.exit_code !== undefined && incident.exit_code !== null}
-                    <span class="tag">exit {incident.exit_code}</span>
+                    <span class="pill">exit {incident.exit_code}</span>
                   {/if}
-                  <span class="tag">restart #{incident.restart_count}</span>
+                  <span class="pill">restart #{incident.restart_count}</span>
                 </span>
-                <span class="when" title={exact(incident.detected_at)}>{when(incident.detected_at)}</span>
+                <span class="when meta" title={exact(incident.detected_at)}>{when(incident.detected_at)}</span>
+                <span class="chev"><Icon name="chevron" size={16} /></span>
               </button>
 
               {#if openId === incident.id}
@@ -252,7 +269,7 @@
                   {#if openError}
                     <p class="error">{openError}</p>
                   {:else if !openIncident}
-                    <p class="empty">Loading logs...</p>
+                    <p class="loading">Loading logs…</p>
                   {:else}
                     <div class="logs">
                       <div class="log-block">
@@ -273,301 +290,199 @@
       {/if}
     </div>
 
-    <p class="hint">Recorded by <code class="inline">homebutler watch</code> on this machine.</p>
+    <p class="hint wide center">Recorded by <code>homebutler watch</code> on this machine.</p>
   {/if}
 </div>
 
 <style>
   .watch-view {
-    max-width: 900px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
   }
 
-  .card,
-  .section {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
+  .wide {
+    grid-column: span 12;
+  }
+
+  .watched {
+    grid-column: span 5;
+  }
+
+  .incidents-card {
+    grid-column: span 7;
   }
 
   .banner {
-    border-radius: 8px;
-    padding: 0.85rem 1.1rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .banner .grow {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
-    border: 1px solid var(--border);
-    background: var(--bg-card);
-  }
-
-  .banner.warn {
-    border-color: color-mix(in srgb, var(--yellow) 45%, transparent);
-    background: color-mix(in srgb, var(--yellow) 8%, var(--bg-card));
-  }
-
-  .banner.ok {
-    border-color: color-mix(in srgb, var(--green) 35%, transparent);
-    background: color-mix(in srgb, var(--green) 6%, var(--bg-card));
+    align-items: flex-start;
+    gap: 4px;
   }
 
   .banner strong {
-    font-size: 0.875rem;
-    color: var(--text-heading);
+    font-size: 16px;
+    line-height: 1.4;
   }
 
-  .banner span {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
+  .say {
+    font-size: 14px;
+    color: var(--text-2);
   }
 
-  .section-header {
-    display: flex;
-    justify-content: space-between;
+  .banner .command {
+    margin-top: 6px;
+  }
+
+  .icon-tile.ok {
+    background: var(--ok-weak);
+    color: var(--ok-text);
+  }
+
+  .note {
+    margin-bottom: 8px;
+  }
+
+  .mini-card {
     align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.75rem;
   }
 
-  .section-header .action {
-    margin-left: auto;
+  .head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
   }
 
-  button.action,
-  .add button,
-  .remove {
-    font-size: 0.7rem;
-    padding: 0.25rem 0.55rem;
-    border-radius: 5px;
-    border: 1px solid var(--border);
-    background: var(--bg-primary);
-    color: var(--text-heading);
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .remove {
-    margin-top: 0.5rem;
-    align-self: flex-start;
+  .unit {
+    display: inline-block;
+    margin-top: 4px;
+    font-size: 12px;
   }
 
   .add {
     display: flex;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
     flex-wrap: wrap;
-  }
-
-  .add input,
-  .add select {
-    font-size: 0.75rem;
-    padding: 0.25rem 0.5rem;
-    border-radius: 5px;
-    border: 1px solid var(--border);
-    background: var(--bg-primary);
-    color: var(--text-heading);
+    gap: 8px;
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
   }
 
   .add input {
-    flex: 1;
-    min-width: 8rem;
+    flex: 1 1 10rem;
   }
 
-  .note {
-    font-size: 0.72rem;
-    color: var(--text-secondary);
-    margin-top: 0.5rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .target-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 0.75rem;
-  }
-
-  .mini-card {
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.7rem 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
-
-  .mini-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
-
-  .name {
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--text-heading);
-  }
-
-  .kind {
-    font-size: 0.65rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    padding: 0.1rem 0.4rem;
-    border-radius: 8px;
-  }
-
-  .unit,
-  .inline {
-    font-size: 0.75rem;
-    color: var(--text-primary);
-    font-family: monospace;
-  }
-
-  .since {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
+  .note-after {
+    margin-top: 8px;
   }
 
   .incidents {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
   }
 
-  .incident {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg-primary);
-    overflow: hidden;
-  }
-
-  .incident.open {
-    border-color: var(--accent);
+  .incident + .incident {
+    border-top: 1px solid var(--line);
   }
 
   .incident-head {
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 0.6rem;
-    padding: 0.6rem 0.85rem;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    min-height: 52px;
+    padding: 12px 8px;
+    margin: 0 -8px;
+    width: calc(100% + 16px);
+    border: 0;
+    border-radius: var(--radius-s);
     background: none;
-    border: none;
-    cursor: pointer;
+    color: inherit;
+    font: inherit;
     text-align: left;
-    font-family: inherit;
+    cursor: pointer;
+  }
+
+  .incident-head:hover {
+    background: var(--row-hover);
   }
 
   .container {
-    font-size: 0.85rem;
+    font-size: 16px;
     font-weight: 600;
-    color: var(--text-heading);
-    min-width: 7rem;
+    min-width: 6rem;
   }
 
   .tags {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3rem;
+    gap: 4px;
     flex: 1;
   }
 
-  .tag {
-    font-size: 0.68rem;
-    color: var(--text-secondary);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.1rem 0.4rem;
-  }
-
-  .tag.flap {
-    color: var(--yellow);
-    border-color: color-mix(in srgb, var(--yellow) 40%, transparent);
-  }
-
-  .tag.oom {
-    color: var(--red);
-    border-color: color-mix(in srgb, var(--red) 40%, transparent);
-  }
-
   .when {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
     white-space: nowrap;
   }
 
+  .chev {
+    display: inline-flex;
+    color: var(--text-3);
+    transition: transform 0.15s ease;
+  }
+
+  .open .chev {
+    transform: rotate(90deg);
+  }
+
   .detail {
-    border-top: 1px solid var(--border);
-    padding: 0.75rem 0.85rem;
+    padding: 4px 0 16px;
   }
 
   .logs {
     display: grid;
-    gap: 0.75rem;
+    gap: 12px;
   }
 
   .log-label {
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-3);
   }
 
   pre {
-    margin: 0.3rem 0 0;
-    padding: 0.6rem 0.75rem;
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    font-size: 0.75rem;
+    margin-top: 6px;
+    padding: 12px 14px;
+    background: var(--bg);
+    border-radius: var(--radius-s);
+    font-family: var(--mono);
+    font-size: 12px;
     line-height: 1.6;
-    color: var(--text-primary);
+    color: var(--text);
     overflow-x: auto;
     white-space: pre;
   }
 
-  .hint {
+  .center {
     text-align: center;
-    font-size: 0.8rem;
-    color: var(--text-secondary);
   }
 
-  .error {
-    color: var(--red);
-    font-size: 0.875rem;
-  }
+  @media (max-width: 960px) {
+    .watched,
+    .incidents-card {
+      grid-column: span 12;
+    }
 
-  .empty {
-    color: var(--text-secondary);
-    font-size: 0.875rem;
-  }
-
-  @media (max-width: 640px) {
-    .incident-head {
-      flex-wrap: wrap;
+    .watch-view {
+      gap: 12px;
     }
   }
 </style>
