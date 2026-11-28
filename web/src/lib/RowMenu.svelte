@@ -8,13 +8,21 @@
   // keeps the accessible name it had as a button on the row ("Stop nginx"),
   // Tab moves through them, and the arrow keys do too. It is positioned fixed,
   // so a table that scrolls sideways does not clip it.
-  let { label = 'More actions', items = [], disabled = false } = $props();
+  // identity names what the items act on. If it changes while the menu is
+  // open — the row was reused for another container — the menu closes rather
+  // than offer the same buttons against something else.
+  let { label = 'More actions', items = [], disabled = false, identity = '' } = $props();
 
   let open = $state(false);
   let trigger;
   let menu = $state();
   let place = $state('');
   const id = `menu-${Math.random().toString(36).slice(2, 9)}`;
+
+  let openedFor = '';
+  $effect(() => {
+    if (open && identity !== openedFor) hide(false);
+  });
 
   function position() {
     const rect = trigger.getBoundingClientRect();
@@ -35,6 +43,7 @@
 
   async function show() {
     position();
+    openedFor = identity;
     open = true;
     await tick();
     menu?.querySelector('button:not(:disabled)')?.focus();
@@ -68,6 +77,15 @@
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       buttons[(at - 1 + buttons.length) % buttons.length]?.focus();
+    } else if (event.key === 'Tab') {
+      // Tab is left to the browser, which decides where it goes — Safari, by
+      // default, skips buttons altogether. Once it has moved, a menu that no
+      // longer holds focus closes, even when focus went nowhere focusout
+      // could name.
+      setTimeout(() => {
+        const at = document.activeElement;
+        if (!menu?.contains(at) && !trigger?.contains(at)) hide(false);
+      });
     } else if (event.key === 'Home') {
       event.preventDefault();
       buttons[0]?.focus();
@@ -83,11 +101,14 @@
     hide(false);
   }
 
-  // Focus leaving the menu for anything else closes it, the way a click
-  // outside does — Tab past the last item should not leave it hanging open.
+  // Focus moving to something else — Tab past the last item — closes it, the
+  // way a click outside does. Only a move to a known element counts: WebKit
+  // does not focus a button it clicks, so pressing an item there blurs to
+  // nothing first, and closing on that removed the item before its click
+  // arrived. Clicks outside are handled by the pointerdown above.
   function focusout(event) {
     const next = event.relatedTarget;
-    if (next && (menu?.contains(next) || trigger?.contains(next))) return;
+    if (!next || menu?.contains(next) || trigger?.contains(next)) return;
     hide(false);
   }
 </script>
@@ -102,7 +123,7 @@
     aria-label={label}
     title={label}
     aria-expanded={open}
-    aria-controls={id}
+    aria-controls={open ? id : undefined}
     {disabled}
     onclick={toggle}
   >
