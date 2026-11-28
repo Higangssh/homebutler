@@ -1,4 +1,5 @@
 <script>
+  import { answered, failed, pending } from './board.svelte.js';
   import { onMount, onDestroy } from 'svelte';
   import { getPorts } from './api.js';
 
@@ -9,19 +10,24 @@
   let timer;
 
   async function refresh() {
+    const target = server;
     try {
       // /api/ports answers {"ports": [...]}, for this machine and for a
       // named server alike.
-      const result = await getPorts(server);
+      const result = await getPorts(target);
       ports = result.ports ?? [];
       error = '';
+      if (target === server) answered('ports', target);
     } catch (err) {
+      if (target !== server) return;
       error = err.message;
+      failed('ports', err.message, target);
     }
   }
 
   $effect(() => {
     server;
+    pending('ports', server);
     ports = [];
     refresh();
     clearInterval(timer);

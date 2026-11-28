@@ -1,7 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { getOverview } from './api.js';
-  import { board } from './board.svelte.js';
+  import { answered, board, failed } from './board.svelte.js';
 
   let servers = $state([]);
   let collectedAt = $state('');
@@ -18,10 +18,13 @@
       collectedAt = overview.collected_at;
       error = '';
       board.overview = overview;
-      board.overviewError = '';
+      answered('overview');
     } catch (err) {
       error = err.message;
-      board.overviewError = err.message;
+      // The servers it last listed are not this answer. Leaving them would
+      // list them again beside the item that says the list could not be read.
+      board.overview = undefined;
+      failed('overview', err.message);
     }
   }
 

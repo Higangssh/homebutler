@@ -4,18 +4,6 @@
   import Icon from './Icon.svelte';
 
   const summary = $derived(attention(board));
-
-  // What was actually looked at, so "nothing needs you" names its own scope
-  // instead of sounding like a promise about everything.
-  const checked = $derived.by(() => {
-    const parts = [];
-    const n = board.overview?.servers?.length ?? 0;
-    if (n) parts.push(`${n} ${n === 1 ? 'server' : 'servers'}`);
-    if (board.alerts) parts.push(`the alert thresholds on ${board.alertsServer || 'this machine'}`);
-    if (board.proxmox?.configured) parts.push(`Proxmox ${board.proxmox.endpoint}`);
-    if (parts.length < 2) return parts.join('');
-    return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-  });
 </script>
 
 <div class="card attention">
@@ -33,7 +21,6 @@
       <span class="icon-tile ok"><Icon name="check" /></span>
       <div>
         <p class="t">Nothing needs you right now</p>
-        {#if checked}<p class="d">Checked {checked}.</p>{/if}
       </div>
     </div>
   {:else}

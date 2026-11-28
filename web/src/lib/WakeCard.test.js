@@ -26,6 +26,8 @@ describe('the wake button', () => {
     await show({ canAct: false });
     expect(screen.getByText('nas-server')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Wake/ })).toBeNull();
+    // And it says why there is no button, rather than leaving it to be guessed.
+    expect(screen.getByText(/Read-only: to wake a device here/)).toBeTruthy();
   });
 
   // A failed send used to replace the whole list with its error, taking every

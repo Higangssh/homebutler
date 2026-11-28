@@ -5,11 +5,20 @@
 // status says it is not current. Each item says what is wrong in one sentence
 // and carries the next step only when the data already has one.
 //
+// A source that could not be read is an item too — "could not check" — and
+// never counts as fine. A source that has not answered yet holds the whole
+// list at not-ready, so the summary says it is checking instead of announcing
+// an all-clear it does not have.
+//
 // Stopped containers are deliberately not listed. The dashboard has no way to
 // tell a container somebody stopped on purpose from one that died, and the
 // Report tab is where that is decided — against a snapshot, as "recreated and
 // is exited, not running". Listing every exited container here would put an
 // alarm on a state the dashboard cannot judge.
+import { SOURCES } from './board.svelte.js';
+
+// One decimal at most, the way the cards print a percentage.
+export const pct = (v) => Math.round(Number(v) * 10) / 10;
 
 function age(iso, now) {
   const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
@@ -63,15 +72,18 @@ function alertItems(alerts, server) {
     ...(alerts.disks ?? []).map((d) => ({ id: `disk:${d.mount}`, what: `${d.mount} on ${where} is`, full: true, ...d })),
   ];
   return readings
+    // The index is part of the key: two disks can report the same mount, and
+    // a repeated key stops the whole list from rendering.
+    .map((r, i) => ({ ...r, i }))
     .filter((r) => r.status === 'warning' || r.status === 'critical')
     .map((r) => ({
-      key: `alert:${where}:${r.id}`,
+      key: `alert:${where}:${r.id}:${r.i}`,
       tone: r.status === 'critical' ? 'bad' : 'warn',
       label: r.status === 'critical' ? 'Critical' : 'Warning',
-      title: `${r.what} ${r.current}%${r.full ? ' full' : ''}`,
+      title: `${r.what} ${pct(r.current)}%${r.full ? ' full' : ''}`,
       detail: r.status === 'critical'
-        ? `Over the ${r.threshold}% alert threshold.`
-        : `Close to the ${r.threshold}% alert threshold.`,
+        ? `Over the ${pct(r.threshold)}% alert threshold.`
+        : `Close to the ${pct(r.threshold)}% alert threshold.`,
     }));
 }
 
@@ -83,64 +95,89 @@ const proxmoxStates = {
 
 function proxmoxItems(proxmox) {
   if (!proxmox?.configured) return [];
-  const { endpoint, data, error } = proxmox;
-  if (error) {
-    return [{ key: `proxmox:${endpoint}`, tone: 'bad', label: 'Unavailable', title: `Proxmox ${endpoint} could not be read`, detail: error }];
-  }
-  if (!data) return [];
   const out = [];
-  const state = proxmoxStates[data.status];
-  if (state) {
-    out.push({
-      key: `proxmox:${endpoint}`,
-      tone: state.tone,
-      label: state.label,
-      title: `Proxmox ${endpoint} ${state.says}`,
-      detail: data.message || '',
-    });
-  }
-  for (const node of data.resources?.nodes ?? []) {
-    if (node.status === 'offline') {
+  for (const [endpoint, answer] of Object.entries(proxmox.endpoints ?? {})) {
+    if (answer.error) {
+      out.push({ key: `proxmox:${endpoint}`, tone: 'bad', label: 'Unavailable', title: `Proxmox ${endpoint} could not be read`, detail: answer.error });
+      continue;
+    }
+    const data = answer.data;
+    if (!data) continue;
+    const state = proxmoxStates[data.status];
+    if (state) {
       out.push({
-        key: `proxmox:${endpoint}:${node.name}`,
-        tone: 'bad',
-        label: 'Offline',
-        title: `Proxmox node ${node.name} is offline`,
-        detail: '',
+        key: `proxmox:${endpoint}`,
+        tone: state.tone,
+        label: state.label,
+        title: `Proxmox ${endpoint} ${state.says}`,
+        detail: data.message || '',
       });
     }
+    (data.resources?.nodes ?? []).forEach((node, i) => {
+      if (node.status === 'offline') {
+        out.push({
+          key: `proxmox:${endpoint}:${node.name}:${i}`,
+          tone: 'bad',
+          label: 'Offline',
+          title: `Proxmox node ${node.name} is offline`,
+          detail: '',
+        });
+      }
+    });
   }
   return out;
 }
 
-// Everything that needs somebody, worst first. `ready` is false until the
-// sources the list depends on have answered, so the summary can say it is
-// still checking rather than announce that everything is fine.
+// Everything that needs somebody, worst first, and whether every source the
+// list depends on has answered.
 export function attention(board, now = Date.now()) {
   const items = [];
+  const sources = board.sources ?? {};
 
-  if (board.overviewError) {
-    items.push({ key: 'overview', tone: 'bad', label: 'Error', title: 'The server list could not be read', detail: board.overviewError });
-  } else {
-    for (const srv of board.overview?.servers ?? []) {
-      if (srv.status !== 'current') items.push(serverItem(srv, now));
+  const down = new Set();
+  for (const srv of board.overview?.servers ?? []) {
+    if (srv.status !== 'current') {
+      items.push(serverItem(srv, now));
+      down.add(srv.name);
     }
   }
 
-  if (board.alertsError) {
-    items.push({ key: 'alerts', tone: 'warn', label: 'Error', title: 'The alert thresholds could not be checked', detail: board.alertsError });
-  } else {
-    items.push(...alertItems(board.alerts, board.alertsServer));
+  for (const [name, source] of Object.entries(sources)) {
+    if (source.state !== 'error') continue;
+    // A server already listed as not answering is the reason its cards
+    // failed. Saying so a second time counts one problem twice.
+    if (source.server && down.has(source.server)) continue;
+    const what = SOURCES[name] ?? name;
+    const where = source.server ? ` on ${source.server}` : '';
+    items.push({
+      key: `source:${name}`,
+      tone: name === 'overview' ? 'bad' : 'warn',
+      label: 'Not checked',
+      title: `Could not check ${what}${where}`,
+      detail: source.error,
+    });
   }
 
+  if (sources.alerts?.state !== 'error') items.push(...alertItems(board.alerts, board.alertsServer));
   items.push(...proxmoxItems(board.proxmox));
 
   const rank = { bad: 0, warn: 1 };
   items.sort((a, b) => rank[a.tone] - rank[b.tone]);
 
-  const ready =
-    (board.overview !== undefined || !!board.overviewError) &&
-    (board.alerts !== undefined || !!board.alertsError);
+  const ready = Object.values(sources).length > 0 && Object.values(sources).every((s) => s.state !== 'pending');
 
   return { items, ready };
+}
+
+// What was actually looked at, so an all-clear names its own scope instead of
+// sounding like a promise about everything.
+export function checkedScope(board) {
+  const parts = [];
+  const n = board.overview?.servers?.length ?? 0;
+  if (n) parts.push(`${n} ${n === 1 ? 'server' : 'servers'}`);
+  if (board.alerts) parts.push(`the alert thresholds on ${board.alertsServer || 'this machine'}`);
+  const endpoints = Object.keys(board.proxmox?.endpoints ?? {});
+  if (board.proxmox?.configured && endpoints.length) parts.push(`Proxmox ${endpoints.join(', ')}`);
+  if (parts.length < 2) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }

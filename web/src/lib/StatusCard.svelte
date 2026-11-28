@@ -1,4 +1,5 @@
 <script>
+  import { answered, failed, pending } from './board.svelte.js';
   import { onMount, onDestroy } from 'svelte';
   import { getStatus } from './api.js';
 
@@ -9,16 +10,21 @@
   let timer;
 
   async function refresh() {
+    const target = server;
     try {
-      data = await getStatus(server);
+      data = await getStatus(target);
       error = '';
+      if (target === server) answered('status', target);
     } catch (err) {
+      if (target !== server) return;
       error = err.message;
+      failed('status', err.message, target);
     }
   }
 
   $effect(() => {
     server;
+    pending('status', server);
     data = null;
     refresh();
     clearInterval(timer);

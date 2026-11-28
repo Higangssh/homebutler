@@ -62,5 +62,6 @@ describe('a dashboard without a token', () => {
     await settle();
     expect(screen.getByText(/No significant changes/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save a snapshot' })).toBeNull();
+    expect(screen.getByText(/Read-only: to save a snapshot here/)).toBeTruthy();
   });
 });

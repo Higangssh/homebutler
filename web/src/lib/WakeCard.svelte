@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { getWake, postWake } from './api.js';
   import Icon from './Icon.svelte';
+  import ReadOnlyHint from './ReadOnlyHint.svelte';
 
   // Without a token the wake route is not registered, so the button answered
   // 404 — "no such endpoint" in place of the whole list. It is only offered
@@ -83,6 +84,9 @@
     </div>
     {#if sendError}
       <p class="error send-error">{sendError}</p>
+    {/if}
+    {#if !canAct}
+      <ReadOnlyHint action="wake a device" />
     {/if}
   {/if}
 </div>

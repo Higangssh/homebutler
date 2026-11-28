@@ -1,7 +1,8 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { getAlerts } from './api.js';
-  import { board } from './board.svelte.js';
+  import { pct } from './attention.js';
+  import { answered, board, failed, pending } from './board.svelte.js';
 
   let { server = '' } = $props();
 
@@ -10,18 +11,21 @@
   let timer;
 
   async function refresh() {
+    const target = server;
     try {
-      const target = server;
       const answer = await getAlerts(target);
       if (target !== server) return;
       alerts = answer;
       error = '';
       board.alerts = answer;
       board.alertsServer = target;
-      board.alertsError = '';
+      answered('alerts', target);
     } catch (err) {
+      if (target !== server) return;
       error = err.message;
-      board.alertsError = err.message;
+      board.alerts = undefined;
+      board.alertsServer = target;
+      failed('alerts', err.message, target);
     }
   }
 
@@ -29,7 +33,7 @@
     server;
     alerts = null;
     board.alerts = undefined;
-    board.alertsError = '';
+    pending('alerts', server);
     refresh();
     clearInterval(timer);
     timer = setInterval(refresh, 5000);
@@ -79,7 +83,7 @@
             <span class="pill {tone(r.status)}">{statusLabel(r.status)}</span>
           </div>
           <div class="bar"><i class={tone(r.status)} style="width:{Math.min(r.current / r.threshold * 100, 100)}%"></i></div>
-          <span class="meta num">{r.current}% of the {r.threshold}% threshold</span>
+          <span class="meta num">{pct(r.current)}% of the {pct(r.threshold)}% threshold</span>
         </div>
       {/each}
     </div>

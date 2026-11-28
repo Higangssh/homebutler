@@ -1,6 +1,7 @@
 <script>
   import { getReport, saveSnapshot, getDoctor } from './api.js';
   import Icon from './Icon.svelte';
+  import ReadOnlyHint from './ReadOnlyHint.svelte';
 
   // The server picked in the header, as the dashboard's cards take it. Empty
   // means this machine.
@@ -143,6 +144,9 @@
 
     {#if saved}
       <p class="saved note">{saved}</p>
+    {/if}
+    {#if !canAct}
+      <div class="note"><ReadOnlyHint action="save a snapshot" /></div>
     {/if}
 
     {#if error}
