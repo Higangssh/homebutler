@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.10.0](https://github.com/Higangssh/homebutler/compare/v1.9.0...v1.10.0) - 2026-11-29
+
+**The dashboard gave every card the same weight and left you to find what was wrong, and `watch check` inspected a docker target added with `--unit` by a name that was not its container; the dashboard now opens with what needs attention and follows the system theme, and `watch check` inspects the unit.**
+
+Two things to check before upgrading. A docker target added with `--unit` is now reported and recorded under its unit by `watch check` and `watch_check`, the first check after upgrading sets a new baseline for it, and rolling back to 1.9.0 afterwards can report one spurious incident for each such target. And on the dashboard a running container's Restart and Stop, and a running guest's Reboot and Shut down, have moved behind the **⋯** button on its row; nothing in the API changed.
+
 ### ⚠️ Behavior changes
 
 - **`watch check` inspects a docker target added with `--unit` by its unit, and records its incidents under the unit** (#419). It used to inspect the name `watch list` shows, which for such a target is not a container at all, so it either warned `no such container` on every run or checked a different container of that name; `watch start` already watched the unit. Incidents from `watch check` now carry the container's real name in `container` and in their ID, the same as the daemon's, so `watch check --json` and `watch_check` print the unit where they printed the listed name, and flapping counts both monitors' incidents for the container together. Targets that share a unit are inspected once and a restart of it is one incident, where it was one per target. The first check after upgrading sets a new baseline for such a target instead of comparing against the other container's state. Incidents an earlier `watch check` recorded under the listed name were about the container of that name, not the unit, and stay so: they are found by that name only. Rolling back to 1.9.0 afterwards is not clean: its first check compares the container of the listed name against the state this release recorded for the unit, and reports one spurious incident for each such target whose listed name is also a container
