@@ -132,12 +132,12 @@
   const configured = $derived(channels.filter(c => c.configured).length);
 </script>
 
-<div class="section">
-  <div class="section-header">
+<div class="card section">
+  <div class="card-header">
     <h2>Notifications</h2>
-    <span class="badge">{configured} of {channels.length}</span>
+    <span class="sub">{configured} of {channels.length}</span>
     {#if editable}
-      <button type="button" class="test" onclick={runTest} disabled={testing || configured === 0}>
+      <button type="button" class="btn test end" onclick={runTest} disabled={testing || configured === 0}>
         {testing ? 'Sending…' : 'Send test'}
       </button>
     {/if}
@@ -151,7 +151,7 @@
     <ul class="results">
       {#each testResults as result}
         <li class:failed={!result.sent}>
-          <span class="mark">{result.sent ? '✅' : '❌'}</span>
+          <span class="pill" class:ok={result.sent} class:bad={!result.sent}>{result.sent ? 'Sent' : 'Failed'}</span>
           <span class="result-channel">{result.channel}</span>
           <span class="result-detail">{result.sent ? 'sent' : result.error}</span>
         </li>
@@ -162,18 +162,18 @@
   {/if}
 
   {#if stale}
-    <div class="stale">
+    <div class="notice warn stale">
       <p>The config file changed on disk since this page loaded it; reload before saving.</p>
-      <button type="button" onclick={() => onreload?.()}>Reload</button>
+      <button type="button" class="btn" onclick={() => onreload?.()}>Reload</button>
     </div>
   {/if}
 
-  <div class="channels">
+  <div class="tiles channels">
     {#each channels as channel (channel.channel)}
-      <div class="channel" class:configured={channel.configured}>
+      <div class="tile channel" class:configured={channel.configured}>
         <div class="channel-header">
           <span class="channel-name">{channel.channel}</span>
-          <span class="state" class:on={channel.configured}>
+          <span class="pill state" class:ok={channel.configured}>
             {channel.configured ? 'configured' : 'not set up'}
           </span>
         </div>
@@ -181,10 +181,10 @@
         {#if !editable}
           <div class="fields">
             {#each channel.fields as f}
-              <div class="row">
+              <div class="kv-row">
                 <span class="label">{label(f.name)}</span>
                 {#if f.secret}
-                  <span class="state" class:on={f.set}>{f.set ? 'set' : 'not set'}</span>
+                  <span class="pill state" class:ok={f.set}>{f.set ? 'set' : 'not set'}</span>
                 {:else}
                   <code class="value">{f.value || '—'}</code>
                 {/if}
@@ -199,7 +199,7 @@
                   {label(f.name)}
                   {#if f.optional}<span class="optional">optional</span>{/if}
                   {#if f.secret}
-                    <span class="state" class:on={f.set}>{f.set ? 'set' : 'not set'}</span>
+                    <span class="pill state" class:ok={f.set}>{f.set ? 'set' : 'not set'}</span>
                   {/if}
                 </span>
                 <div class="control">
@@ -212,7 +212,7 @@
                     bind:value={drafts[channel.channel][f.name]}
                   />
                   {#if f.secret && f.set}
-                    <button type="button" class="link" onclick={() => toggleClear(channel.channel, f.name)}>
+                    <button type="button" class="btn text" onclick={() => toggleClear(channel.channel, f.name)}>
                       {isCleared(channel.channel, f.name) ? 'Keep' : 'Clear'}
                     </button>
                   {/if}
@@ -221,18 +221,18 @@
             {/each}
 
             <div class="actions">
-              <button type="submit" disabled={busy === channel.channel}>
+              <button class="btn primary" type="submit" disabled={busy === channel.channel}>
                 {busy === channel.channel ? 'Saving…' : 'Save'}
               </button>
               {#if channel.configured}
                 {#if confirmRemove === channel.channel}
                   <span class="confirm">
                     Remove {channel.channel}?
-                    <button type="button" class="danger" onclick={() => remove(channel.channel)}>Remove</button>
-                    <button type="button" class="link" onclick={() => (confirmRemove = '')}>Cancel</button>
+                    <button type="button" class="btn danger solid" onclick={() => remove(channel.channel)}>Remove</button>
+                    <button type="button" class="btn text" onclick={() => (confirmRemove = '')}>Cancel</button>
                   </span>
                 {:else}
-                  <button type="button" class="link" onclick={() => (confirmRemove = channel.channel)}>
+                  <button type="button" class="btn danger" onclick={() => (confirmRemove = channel.channel)}>
                     Remove
                   </button>
                 {/if}
@@ -256,198 +256,25 @@
 </div>
 
 <style>
-  /* Styles are scoped per component, so the card this section sits in is
-     described here rather than inherited from the screen around it. */
-  .section {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-    margin: 0;
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .section-header {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .test {
-    margin-left: auto;
-  }
-
-  .channels {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 0.75rem;
-  }
-
-  .channel {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.75rem 0.85rem;
-    background: var(--bg-secondary);
-  }
-
-  .channel.configured {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  }
-
-  .channel-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.6rem;
-  }
-
-  .channel-name {
-    font-weight: 600;
-    font-size: 0.9rem;
-  }
-
-  .state {
-    font-size: 0.7rem;
-    letter-spacing: 0.02em;
-    color: var(--text-secondary);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 0.05rem 0.45rem;
-  }
-
-  .state.on {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-  }
-
-  .optional {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    font-weight: 400;
-  }
-
-  .fields {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .label {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  .control {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  input {
-    flex: 1;
-    min-width: 0;
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.55rem;
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 0.85rem;
-  }
-
-  input:disabled {
-    opacity: 0.5;
-    text-decoration: line-through;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    margin-top: 0.15rem;
-  }
-
-  .confirm {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-  }
-
-  button {
-    background: var(--accent);
-    color: var(--bg-primary);
-    border: none;
-    border-radius: 6px;
-    padding: 0.35rem 0.8rem;
-    font-family: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  button.link {
-    background: none;
-    color: var(--text-secondary);
-    padding: 0.25rem 0.3rem;
-    font-weight: 500;
-    text-decoration: underline;
-  }
-
-  button.danger {
-    background: var(--red, #e5534b);
-    color: #fff;
-  }
-
   .results {
     list-style: none;
-    margin: 0 0 0.75rem;
-    padding: 0.5rem 0.7rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
+    margin-bottom: 14px;
+    padding: 4px 14px;
+    border-radius: var(--radius-s);
+    background: var(--bg);
   }
 
   .results li {
     display: flex;
     align-items: baseline;
-    gap: 0.45rem;
-    font-size: 0.8rem;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 10px 0;
+    font-size: 14px;
+  }
+
+  .results li + li {
+    border-top: 1px solid var(--line);
   }
 
   .result-channel {
@@ -455,61 +282,7 @@
   }
 
   .result-detail {
-    color: var(--text-secondary);
+    color: var(--text-2);
     overflow-wrap: anywhere;
-  }
-
-  .stale {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
-    border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
-    background: color-mix(in srgb, var(--yellow) 8%, transparent);
-    border-radius: 6px;
-    padding: 0.5rem 0.7rem;
-    font-size: 0.8rem;
-  }
-
-  .stale p {
-    margin: 0;
-  }
-
-  .saved {
-    font-size: 0.78rem;
-    color: var(--accent);
-    margin: 0.5rem 0 0;
-  }
-
-  .error {
-    font-size: 0.78rem;
-    color: var(--red, #e5534b);
-    margin: 0.5rem 0 0;
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    font-size: 0.8rem;
-  }
-
-  .value {
-    color: var(--text-primary);
-    overflow-wrap: anywhere;
-  }
-
-  /* The screen this is used on most is a phone: one channel per row, and the
-     inputs keep their full width rather than being squeezed beside a label. */
-  @media (max-width: 480px) {
-    .channels {
-      grid-template-columns: 1fr;
-    }
-
-    .section-header {
-      flex-wrap: wrap;
-    }
   }
 </style>

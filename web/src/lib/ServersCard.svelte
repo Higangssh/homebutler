@@ -127,12 +127,12 @@
   }
 </script>
 
-<div class="section">
-  <div class="section-header">
+<div class="card section">
+  <div class="card-header">
     <h2>Servers</h2>
-    <span class="badge">{servers.length}</span>
+    <span class="sub">{servers.length}</span>
     {#if editable && !added}
-      <button type="button" class="add" onclick={startAdding}>Add a server</button>
+      <button type="button" class="btn add end" onclick={startAdding}>Add a server</button>
     {/if}
   </div>
 
@@ -141,34 +141,34 @@
   {/if}
 
   {#if stale}
-    <div class="stale">
+    <div class="notice warn stale">
       <p>The config file changed on disk since this page loaded it; reload before saving.</p>
-      <button type="button" onclick={() => onreload?.()}>Reload</button>
+      <button type="button" class="btn" onclick={() => onreload?.()}>Reload</button>
     </div>
   {/if}
 
-  <div class="server-grid">
+  <div class="tiles server-grid">
     {#each servers as server (server.name)}
-      <div class="server">
+      <div class="tile server">
         <div class="server-header">
           <span class="server-name">{server.name}</span>
           {#if server.local}
-            <span class="state">local</span>
+            <span class="pill state">local</span>
           {/if}
         </div>
 
         {#if !editable || server.local}
-          <div class="rows">
-            <div class="row"><span class="label">Host</span><code class="value">{server.host}</code></div>
+          <div class="kv">
+            <div class="kv-row"><span class="label">Host</span><code class="value">{server.host}</code></div>
             {#if !server.local}
-              <div class="row"><span class="label">User</span><code class="value">{server.user || '—'}</code></div>
-              <div class="row"><span class="label">Port</span><code class="value">{server.port || 22}</code></div>
-              <div class="row"><span class="label">Auth</span><code class="value">{server.auth}</code></div>
+              <div class="kv-row"><span class="label">User</span><code class="value">{server.user || '—'}</code></div>
+              <div class="kv-row"><span class="label">Port</span><code class="value">{server.port || 22}</code></div>
+              <div class="kv-row"><span class="label">Auth</span><code class="value">{server.auth}</code></div>
               {#if server.auth === 'key' && server.key}
-                <div class="row"><span class="label">Key</span><code class="value">{server.key}</code></div>
+                <div class="kv-row"><span class="label">Key</span><code class="value">{server.key}</code></div>
               {/if}
               {#if server.password_set}
-                <div class="row"><span class="label">Password</span><span class="state on">set</span></div>
+                <div class="kv-row"><span class="label">Password</span><span class="pill state ok">set</span></div>
               {/if}
             {/if}
           </div>
@@ -243,7 +243,7 @@
             <label class="field">
               <span class="label">
                 Password
-                <span class="state" class:on={server.password_set}>{server.password_set ? 'set' : 'not set'}</span>
+                <span class="pill state" class:ok={server.password_set}>{server.password_set ? 'set' : 'not set'}</span>
               </span>
               <div class="control">
                 <input
@@ -256,7 +256,7 @@
                   oninput={e => typed(server.name, 'password', e.currentTarget.value)}
                 />
                 {#if server.password_set}
-                  <button type="button" class="link" onclick={() => (clearing[server.name] = !isCleared(server.name))}>
+                  <button type="button" class="btn text" onclick={() => (clearing[server.name] = !isCleared(server.name))}>
                     {isCleared(server.name) ? 'Keep' : 'Clear'}
                   </button>
                 {/if}
@@ -274,17 +274,17 @@
             {/if}
 
             <div class="actions">
-              <button type="submit" disabled={busy === server.name}>
+              <button class="btn primary" type="submit" disabled={busy === server.name}>
                 {busy === server.name ? 'Saving…' : 'Save'}
               </button>
               {#if confirmRemove === server.name}
                 <span class="confirm">
                   Remove {server.name}?
-                  <button type="button" class="danger" onclick={() => remove(server.name)}>Remove</button>
-                  <button type="button" class="link" onclick={() => (confirmRemove = '')}>Cancel</button>
+                  <button type="button" class="btn danger solid" onclick={() => remove(server.name)}>Remove</button>
+                  <button type="button" class="btn text" onclick={() => (confirmRemove = '')}>Cancel</button>
                 </span>
               {:else}
-                <button type="button" class="link" onclick={() => (confirmRemove = server.name)}>Remove</button>
+                <button type="button" class="btn danger" onclick={() => (confirmRemove = server.name)}>Remove</button>
               {/if}
             </div>
 
@@ -299,7 +299,7 @@
     {/each}
 
     {#if added}
-      <div class="server new">
+      <div class="tile server new">
         <div class="server-header"><span class="server-name">New server</span></div>
         <form class="fields" onsubmit={add}>
           <label class="field">
@@ -334,8 +334,8 @@
             </label>
           {/if}
           <div class="actions">
-            <button type="submit" disabled={busy === 'new'}>{busy === 'new' ? 'Saving…' : 'Add'}</button>
-            <button type="button" class="link" onclick={() => (added = null)}>Cancel</button>
+            <button class="btn primary" type="submit" disabled={busy === 'new'}>{busy === 'new' ? 'Saving…' : 'Add'}</button>
+            <button type="button" class="btn text" onclick={() => (added = null)}>Cancel</button>
           </div>
         </form>
       </div>
@@ -347,249 +347,3 @@
   {/if}
 </div>
 
-<style>
-  .section {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-    margin: 0;
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .section-header {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .add {
-    margin-left: auto;
-  }
-
-  .server-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 0.75rem;
-  }
-
-  .server {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.75rem 0.85rem;
-    background: var(--bg-secondary);
-  }
-
-  .server.new {
-    border-style: dashed;
-  }
-
-  .server-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.6rem;
-  }
-
-  .server-name {
-    font-weight: 600;
-    font-size: 0.9rem;
-  }
-
-  .state {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 0.05rem 0.45rem;
-  }
-
-  .state.on {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-  }
-
-  .rows,
-  .fields {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    font-size: 0.8rem;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .pair {
-    display: flex;
-    gap: 0.5rem;
-  }
-
-  .pair .field {
-    flex: 1;
-  }
-
-  .pair .port {
-    max-width: 6.5rem;
-  }
-
-  .label {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  .control {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  input,
-  select {
-    min-width: 0;
-    width: 100%;
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.55rem;
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 0.85rem;
-  }
-
-  input:disabled {
-    opacity: 0.5;
-    text-decoration: line-through;
-  }
-
-  .value {
-    color: var(--text-primary);
-    overflow-wrap: anywhere;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .confirm {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-  }
-
-  button {
-    background: var(--accent);
-    color: var(--bg-primary);
-    border: none;
-    border-radius: 6px;
-    padding: 0.35rem 0.8rem;
-    font-family: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  button.link {
-    background: none;
-    color: var(--text-secondary);
-    padding: 0.25rem 0.3rem;
-    font-weight: 500;
-    text-decoration: underline;
-  }
-
-  button.danger {
-    background: var(--red, #e5534b);
-    color: #fff;
-  }
-
-  .hint {
-    font-size: 0.72rem;
-    line-height: 1.5;
-    color: var(--text-secondary);
-    margin: 0;
-  }
-
-  .stale {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
-    border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
-    background: color-mix(in srgb, var(--yellow) 8%, transparent);
-    border-radius: 6px;
-    padding: 0.5rem 0.7rem;
-    font-size: 0.8rem;
-  }
-
-  .stale p {
-    margin: 0;
-  }
-
-  .saved {
-    font-size: 0.78rem;
-    color: var(--accent);
-    margin: 0;
-  }
-
-  .error {
-    font-size: 0.78rem;
-    color: var(--red, #e5534b);
-    margin: 0;
-  }
-
-  .section-notice {
-    margin-bottom: 0.6rem;
-    line-height: 1.5;
-  }
-
-  @media (max-width: 480px) {
-    .server-grid {
-      grid-template-columns: 1fr;
-    }
-
-    .section-header {
-      flex-wrap: wrap;
-    }
-  }
-</style>

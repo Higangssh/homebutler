@@ -115,12 +115,12 @@
   }
 </script>
 
-<div class="section">
-  <div class="section-header">
+<div class="card section">
+  <div class="card-header">
     <h2>Proxmox</h2>
-    <span class="badge">{endpoints.length}</span>
+    <span class="sub">{endpoints.length}</span>
     {#if editable && !added}
-      <button type="button" class="add" onclick={() => (added = { name: '', host: '', port: '', token_id: '', token: '' })}>
+      <button type="button" class="btn add end" onclick={() => (added = { name: '', host: '', port: '', token_id: '', token: '' })}>
         Add an endpoint
       </button>
     {/if}
@@ -131,9 +131,9 @@
   {/if}
 
   {#if stale}
-    <div class="stale">
+    <div class="notice warn stale">
       <p>The config file changed on disk since this page loaded it; reload before saving.</p>
-      <button type="button" onclick={() => onreload?.()}>Reload</button>
+      <button type="button" class="btn" onclick={() => onreload?.()}>Reload</button>
     </div>
   {/if}
 
@@ -141,20 +141,20 @@
     <p class="empty">No Proxmox endpoint configured</p>
   {/if}
 
-  <div class="endpoints">
+  <div class="tiles endpoints">
     {#each endpoints as endpoint (endpoint.name)}
-      <div class="endpoint">
+      <div class="tile endpoint">
         <div class="endpoint-header">
           <span class="endpoint-name">{endpoint.name}</span>
         </div>
 
         {#if !editable}
-          <div class="rows">
-            <div class="row"><span class="label">Host</span><code class="value">{endpoint.host}</code></div>
-            <div class="row"><span class="label">Token id</span><code class="value">{endpoint.token_id || '—'}</code></div>
-            <div class="row">
+          <div class="kv">
+            <div class="kv-row"><span class="label">Host</span><code class="value">{endpoint.host}</code></div>
+            <div class="kv-row"><span class="label">Token id</span><code class="value">{endpoint.token_id || '—'}</code></div>
+            <div class="kv-row">
               <span class="label">Token</span>
-              <span class="state" class:on={endpoint.token_set}>{endpoint.token_set ? 'set' : 'not set'}</span>
+              <span class="pill state" class:ok={endpoint.token_set}>{endpoint.token_set ? 'set' : 'not set'}</span>
             </div>
           </div>
         {:else}
@@ -209,7 +209,7 @@
               <label class="field">
                 <span class="label">
                   {credential.label}
-                  <span class="state" class:on={credential.set}>{credential.set ? 'set' : 'not set'}</span>
+                  <span class="pill state" class:ok={credential.set}>{credential.set ? 'set' : 'not set'}</span>
                 </span>
                 {#if credential.inFile}
                   <p class="hint">Read from a file, so it is changed in the config rather than here.</p>
@@ -225,7 +225,7 @@
                       oninput={e => typed(endpoint.name, credential.field, e.currentTarget.value)}
                     />
                     {#if credential.set}
-                      <button type="button" class="link" onclick={() => toggleClear(endpoint.name, credential.field)}>
+                      <button type="button" class="btn text" onclick={() => toggleClear(endpoint.name, credential.field)}>
                         {isCleared(endpoint.name, credential.field) ? 'Keep' : 'Clear'}
                       </button>
                     {/if}
@@ -251,17 +251,17 @@
             {/if}
 
             <div class="actions">
-              <button type="submit" disabled={busy === endpoint.name}>
+              <button class="btn primary" type="submit" disabled={busy === endpoint.name}>
                 {busy === endpoint.name ? 'Saving…' : 'Save'}
               </button>
               {#if confirmRemove === endpoint.name}
                 <span class="confirm">
                   Remove {endpoint.name}?
-                  <button type="button" class="danger" onclick={() => remove(endpoint.name)}>Remove</button>
-                  <button type="button" class="link" onclick={() => (confirmRemove = '')}>Cancel</button>
+                  <button type="button" class="btn danger solid" onclick={() => remove(endpoint.name)}>Remove</button>
+                  <button type="button" class="btn text" onclick={() => (confirmRemove = '')}>Cancel</button>
                 </span>
               {:else}
-                <button type="button" class="link" onclick={() => (confirmRemove = endpoint.name)}>Remove</button>
+                <button type="button" class="btn danger" onclick={() => (confirmRemove = endpoint.name)}>Remove</button>
               {/if}
             </div>
 
@@ -276,7 +276,7 @@
     {/each}
 
     {#if added}
-      <div class="endpoint new">
+      <div class="tile endpoint new">
         <div class="endpoint-header"><span class="endpoint-name">New endpoint</span></div>
         <form class="fields" onsubmit={add}>
           <label class="field">
@@ -302,8 +302,8 @@
             <input name="new.token" type="password" autocomplete="off" required bind:value={added.token} />
           </label>
           <div class="actions">
-            <button type="submit" disabled={busy === 'new'}>{busy === 'new' ? 'Saving…' : 'Add'}</button>
-            <button type="button" class="link" onclick={() => (added = null)}>Cancel</button>
+            <button class="btn primary" type="submit" disabled={busy === 'new'}>{busy === 'new' ? 'Saving…' : 'Add'}</button>
+            <button type="button" class="btn text" onclick={() => (added = null)}>Cancel</button>
           </div>
         </form>
       </div>
@@ -315,250 +315,3 @@
   {/if}
 </div>
 
-<style>
-  .section {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-    margin: 0;
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .section-header {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .add {
-    margin-left: auto;
-  }
-
-  .endpoints {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 0.75rem;
-  }
-
-  .endpoint {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.75rem 0.85rem;
-    background: var(--bg-secondary);
-  }
-
-  .endpoint.new {
-    border-style: dashed;
-  }
-
-  .endpoint-header {
-    margin-bottom: 0.6rem;
-  }
-
-  .endpoint-name {
-    font-weight: 600;
-    font-size: 0.9rem;
-  }
-
-  .state {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 0.05rem 0.45rem;
-  }
-
-  .state.on {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-  }
-
-  .rows,
-  .fields {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    font-size: 0.8rem;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .pair {
-    display: flex;
-    gap: 0.5rem;
-  }
-
-  .pair .field {
-    flex: 1;
-  }
-
-  .pair .port {
-    max-width: 6.5rem;
-  }
-
-  .label {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  .control {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  input {
-    min-width: 0;
-    width: 100%;
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.55rem;
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 0.85rem;
-  }
-
-  input:disabled {
-    opacity: 0.5;
-    text-decoration: line-through;
-  }
-
-  .value {
-    color: var(--text-primary);
-    overflow-wrap: anywhere;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .confirm {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-  }
-
-  button {
-    background: var(--accent);
-    color: var(--bg-primary);
-    border: none;
-    border-radius: 6px;
-    padding: 0.35rem 0.8rem;
-    font-family: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  button.link {
-    background: none;
-    color: var(--text-secondary);
-    padding: 0.25rem 0.3rem;
-    font-weight: 500;
-    text-decoration: underline;
-  }
-
-  button.danger {
-    background: var(--red, #e5534b);
-    color: #fff;
-  }
-
-  .hint {
-    font-size: 0.72rem;
-    line-height: 1.5;
-    color: var(--text-secondary);
-    margin: 0;
-  }
-
-  .empty {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-    margin: 0 0 0.5rem;
-  }
-
-  .stale {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
-    border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
-    background: color-mix(in srgb, var(--yellow) 8%, transparent);
-    border-radius: 6px;
-    padding: 0.5rem 0.7rem;
-    font-size: 0.8rem;
-  }
-
-  .stale p {
-    margin: 0;
-  }
-
-  .saved {
-    font-size: 0.78rem;
-    color: var(--accent);
-    margin: 0;
-  }
-
-  .error {
-    font-size: 0.78rem;
-    color: var(--red, #e5534b);
-    margin: 0;
-  }
-
-  .section-notice {
-    margin-bottom: 0.6rem;
-    line-height: 1.5;
-  }
-
-  @media (max-width: 480px) {
-    .endpoints {
-      grid-template-columns: 1fr;
-    }
-
-    .section-header {
-      flex-wrap: wrap;
-    }
-  }
-</style>
