@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DockerCard from './DockerCard.svelte';
 import { getDocker } from './api.js';
@@ -37,6 +37,8 @@ describe('what the card offers to do', () => {
 
   it('offers both actions on a running container when it can act', async () => {
     await show({ canAct: true });
+    // Both sit behind the row's "⋯" button, under the names they had on it.
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for nginx' }));
     expect(screen.getByRole('button', { name: 'Restart nginx' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Stop nginx' })).toBeTruthy();
   });

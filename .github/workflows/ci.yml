@@ -136,7 +136,7 @@ jobs:
         run: npm --prefix web ci
 
       - name: Install Chromium
-        run: npx --prefix web playwright install --with-deps chromium
+        run: npx --prefix web playwright install --with-deps chromium webkit firefox
 
       - name: End-to-end tests
         run: npm --prefix web run e2e

@@ -115,328 +115,243 @@
 
 <div class="config-view">
   {#if error}
-    <div class="card">
+    <div class="card wide">
       <p class="error">{error}</p>
     </div>
   {:else if !data}
-    <div class="card">
-      <p class="loading">Loading config...</p>
+    <div class="card wide">
+      <p class="loading">Loading config…</p>
     </div>
   {:else}
-    <div class="config-path">
+    <div class="card wide config-path">
       <span class="path-label">Config file</span>
       <code class="path-value">{data.path}</code>
     </div>
 
-    <ServersCard
-      servers={data.servers ?? []}
-      revision={data.revision ?? ''}
-      editable={data.editable}
-      onsaved={serversSaved}
-      onreload={reload}
-    />
+    <div class="wide">
+      <ServersCard
+        servers={data.servers ?? []}
+        revision={data.revision ?? ''}
+        editable={data.editable}
+        onsaved={serversSaved}
+        onreload={reload}
+      />
+    </div>
 
     <!-- Alert Thresholds -->
-    <div class="section">
-      <div class="section-header">
-        <h2>Alert Thresholds</h2>
+    <div class="card section thresholds-card">
+      <div class="card-header">
+        <h2>Alert thresholds</h2>
       </div>
 
       {#if data.transport_warning}
-        <p class="transport">{data.transport_warning}</p>
+        <p class="notice warn transport">{data.transport_warning}</p>
       {/if}
 
       {#if !data.editable}
         <div class="thresholds">
           <div class="threshold-item">
-            <span class="label">CPU</span><code class="value">{data.alerts.cpu}%</code>
+            <span class="label">CPU</span><span class="value num">{data.alerts.cpu}%</span>
           </div>
           <div class="threshold-item">
-            <span class="label">Memory</span><code class="value">{data.alerts.memory}%</code>
+            <span class="label">Memory</span><span class="value num">{data.alerts.memory}%</span>
           </div>
           <div class="threshold-item">
-            <span class="label">Disk</span><code class="value">{data.alerts.disk}%</code>
+            <span class="label">Disk</span><span class="value num">{data.alerts.disk}%</span>
           </div>
         </div>
         <ReadOnlyHint what="settings" />
       {:else}
         <form class="thresholds editable" onsubmit={submitThresholds}>
-          <label class="threshold-item">
+          <label class="field threshold-item">
             <span class="label">CPU</span>
-            <input type="number" min="1" max="100" step="0.5" bind:value={draft.cpu} />
-            <span class="unit">%</span>
+            <span class="with-unit">
+              <input type="number" min="1" max="100" step="0.5" bind:value={draft.cpu} />
+              <span class="unit">%</span>
+            </span>
           </label>
-          <label class="threshold-item">
+          <label class="field threshold-item">
             <span class="label">Memory</span>
-            <input type="number" min="1" max="100" step="0.5" bind:value={draft.memory} />
-            <span class="unit">%</span>
+            <span class="with-unit">
+              <input type="number" min="1" max="100" step="0.5" bind:value={draft.memory} />
+              <span class="unit">%</span>
+            </span>
           </label>
-          <label class="threshold-item">
+          <label class="field threshold-item">
             <span class="label">Disk</span>
-            <input type="number" min="1" max="100" step="0.5" bind:value={draft.disk} />
-            <span class="unit">%</span>
+            <span class="with-unit">
+              <input type="number" min="1" max="100" step="0.5" bind:value={draft.disk} />
+              <span class="unit">%</span>
+            </span>
           </label>
-          <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+          <button class="btn primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
         </form>
 
         {#if stale}
-          <div class="stale">
+          <div class="notice warn stale">
             <p>{saveError}</p>
-            <button type="button" onclick={reload}>Reload</button>
+            <button class="btn" type="button" onclick={reload}>Reload</button>
           </div>
         {:else if saveError}
-          <p class="error">{saveError}</p>
+          <p class="error after">{saveError}</p>
         {:else if saved}
-          <p class="saved">{saved}</p>
+          <p class="saved after">{saved}</p>
         {/if}
       {/if}
     </div>
 
-    <ProxmoxSettingsCard
-      endpoints={data.proxmox ?? []}
-      revision={data.revision ?? ''}
-      editable={data.editable}
-      onsaved={proxmoxSaved}
-      onreload={reload}
-    />
-
-    <NotifyCard
-      channels={data.notify ?? []}
-      revision={data.revision ?? ''}
-      editable={data.editable}
-      onsaved={notifySaved}
-      onreload={reload}
-    />
-
-    <WakeDevicesCard
-      targets={data.wake ?? []}
-      revision={data.revision ?? ''}
-      editable={data.editable}
-      onsaved={wakeSaved}
-      onreload={reload}
-    />
-
-    <div class="hint">
-      Edit via CLI: <code>homebutler init</code>
+    <div class="proxmox-cell">
+      <ProxmoxSettingsCard
+        endpoints={data.proxmox ?? []}
+        revision={data.revision ?? ''}
+        editable={data.editable}
+        onsaved={proxmoxSaved}
+        onreload={reload}
+      />
     </div>
+
+    <div class="wide">
+      <NotifyCard
+        channels={data.notify ?? []}
+        revision={data.revision ?? ''}
+        editable={data.editable}
+        onsaved={notifySaved}
+        onreload={reload}
+      />
+    </div>
+
+    <div class="wide">
+      <WakeDevicesCard
+        targets={data.wake ?? []}
+        revision={data.revision ?? ''}
+        editable={data.editable}
+        onsaved={wakeSaved}
+        onreload={reload}
+      />
+    </div>
+
+    <p class="hint wide center">
+      Edit via CLI: <code>homebutler init</code>
+    </p>
   {/if}
 </div>
 
 <style>
-  .transport {
-    font-size: 0.8rem;
-    line-height: 1.5;
-    color: var(--yellow);
-    border: 1px solid color-mix(in srgb, var(--yellow) 40%, transparent);
-    background: color-mix(in srgb, var(--yellow) 8%, transparent);
-    border-radius: 6px;
-    padding: 0.5rem 0.7rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .thresholds.editable {
-    align-items: flex-end;
-    gap: 1rem;
-    /* Three inputs and a button do not fit across a phone. Without wrapping
-       they did not shrink either: they made the whole page wider than the
-       screen, and every card on it scrolled sideways. */
-    flex-wrap: wrap;
-  }
-
-  .thresholds.editable .threshold-item {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.25rem;
-  }
-
-  input[type='number'] {
-    width: 6rem;
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.35rem 0.5rem;
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 0.85rem;
-  }
-
-  .unit {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  button {
-    background: var(--accent);
-    color: var(--bg-primary);
-    border: none;
-    border-radius: 6px;
-    padding: 0.4rem 0.9rem;
-    font-family: inherit;
-    font-size: 0.85rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .stale {
-    margin-top: 0.6rem;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
-    background: color-mix(in srgb, var(--yellow) 8%, transparent);
-    border-radius: 6px;
-    padding: 0.5rem 0.7rem;
-  }
-
-  .stale p {
-    font-size: 0.8rem;
-    color: var(--text-primary);
-    margin: 0;
-  }
-
-  .saved {
-    margin-top: 0.6rem;
-    font-size: 0.8rem;
-    color: var(--green);
-  }
-
   .config-view {
-    max-width: 900px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
   }
 
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
+  .wide {
+    grid-column: span 12;
+    min-width: 0;
+  }
+
+  .thresholds-card {
+    grid-column: span 5;
+  }
+
+  .proxmox-cell {
+    grid-column: span 7;
+    min-width: 0;
   }
 
   .config-path {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.75rem 1.25rem;
     display: flex;
-    align-items: center;
-    gap: 0.75rem;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding-top: 18px;
+    padding-bottom: 18px;
   }
 
   .path-label {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
+    font-size: 15px;
+    font-weight: 700;
     white-space: nowrap;
   }
 
   .path-value {
-    font-size: 0.85rem;
-    color: var(--accent);
     /* A path has no spaces to break at, so on a phone it set the width of the
        whole screen and every card below it scrolled sideways. */
     min-width: 0;
     overflow-wrap: anywhere;
   }
 
-  .section {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-  }
-
-  .section-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.75rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-  }
-
-
-
-
-
-
-
-
-
-  .label {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  .value {
-    font-size: 0.8rem;
-    color: var(--text-primary);
-    font-family: monospace;
+  .transport {
+    margin-bottom: 14px;
   }
 
   .thresholds {
     display: flex;
-    gap: 2rem;
     flex-wrap: wrap;
+    gap: 16px 32px;
   }
 
   .threshold-item {
     display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .value {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+
+  .thresholds.editable {
+    align-items: flex-end;
+    gap: 12px;
+    /* Three inputs and a button do not fit across a phone. Without wrapping
+       they did not shrink either: they made the whole page wider than the
+       screen, and every card on it scrolled sideways. */
+    flex-wrap: wrap;
+  }
+
+  .with-unit {
+    display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 6px;
   }
 
+  input[type='number'] {
+    width: 5.5rem;
+  }
 
+  .unit {
+    font-size: 14px;
+    color: var(--text-3);
+  }
 
+  .stale,
+  .after {
+    margin-top: 12px;
+  }
 
-
-
-
-  .hint {
+  .center {
     text-align: center;
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-    padding: 0.5rem 0;
   }
 
-  .hint code {
-    color: var(--accent);
-    font-size: 0.8rem;
-  }
-
-  .error {
-    color: var(--red);
-    font-size: 0.875rem;
-  }
-
-  .loading {
-    color: var(--text-secondary);
-    font-size: 0.875rem;
-  }
-
-
-  @media (max-width: 640px) {
-
-    .thresholds {
-      flex-direction: column;
-      gap: 0.5rem;
+  @media (max-width: 960px) {
+    .thresholds-card,
+    .proxmox-cell {
+      grid-column: span 12;
     }
 
+    .config-view {
+      gap: 12px;
+    }
+  }
+
+  @media (max-width: 480px) {
     /* flex-end lines the inputs up with the Save button while this is a row.
-       Once it is a column the same rule means "push it all to the right", and
-       that is where the thresholds sat on a phone. */
-    .thresholds.editable {
-      align-items: stretch;
+       Once it wraps, the button gets the full width rather than sitting at
+       the end of a short line. */
+    .thresholds.editable .btn {
+      flex: 1 0 100%;
     }
   }
 </style>

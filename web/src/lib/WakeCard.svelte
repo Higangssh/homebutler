@@ -1,9 +1,17 @@
 <script>
   import { onMount } from 'svelte';
   import { getWake, postWake } from './api.js';
+  import Icon from './Icon.svelte';
+  import ReadOnlyHint from './ReadOnlyHint.svelte';
+
+  // Without a token the wake route is not registered, so the button answered
+  // 404 — "no such endpoint" in place of the whole list. It is only offered
+  // when it can work, the same rule every other action on this screen follows.
+  let { canAct = false } = $props();
 
   let targets = $state([]);
   let error = $state('');
+  let sendError = $state('');
   let waking = $state({});
 
   onMount(async () => {
@@ -17,6 +25,7 @@
   async function sendWake(name) {
     waking[name] = true;
     waking = waking;
+    sendError = '';
     try {
       await postWake(name);
       // Show success briefly
@@ -27,7 +36,9 @@
     } catch (err) {
       waking[name] = false;
       waking = waking;
-      error = err.message;
+      // A failed send is about one device. It used to replace the list, which
+      // took every other Wake button with it until the page was reloaded.
+      sendError = `${name}: ${err.message}`;
     }
   }
 </script>
@@ -36,7 +47,7 @@
   <div class="card-header">
     <h2>Wake-on-LAN</h2>
     {#if targets.length > 0}
-      <span class="badge">{targets.length} devices</span>
+      <span class="sub">{targets.length} {targets.length === 1 ? 'device' : 'devices'}</span>
     {/if}
   </div>
 
@@ -45,149 +56,58 @@
   {:else if targets.length === 0}
     <p class="empty">No WoL targets configured</p>
   {:else}
-    <div class="wake-list">
+    <div class="list">
       {#each targets as t}
-        <div class="wake-row">
-          <div class="wake-info">
-            <span class="wake-name">{t.name}</span>
-            <span class="wake-mac">{t.mac}</span>
+        <div class="row wake-row">
+          <div class="grow">
+            <div class="name">{t.name}</div>
+            <div class="meta num mac">{t.mac}</div>
           </div>
-          <button
-            class="wake-btn"
-            class:sending={waking[t.name]}
-            onclick={() => sendWake(t.name)}
-            disabled={waking[t.name]}
-          >
-            {#if waking[t.name]}
-              <span class="spinner"></span> Sent
-            {:else}
-              Wake
-            {/if}
-          </button>
+          {#if canAct}
+            <button
+              type="button"
+              class="btn primary wake-btn"
+              class:sent={waking[t.name]}
+              onclick={() => sendWake(t.name)}
+              disabled={waking[t.name]}
+              aria-label="Wake {t.name}"
+            >
+              {#if waking[t.name]}
+                <Icon name="check" size={16} /> Sent
+              {:else}
+                Wake
+              {/if}
+            </button>
+          {/if}
         </div>
       {/each}
     </div>
+    {#if sendError}
+      <p class="error send-error">{sendError}</p>
+    {/if}
+    {#if !canAct}
+      <ReadOnlyHint action="wake a device" />
+    {/if}
   {/if}
 </div>
 
 <style>
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  .mac {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0;
   }
 
-  .card:hover {
-    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-    box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 10%, transparent);
+  /* Sent is a state the button reports, so it takes the ok colours rather
+     than staying the accent. */
+  .wake-btn.sent,
+  .wake-btn.sent:disabled {
+    opacity: 1;
+    background: var(--ok-weak);
+    color: var(--ok-text);
   }
 
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.75rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .wake-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .wake-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.5rem 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .wake-row:last-child {
-    border-bottom: none;
-  }
-
-  .wake-info {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-  }
-
-  .wake-name {
-    font-size: 0.8rem;
-    color: var(--text-heading);
-    font-weight: 500;
-  }
-
-  .wake-mac {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    font-family: monospace;
-  }
-
-  .wake-btn {
-    background: var(--accent);
-    color: #fff;
-    border: none;
-    border-radius: 6px;
-    padding: 0.35rem 0.85rem;
-    font-size: 0.75rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease, opacity 0.15s ease;
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
-
-  .wake-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent) 80%, white);
-  }
-
-  .wake-btn:disabled {
-    cursor: default;
-  }
-
-  .wake-btn.sending {
-    background: var(--green);
-  }
-
-  .spinner {
-    width: 10px;
-    height: 10px;
-    border: 2px solid rgba(255,255,255,0.3);
-    border-top-color: #fff;
-    border-radius: 50%;
-    animation: spin 0.6s linear infinite;
-  }
-
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-
-  .error {
-    color: var(--red);
-    font-size: 0.875rem;
-  }
-
-  .empty {
-    color: var(--text-secondary);
-    font-size: 0.875rem;
+  .send-error {
+    margin-top: 8px;
   }
 </style>

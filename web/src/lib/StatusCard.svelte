@@ -1,4 +1,5 @@
 <script>
+  import { answered, failed, pending } from './board.svelte.js';
   import { onMount, onDestroy } from 'svelte';
   import { getStatus } from './api.js';
 
@@ -9,16 +10,21 @@
   let timer;
 
   async function refresh() {
+    const target = server;
     try {
-      data = await getStatus(server);
+      data = await getStatus(target);
       error = '';
+      if (target === server) answered('status', target);
     } catch (err) {
+      if (target !== server) return;
       error = err.message;
+      failed('status', err.message, target);
     }
   }
 
   $effect(() => {
     server;
+    pending('status', server);
     data = null;
     refresh();
     clearInterval(timer);
@@ -27,143 +33,88 @@
 
   onDestroy(() => clearInterval(timer));
 
-  function barColor(pct) {
-    if (pct >= 90) return 'var(--red)';
-    if (pct >= 70) return 'var(--yellow)';
-    return 'var(--green)';
+  // The same 70 and 90 the card has always coloured at. Below 70 a bar is
+  // a level, not a verdict, so it is drawn in the accent rather than green.
+  function level(pct) {
+    if (pct >= 90) return 'bad';
+    if (pct >= 70) return 'warn';
+    return '';
   }
+
+  const meters = $derived(
+    data
+      ? [
+          { label: 'CPU', pct: data.cpu.usage_percent, of: `${data.cpu.cores} cores` },
+          { label: 'Memory', pct: data.memory.usage_percent, of: `${data.memory.used_gb} of ${data.memory.total_gb} GB` },
+          ...(data.disks || []).map((d) => ({ label: `Disk ${d.mount}`, pct: d.usage_percent, of: `${d.used_gb} of ${d.total_gb} GB` })),
+        ]
+      : []
+  );
 </script>
 
 <div class="card">
   <div class="card-header">
-    <h2>System Status</h2>
+    <h2>System status</h2>
     {#if data}
-      <span class="badge">{data.uptime}</span>
+      <span class="sub">{data.os}/{data.arch} · up {data.uptime}</span>
     {/if}
   </div>
 
   {#if error}
     <p class="error">{error}</p>
   {:else if !data}
-    <p class="loading">Loading...</p>
+    <p class="loading">Loading…</p>
   {:else}
-    <div class="info-row">
-      <span class="label">{data.os}/{data.arch}</span>
-      <span class="label">{data.cpu.cores} cores</span>
-    </div>
-
-    <div class="meter">
-      <div class="meter-header">
-        <span>CPU</span>
-        <span>{data.cpu.usage_percent}%</span>
-      </div>
-      <div class="bar">
-        <div class="bar-fill" style="width:{data.cpu.usage_percent}%;background:{barColor(data.cpu.usage_percent)}"></div>
-      </div>
-    </div>
-
-    <div class="meter">
-      <div class="meter-header">
-        <span>Memory</span>
-        <span>{data.memory.used_gb} / {data.memory.total_gb} GB ({data.memory.usage_percent}%)</span>
-      </div>
-      <div class="bar">
-        <div class="bar-fill" style="width:{data.memory.usage_percent}%;background:{barColor(data.memory.usage_percent)}"></div>
-      </div>
-    </div>
-
-    {#each data.disks || [] as disk}
-      <div class="meter">
-        <div class="meter-header">
-          <span>Disk {disk.mount}</span>
-          <span>{disk.used_gb} / {disk.total_gb} GB ({disk.usage_percent}%)</span>
+    <div class="meters">
+      {#each meters as m}
+        <div class="meter">
+          <div class="label-row">{m.label}</div>
+          <div class="big num {level(m.pct)}">{m.pct}<small>%</small></div>
+          <div class="meta num">{m.of}</div>
+          <div class="bar" role="presentation"><i class={level(m.pct)} style="width:{Math.min(m.pct, 100)}%"></i></div>
         </div>
-        <div class="bar">
-          <div class="bar-fill" style="width:{disk.usage_percent}%;background:{barColor(disk.usage_percent)}"></div>
-        </div>
-      </div>
-    {/each}
+      {/each}
+    </div>
   {/if}
 </div>
 
 <style>
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  .meters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 20px 24px;
   }
 
-  .card:hover {
-    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-    box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 10%, transparent);
-  }
-
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.75rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
+  .label-row {
+    font-size: 14px;
     font-weight: 600;
-    color: var(--text-heading);
+    color: var(--text-3);
   }
 
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
+  .big {
+    margin-top: 2px;
+    font-size: 28px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
   }
 
-  .info-row {
-    display: flex;
-    gap: 1rem;
-    margin-bottom: 0.75rem;
+  .big small {
+    margin-left: 2px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-3);
   }
 
-  .label {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
+  .big.warn {
+    color: var(--warn-text);
   }
 
-  .meter {
-    margin-bottom: 0.5rem;
-  }
-
-  .meter-header {
-    display: flex;
-    justify-content: space-between;
-    font-size: 0.8rem;
-    margin-bottom: 0.25rem;
-    color: var(--text-secondary);
+  .big.bad {
+    color: var(--bad-text);
   }
 
   .bar {
-    height: 6px;
-    background: var(--bg-primary);
-    border-radius: 3px;
-    overflow: hidden;
-  }
-
-  .bar-fill {
-    height: 100%;
-    border-radius: 3px;
-    transition: width 0.3s ease;
-  }
-
-  .error {
-    color: var(--red);
-    font-size: 0.875rem;
-  }
-
-  .loading {
-    color: var(--text-secondary);
-    font-size: 0.875rem;
+    margin-top: 8px;
   }
 </style>

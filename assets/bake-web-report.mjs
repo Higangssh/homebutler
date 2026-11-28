@@ -20,12 +20,17 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(process.cwd() + '/')('playwright');
 
-const BASE = 'http://127.0.0.1:8791';
+// A demo started with --token shows the page as somebody who can act sees it,
+// Save a snapshot included. HOMEBUTLER_TOKEN is that token, and the API checks
+// below send it too.
+const BASE = process.env.HOMEBUTLER_BASE ?? 'http://127.0.0.1:8791';
+const TOKEN = process.env.HOMEBUTLER_TOKEN ?? '';
+const headers = TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {};
 const out = process.argv[2] ?? 'web-report.png';
 
 const [report, doctor, status] = await Promise.all(
   ['/api/report', '/api/doctor', '/api/status'].map((p) =>
-    fetch(BASE + p).then((r) => r.json()),
+    fetch(BASE + p, { headers }).then((r) => r.json()),
   ),
 );
 
@@ -41,6 +46,7 @@ const page = await browser.newPage({
   deviceScaleFactor: 2,
   colorScheme: 'dark',
 });
+if (TOKEN) await page.addInitScript((t) => localStorage.setItem('homebutler.token', t), TOKEN);
 await page.goto(BASE + '/', { waitUntil: 'networkidle' });
 await page.getByRole('button', { name: 'Report' }).click();
 await page.waitForTimeout(1500);
@@ -116,12 +122,12 @@ if (problems.length) {
 }
 
 // fullPage, or the clip is silently trimmed to the viewport and the last card
-// loses its bottom border — a file is still produced, which is how that one
-// shipped.
-const bottom = await page.evaluate(() => {
-  const s = document.querySelectorAll('main .section');
-  return s[s.length - 1].getBoundingClientRect().bottom + window.scrollY;
-});
+// loses its bottom edge — a file is still produced, which is how that one
+// shipped. The lowest edge of any section, not the last one's: on a wide
+// screen the two sections sit side by side, and the last is the shorter.
+const bottom = await page.evaluate(() =>
+  Math.max(...[...document.querySelectorAll('main .section')].map((s) => s.getBoundingClientRect().bottom + window.scrollY)),
+);
 await page.screenshot({
   path: out + '.2x.png',
   fullPage: true,

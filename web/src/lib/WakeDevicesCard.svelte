@@ -89,23 +89,26 @@
   }
 </script>
 
-<div class="section">
-  <div class="section-header">
-    <h2>Wake-on-LAN Devices</h2>
-    <span class="badge">{targets.length}</span>
+<div class="card section">
+  <div class="card-header">
+    <h2>Wake-on-LAN devices</h2>
+    <span class="sub">{targets.length}</span>
     {#if editable && !adding}
-      <button type="button" class="add" onclick={() => (adding = true)}>Add a device</button>
+      <button type="button" class="btn add end" onclick={() => (adding = true)}>Add a device</button>
     {/if}
   </div>
 
-  {#if notice && notice.ok}
-    <p class="saved section-notice">{notice.text}</p>
+  <!-- A failed add is answered inside the form it came from. A failed remove
+       has no form left to answer in, and was answered nowhere: the device
+       stayed on screen with nothing said about why. -->
+  {#if notice && (notice.ok || !adding)}
+    <p class="section-notice" class:saved={notice.ok} class:error={!notice.ok}>{notice.text}</p>
   {/if}
 
   {#if stale}
-    <div class="stale">
+    <div class="notice warn stale">
       <p>The config file changed on disk since this page loaded it; reload before saving.</p>
-      <button type="button" onclick={() => onreload?.()}>Reload</button>
+      <button type="button" class="btn" onclick={() => onreload?.()}>Reload</button>
     </div>
   {/if}
 
@@ -134,19 +137,19 @@
       <p class="empty">No WoL targets configured</p>
     {/if}
 
-    <div class="devices">
+    <div class="tiles devices">
       {#each targets as target (target.name)}
-        <form class="device" onsubmit={e => save(e, target)}>
+        <form class="tile device" onsubmit={e => save(e, target)}>
           <div class="device-header">
             <span class="wake-name">{target.name}</span>
             {#if confirmRemove === target.name}
               <span class="confirm">
                 Remove {target.name}?
-                <button type="button" class="danger" onclick={() => remove(target.name)}>Remove</button>
-                <button type="button" class="link" onclick={() => (confirmRemove = '')}>Cancel</button>
+                <button type="button" class="btn danger solid" onclick={() => remove(target.name)}>Remove</button>
+                <button type="button" class="btn text" onclick={() => (confirmRemove = '')}>Cancel</button>
               </span>
             {:else}
-              <button type="button" class="link" onclick={() => (confirmRemove = target.name)}>Remove</button>
+              <button type="button" class="btn danger" onclick={() => (confirmRemove = target.name)}>Remove</button>
             {/if}
           </div>
 
@@ -174,7 +177,7 @@
           </label>
 
           <div class="actions">
-            <button type="submit" disabled={busy === target.name}>
+            <button class="btn primary" type="submit" disabled={busy === target.name}>
               {busy === target.name ? 'Saving…' : 'Save'}
             </button>
           </div>
@@ -188,7 +191,7 @@
       {/each}
 
       {#if adding}
-        <form class="device new" onsubmit={add}>
+        <form class="tile device new" onsubmit={add}>
           <div class="device-header">
             <span class="wake-name">New device</span>
           </div>
@@ -210,8 +213,8 @@
           </label>
 
           <div class="actions">
-            <button type="submit" disabled={busy === 'new'}>{busy === 'new' ? 'Saving…' : 'Add'}</button>
-            <button type="button" class="link" onclick={() => (adding = false)}>Cancel</button>
+            <button class="btn primary" type="submit" disabled={busy === 'new'}>{busy === 'new' ? 'Saving…' : 'Add'}</button>
+            <button type="button" class="btn text" onclick={() => (adding = false)}>Cancel</button>
           </div>
 
           {#if notice && !notice.ok}
@@ -224,226 +227,9 @@
 </div>
 
 <style>
-  .section {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-    margin: 0;
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .section-header {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .add {
-    margin-left: auto;
-  }
-
-  .devices {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 0.75rem;
-  }
-
-  .device {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.75rem 0.85rem;
-    background: var(--bg-secondary);
-  }
-
-  .device.new {
-    border-style: dashed;
-  }
-
-  .device-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
-
-  .wake-name {
-    font-weight: 600;
-    font-size: 0.9rem;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .label {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  .optional {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    font-weight: 400;
-  }
-
-  input {
-    min-width: 0;
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.55rem;
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 0.85rem;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .confirm {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    color: var(--text-secondary);
-  }
-
-  button {
-    background: var(--accent);
-    color: var(--bg-primary);
-    border: none;
-    border-radius: 6px;
-    padding: 0.35rem 0.8rem;
-    font-family: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  button.link {
-    background: none;
-    color: var(--text-secondary);
-    padding: 0.25rem 0.3rem;
-    font-weight: 500;
-    text-decoration: underline;
-  }
-
-  button.danger {
-    background: var(--red, #e5534b);
-    color: #fff;
-  }
-
-  .wake-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .wake-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  .wake-details {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .value {
-    color: var(--text-primary);
-    font-size: 0.8rem;
-    overflow-wrap: anywhere;
-  }
-
-  .wake-sep {
-    color: var(--text-secondary);
-  }
-
-  .empty {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-    margin: 0 0 0.5rem;
-  }
-
-  .stale {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
-    border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
-    background: color-mix(in srgb, var(--yellow) 8%, transparent);
-    border-radius: 6px;
-    padding: 0.5rem 0.7rem;
-    font-size: 0.8rem;
-  }
-
-  .stale p {
-    margin: 0;
-  }
-
-  .saved {
-    font-size: 0.78rem;
-    color: var(--accent);
-    margin: 0;
-  }
-
-  .section-notice {
-    margin-bottom: 0.6rem;
-  }
-
-  .error {
-    font-size: 0.78rem;
-    color: var(--red, #e5534b);
-    margin: 0;
-  }
-
-  @media (max-width: 480px) {
-    .devices {
-      grid-template-columns: 1fr;
-    }
-
-    .wake-item {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.25rem;
-    }
-
-    .section-header {
-      flex-wrap: wrap;
-    }
+  .wake-item .value {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--text-2);
   }
 </style>

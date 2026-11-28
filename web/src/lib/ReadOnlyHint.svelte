@@ -2,24 +2,29 @@
   // One wording for every card the dashboard cannot edit without a token.
   // It names each place a token can come from and never says which one this
   // server used: the API does not tell the browser, on purpose.
-  let { what } = $props();
+  //
+  // `what` is a thing to edit; `action` is something to do, for the cards
+  // whose buttons are hidden rather than read-only.
+  let { what = '', action = '' } = $props();
 </script>
 
 <p class="read-only">
-  Read-only: to edit {what} here, set <code>web.token</code> in the config and restart
+  Read-only: to {action || `edit ${what}`} here, set <code>web.token</code> in the config and restart
   <code>homebutler serve</code>, or recreate the container with <code>HOMEBUTLER_TOKEN</code> set.
 </p>
 
 <style>
   .read-only {
-    margin: 0.75rem 0 0;
-    font-size: 0.78rem;
-    line-height: 1.5;
-    color: var(--text-secondary);
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-s);
+    background: var(--bg);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-2);
   }
 
-  code {
-    color: var(--accent);
-    font-size: 0.75rem;
+  .read-only code {
+    background: var(--card);
   }
 </style>

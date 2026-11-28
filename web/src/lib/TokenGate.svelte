@@ -19,6 +19,7 @@
 
 <div class="gate">
   <form class="card" onsubmit={submit}>
+    <img src="/mascot.png" alt="" class="mascot" width="56" height="56" />
     <h1>This dashboard needs a token</h1>
     <p class="lead">
       A token is configured, so every request has to carry it. Paste the one in
@@ -28,7 +29,7 @@
       (<code>docker exec &lt;name&gt; printenv HOMEBUTLER_TOKEN</code> prints it).
     </p>
 
-    <label for="token">Token</label>
+    <label class="label" for="token">Token</label>
     <!-- svelte-ignore a11y_autofocus -->
     <input
       id="token"
@@ -38,13 +39,14 @@
       bind:value={token}
       placeholder="paste the token"
       aria-invalid={rejected}
+      aria-describedby={rejected ? 'token-error' : undefined}
     />
 
     {#if rejected}
-      <p class="error">That token was not accepted. Check it against the one the server was started with.</p>
+      <p class="error" id="token-error">That token was not accepted. Check it against the one the server was started with.</p>
     {/if}
 
-    <button type="submit" disabled={busy || !token.trim()}>
+    <button class="btn primary unlock" type="submit" disabled={busy || !token.trim()}>
       {busy ? 'Checking…' : 'Unlock'}
     </button>
 
@@ -58,91 +60,56 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 1.5rem;
+    padding: 24px 16px;
   }
 
   .card {
     width: 100%;
-    max-width: 26rem;
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 1.75rem;
+    max-width: 28rem;
+    padding: 32px 28px;
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: 10px;
+  }
+
+  .mascot {
+    width: 56px;
+    height: 56px;
+    object-fit: contain;
+    margin-bottom: 4px;
   }
 
   h1 {
-    font-size: 1.05rem;
-    font-weight: 600;
-    color: var(--text-heading);
-    margin: 0;
+    font-size: 24px;
+    font-weight: 800;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
   }
 
   .lead {
-    font-size: 0.85rem;
+    font-size: 15px;
     line-height: 1.6;
-    color: var(--text-secondary);
-    margin: 0 0 0.4rem;
+    color: var(--text-2);
+    margin-bottom: 8px;
   }
 
-  code {
-    color: var(--accent);
-    font-size: 0.8rem;
-  }
-
-  label {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  input {
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.55rem 0.75rem;
-    color: var(--text-primary);
-    font-size: 0.875rem;
-    font-family: inherit;
-  }
-
-  input:focus {
-    outline: none;
-    border-color: var(--accent);
+  .label {
+    margin-top: 4px;
   }
 
   input[aria-invalid='true'] {
-    border-color: var(--red);
+    border-color: var(--bad);
   }
 
-  button {
-    margin-top: 0.4rem;
-    background: var(--accent);
-    color: var(--bg-primary);
-    border: none;
-    border-radius: 6px;
-    padding: 0.55rem 0.75rem;
-    font-size: 0.875rem;
-    font-weight: 600;
-    font-family: inherit;
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .error {
-    color: var(--red);
-    font-size: 0.8rem;
-    margin: 0;
+  .unlock {
+    margin-top: 8px;
+    min-height: 48px;
+    font-size: 16px;
   }
 
   .note {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    margin: 0.4rem 0 0;
+    font-size: 13px;
+    color: var(--text-3);
+    margin-top: 4px;
   }
 </style>

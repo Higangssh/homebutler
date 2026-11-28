@@ -63,24 +63,27 @@ The header has five tabs and, on the Dashboard and Report tabs, a server picker 
 
 | Tab | What it answers | Contents |
 | --- | --- | --- |
-| **Dashboard** | What is true right now | Cards: **Server Overview**, **Proxmox VE**, **System Status**, **Docker Containers**, **Top Processes**, **Alerts**, **Network Ports**, **Wake-on-LAN**. |
+| **Dashboard** | What is true right now | A one-line summary, then cards: **Needs attention**, **Server overview**, **System status**, **Docker containers**, **Wake-on-LAN**, **Alerts**, **Network ports**, **Top processes**, **Proxmox VE**. |
 | **Report** | What changed since the last snapshot | **What changed**, **Needs attention**, **Notable changes**, **Suggested actions** and **Doctor**, which counts its findings as failing, to look at, to know about (the `info` findings, shown only when there are some) and fine. |
 | **Watch** | What went down, and why | **Watched** targets and **Incidents**, with the logs captured at the time. |
 | **Apps** | Which apps are installed | The app catalog with install, uninstall and purge. |
-| **Config** | How homebutler is set up | **Servers**, **Alert Thresholds**, **Proxmox**, **Notifications** and **Wake-on-LAN Devices**. |
+| **Config** | How homebutler is set up | **Servers**, **Alert thresholds**, **Proxmox**, **Notifications** and **Wake-on-LAN devices**. |
 
 The Dashboard tab's cards show:
 
 | Card | Shows |
 | --- | --- |
-| **Server Overview** | Every configured server with a status dot, CPU, memory and uptime. |
-| **Proxmox VE** | Cluster quorum, nodes, QEMU and LXC guests, storage, and collector warnings. |
-| **System Status** | CPU, memory and disk as color-coded bars. |
-| **Docker Containers** | Running and stopped containers, with uptime written as `Running · 4d`. |
-| **Top Processes** | The top 10 processes by CPU, with PID, CPU% and MEM%. |
-| **Alerts** | Each threshold as `OK`, `WARNING` or `CRITICAL`. |
-| **Network Ports** | Open ports with the process behind each. |
-| **Wake-on-LAN** | A wake button for each configured device. |
+| **Needs attention** | Every server that is not answering or refused the connection, every threshold at warning or critical on the picked server, and a Proxmox endpoint or node that is not current. Each says what is wrong in one sentence; a host key that does not match also shows the `homebutler trust` command. With nothing listed it says so, and names what it checked. Stopped containers are not listed: the dashboard can't tell one stopped on purpose from one that died, and the Report tab judges that against a snapshot. |
+| **Server overview** | Every configured server with a status dot, CPU, memory and uptime. |
+| **System status** | CPU, memory and disk, with a bar that turns yellow at 70% and red at 90%. |
+| **Docker containers** | Running and stopped containers. With a token, a running container's **⋯** button holds Restart and Stop. |
+| **Wake-on-LAN** | A wake button for each configured device, with a token. |
+| **Alerts** | Each threshold as `OK`, `Warning` or `Critical`. |
+| **Network ports** | Open ports with the process behind each. |
+| **Top processes** | The top 10 processes by CPU, with PID, CPU% and MEM%. |
+| **Proxmox VE** | Cluster quorum, nodes, QEMU and LXC guests, storage, and collector warnings. With a token, a running guest's **⋯** button holds Reboot and Shut down. |
+
+The summary above the cards counts what **Needs attention** lists, and says it is still checking until the servers and thresholds have answered. The page follows the system's light or dark setting.
 
 Opening the Report tab doesn't save a snapshot, so loading it never changes what the next comparison uses. Saving one is a button, and it counts as an action.
 

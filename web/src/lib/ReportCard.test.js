@@ -42,11 +42,26 @@ describe('a report that cannot be read', () => {
   it('leaves the doctor section and the snapshot button in place', async () => {
     getReport.mockRejectedValue(new Error(refusal));
     getDoctor.mockResolvedValue(doctor);
-    render(ReportCard, { server: 'mini' });
+    render(ReportCard, { server: 'mini', canAct: true });
     await settle();
     expect(screen.getByText(refusal)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Doctor' })).toBeTruthy();
     expect(screen.getByText('No backup in the last 7 days')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save a snapshot' })).toBeTruthy();
+  });
+});
+
+describe('a dashboard without a token', () => {
+  // The snapshot route is not registered without a token, so the button
+  // answered "no such endpoint". Reading the report needs nothing, and still
+  // works.
+  it('reads the report and does not offer a save that cannot work', async () => {
+    getReport.mockResolvedValue({ notable_changes: [] });
+    getDoctor.mockResolvedValue(doctor);
+    render(ReportCard, { server: 'mini' });
+    await settle();
+    expect(screen.getByText(/No significant changes/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save a snapshot' })).toBeNull();
+    expect(screen.getByText(/Read-only: to save a snapshot here/)).toBeTruthy();
   });
 });
