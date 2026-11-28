@@ -10,17 +10,37 @@
   // thing it is asking about.
   let { label = '', busy = false, oncancel, children } = $props();
 
-  let panel;
+  let panel = $state();
+
+  // Focus goes back where it came from — the button that opened this — so a
+  // keyboard user is not dropped at the top of the page after answering. Read
+  // when the component is created, before anything in here takes focus.
+  const opener = typeof document === 'undefined' ? null : document.activeElement;
 
   onMount(() => {
-    // Focus goes back where it came from — the button that opened this — so a
-    // keyboard user is not dropped at the top of the page after answering.
-    const opener = document.activeElement;
     const first = panel.querySelector('[autofocus]') ?? panel.querySelector('button:not(:disabled)');
     first?.focus();
+    // The page behind does not scroll while this is open; on a phone it did,
+    // under the sheet, with the thumb that was trying to reach the buttons.
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
+      document.body.style.overflow = overflow;
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
+  });
+
+  // Pressing the confirming button disables it while the request runs, and a
+  // disabled button lets go of focus. When the answer comes back and the
+  // dialog is still open — the request failed — focus comes back into it.
+  let wasBusy = false;
+  $effect(() => {
+    if (busy) {
+      wasBusy = true;
+    } else if (wasBusy && panel) {
+      wasBusy = false;
+      (panel.querySelector('button:not(:disabled)') ?? panel).focus();
+    }
   });
 
   function focusable() {

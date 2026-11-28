@@ -213,12 +213,18 @@
                     name={app.name}
                     what="{app.name} and everything it has stored will be deleted."
                     busy={busy === 'purge'}
+                    error={actionError}
                     onconfirm={() => purge(app)}
-                    oncancel={() => (purging = '')}
+                    oncancel={() => {
+                      purging = '';
+                      actionError = '';
+                    }}
                   />
                 {/if}
 
-                {#if actionError}
+                <!-- While the removal dialog is open its error is said inside
+                     it; behind the scrim nobody would see it. -->
+                {#if actionError && purging !== app.name}
                   <p class="error">{actionError}</p>
                 {/if}
               </div>

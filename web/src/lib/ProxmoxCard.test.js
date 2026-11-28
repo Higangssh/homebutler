@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProxmoxCard from './ProxmoxCard.svelte';
 import { getProxmoxEndpoints, getProxmoxStatus, startGuest, rebootGuest, shutdownGuest } from './api.js';
@@ -223,6 +223,18 @@ describe('what the guest actions send', () => {
 
     await screen.getByRole('button', { name: 'Shut it down' }).click();
     await vi.waitFor(() => expect(shutdownGuest).toHaveBeenCalledWith(running, 'pve'));
+  });
+
+  // The refusal used to be written into the card behind the scrim, with the
+  // dialog left as it was.
+  it('says a refused shutdown in the dialog', async () => {
+    shutdownGuest.mockRejectedValue(new Error('permission denied'));
+    await showGuests();
+    await openActions('docker-host');
+    await screen.getByRole('button', { name: 'Shut down docker-host' }).click();
+    await screen.getByRole('button', { name: 'Shut it down' }).click();
+    const dialog = screen.getByRole('alertdialog', { name: 'Shut down docker-host' });
+    await vi.waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('permission denied'));
   });
 
   it('backing out of the shutdown sends nothing', async () => {

@@ -655,6 +655,18 @@ select {
   color: var(--text);
 }
 
+.dialog-error {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-s);
+  background: var(--bad-weak);
+  color: var(--bad-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;

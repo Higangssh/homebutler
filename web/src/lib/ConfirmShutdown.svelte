@@ -5,7 +5,7 @@
   // sentence, because what is true of a container is not true of a VM: this
   // screen can start a guest that is off, so the thing to say is that it stays
   // off until somebody does, not that there is no way back.
-  let { name = '', vmid = 0, busy = false, onconfirm, oncancel } = $props();
+  let { name = '', vmid = 0, busy = false, error = '', onconfirm, oncancel } = $props();
 </script>
 
 <Sheet label="Shut down {name}" {busy} {oncancel}>
@@ -17,6 +17,11 @@
     Proxmox asks the guest to shut down cleanly. Anything running inside it
     stops, and it stays off until it is started again from here or from Proxmox.
   </p>
+  <!-- A refusal is said here, where the person is looking: the card behind
+       the scrim is where it used to go, and nobody saw it. -->
+  {#if error}
+    <p class="dialog-error" role="alert">{error}</p>
+  {/if}
   <div class="dialog-actions">
     <button class="btn" onclick={oncancel} disabled={busy}>Leave it running</button>
     <button class="btn danger solid" onclick={onconfirm} disabled={busy}>

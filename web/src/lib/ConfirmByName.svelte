@@ -8,7 +8,7 @@
   // input that carries *which one*, and the server refuses anything else:
   // install_purge answers `send confirm_name="uptime-kuma"` and a wrong name
   // is a 400.
-  let { name = '', what = '', busy = false, onconfirm, oncancel } = $props();
+  let { name = '', what = '', busy = false, error = '', onconfirm, oncancel } = $props();
 
   let typed = $state('');
   const matches = $derived(typed === name);
@@ -37,6 +37,11 @@
       placeholder={name}
       disabled={busy}
     />
+    <!-- A refusal is said here, where the person is looking: the card behind
+         the scrim is where it used to go, and nobody saw it. -->
+    {#if error}
+      <p class="dialog-error" role="alert">{error}</p>
+    {/if}
     <div class="dialog-actions">
       <button type="button" class="btn" onclick={oncancel} disabled={busy}>Keep it</button>
       <button type="submit" class="btn danger solid" disabled={!matches || busy}>

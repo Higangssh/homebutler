@@ -9,7 +9,7 @@
   } from './api.js';
   import ConfirmShutdown from './ConfirmShutdown.svelte';
   import RowMenu from './RowMenu.svelte';
-  import { board } from './board.svelte.js';
+  import { answered, board, failed as sourceFailed } from './board.svelte.js';
 
   let { canAct = false } = $props();
 
@@ -24,12 +24,36 @@
     try {
       endpoints = await getProxmoxEndpoints();
       selectedEndpoint = endpoints[0]?.name || '';
-      if (!endpoints.length) board.proxmox = { configured: false };
     } catch (err) {
       endpoints = [];
       error = err.message;
+      // Not knowing which endpoints there are is not the same as having none.
+      sourceFailed('proxmox', err.message);
+      return;
+    }
+    if (!endpoints.length) {
+      board.proxmox = { configured: false };
+      answered('proxmox');
+      return;
+    }
+    // The summary counts every endpoint, not only the one this card shows,
+    // so each of the others is read once here. The shown one is read by
+    // refresh() below.
+    board.proxmox = { configured: true, endpoints: {} };
+    for (const endpoint of endpoints) {
+      if (endpoint.name === selectedEndpoint) continue;
+      getProxmoxStatus(endpoint.name).then(
+        (result) => record(endpoint.name, { data: result }),
+        (err) => record(endpoint.name, { error: err.message })
+      );
     }
   });
+
+  function record(name, answer) {
+    if (!board.proxmox?.configured) return;
+    board.proxmox.endpoints[name] = answer;
+    if (endpoints?.every((e) => e.name in board.proxmox.endpoints)) answered('proxmox');
+  }
 
   onMount(() => {
     const timer = setInterval(() => now = Date.now(), 30_000);
@@ -47,16 +71,14 @@
     if (selectedEndpoint === endpoint) error = '';
     try {
       const result = await getProxmoxStatus(endpoint);
+      record(endpoint, { data: result });
       if (selectedEndpoint === endpoint) {
         data = result;
         error = '';
-        board.proxmox = { configured: true, endpoint, data: result };
       }
     } catch (err) {
-      if (selectedEndpoint === endpoint) {
-        error = err.message;
-        board.proxmox = { configured: true, endpoint, error: err.message };
-      }
+      record(endpoint, { error: err.message });
+      if (selectedEndpoint === endpoint) error = err.message;
     } finally {
       if (selectedEndpoint === endpoint) loading = false;
     }
@@ -76,13 +98,19 @@
 
   const key = guest => `${guest.node}/${guest.vmid}`;
 
+  let heading;
+
   async function act(guest, run) {
     if (acting) return;
     acting = key(guest);
     actionError = '';
     try {
       await run(guest, selectedEndpoint);
+      const shutDown = confirming === key(guest);
       confirming = '';
+      // The table is read again and the guest's row with it, so the ⋯ that
+      // opened the dialog is gone. The card heading is where focus goes.
+      if (shutDown) queueMicrotask(() => heading?.focus());
       // Proxmox answers with a task id and does the work afterwards, so the
       // list is refreshed rather than edited: whatever it says next is what
       // actually happened.
@@ -192,7 +220,7 @@
 
 <section class="card">
   <div class="card-header">
-    <h2>Proxmox VE</h2>
+    <h2 bind:this={heading} tabindex="-1">Proxmox VE</h2>
     {#if endpoints?.length === 1}
       <span class="sub">{endpoints[0].name}</span>
     {:else if endpoints?.length > 1}
@@ -283,7 +311,7 @@
           <table class="list">
             <thead><tr><th>VMID</th><th>Name</th><th>Type</th><th>Node</th><th>Status</th>{#if canAct}<th><span class="visually-hidden">Actions</span></th>{/if}</tr></thead>
             <tbody>
-              {#each data.resources.guests as guest}
+              {#each data.resources.guests as guest (key(guest))}
                 <tr>
                   <td class="num">{guest.vmid}</td>
                   <td class="strong">{guest.name || '—'}</td>
@@ -297,10 +325,10 @@
                       {:else if guest.status === 'running'}
                         <RowMenu
                           label="Actions for {guest.name || guest.vmid}"
-                          disabled={!!acting}
+                          identity={key(guest)}
                           items={[
-                            { label: 'Reboot', ariaLabel: `Reboot ${guest.name || guest.vmid}`, onselect: () => act(guest, rebootGuest) },
-                            { label: 'Shut down…', ariaLabel: `Shut down ${guest.name || guest.vmid}`, danger: true, onselect: () => (confirming = key(guest)) },
+                            { label: 'Reboot', ariaLabel: `Reboot ${guest.name || guest.vmid}`, disabled: !!acting, onselect: () => act(guest, rebootGuest) },
+                            { label: 'Shut down…', ariaLabel: `Shut down ${guest.name || guest.vmid}`, danger: true, disabled: !!acting, onselect: () => (confirming = key(guest)) },
                           ]}
                         />
                       {:else if guest.status === 'stopped'}
@@ -324,11 +352,15 @@
             name={confirmingGuest.name || String(confirmingGuest.vmid)}
             vmid={confirmingGuest.vmid}
             busy={acting === key(confirmingGuest)}
+            error={actionError}
             onconfirm={() => act(confirmingGuest, shutdownGuest)}
-            oncancel={() => (confirming = '')}
+            oncancel={() => {
+              confirming = '';
+              actionError = '';
+            }}
           />
         {/if}
-        {#if actionError}
+        {#if actionError && !confirmingGuest}
           <p class="unavailable">{actionError}</p>
         {/if}
       {/if}
@@ -416,6 +448,15 @@
   .strong {
     font-weight: 600;
     color: var(--text);
+  }
+
+  h2:focus {
+    outline: none;
+  }
+
+  h2:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
 
   .guest-actions {

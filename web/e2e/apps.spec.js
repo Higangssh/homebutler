@@ -118,6 +118,17 @@ test.describe('an installed app', () => {
     expect(request.postDataJSON()).toEqual({ confirm_name: 'uptime-kuma' });
   });
 
+  // The refusal used to land in the row behind the dialog, under the scrim.
+  test('a removal the server refuses is said in the dialog', async ({ page }) => {
+    await page.route('**/purge', route => route.fulfill({ status: 500, json: { error: 'volume is in use' } }));
+    const row = await open(page);
+    await row.getByRole('button', { name: 'Remove uptime-kuma and its data' }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Permanently remove uptime-kuma' });
+    await dialog.getByRole('textbox').fill('uptime-kuma');
+    await dialog.getByRole('button', { name: /^Remove uptime-kuma and its data$/ }).click();
+    await expect(dialog.getByRole('alert')).toContainText('volume is in use');
+  });
+
   test('backing out of the removal sends nothing', async ({ page }) => {
     let called = false;
     await page.route('**/purge', async route => {
