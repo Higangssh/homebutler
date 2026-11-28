@@ -8,6 +8,8 @@
     shutdownGuest,
   } from './api.js';
   import ConfirmShutdown from './ConfirmShutdown.svelte';
+  import RowMenu from './RowMenu.svelte';
+  import { board } from './board.svelte.js';
 
   let { canAct = false } = $props();
 
@@ -22,6 +24,7 @@
     try {
       endpoints = await getProxmoxEndpoints();
       selectedEndpoint = endpoints[0]?.name || '';
+      if (!endpoints.length) board.proxmox = { configured: false };
     } catch (err) {
       endpoints = [];
       error = err.message;
@@ -47,9 +50,13 @@
       if (selectedEndpoint === endpoint) {
         data = result;
         error = '';
+        board.proxmox = { configured: true, endpoint, data: result };
       }
     } catch (err) {
-      if (selectedEndpoint === endpoint) error = err.message;
+      if (selectedEndpoint === endpoint) {
+        error = err.message;
+        board.proxmox = { configured: true, endpoint, error: err.message };
+      }
     } finally {
       if (selectedEndpoint === endpoint) loading = false;
     }
@@ -170,326 +177,273 @@
     return days ? `${days}d ${hours}h` : `${hours}h`;
   }
 
+  // A stopped guest is grey, the same as a stopped container: off is not
+  // broken. An offline node is red, because a node is meant to be up.
   function statusClass(status) {
     if (['online', 'running', 'available'].includes(status)) return 'ok';
-    if (['offline', 'stopped'].includes(status)) return 'bad';
+    if (status === 'offline') return 'bad';
     return '';
   }
+
+  const confirmingGuest = $derived(
+    confirming ? data?.resources?.guests?.find((g) => key(g) === confirming) : null
+  );
 </script>
 
 <section class="card">
-    <div class="card-header">
-      <h2>Proxmox VE</h2>
-      {#if endpoints?.length === 1}
-        <span class="badge">{endpoints[0].name}</span>
-      {:else if endpoints?.length > 1}
-        <label for="proxmox-endpoint">Endpoint</label>
+  <div class="card-header">
+    <h2>Proxmox VE</h2>
+    {#if endpoints?.length === 1}
+      <span class="sub">{endpoints[0].name}</span>
+    {:else if endpoints?.length > 1}
+      <label class="end picker">
+        <span class="meta">Endpoint</span>
         <select id="proxmox-endpoint" bind:value={selectedEndpoint}>
           {#each endpoints as endpoint}
             <option value={endpoint.name}>{endpoint.name}</option>
           {/each}
         </select>
+      </label>
+    {/if}
+  </div>
+
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {:else if endpoints === null || loading}
+    <p class="loading">Loading…</p>
+  {:else if endpoints.length === 0}
+    <p class="muted" role="status">Proxmox is not configured</p>
+  {:else if !data}
+    <p class="loading">Loading…</p>
+  {:else}
+    <p class:unavailable={data.status !== 'current'} class="freshness" role="status">
+      {#if data.status === 'current'}
+        Current · Updated <time datetime={data.updated_at} title={formatTimestamp(data.updated_at)}>{formatAge(data.updated_at)}</time>
+      {:else if data.status === 'partially_readable'}
+        Partially readable · Updated <time datetime={data.updated_at} title={formatTimestamp(data.updated_at)}>{formatAge(data.updated_at)}</time>
+      {:else if data.status === 'stale'}
+        Stale · Last successful update <time datetime={data.updated_at} title={formatTimestamp(data.updated_at)}>{formatAge(data.updated_at)}</time>
+      {:else}
+        Unavailable
+      {/if}
+      {#if failureDetails()} · Failed collectors: {failureDetails()}{/if}
+      {#if !failedCollectors() && failureLabel(data.failure_class)} · {failureLabel(data.failure_class)}{/if}
+      {#if data.message} · {data.message}{/if}
+    </p>
+
+    {#if data.status !== 'unavailable'}
+    <div class="section">
+      <h3>Cluster</h3>
+      {#if failed('cluster')}
+        <p class="unavailable">Cluster status unavailable</p>
+      {:else}
+        {@const cluster = clusterSummary(data.cluster)}
+        <div class="summary">
+          <span class="cluster-name">{cluster.name}</span>
+          <span>Quorum: {cluster.quorum}</span>
+          <span>Nodes: {cluster.online}/{cluster.total} online</span>
+        </div>
       {/if}
     </div>
 
-    {#if error}
-      <p class="error" role="alert">{error}</p>
-    {:else if endpoints === null || loading}
-      <p class="muted">Loading...</p>
-    {:else if endpoints.length === 0}
-      <p class="muted" role="status">Proxmox is not configured</p>
-    {:else if !data}
-      <p class="muted">Loading...</p>
-    {:else}
-      <p class:unavailable={data.status !== 'current'} class="freshness" role="status">
-        {#if data.status === 'current'}
-          Current · Updated <time datetime={data.updated_at} title={formatTimestamp(data.updated_at)}>{formatAge(data.updated_at)}</time>
-        {:else if data.status === 'partially_readable'}
-          Partially readable · Updated <time datetime={data.updated_at} title={formatTimestamp(data.updated_at)}>{formatAge(data.updated_at)}</time>
-        {:else if data.status === 'stale'}
-          Stale · Last successful update <time datetime={data.updated_at} title={formatTimestamp(data.updated_at)}>{formatAge(data.updated_at)}</time>
-        {:else}
-          Unavailable
-        {/if}
-        {#if failureDetails()} · Failed collectors: {failureDetails()}{/if}
-        {#if !failedCollectors() && failureLabel(data.failure_class)} · {failureLabel(data.failure_class)}{/if}
-        {#if data.message} · {data.message}{/if}
-      </p>
-
-      {#if data.status !== 'unavailable'}
-      <div class="section">
-        <h3>Cluster</h3>
-        {#if failed('cluster')}
-          <p class="unavailable">Cluster status unavailable</p>
-        {:else}
-          {@const cluster = clusterSummary(data.cluster)}
-          <div class="summary">
-            <span><strong>{cluster.name}</strong></span>
-            <span>Quorum: {cluster.quorum}</span>
-            <span>Nodes: {cluster.online}/{cluster.total} online</span>
-          </div>
-        {/if}
-      </div>
-
-      <div class="section">
-        <h3>Nodes</h3>
-        {#if failed('resources')}
-          <p class="unavailable">Node inventory unavailable</p>
-        {:else if !data.resources?.nodes?.length}
-          <p class="muted">No nodes found</p>
-        {:else}
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Name</th><th>Status</th><th>CPU</th><th>Memory</th><th>Uptime</th></tr></thead>
-              <tbody>
-                {#each data.resources.nodes as node}
-                  <tr>
-                    <td>{node.name}</td>
-                    <td class={statusClass(node.status)}>{node.status}</td>
-                    <td>{formatPercent(node.cpu)}</td>
-                    <td>{formatBytes(node.mem)} / {formatBytes(node.max_mem)}</td>
-                    <td>{formatUptime(node.uptime)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {/if}
-      </div>
-
-      <div class="section">
-        <h3>Guests</h3>
-        {#if failed('resources')}
-          <p class="unavailable">Guest inventory unavailable</p>
-        {:else if !data.resources?.guests?.length}
-          <p class="muted">No guests found</p>
-        {:else}
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>VMID</th><th>Name</th><th>Type</th><th>Node</th><th>Status</th>{#if canAct}<th></th>{/if}</tr></thead>
-              <tbody>
-                {#each data.resources.guests as guest}
-                  <tr>
-                    <td>{guest.vmid}</td>
-                    <td>{guest.name || '—'}</td>
-                    <td>{guest.type.toUpperCase()}</td>
-                    <td>{guest.node}</td>
-                    <td class={statusClass(guest.status)}>{guest.status}</td>
-                    {#if canAct}
-                      <td class="guest-actions">
-                        {#if guest.template}
-                          <span class="muted">template</span>
-                        {:else if guest.status === 'running'}
-                          <button
-                            aria-label="Reboot {guest.name || guest.vmid}"
-                            disabled={!!acting}
-                            onclick={() => act(guest, rebootGuest)}
-                          >Reboot</button>
-                          <button
-                            class="danger"
-                            aria-label="Shut down {guest.name || guest.vmid}"
-                            disabled={!!acting}
-                            onclick={() => (confirming = confirming === key(guest) ? '' : key(guest))}
-                          >Shut down</button>
-                        {:else if guest.status === 'stopped'}
-                          <button
-                            aria-label="Start {guest.name || guest.vmid}"
-                            disabled={!!acting}
-                            onclick={() => act(guest, startGuest)}
-                          >Start</button>
-                        {/if}
-                      </td>
-                    {/if}
-                  </tr>
-                  {#if confirming === key(guest)}
-                    <tr><td colspan="6">
-                      <ConfirmShutdown
-                        name={guest.name || String(guest.vmid)}
-                        vmid={guest.vmid}
-                        busy={acting === key(guest)}
-                        onconfirm={() => act(guest, shutdownGuest)}
-                        oncancel={() => (confirming = '')}
-                      />
-                    </td></tr>
-                  {/if}
-                {/each}
-              </tbody>
-            </table>
-          </div>
-          {#if actionError}
-            <p class="unavailable">{actionError}</p>
-          {/if}
-        {/if}
-      </div>
-
-      <div class="section">
-        <h3>Storage</h3>
-        {#if failed('resources')}
-          <p class="unavailable">Storage inventory unavailable</p>
-        {:else if !data.resources?.storage?.length}
-          <p class="muted">No storage found</p>
-        {:else}
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Name</th><th>Node</th><th>Status</th><th>Used</th></tr></thead>
-              <tbody>
-                {#each data.resources.storage as store}
-                  <tr>
-                    <td>{store.name}</td>
-                    <td>{store.node || '—'}</td>
-                    <td class={statusClass(store.status)}>{store.status || '—'}</td>
-                    <td>{formatBytes(store.used)} / {formatBytes(store.total)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {/if}
-      </div>
-
-      {#if data.warnings?.length}
-        <div class="warnings" role="status">
-          <strong>Warnings</strong>
-          <ul>
-            {#each data.warnings as warning}<li>{warning}</li>{/each}
-          </ul>
+    <div class="section">
+      <h3>Nodes</h3>
+      {#if failed('resources')}
+        <p class="unavailable">Node inventory unavailable</p>
+      {:else if !data.resources?.nodes?.length}
+        <p class="muted">No nodes found</p>
+      {:else}
+        <div class="table-wrap">
+          <table class="list">
+            <thead><tr><th>Name</th><th>Status</th><th>CPU</th><th>Memory</th><th>Uptime</th></tr></thead>
+            <tbody>
+              {#each data.resources.nodes as node}
+                <tr>
+                  <td class="strong">{node.name}</td>
+                  <td><span class="pill {statusClass(node.status)}">{node.status}</span></td>
+                  <td class="num">{formatPercent(node.cpu)}</td>
+                  <td class="num">{formatBytes(node.mem)} / {formatBytes(node.max_mem)}</td>
+                  <td class="num">{formatUptime(node.uptime)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         </div>
       {/if}
+    </div>
+
+    <div class="section">
+      <h3>Guests</h3>
+      {#if failed('resources')}
+        <p class="unavailable">Guest inventory unavailable</p>
+      {:else if !data.resources?.guests?.length}
+        <p class="muted">No guests found</p>
+      {:else}
+        <div class="table-wrap">
+          <table class="list">
+            <thead><tr><th>VMID</th><th>Name</th><th>Type</th><th>Node</th><th>Status</th>{#if canAct}<th><span class="visually-hidden">Actions</span></th>{/if}</tr></thead>
+            <tbody>
+              {#each data.resources.guests as guest}
+                <tr>
+                  <td class="num">{guest.vmid}</td>
+                  <td class="strong">{guest.name || '—'}</td>
+                  <td>{guest.type.toUpperCase()}</td>
+                  <td>{guest.node}</td>
+                  <td><span class="pill {statusClass(guest.status)}">{guest.status}</span></td>
+                  {#if canAct}
+                    <td class="guest-actions">
+                      {#if guest.template}
+                        <span class="muted">template</span>
+                      {:else if guest.status === 'running'}
+                        <RowMenu
+                          label="Actions for {guest.name || guest.vmid}"
+                          disabled={!!acting}
+                          items={[
+                            { label: 'Reboot', ariaLabel: `Reboot ${guest.name || guest.vmid}`, onselect: () => act(guest, rebootGuest) },
+                            { label: 'Shut down…', ariaLabel: `Shut down ${guest.name || guest.vmid}`, danger: true, onselect: () => (confirming = key(guest)) },
+                          ]}
+                        />
+                      {:else if guest.status === 'stopped'}
+                        <button
+                          type="button"
+                          class="btn"
+                          aria-label="Start {guest.name || guest.vmid}"
+                          disabled={!!acting}
+                          onclick={() => act(guest, startGuest)}
+                        >Start</button>
+                      {/if}
+                    </td>
+                  {/if}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        {#if confirmingGuest}
+          <ConfirmShutdown
+            name={confirmingGuest.name || String(confirmingGuest.vmid)}
+            vmid={confirmingGuest.vmid}
+            busy={acting === key(confirmingGuest)}
+            onconfirm={() => act(confirmingGuest, shutdownGuest)}
+            oncancel={() => (confirming = '')}
+          />
+        {/if}
+        {#if actionError}
+          <p class="unavailable">{actionError}</p>
+        {/if}
       {/if}
+    </div>
+
+    <div class="section">
+      <h3>Storage</h3>
+      {#if failed('resources')}
+        <p class="unavailable">Storage inventory unavailable</p>
+      {:else if !data.resources?.storage?.length}
+        <p class="muted">No storage found</p>
+      {:else}
+        <div class="table-wrap">
+          <table class="list">
+            <thead><tr><th>Name</th><th>Node</th><th>Status</th><th>Used</th></tr></thead>
+            <tbody>
+              {#each data.resources.storage as store}
+                <tr>
+                  <td class="strong">{store.name}</td>
+                  <td>{store.node || '—'}</td>
+                  <td>{#if store.status}<span class="pill {statusClass(store.status)}">{store.status}</span>{:else}—{/if}</td>
+                  <td class="num">{formatBytes(store.used)} / {formatBytes(store.total)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </div>
+
+    {#if data.warnings?.length}
+      <div class="notice warn warnings" role="status">
+        <strong>Warnings</strong>
+        <ul>
+          {#each data.warnings as warning}<li>{warning}</li>{/each}
+        </ul>
+      </div>
     {/if}
+    {/if}
+  {/if}
 </section>
 
 <style>
-  .guest-actions {
-    white-space: nowrap;
-    text-align: right;
-  }
-
-  .guest-actions button {
-    font-size: 0.7rem;
-    padding: 0.15rem 0.45rem;
-    margin-left: 0.3rem;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: var(--bg-primary);
-    color: var(--text-heading);
-    cursor: pointer;
-  }
-
-  .guest-actions button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .guest-actions .danger {
-    border-color: color-mix(in srgb, var(--red) 50%, var(--border));
-    color: var(--red);
-  }
-
-  .card {
-    grid-column: 1 / -1;
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-  }
-
-  .card-header, .summary {
+  .picker {
     display: flex;
     align-items: center;
-    gap: 1rem;
+    gap: 8px;
   }
 
-  .card-header {
-    justify-content: space-between;
-    margin-bottom: 0.75rem;
+  .picker select {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 14px;
   }
 
-  h2, h3 {
-    color: var(--text-heading);
-    font-size: 0.875rem;
-    font-weight: 600;
+  .freshness {
+    font-size: 14px;
+    color: var(--text-3);
   }
 
-  h3 {
-    margin-bottom: 0.5rem;
-  }
-
-  label, select, .badge {
-    font-size: 0.75rem;
-  }
-
-  label {
-    margin-left: auto;
-    color: var(--text-secondary);
-  }
-
-  select {
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.35rem 0.6rem;
-  }
-
-  .badge {
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .summary {
-    flex-wrap: wrap;
-    color: var(--text-secondary);
-    font-size: 0.8rem;
+  .unavailable {
+    font-size: 14px;
+    color: var(--warn-text);
   }
 
   .section {
-    border-top: 1px solid var(--border);
-    padding-top: 0.75rem;
-    margin-top: 0.75rem;
+    margin-top: 20px;
   }
 
-  .table-wrap {
-    overflow-x: auto;
+  h3 {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 8px;
   }
 
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.78rem;
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    font-size: 14px;
+    color: var(--text-2);
   }
 
-  th, td {
-    text-align: left;
-    padding: 0.4rem 0.5rem;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
+  .cluster-name,
+  .strong {
+    font-weight: 600;
+    color: var(--text);
   }
 
-  th {
-    color: var(--text-secondary);
-    font-weight: 500;
+  .guest-actions {
+    text-align: right;
+    width: 1%;
   }
 
-  .ok { color: var(--green); }
-  .bad, .error { color: var(--red); }
-  .muted { color: var(--text-secondary); }
-  .freshness { color: var(--text-secondary); }
-  .unavailable, .warnings { color: var(--yellow); }
-
-  .error, .muted, .unavailable, .warnings, .freshness {
-    font-size: 0.8rem;
+  .guest-actions .btn {
+    min-height: 32px;
+    padding: 6px 12px;
   }
 
   .warnings {
-    border-top: 1px solid var(--border);
-    margin-top: 0.75rem;
-    padding-top: 0.75rem;
+    margin-top: 16px;
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .warnings ul {
-    margin: 0.25rem 0 0 1.25rem;
+    margin-left: 1.25rem;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 </style>

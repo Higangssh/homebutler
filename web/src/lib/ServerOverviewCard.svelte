@@ -1,6 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { getOverview } from './api.js';
+  import { board } from './board.svelte.js';
 
   let servers = $state([]);
   let collectedAt = $state('');
@@ -16,8 +17,11 @@
       servers = overview.servers;
       collectedAt = overview.collected_at;
       error = '';
+      board.overview = overview;
+      board.overviewError = '';
     } catch (err) {
       error = err.message;
+      board.overviewError = err.message;
     }
   }
 
@@ -28,11 +32,13 @@
 
   onDestroy(() => clearInterval(timer));
 
-  function dotColor(server) {
-    if (server.status === 'current') return 'var(--green)';
-    if (server.status === 'stale') return 'var(--yellow)';
-    return 'var(--red)';
+  function tone(server) {
+    if (server.status === 'current') return 'ok';
+    if (server.status === 'stale') return 'warn';
+    return 'bad';
   }
+
+  const answering = $derived(servers.filter((s) => s.status === 'current').length);
 
   function age(iso) {
     const seconds = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
@@ -45,59 +51,57 @@
 
 <div class="card">
   <div class="card-header">
-    <h2>Server Overview</h2>
+    <h2>Server overview</h2>
     {#if servers.length > 0}
-      <span class="badge">{servers.length} servers</span>
+      <span class="sub">{answering} of {servers.length} answering</span>
     {/if}
   </div>
 
   {#if error}
     <p class="error">{error}</p>
   {:else if servers.length === 0}
-    <p class="empty">Loading...</p>
+    <p class="loading">Loading…</p>
   {:else}
-    <div class="server-grid">
+    <div class="list">
       {#each servers as srv}
-        <div class="server-item">
-          <div class="server-top">
-            <span class="dot" style="background:{dotColor(srv)}"></span>
-            <span class="server-name">{srv.name}</span>
-            <span class="server-type">{srv.local ? 'local' : srv.host}</span>
-          </div>
+        <div class="row server-item">
+          <span class="dot {tone(srv)}" aria-hidden="true"></span>
+          <div class="grow">
+            <div class="line">
+              <span class="name">{srv.name}</span>
+              <span class="meta host">{srv.local ? 'local' : srv.host}</span>
+            </div>
 
-          {#if srv.system}
-            <div class="server-metrics">
-              <span class="metric">CPU {srv.system.cpu?.usage_percent?.toFixed(0) ?? '—'}%</span>
-              <span class="metric">MEM {srv.system.memory?.usage_percent?.toFixed(0) ?? '—'}%</span>
-              <span class="metric">{srv.system.uptime ?? '—'}</span>
-            </div>
-            {#if srv.status === 'stale'}
-              <!-- The reading is worth showing and so is its age: a number with
-                   no timestamp is what makes stale data look healthy. -->
-              <div class="staleness" title={srv.message}>
-                last answered {age(srv.updated_at)} · {srv.failure_class}
+            {#if srv.system}
+              <div class="meta num metrics">
+                CPU {srv.system.cpu?.usage_percent?.toFixed(0) ?? '—'}% · MEM {srv.system.memory?.usage_percent?.toFixed(0) ?? '—'}% · up {srv.system.uptime ?? '—'}
               </div>
-            {/if}
-          {:else}
-            <div class="server-metrics">
-              <span class="metric offline">{srv.failure_class || 'unavailable'}</span>
-            </div>
-            {#if srv.message}
-              <div class="staleness">{srv.message}</div>
-            {/if}
-            {#if srv.failure_class === 'host_key'}
-              <!-- A server added from the settings screen stops here the first
-                   time, by design: homebutler will not send a password to a
-                   host it has not been told to trust. The fingerprint has to be
-                   checked somewhere other than this page for checking it to
-                   mean anything, so this says where to go rather than offering
-                   a button that would trust whatever answered. -->
-              <div class="staleness action">
-                Run <code>homebutler trust {srv.name}</code> where homebutler is installed, after checking the
-                host key's fingerprint against the machine itself.
+              {#if srv.status === 'stale'}
+                <!-- The reading is worth showing and so is its age: a number with
+                     no timestamp is what makes stale data look healthy. -->
+                <div class="why" title={srv.message}>
+                  last answered {age(srv.updated_at)} · {srv.failure_class}
+                </div>
+              {/if}
+            {:else}
+              <div class="why">
+                <span class="pill bad">{srv.failure_class || 'unavailable'}</span>
+                {#if srv.message}<span>{srv.message}</span>{/if}
               </div>
+              {#if srv.failure_class === 'host_key'}
+                <!-- A server added from the settings screen stops here the first
+                     time, by design: homebutler will not send a password to a
+                     host it has not been told to trust. The fingerprint has to be
+                     checked somewhere other than this page for checking it to
+                     mean anything, so this says where to go rather than offering
+                     a button that would trust whatever answered. -->
+                <div class="why action">
+                  Run <code>homebutler trust {srv.name}</code> where homebutler is installed, after checking the
+                  host key's fingerprint against the machine itself.
+                </div>
+              {/if}
             {/if}
-          {/if}
+          </div>
         </div>
       {/each}
     </div>
@@ -105,124 +109,41 @@
 </div>
 
 <style>
-  .staleness.action {
-    color: var(--text-primary);
-  }
-
-  .staleness.action code {
-    color: var(--accent);
-  }
-
-  .staleness {
-    margin-top: 0.3rem;
-    font-size: 0.7rem;
-    line-height: 1.4;
-    color: var(--text-secondary);
-  }
-
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 1rem 1.25rem;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
-  }
-
-  .card:hover {
-    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-    box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 10%, transparent);
-  }
-
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.75rem;
-  }
-
-  h2 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--text-heading);
-  }
-
-  .badge {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    padding: 0.15rem 0.5rem;
-    border-radius: 10px;
-  }
-
-  .server-grid {
-    display: flex;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-  }
-
   .server-item {
-    flex: 1;
-    min-width: 180px;
-    background: var(--bg-primary);
-    border-radius: 6px;
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-  }
-
-  .server-top {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
+    align-items: flex-start;
   }
 
   .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
+    margin-top: 7px;
   }
 
-  .server-name {
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--text-heading);
+  .line {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 10px;
   }
 
-  .server-type {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
+  .host {
     margin-left: auto;
   }
 
-  .server-metrics {
+  .metrics {
+    margin-top: 2px;
+  }
+
+  .why {
+    margin-top: 6px;
     display: flex;
-    gap: 0.75rem;
     flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-2);
   }
 
-  .metric {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .metric.offline {
-    color: var(--red);
-  }
-
-  .metric.loading-text {
-    color: var(--text-secondary);
-    opacity: 0.6;
-  }
-
-  .error {
-    color: var(--red);
-    font-size: 0.875rem;
-  }
-
-  .empty {
-    color: var(--text-secondary);
-    font-size: 0.875rem;
+  .why.action {
+    display: block;
   }
 </style>

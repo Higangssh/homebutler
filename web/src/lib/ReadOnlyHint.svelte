@@ -12,14 +12,16 @@
 
 <style>
   .read-only {
-    margin: 0.75rem 0 0;
-    font-size: 0.78rem;
-    line-height: 1.5;
-    color: var(--text-secondary);
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-s);
+    background: var(--bg);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-2);
   }
 
-  code {
-    color: var(--accent);
-    font-size: 0.75rem;
+  .read-only code {
+    background: var(--card);
   }
 </style>

@@ -24,6 +24,24 @@
   import WatchCard from './lib/WatchCard.svelte';
   import AppsCard from './lib/AppsCard.svelte';
   import ProxmoxCard from './lib/ProxmoxCard.svelte';
+  import SummaryHero from './lib/SummaryHero.svelte';
+  import AttentionCard from './lib/AttentionCard.svelte';
+
+  const tabs = [
+    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'report', label: 'Report' },
+    { id: 'watch', label: 'Watch' },
+    { id: 'apps', label: 'Apps' },
+    { id: 'config', label: 'Config' },
+  ];
+
+  // On a phone the tabs scroll sideways. The one that was picked is brought
+  // into view, so a tab picked at the end of the strip is never the one cut off.
+  function reveal(node, active) {
+    const show = (on) => on && node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    show(active);
+    return { update: show };
+  }
 
   let servers = $state([]);
   let selectedServer = $state('');
@@ -110,66 +128,50 @@
 {:else if auth === 'token-required'}
   <TokenGate {rejected} onsubmit={submitToken} />
 {:else}
-  <header>
-    <div class="header-left">
-      <img src="/logo.png" alt="HomeButler" class="logo" />
-      <h1>HomeButler</h1>
-    </div>
-    <nav class="tabs">
-      <button
-        class="tab"
-        class:active={activeTab === 'dashboard'}
-        onclick={() => activeTab = 'dashboard'}
-      >Dashboard</button>
-      <button
-        class="tab"
-        class:active={activeTab === 'report'}
-        onclick={() => activeTab = 'report'}
-      >Report</button>
-      <button
-        class="tab"
-        class:active={activeTab === 'watch'}
-        onclick={() => activeTab = 'watch'}
-      >Watch</button>
-      <button
-        class="tab"
-        class:active={activeTab === 'apps'}
-        onclick={() => activeTab = 'apps'}
-      >Apps</button>
-      <button
-        class="tab"
-        class:active={activeTab === 'config'}
-        onclick={() => activeTab = 'config'}
-      >Config</button>
-    </nav>
-    {#if (activeTab === 'dashboard' || activeTab === 'report') && servers.length > 0}
-      <div class="header-right">
-        <select bind:value={selectedServer}>
-          {#each servers as srv}
-            <option value={srv.name}>{srv.name}{srv.local ? (srv.visible === false ? ' (local, not visible from this container)' : ' (local)') : ''}</option>
-          {/each}
-        </select>
+  <header class="top">
+    <div class="top-in">
+      <div class="brand">
+        <img src="/mascot.png" alt="" class="logo" width="28" height="28" />
+        <h1>HomeButler</h1>
       </div>
-    {/if}
+      <nav class="tabs" aria-label="Sections">
+        {#each tabs as tab}
+          <button
+            type="button"
+            class="tab"
+            class:active={activeTab === tab.id}
+            aria-current={activeTab === tab.id ? 'page' : undefined}
+            onclick={() => (activeTab = tab.id)}
+            use:reveal={activeTab === tab.id}
+          >{tab.label}</button>
+        {/each}
+      </nav>
+      {#if (activeTab === 'dashboard' || activeTab === 'report') && servers.length > 0}
+        <div class="picker">
+          <select bind:value={selectedServer} aria-label="Server">
+            {#each servers as srv}
+              <option value={srv.name}>{srv.name}{srv.local ? (srv.visible === false ? ' (local, not visible from this container)' : ' (local)') : ''}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+    </div>
   </header>
 
-  <main>
+  <main class="wrap" class:dashboard={activeTab === 'dashboard'}>
     {#if activeTab === 'dashboard'}
-      <div class="overview-row">
-        <ServerOverviewCard />
-      </div>
-
-      <div class="grid">
-        <ProxmoxCard {canAct} />
-        <StatusCard server={selectedServer} />
-        <DockerCard server={selectedServer} {canAct} />
-        <ProcessCard server={selectedServer} />
-        <AlertCard server={selectedServer} />
-        <PortsCard server={selectedServer} />
-        <WakeCard />
-      </div>
+      <div class="s12"><SummaryHero /></div>
+      <div class="s6"><AttentionCard /></div>
+      <div class="s6"><ServerOverviewCard /></div>
+      <div class="s12"><StatusCard server={selectedServer} /></div>
+      <div class="s8"><DockerCard server={selectedServer} {canAct} /></div>
+      <div class="s4"><WakeCard {canAct} /></div>
+      <div class="s4"><AlertCard server={selectedServer} /></div>
+      <div class="s4"><PortsCard server={selectedServer} /></div>
+      <div class="s4"><ProcessCard server={selectedServer} /></div>
+      <div class="s12"><ProxmoxCard {canAct} /></div>
     {:else if activeTab === 'report'}
-      <ReportCard server={selectedServer} />
+      <ReportCard server={selectedServer} {canAct} />
     {:else if activeTab === 'watch'}
       <WatchCard {canAct} />
     {:else if activeTab === 'apps'}
@@ -189,135 +191,199 @@
     min-height: 100vh;
   }
 
-  header {
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--top-bg);
+    -webkit-backdrop-filter: saturate(1.4) blur(14px);
+    backdrop-filter: saturate(1.4) blur(14px);
+  }
+
+  .top-in {
     display: flex;
     align-items: center;
-    justify-content: center;
-    padding: 1rem 1.5rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-card);
-    position: relative;
-    gap: 1.5rem;
+    gap: 20px;
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 12px 24px;
   }
 
-  .header-left {
+  .brand {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-  }
-
-  .tabs {
-    display: flex;
-    gap: 0;
-  }
-
-  .tab {
-    background: none;
-    border: none;
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-    font-weight: 500;
-    padding: 0.4rem 0.75rem;
-    cursor: pointer;
-    border-bottom: 2px solid transparent;
-    transition: color 0.15s ease, border-color 0.15s ease;
-  }
-
-  .tab:hover {
-    color: var(--text-primary);
-  }
-
-  .tab.active {
-    color: var(--accent);
-    border-bottom-color: var(--accent);
-  }
-
-  .header-right {
-    position: absolute;
-    right: 1.5rem;
-  }
-
-  select {
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.75rem;
-    font-size: 0.875rem;
-    cursor: pointer;
-    outline: none;
-  }
-
-  select:focus {
-    border-color: var(--accent);
+    gap: 8px;
+    flex: none;
   }
 
   .logo {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     object-fit: contain;
   }
 
   h1 {
-    font-size: 1.25rem;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+
+  .tabs {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    flex: none;
+    min-height: 36px;
+    padding: 8px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-3);
+    font: inherit;
+    font-size: 15px;
     font-weight: 600;
-    color: var(--accent);
-    letter-spacing: -0.01em;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
   }
 
-  main {
-    max-width: 1600px;
+  .tab:hover {
+    color: var(--text);
+  }
+
+  .tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .tab.active {
+    background: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-tab);
+  }
+
+  .picker {
+    margin-left: auto;
+    min-width: 0;
+  }
+
+  .picker select {
+    max-width: 100%;
+    min-height: 36px;
+    padding: 7px 34px 7px 14px;
+    border: 0;
+    border-radius: 999px;
+    background-color: var(--card);
+    color: var(--text-2);
+    font-size: 14px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    box-shadow: var(--shadow-tab);
+  }
+
+  .wrap {
+    flex: 1;
+    width: 100%;
+    max-width: 1240px;
     margin: 0 auto;
-    padding: 1.5rem;
-  }
-
-  .overview-row {
-    margin-bottom: 1rem;
-  }
-
-  .grid {
+    padding: 16px 24px 48px;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1rem;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+
+  .wrap.dashboard {
+    align-items: stretch;
+  }
+
+  /* Every tab's content is placed on the same twelve columns. A child that is
+     not given a span takes the whole row. */
+  .wrap > :global(*) {
+    grid-column: span 12;
+    min-width: 0;
+  }
+
+  .wrap > :global(.s8) { grid-column: span 8; }
+  .wrap > :global(.s7) { grid-column: span 7; }
+  .wrap > :global(.s6) { grid-column: span 6; }
+  .wrap > :global(.s5) { grid-column: span 5; }
+  .wrap > :global(.s4) { grid-column: span 4; }
+
+  /* A card fills the cell it was given, so two cards side by side end on the
+     same line. */
+  .wrap > div > :global(.card) {
+    height: 100%;
   }
 
   footer {
     text-align: center;
-    padding: 1.5rem;
-    color: var(--text-secondary);
-    font-size: 0.75rem;
-    border-top: 1px solid var(--border);
-    margin-top: 2rem;
+    padding: 8px 16px 32px;
+    color: var(--text-3);
+    font-size: 13px;
   }
 
-  @media (max-width: 1024px) {
-    .grid {
-      grid-template-columns: repeat(2, 1fr);
+  @media (max-width: 960px) {
+    .wrap > :global(*) {
+      grid-column: span 12 !important;
+    }
+
+    .wrap {
+      padding: 12px 16px 40px;
+      gap: 12px;
     }
   }
 
-  @media (max-width: 640px) {
-    .grid {
-      grid-template-columns: 1fr;
-    }
-
-    header {
-      padding: 0.75rem 1rem;
-      gap: 0.75rem;
+  @media (max-width: 860px) {
+    .top-in {
       flex-wrap: wrap;
+      gap: 8px 12px;
+      padding: 10px 16px;
     }
 
-    /* The server picker is positioned out of the flow so it can sit at the
-       right of a wide header. On a phone there is no room for it beside the
-       tabs, and being out of the flow it did not push them aside — it covered
-       them, so tapping Config opened the picker instead of the settings. */
-    .header-right {
-      position: static;
-      width: 100%;
+    /* The tabs get a line of their own and scroll sideways if they have to.
+       They are not clipped: the strip runs to the screen's edge and the last
+       tab can always be scrolled to. */
+    .tabs {
+      order: 3;
+      flex: 1 0 100%;
+      margin: 0 -16px;
+      padding: 0 16px 2px;
+      scroll-padding: 0 16px;
     }
 
-    .header-right select {
-      width: 100%;
+    /* All five fit across a 390px phone, sharing the width; narrower than
+       that, the strip scrolls rather than cutting the last one off. */
+    .tabs {
+      gap: 2px;
+    }
+
+    .tab {
+      flex: 1 0 auto;
+      padding: 8px 9px;
+      font-size: 14px;
+    }
+
+    .picker {
+      flex: 1 1 0;
+      display: flex;
+      justify-content: flex-end;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .tab,
+    .picker select {
+      min-height: 44px;
     }
   }
 </style>
+

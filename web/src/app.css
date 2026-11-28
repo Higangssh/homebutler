@@ -1,16 +1,94 @@
+/* Every colour the dashboard uses is a token here, and every token is defined
+   twice: once for a light system theme and once for a dark one. Components
+   name tokens, never values, so a theme is one block and not a search.
+
+   Green, yellow and red mean a state — ok, look at this, something is wrong —
+   and nothing else. The accent is the brand's cyan and never means a state.
+
+   The *-text variants exist because the brand and status colours are fill
+   colours: #1a9cb0 on white is 3.3:1, too faint for text. Text that has to be
+   cyan or a status colour uses the darker variant, which clears 4.5:1 on the
+   card, on the page and on the tinted pill behind it. In the dark theme the
+   fills are already light enough, so the variants are the same values. */
 :root {
-  --bg-primary: #0d1117;
-  --bg-card: #161b22;
-  --bg-card-hover: #1c2129;
-  --border: #30363d;
-  --text-primary: #c9d1d9;
-  --text-secondary: #8b949e;
-  --text-heading: #e6edf3;
-  --accent: #58a6ff;
-  --green: #3fb950;
-  --yellow: #d29922;
-  --red: #f85149;
-  --orange: #db6d28;
+  color-scheme: light dark;
+
+  --bg: #f2f4f6;
+  --card: #ffffff;
+  --row-hover: #f9fafb;
+  --line: #e5e8eb;
+  --field: #f2f4f6;
+  --field-line: #d9dee3;
+
+  --text: #191f28;
+  --text-2: #4e5968;
+  --text-3: #636e7b;
+
+  --accent: #1a9cb0;
+  --accent-strong: #107f91;
+  --accent-text: #0b7383;
+  --accent-weak: #e3f4f6;
+  --on-accent: #ffffff;
+  --focus: #107f91;
+
+  --ok: #12a150;
+  --ok-text: #0a7a3a;
+  --ok-weak: #e6f6ec;
+  --warn: #e08a00;
+  --warn-text: #9a5800;
+  --warn-weak: #fff4e0;
+  --bad: #e5484d;
+  --bad-text: #c4262b;
+  --bad-weak: #fdecec;
+  --idle: #8b95a1;
+
+  --top-bg: rgb(242 244 246 / 0.85);
+  --scrim: rgb(0 0 0 / 0.36);
+  --shadow-tab: 0 1px 2px rgb(0 0 0 / 0.06);
+  --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.14), 0 1px 3px rgb(0 0 0 / 0.08);
+
+  --radius: 20px;
+  --radius-s: 12px;
+  --radius-xs: 8px;
+  --mono: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101013;
+    --card: #1c1c21;
+    --row-hover: #24242a;
+    --line: #2c2c33;
+    --field: #26262c;
+    --field-line: #3a3a43;
+
+    --text: #f2f2f5;
+    --text-2: #b0b0ba;
+    --text-3: #8e8e99;
+
+    --accent: #3cbccf;
+    --accent-strong: #3cbccf;
+    --accent-text: #3cbccf;
+    --accent-weak: #16343a;
+    --on-accent: #08191c;
+    --focus: #3cbccf;
+
+    --ok: #2fbf6b;
+    --ok-text: #2fbf6b;
+    --ok-weak: #16301f;
+    --warn: #f0a020;
+    --warn-text: #f0a020;
+    --warn-weak: #352a12;
+    --bad: #ff6369;
+    --bad-text: #ff6369;
+    --bad-weak: #3a1c1e;
+    --idle: #6e6e79;
+
+    --top-bg: rgb(16 16 19 / 0.82);
+    --scrim: rgb(0 0 0 / 0.6);
+    --shadow-tab: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.5), 0 0 0 1px var(--line);
+  }
 }
 
 * {
@@ -20,15 +98,655 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  line-height: 1.5;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.45;
+  letter-spacing: -0.01em;
   min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
 }
 
 #app {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  color: var(--text-2);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 0.05em 0.4em;
+  overflow-wrap: anywhere;
+}
+
+/* A command somebody is meant to copy: its own line, selectable in one tap. */
+code.command {
+  display: inline-block;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  font-size: 13px;
+  user-select: all;
+}
+
+/* ---- Cards ------------------------------------------------------------ */
+
+.card {
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 24px;
+  min-width: 0;
+}
+
+.card-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 14px;
+}
+
+.card-header h2,
+.card h2 {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+/* A count or qualifier beside a heading. */
+.sub,
+.badge {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.card-header .end {
+  margin-left: auto;
+  align-self: center;
+}
+
+.subhead {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 20px 0 6px;
+}
+
+/* ---- Rows ------------------------------------------------------------- */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  min-height: 48px;
+}
+
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--idle);
+}
+
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+
+/* ---- Pills ------------------------------------------------------------ */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  background: var(--bg);
+  color: var(--text-2);
+}
+
+.pill.ok { background: var(--ok-weak); color: var(--ok-text); }
+.pill.warn { background: var(--warn-weak); color: var(--warn-text); }
+.pill.bad { background: var(--bad-weak); color: var(--bad-text); }
+.pill.info { background: var(--accent-weak); color: var(--accent-text); }
+
+/* ---- Buttons ----------------------------------------------------------
+   One primary (the accent), one neutral secondary, and text buttons. A
+   destructive action is red text, never a red box: it should be findable,
+   not the loudest thing on the row. */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--bg);
+  color: var(--text-2);
+  transition: filter 0.12s ease, background-color 0.12s ease;
+}
+
+.btn:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn.primary {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+
+.btn.text {
+  background: transparent;
+  color: var(--text-2);
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.btn.text:hover:not(:disabled) {
+  background: var(--bg);
+  filter: none;
+}
+
+.btn.danger {
+  background: transparent;
+  color: var(--bad-text);
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: var(--bad-weak);
+  filter: none;
+}
+
+/* The confirming button inside a dialog that exists to ask about a loss. It
+   is the one place a destructive action gets a filled button: the dialog has
+   already said what will happen, and this is the answer to it. */
+.btn.danger.solid {
+  background: var(--bad-text);
+  color: var(--card);
+}
+
+.btn.solid.danger:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+/* ---- Forms ------------------------------------------------------------ */
+
+input,
+select,
+textarea {
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-height: 40px;
+  min-width: 0;
+}
+
+input::placeholder {
+  color: var(--text-3);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+  border-color: transparent;
+}
+
+input:disabled,
+select:disabled {
+  opacity: 0.6;
+}
+
+select {
+  cursor: pointer;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field input,
+.field select {
+  width: 100%;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.optional {
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+/* ---- Messages --------------------------------------------------------- */
+
+.error {
+  color: var(--bad-text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.empty,
+.loading,
+.muted {
+  color: var(--text-3);
+  font-size: 14px;
+}
+
+.saved,
+.ok-text {
+  color: var(--ok-text);
+  font-size: 14px;
+}
+
+.hint {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+/* A tinted block that says something is off and what to do about it. */
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-s);
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.notice.warn { background: var(--warn-weak); }
+.notice.bad { background: var(--bad-weak); }
+
+.notice p {
+  flex: 1 1 16rem;
+}
+
+/* The square icon tile that leads an item somebody has to act on. */
+.icon-tile {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-s);
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-weight: 800;
+  font-size: 16px;
+  background: var(--bg);
+  color: var(--text-2);
+}
+
+.icon-tile.bad { background: var(--bad-weak); color: var(--bad-text); }
+.icon-tile.warn { background: var(--warn-weak); color: var(--warn-text); }
+
+/* ---- Settings tiles ---------------------------------------------------
+   The Config tab's servers, channels, devices and endpoints: one grey tile
+   each inside the white card, the form in the tile. Inputs inside a tile take
+   the card's colour, or they would vanish into it. */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--bg);
+}
+
+.tile.new {
+  background: transparent;
+  outline: 2px dashed var(--field-line);
+  outline-offset: -2px;
+}
+
+.tile input,
+.tile select {
+  background: var(--card);
+}
+
+/* A neutral pill is the page grey, which is the tile's own colour. */
+.tile .pill:not(.ok, .warn, .bad, .info) {
+  background: var(--card);
+}
+
+.tile.new input,
+.tile.new select {
+  background: var(--field);
+}
+
+.server-header,
+.channel-header,
+.device-header,
+.endpoint-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 28px;
+}
+
+.server-name,
+.channel-name,
+.wake-name,
+.endpoint-name {
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pair {
+  display: flex;
+  gap: 8px;
+}
+
+.pair .field {
+  flex: 1;
+}
+
+.pair .port {
+  max-width: 6.5rem;
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.control input {
+  flex: 1;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.kv {
+  display: flex;
+  flex-direction: column;
+}
+
+.kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 14px;
+}
+
+.kv-row + .kv-row {
+  border-top: 1px solid var(--line);
+}
+
+.tile .kv-row + .kv-row {
+  border-top-color: var(--field-line);
+}
+
+.kv-row .value {
+  background: none;
+  padding: 0;
+  color: var(--text);
+  text-align: right;
+}
+
+.section-notice {
+  margin-bottom: 12px;
+  line-height: 1.5;
+}
+
+.stale {
+  margin-bottom: 12px;
+}
+
+.wake-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.wake-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 12px 0;
+}
+
+.wake-item + .wake-item {
+  border-top: 1px solid var(--line);
+}
+
+.wake-details {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wake-sep {
+  color: var(--text-3);
+}
+
+@media (max-width: 480px) {
+  .tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- Dialogs (see Sheet.svelte) --------------------------------------- */
+
+.dialog-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.dialog-body {
+  margin-top: 8px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.dialog-body strong {
+  color: var(--text);
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+@media (max-width: 600px) {
+  .dialog-actions .btn {
+    flex: 1;
+    min-height: 48px;
+  }
+}
+
+/* ---- Bars ------------------------------------------------------------- */
+
+.bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.bar > i.ok { background: var(--ok); }
+.bar > i.warn { background: var(--warn); }
+.bar > i.bad { background: var(--bad); }
+
+/* ---- Tables ----------------------------------------------------------- */
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table.list {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+table.list th {
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 0 8px 8px 0;
+  white-space: nowrap;
+}
+
+table.list td {
+  padding: 11px 8px 11px 0;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+table.list th:last-child,
+table.list td:last-child {
+  padding-right: 0;
+}
+
+/* ---- Touch and motion ------------------------------------------------- */
+
+@media (pointer: coarse) {
+  .btn,
+  input,
+  select {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 720px) {
+  .card {
+    padding: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
 }

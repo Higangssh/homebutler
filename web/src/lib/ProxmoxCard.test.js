@@ -1,7 +1,14 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProxmoxCard from './ProxmoxCard.svelte';
 import { getProxmoxEndpoints, getProxmoxStatus, startGuest, rebootGuest, shutdownGuest } from './api.js';
+
+// A running guest's Reboot and Shut down sit behind its "⋯" button, so the
+// click a person makes first is the one that opens it. The buttons inside keep
+// the names they had on the row.
+async function openActions(name) {
+  await fireEvent.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+}
 
 vi.mock('./api.js', () => ({
   getProxmoxEndpoints: vi.fn(),
@@ -144,6 +151,7 @@ describe('what the guest table offers to do', () => {
   // nothing to start. A button that cannot work is worse than no button.
   it('offers only what the state of the guest allows', async () => {
     await showGuests({ canAct: true });
+    await openActions('docker-host');
     expect(screen.getByRole('button', { name: 'Reboot docker-host' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Shut down docker-host' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start docker-host' })).toBeNull();
@@ -194,6 +202,7 @@ describe('what the guest actions send', () => {
   it('reboots on the click, with nothing to confirm', async () => {
     rebootGuest.mockResolvedValue({ status: 'accepted' });
     await showGuests();
+    await openActions('docker-host');
     await screen.getByRole('button', { name: 'Reboot docker-host' }).click();
     await vi.waitFor(() => expect(rebootGuest).toHaveBeenCalledWith(running, 'pve'));
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -204,6 +213,7 @@ describe('what the guest actions send', () => {
   it('says what shutting down costs before it does it', async () => {
     shutdownGuest.mockResolvedValue({ status: 'accepted' });
     await showGuests();
+    await openActions('docker-host');
     await screen.getByRole('button', { name: 'Shut down docker-host' }).click();
 
     const dialog = screen.getByRole('alertdialog', { name: 'Shut down docker-host' });
@@ -217,6 +227,7 @@ describe('what the guest actions send', () => {
 
   it('backing out of the shutdown sends nothing', async () => {
     await showGuests();
+    await openActions('docker-host');
     await screen.getByRole('button', { name: 'Shut down docker-host' }).click();
     await screen.getByRole('button', { name: 'Leave it running' }).click();
     expect(screen.queryByRole('alertdialog')).toBeNull();
