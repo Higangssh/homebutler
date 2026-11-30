@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 🐛 Fixes
+
+- An app with more than one service got a warning instead of `Installation complete!` after a healthy install, `⚠️ Status: running` with a second `running` on the next line, and `install status`, `install_status` and the dashboard's install routes answered with one state per line. With one service exited and the rest up, it read as `running`, because compose leaves an exited container out of `ps` unless asked for all of them. The state is now `running` only when every service is running, `stopped` when none is up, and otherwise names the services that are not, as `worker exited`; `install` also refuses such an app as already running, as it does a single-service one. An app with one service answers exactly as before. Every app in the catalogue has one service today; this is for the ones that will not (#427)
+
 ## [1.10.0](https://github.com/Higangssh/homebutler/compare/v1.9.0...v1.10.0) - 2026-11-29
 
 **The dashboard gave every card the same weight and left you to find what was wrong, and `watch check` inspected a docker target added with `--unit` by a name that was not its container; the dashboard now opens with what needs attention and follows the system theme, and `watch check` inspects the unit.**

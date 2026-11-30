@@ -617,8 +617,7 @@ func PreCheck(app App, port string) []string {
 	composeFile := filepath.Join(GetInstalledPath(app.Name), "docker-compose.yml")
 	if _, err := os.Stat(composeFile); err == nil {
 		// Compose file exists — check if containers are actually running
-		stateOut, _ := dockerCmd("compose", "-f", composeFile, "ps", "--format", "{{.State}}")
-		if strings.TrimSpace(stateOut) == "running" {
+		if state, _ := composeState(composeFile); state == "running" {
 			issues = append(issues, fmt.Sprintf("%s is already running.\n"+
 				"    Run: homebutler install uninstall %s", app.Name, app.Name))
 		}
@@ -1085,6 +1084,10 @@ func Installed(appName string) bool {
 	return err == nil
 }
 
+// Status reports the state of an installed app's containers: "running" when
+// every service is running, "stopped" when none of them is up, and otherwise
+// the services that are not running, as "worker exited". An app with one
+// service answers with that service's state alone, as it always has.
 func Status(appName string) (string, error) {
 	if err := ValidateAppName(appName); err != nil {
 		return "", err
@@ -1096,14 +1099,65 @@ func Status(appName string) (string, error) {
 		return "", fmt.Errorf("%s is %w", appName, ErrNotInstalled)
 	}
 
-	out, err := dockerCmd("compose", "-f", composeFile, "ps",
-		"--format", "{{.State}}")
+	return composeState(composeFile)
+}
+
+// composeState asks compose for every container of the file, stopped ones
+// included: without -a an exited container is simply missing, so a
+// two-service app whose worker died would list only its web and read as
+// running.
+func composeState(composeFile string) (string, error) {
+	out, err := dockerCmd("compose", "-f", composeFile, "ps", "-a",
+		"--format", "{{.Service}} {{.State}}")
 	if err != nil {
 		return "", fmt.Errorf("failed to check status: %w", err)
 	}
-	state := strings.TrimSpace(out)
-	if state == "" {
-		return "stopped", nil
+	return aggregateState(out), nil
+}
+
+// aggregateState folds compose's "<service> <state>" lines into one state.
+//
+// A container that is not up (created, exited, dead) counts as absent when
+// nothing else is up, which is what the answer has always been: compose ps
+// without -a never listed one, so an exited app read "stopped" and still does.
+func aggregateState(out string) string {
+	type svc struct{ name, state string }
+	var all, live, notRunning []svc
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		name, state, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || name == "" {
+			continue
+		}
+		s := svc{name, strings.TrimSpace(state)}
+		all = append(all, s)
+		// What compose ps lists without -a: the container is up.
+		if s.state == "running" || s.state == "paused" || s.state == "restarting" {
+			live = append(live, s)
+		}
+		if s.state != "running" {
+			notRunning = append(notRunning, s)
+		}
 	}
-	return state, nil
+	switch {
+	case len(live) == 0:
+		return "stopped"
+	case len(notRunning) == 0:
+		return "running"
+	}
+
+	services := map[string]bool{}
+	for _, s := range all {
+		services[s.name] = true
+	}
+	if len(services) == 1 {
+		// One service, perhaps scaled: its own state, preferring one that is up.
+		return live[0].state
+	}
+
+	slices.SortStableFunc(notRunning, func(a, b svc) int { return strings.Compare(a.name, b.name) })
+	parts := make([]string, len(notRunning))
+	for i, s := range notRunning {
+		parts[i] = s.name + " " + s.state
+	}
+	return strings.Join(parts, ", ")
 }
