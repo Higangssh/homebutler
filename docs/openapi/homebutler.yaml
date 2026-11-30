@@ -3841,7 +3841,7 @@ components:
           description: '`true` when homebutler installed the app.'
         state:
           type: string
-          description: The containers' state, such as `running` or `stopped`. Present only when `installed` is `true`.
+          description: '`running` when every service in the app''s compose file is running, and `stopped` when none of them is up. Otherwise, for an app with one service, that service''s Docker state, such as `paused`; for an app with more than one, the services that are not running and their state, such as `worker exited` or `worker missing` for a service with no container. Containers made by `docker compose run`, and those of services the compose file no longer declares, are not counted. Present only when `installed` is `true`.'
     InstallRequest:
       type: object
       properties:
@@ -3887,7 +3887,7 @@ components:
           description: The folder with the app's compose file and data.
         state:
           type: string
-          description: The containers' state after the install.
+          description: The app's state after the install, in the form `InstallStatus.state` describes.
         data_preserved:
           type: boolean
           description: '`true` after an uninstall, `false` after a purge.'

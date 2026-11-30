@@ -83,7 +83,7 @@ Reports the state of an installed app, as its containers report it. An app that 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `app` | string | The app name you passed. |
-| `state` | string | The container state that Docker Compose reports, such as `running`. `stopped` when the app has no containers. |
+| `state` | string | `running` when every service in the app's compose file is running, and `stopped` when none of them is up. Otherwise, for an app with one service, that service's Docker state, such as `paused` or `restarting`; for an app with more than one, the services that are not running and their state, such as `worker exited` or, for a service with no container, `worker missing`. Containers made by `docker compose run`, and those of services the compose file no longer declares, are not counted. |
 
 <Accordion title="Examples">
 
@@ -168,7 +168,7 @@ Installs a self-hosted app with a generated `docker-compose.yml` under `~/.homeb
 | `app` | string | The app the call was about. |
 | `port` | string, optional | Host port the app was published on. Present only when `status` is `installed`. |
 | `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Present only when `status` is `installed`. |
-| `state` | string, optional | Container state after the install, such as `running`. Present only when `status` is `installed`. |
+| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Present only when `status` is `installed`. |
 | `data_preserved` | boolean or null, optional | `true` when the app's data stays on disk and `false` when it was deleted. Present for `uninstalled` and `purged`. |
 | `warning` | string, optional | Present when an earlier install's state couldn't be carried over. |
 | `issues` | array of strings, optional | Why the install was refused. Present only when `status` is `failed`. |
@@ -290,7 +290,7 @@ Stops an installed app and removes its containers. The app folder and its volume
 | `issues` | array of strings, optional | Why the install was refused. Present only when `status` is `failed`. |
 | `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Present only when `status` is `installed`. |
 | `port` | string, optional | Host port the app was published on. Present only when `status` is `installed`. |
-| `state` | string, optional | Container state after the install, such as `running`. Present only when `status` is `installed`. |
+| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Present only when `status` is `installed`. |
 
 <Accordion title="Examples">
 
@@ -342,7 +342,7 @@ Stops an installed app and deletes everything: containers, config and volumes. N
 | `issues` | array of strings, optional | Why the install was refused. Present only when `status` is `failed`. |
 | `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Present only when `status` is `installed`. |
 | `port` | string, optional | Host port the app was published on. Present only when `status` is `installed`. |
-| `state` | string, optional | Container state after the install, such as `running`. Present only when `status` is `installed`. |
+| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Present only when `status` is `installed`. |
 
 <Accordion title="Examples">
 

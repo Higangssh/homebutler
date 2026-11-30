@@ -1,8 +1,12 @@
 package util
 
 import (
+	"bytes"
+	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -76,4 +80,22 @@ func DockerSocket() string {
 func DockerCmd(args ...string) (string, error) {
 	EnsureDockerHost()
 	return RunCmd("docker", args...)
+}
+
+// DockerOutput runs a docker command like DockerCmd but returns stdout alone,
+// for output that is parsed: compose writes its warnings (an unset variable,
+// an obsolete version key) to stderr, and DockerCmd would hand them over as
+// if they were part of the answer. On failure the error carries stderr.
+func DockerOutput(args ...string) (string, error) {
+	EnsureDockerHost()
+	var stderr bytes.Buffer
+	cmd := exec.Command("docker", args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			err = fmt.Errorf("%w: %s", err, msg)
+		}
+	}
+	return strings.TrimSpace(string(out)), err
 }

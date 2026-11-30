@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -525,6 +526,7 @@ var (
 	checkPortInUse = portInUseBy
 	getInstalled   = loadInstalled
 	dockerCmd      = util.DockerCmd
+	dockerStdout   = util.DockerOutput
 )
 
 // PreCheck verifies the system is ready for installation.
@@ -617,8 +619,7 @@ func PreCheck(app App, port string) []string {
 	composeFile := filepath.Join(GetInstalledPath(app.Name), "docker-compose.yml")
 	if _, err := os.Stat(composeFile); err == nil {
 		// Compose file exists — check if containers are actually running
-		stateOut, _ := dockerCmd("compose", "-f", composeFile, "ps", "--format", "{{.State}}")
-		if strings.TrimSpace(stateOut) == "running" {
+		if state, _ := composeState(composeFile); state == "running" {
 			issues = append(issues, fmt.Sprintf("%s is already running.\n"+
 				"    Run: homebutler install uninstall %s", app.Name, app.Name))
 		}
@@ -1085,6 +1086,11 @@ func Installed(appName string) bool {
 	return err == nil
 }
 
+// Status reports the state of an installed app's containers: "running" when
+// every service is running, "stopped" when none of them is up, and otherwise
+// the services that are not running, as "worker exited" or, for a service
+// with no container at all, "worker missing". An app with one
+// service answers with that service's state alone, as it always has.
 func Status(appName string) (string, error) {
 	if err := ValidateAppName(appName); err != nil {
 		return "", err
@@ -1096,14 +1102,145 @@ func Status(appName string) (string, error) {
 		return "", fmt.Errorf("%s is %w", appName, ErrNotInstalled)
 	}
 
-	out, err := dockerCmd("compose", "-f", composeFile, "ps",
-		"--format", "{{.State}}")
+	return composeState(composeFile)
+}
+
+// composeState asks compose which services the file declares and what every
+// container of the project is doing, stopped ones included: without -a an
+// exited container is simply missing, so a two-service app whose worker died
+// would list only its web and read as running. Both answers are read from
+// stdout alone, where compose's warnings cannot reach them.
+func composeState(composeFile string) (string, error) {
+	services, err := dockerStdout("compose", "-f", composeFile, "config", "--services")
 	if err != nil {
 		return "", fmt.Errorf("failed to check status: %w", err)
 	}
-	state := strings.TrimSpace(out)
-	if state == "" {
-		return "stopped", nil
+	out, err := dockerStdout("compose", "-f", composeFile, "ps", "-a", "--format", "json")
+	if err != nil {
+		return "", fmt.Errorf("failed to check status: %w", err)
 	}
-	return state, nil
+	containers, err := parseComposePS(out)
+	if err != nil {
+		return "", fmt.Errorf("failed to check status: %w", err)
+	}
+	return aggregateState(strings.Fields(services), containers), nil
+}
+
+// composeContainer is one line of compose ps: the service it belongs to, its
+// Docker state, and whether `compose run` made it rather than `up`.
+type composeContainer struct {
+	Service string
+	State   string
+	OneOff  bool
+}
+
+const oneOffLabel = "com.docker.compose.oneoff"
+
+// parseComposePS reads `compose ps --format json`. Compose 2.21 and later
+// write one object per line and earlier releases one array, and Labels is a
+// "k=v,k=v" string in some releases and an object in others; all of them are
+// read.
+func parseComposePS(out string) ([]composeContainer, error) {
+	type entry struct {
+		Service string          `json:"Service"`
+		State   string          `json:"State"`
+		Labels  json.RawMessage `json:"Labels"`
+	}
+	out = strings.TrimSpace(out)
+	var entries []entry
+	if strings.HasPrefix(out, "[") {
+		if err := json.Unmarshal([]byte(out), &entries); err != nil {
+			return nil, err
+		}
+	} else {
+		dec := json.NewDecoder(strings.NewReader(out))
+		for {
+			var e entry
+			err := dec.Decode(&e)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, e)
+		}
+	}
+
+	containers := make([]composeContainer, 0, len(entries))
+	for _, e := range entries {
+		oneOff := false
+		var flat string
+		var labels map[string]string
+		if json.Unmarshal(e.Labels, &flat) == nil {
+			oneOff = slices.Contains(strings.Split(flat, ","), oneOffLabel+"=True")
+		} else if json.Unmarshal(e.Labels, &labels) == nil {
+			oneOff = labels[oneOffLabel] == "True"
+		}
+		containers = append(containers, composeContainer{Service: e.Service, State: e.State, OneOff: oneOff})
+	}
+	return containers, nil
+}
+
+// aggregateState folds a project's containers into one state for the app.
+//
+// Only a declared service's own containers count: a container `compose run`
+// left behind, or one of a service the file no longer declares, says nothing
+// about whether the app is up. A service with more than one container counts
+// as its best one. A container that is not up (created, exited, dead) is no
+// different from none, which is what the answer has always been: compose ps
+// without -a never listed one, so an exited app read "stopped" and still does.
+// A declared service with no container at all is "missing".
+func aggregateState(declared []string, containers []composeContainer) string {
+	rank := func(state string) int {
+		switch state {
+		case "running":
+			return 0
+		case "paused", "restarting": // up, and listed by compose ps without -a
+			return 1
+		}
+		return 2
+	}
+	best := map[string]string{}
+	for _, c := range containers {
+		if c.OneOff || c.Service == "" {
+			continue
+		}
+		if cur, ok := best[c.Service]; !ok || rank(c.State) < rank(cur) {
+			best[c.Service] = c.State
+		}
+	}
+	if len(declared) == 0 {
+		// The file declared nothing compose would name; go by what exists.
+		for s := range best {
+			declared = append(declared, s)
+		}
+	}
+	declared = slices.Clone(declared)
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+
+	up := false
+	var down []string
+	for _, s := range declared {
+		state, ok := best[s]
+		switch {
+		case !ok:
+			down = append(down, s+" missing")
+		case state != "running":
+			down = append(down, s+" "+state)
+		}
+		if ok && rank(state) < 2 {
+			up = true
+		}
+	}
+	switch {
+	case !up:
+		return "stopped"
+	case len(down) == 0:
+		return "running"
+	case len(declared) == 1:
+		return best[declared[0]]
+	}
+	return strings.Join(down, ", ")
 }
