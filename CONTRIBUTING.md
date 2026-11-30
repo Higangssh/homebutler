@@ -24,6 +24,12 @@ is mechanical:
 - Default ports that do not collide with the existing catalogue
 - Volume and data paths following the existing convention
 - A smoke test that passes: install, start, health check
+- Every service in the compose file stays running. `install status` reads an
+  app as `running` only when all of its services are, so a one-shot service
+  that exits by design (an init or migration step others wait on with
+  `service_completed_successfully`) makes a healthy install read
+  `<service> exited`. Do that work in the main service's entrypoint, or as a
+  setup step the README tells people to run, instead
 - README app list updated
 
 We do not debate whether an app belongs in a homelab. If the checklist passes,
