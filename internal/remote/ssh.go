@@ -214,6 +214,13 @@ func connect(server *config.ServerConfig) (*ssh.Client, error) {
 		// Wrap known_hosts errors with actionable messages
 		var keyErr *knownhosts.KeyError
 		if errors.As(err, &keyErr) {
+			if pinnedOnlyByDSA(keyErr.Want) {
+				// Not a changed key, and not an unknown host either: the
+				// pin is there, and nothing can compare against it any more.
+				return nil, classified(ClassHostKey, "[%s] ~/.ssh/known_hosts pins this host only with DSA (ssh-dss): a DSA key, a certificate involving one, or a DSA certificate authority, which homebutler can no longer check (%s)\n"+
+					"  DSA is no longer supported, so the key the server presents now cannot be compared with what was recorded.\n"+
+					"  → Check the fingerprint it shows against the server's own (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there), then: homebutler trust %s --reset", server.Name, addr, server.Name)
+			}
 			if len(keyErr.Want) > 0 {
 				// Key mismatch — known_hosts has a different key
 				return nil, classified(ClassHostKey, "[%s] ⚠️  SSH HOST KEY CHANGED (%s)\n"+
@@ -367,7 +374,7 @@ func newKnownHostsCallback() (ssh.HostKeyCallback, error) {
 		}
 		f.Close()
 	}
-	cb, err := knownhosts.New(path)
+	cb, err := loadKnownHosts(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read known_hosts: %w", err)
 	}
@@ -542,7 +549,7 @@ func replaceHostKeys(khPath, name, addr string, newKey ssh.PublicKey, line strin
 	// named a temporary file that was already gone and counted only the lines
 	// that had been kept.
 	if len(data) > 0 {
-		if _, err := knownhosts.New(target); err != nil {
+		if _, err := loadKnownHosts(target); err != nil {
 			return fmt.Errorf("cannot read known_hosts: %w", err)
 		}
 	}
@@ -644,7 +651,7 @@ func knownHostsTarget(khPath string) (string, error) {
 // linesStillTrusting returns the lines of kept, the content written to path,
 // that make known_hosts accept a key other than newKey for addr.
 func linesStillTrusting(path, kept, addr string, newKey ssh.PublicKey) ([]string, error) {
-	cb, err := knownhosts.New(path)
+	cb, err := loadKnownHosts(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read known_hosts back: %w", err)
 	}
@@ -694,7 +701,7 @@ func lineAccepts(dir, line, addr string, remoteAddr net.Addr, key ssh.PublicKey)
 	if werr != nil {
 		return false, fmt.Errorf("failed to read known_hosts back: %w", werr)
 	}
-	cb, err := knownhosts.New(f.Name())
+	cb, err := loadKnownHosts(f.Name())
 	if err != nil {
 		return false, fmt.Errorf("failed to read known_hosts back: %w", err)
 	}
