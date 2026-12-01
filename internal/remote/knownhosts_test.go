@@ -53,15 +53,83 @@ func dsaWith(t *testing.T, edit func(p, q, g, y *big.Int) (*big.Int, *big.Int, *
 	}{"ssh-dss", p, q, g, y}))
 }
 
-// dsaCert is an ssh-dss-cert-v01 host certificate for dsaKey, laid out as
-// OpenSSH writes one.
-func dsaCert(t *testing.T) string {
+// testCert is a host certificate laid out field by field as OpenSSH writes
+// one, so a test can put DSA, or something malformed, in any part of it.
+type testCert struct {
+	Algo       string
+	KeyFields  [][]byte // the certified key's fields, after its algorithm name
+	Principals []byte
+	Critical   []byte
+	SigKey     []byte
+	Sig        []byte
+	Trailing   []byte
+}
+
+// keyFields returns the wire fields of key after its algorithm name.
+func keyFields(t *testing.T, key []byte, n int) [][]byte {
 	t.Helper()
-	p, q, g, y := dsaParams(t)
-	return base64.StdEncoding.EncodeToString(ssh.Marshal(struct {
-		Name                    string
-		Nonce                   []byte
-		P, Q, G, Y              *big.Int
+	var head struct {
+		Algo string
+		Rest []byte `ssh:"rest"`
+	}
+	if err := ssh.Unmarshal(key, &head); err != nil {
+		t.Fatal(err)
+	}
+	fields, rest := make([][]byte, n), head.Rest
+	for i := range fields {
+		var f struct {
+			F    []byte
+			Rest []byte `ssh:"rest"`
+		}
+		if err := ssh.Unmarshal(rest, &f); err != nil {
+			t.Fatal(err)
+		}
+		fields[i], rest = f.F, f.Rest
+	}
+	return fields
+}
+
+func rawDSAKey(t *testing.T) []byte {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(dsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func sigOf(format string, n int) []byte {
+	return ssh.Marshal(struct {
+		Format string
+		Blob   []byte
+	}{format, make([]byte, n)})
+}
+
+// newTestCert is a certificate of algo for a key with fields, signed by an
+// ed25519 authority, or by dsaKey when dsaCA.
+func newTestCert(t *testing.T, algo string, fields [][]byte, dsaCA bool) testCert {
+	t.Helper()
+	c := testCert{
+		Algo: algo, KeyFields: fields,
+		Principals: ssh.Marshal(struct{ S string }{"nas.lan"}),
+		SigKey:     newHostKey(t).Marshal(),
+		Sig:        sigOf(ssh.KeyAlgoED25519, 64),
+	}
+	if dsaCA {
+		c.SigKey, c.Sig = rawDSAKey(t), sigOf("ssh-dss", 40)
+	}
+	return c
+}
+
+func (c testCert) String() string {
+	out := ssh.Marshal(struct {
+		Algo  string
+		Nonce []byte
+	}{c.Algo, make([]byte, 32)})
+	for _, f := range c.KeyFields {
+		out = append(out, ssh.Marshal(struct{ F []byte }{f})...)
+	}
+	out = append(out, ssh.Marshal(struct {
 		Serial                  uint64
 		CertType                uint32
 		KeyID                   string
@@ -73,17 +141,24 @@ func dsaCert(t *testing.T) string {
 		SignatureKey            []byte
 		Signature               []byte
 	}{
-		Name: "ssh-dss-cert-v01@openssh.com", Nonce: make([]byte, 32),
-		P: p, Q: q, G: g, Y: y,
 		CertType: ssh.HostCert, KeyID: "nas",
-		ValidPrincipals: ssh.Marshal(struct{ S string }{"nas.lan"}),
-		ValidBefore:     ssh.CertTimeInfinity,
-		SignatureKey:    newHostKey(t).Marshal(),
-		Signature: ssh.Marshal(struct {
-			Format string
-			Blob   []byte
-		}{ssh.KeyAlgoED25519, make([]byte, 64)}),
-	}))
+		ValidPrincipals: c.Principals, ValidBefore: ssh.CertTimeInfinity,
+		CriticalOptions: c.Critical,
+		SignatureKey:    c.SigKey, Signature: c.Sig,
+	})...)
+	return base64.StdEncoding.EncodeToString(append(out, c.Trailing...))
+}
+
+// dsaTestCert is an ssh-dss-cert-v01 host certificate for dsaKey.
+func dsaTestCert(t *testing.T, dsaCA bool) testCert {
+	t.Helper()
+	return newTestCert(t, "ssh-dss-cert-v01@openssh.com", keyFields(t, rawDSAKey(t), 4), dsaCA)
+}
+
+// dsaCert is dsaTestCert signed by an ed25519 authority, encoded.
+func dsaCert(t *testing.T) string {
+	t.Helper()
+	return dsaTestCert(t, false).String()
 }
 
 // clientKeyFile writes a fresh private key for key authentication and returns
@@ -479,6 +554,18 @@ func TestDSALinesAreCheckedAsBefore(t *testing.T) {
 func dsaCorpus(t *testing.T) (parses, fails []string) {
 	t.Helper()
 	cert := dsaCert(t)
+	edFields := keyFields(t, newHostKey(t).Marshal(), 1)
+	rsaFields := keyFields(t, rsaHostKey(t).Marshal(), 2)
+	// broken returns a DSA certificate, or an ed25519 one signed by a DSA
+	// authority, with one part spoiled by spoil.
+	broken := func(dsaKeyed bool, spoil func(*testCert)) string {
+		c := newTestCert(t, ssh.CertAlgoED25519v01, edFields, true)
+		if dsaKeyed {
+			c = dsaTestCert(t, false)
+		}
+		spoil(&c)
+		return c.String()
+	}
 	parses = []string{
 		"nas.lan ssh-dss " + dsaKey,
 		"nas.lan,192.168.0.7 ssh-dss " + dsaKey + " root@nas",
@@ -487,6 +574,10 @@ func dsaCorpus(t *testing.T) (parses, fails []string) {
 		"@cert-authority *.lan ssh-dss " + dsaKey,
 		"@revoked * ssh-dss " + dsaKey,
 		"nas.lan ssh-dss-cert-v01@openssh.com " + cert,
+		"nas.lan ssh-dss-cert-v01@openssh.com " + dsaTestCert(t, true).String(),
+		"nas.lan ssh-ed25519-cert-v01@openssh.com " + newTestCert(t, ssh.CertAlgoED25519v01, edFields, true).String(),
+		"nas.lan ssh-rsa-cert-v01@openssh.com " + newTestCert(t, ssh.CertAlgoRSAv01, rsaFields, true).String(),
+		"@revoked * ssh-ed25519-cert-v01@openssh.com " + newTestCert(t, ssh.CertAlgoED25519v01, edFields, true).String(),
 	}
 	bigger := func(p, q, g, y *big.Int) (*big.Int, *big.Int, *big.Int, *big.Int) {
 		return new(big.Int).Lsh(p, 1), q, g, y
@@ -515,6 +606,33 @@ func dsaCorpus(t *testing.T) (parses, fails []string) {
 		"@cert-authority [unclosed ssh-dss " + dsaKey,
 		"@bogus nas.lan ssh-dss " + dsaKey,
 	}
+	for _, dsaKeyed := range []bool{true, false} {
+		algo := "ssh-ed25519-cert-v01@openssh.com"
+		if dsaKeyed {
+			algo = "ssh-dss-cert-v01@openssh.com"
+		}
+		for _, spoil := range []func(*testCert){
+			func(c *testCert) { c.Principals = []byte{0, 0, 0, 9, 'n'} },
+			func(c *testCert) { c.Critical = []byte{0, 0, 0, 3, 'a'} },
+			func(c *testCert) {
+				c.SigKey = ssh.Marshal(struct{ S string }{ssh.CertAlgoED25519v01})
+			},
+			func(c *testCert) { c.SigKey = []byte("junk") },
+			func(c *testCert) { c.Sig = append(c.Sig, 1) },
+			func(c *testCert) { c.Sig = []byte{0, 0, 0, 1} },
+			func(c *testCert) { c.Trailing = []byte{0} },
+			func(c *testCert) { c.KeyFields = c.KeyFields[:len(c.KeyFields)-1] },
+		} {
+			fails = append(fails, "nas.lan "+algo+" "+broken(dsaKeyed, spoil))
+		}
+	}
+	badCA, _ := base64.StdEncoding.DecodeString(dsaWith(t, bigger))
+	fails = append(fails,
+		"nas.lan ssh-ed25519-cert-v01@openssh.com "+broken(false, func(c *testCert) { c.SigKey = badCA }),
+		"nas.lan ssh-ed25519-cert-v01@openssh.com "+broken(false, func(c *testCert) { c.KeyFields = [][]byte{make([]byte, 31)} }),
+		"nas.lan ssh-dss-cert-v01@openssh.com "+broken(true, func(c *testCert) { c.SigKey = badCA }),
+		"nas.lan ssh-ed25519-cert-v01@openssh.com "+newTestCert(t, ssh.CertAlgoRSAv01, rsaFields, true).String(),
+	)
 	return parses, fails
 }
 
@@ -646,4 +764,76 @@ func TestADSALineIsRefusedWhenNoCopyCanBeStaged(t *testing.T) {
 		}
 	}
 	assertUnchanged(t, path, content)
+}
+
+// Read in place, knownhosts reads the file a third time, after both checked
+// reads. A change made while it reads is caught by reading once more.
+func TestAFileChangedWhileKnownhostsReadsItIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, []byte(entry("192.168.0.4", newHostKey(t))+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noStaging(t, nil)
+	orig := knownhostsNew
+	knownhostsNew = func(files ...string) (ssh.HostKeyCallback, error) {
+		// The victim's pin is gone by the time knownhosts reads the file.
+		if err := os.WriteFile(path, []byte(entry("192.0.2.1", newHostKey(t))+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return orig(files...)
+	}
+	t.Cleanup(func() { knownhostsNew = orig })
+
+	_, err := loadKnownHosts(path)
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "changed while it was being read") {
+		t.Fatalf("a file changed while knownhosts read it was not refused: %v", err)
+	}
+}
+
+// A certificate signed by a DSA authority fails on that key alone in 0.59. It
+// is read as a DSA line is: the file loads, and a host pinned only by it is
+// reported as pinned by DSA rather than read as unknown.
+func TestAHostPinnedOnlyByACertificateFromADSAAuthorityIsNotUnknown(t *testing.T) {
+	cert := newTestCert(t, ssh.CertAlgoED25519v01, keyFields(t, newHostKey(t).Marshal(), 1), true)
+	content := entry("192.0.2.1", newHostKey(t)) + "\n" +
+		"nas.lan ssh-ed25519-cert-v01@openssh.com " + cert.String() + "\n"
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cb, err := loadKnownHosts(path)
+	if err != nil {
+		t.Fatalf("a certificate from a DSA authority refused the file: %v", err)
+	}
+	var keyErr *knownhosts.KeyError
+	remote := &net.TCPAddr{IP: net.ParseIP("192.0.2.9"), Port: 22}
+	if err := cb("nas.lan:22", remote, newHostKey(t)); !errors.As(err, &keyErr) || !pinnedOnlyByDSA(keyErr.Want) {
+		t.Fatalf("a host pinned only by a certificate from a DSA authority answered %v", err)
+	}
+	if keyErr.Want[0].Filename != path || keyErr.Want[0].Line != 2 {
+		t.Fatalf("the pin does not name %s line 2: %+v", path, keyErr.Want[0])
+	}
+}
+
+// knownhosts reads a copy, so a revoked key would be reported against the
+// copy's name, a file that is gone by then.
+func TestARevokedKeyNamesTheRealFile(t *testing.T) {
+	revoked := newHostKey(t)
+	content := "# keyscan\n@revoked * " + entry("", revoked)[1:] + "\n"
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cb, err := loadKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revokedErr *knownhosts.RevokedError
+	remote := &net.TCPAddr{IP: net.ParseIP("192.0.2.9"), Port: 22}
+	if err := cb("nas.lan:22", remote, revoked); !errors.As(err, &revokedErr) {
+		t.Fatalf("a revoked key answered %v", err)
+	}
+	if revokedErr.Revoked.Filename != path || revokedErr.Revoked.Line != 2 {
+		t.Fatalf("the revocation names %s line %d, want %s line 2", revokedErr.Revoked.Filename, revokedErr.Revoked.Line, path)
+	}
 }

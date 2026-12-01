@@ -85,9 +85,14 @@ func loadKnownHosts(path string) (ssh.HostKeyCallback, error) {
 // loadKnownHostsInPlace hands path itself to knownhosts, for when no copy can
 // be staged: a container with a read-only root and no writable $TMPDIR is a
 // common way to run homebutler, and failing every connection there is worse
-// than reading the file twice. The second read has to pass the same check and
-// hold the same bytes as the first. Anyone able to change the file between
-// the reads could already write it.
+// than reading the file more than once. The second read has to pass the same
+// check and hold the same bytes as the first, and so does a third, after
+// knownhosts has read it.
+//
+// That narrows the window without closing it: knownhosts can only be given a
+// path, so a file swapped for other lines while it reads and swapped back
+// before the third read goes unseen. Anyone able to do that can already write
+// the file.
 //
 // A file with a DSA line is the exception. The pin that stands in for its key
 // exists only in a copy, and without it the host reads as unknown and is
@@ -97,6 +102,7 @@ func loadKnownHostsInPlace(path string, data []byte, hasDSA bool, stageErr error
 		return nil, fmt.Errorf("%s has a DSA (ssh-dss) line, and homebutler can only keep the host it pins from being trusted anew by reading a copy, which could not be written: %w\n"+
 			"  → Make $TMPDIR writable, or remove the DSA lines from %s", path, stageErr, path)
 	}
+	changed := fmt.Errorf("%s changed while it was being read; try again", path)
 	again, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -105,10 +111,25 @@ func loadKnownHostsInPlace(path string, data []byte, hasDSA bool, stageErr error
 		return nil, err
 	}
 	if !bytes.Equal(again, data) {
-		return nil, fmt.Errorf("%s changed while it was being read; try again", path)
+		return nil, changed
 	}
-	return knownhosts.New(path)
+	cb, err := knownhostsNew(path)
+	if err != nil {
+		return nil, err
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(after, data) {
+		return nil, changed
+	}
+	return cb, nil
 }
+
+// knownhostsNew is knownhosts.New, a variable so a test can change the file
+// while knownhosts reads it.
+var knownhostsNew = knownhosts.New
 
 // stageKnownHosts writes content to a temporary file for knownhosts to read
 // and returns its name and a function that removes it. A variable so tests
@@ -283,35 +304,133 @@ func checkPublicKey(in []byte) (keyType string, isDSA bool, err error) {
 		}
 		return dsaKeyAlgo, true, checkDSAKey(w.P, w.Q, w.G, w.Y)
 	case dsaCertAlgo:
-		// The certificate's layout, as 0.58's parseCert read it, down to
-		// the signature. The principal list, options and signature inside
-		// are not taken apart further: a DSA certificate can no longer be
-		// verified by anything this binary links, so only the line's shape
-		// decides whether it parses.
-		var w struct {
-			Nonce                   []byte
-			P, Q, G, Y              *big.Int
-			Serial                  uint64
-			CertType                uint32
-			KeyID                   string
-			ValidPrincipals         []byte
-			ValidAfter, ValidBefore uint64
-			CriticalOptions         []byte
-			Extensions              []byte
-			Reserved                []byte
-			SignatureKey            []byte
-			Signature               []byte
-		}
-		if err := ssh.Unmarshal(head.Rest, &w); err != nil {
-			return "", false, err
-		}
-		return dsaCertAlgo, true, checkDSAKey(w.P, w.Q, w.G, w.Y)
+		return dsaCertAlgo, true, checkDSACert(head.Algo, head.Rest)
 	}
 	key, err := ssh.ParsePublicKey(in)
-	if err != nil {
-		return "", false, err
+	if err == nil {
+		return key.Type(), false, nil
 	}
-	return key.Type(), false, nil
+	// A certificate signed by a DSA authority fails on its signature key
+	// alone. 0.58 read it, so it gets the same reading a DSA key does.
+	if _, ok := certKeyFields[head.Algo]; ok {
+		if certErr := checkDSACert(head.Algo, head.Rest); certErr == nil {
+			return head.Algo, true, nil
+		} else if !errors.Is(certErr, errNoDSA) {
+			return "", false, certErr
+		}
+	}
+	return "", false, err
+}
+
+// certKeyFields is how many length-prefixed fields the certified key takes in
+// each kind of certificate, which is where its common fields start.
+var certKeyFields = map[string]int{
+	dsaCertAlgo:               4, // p, q, g, y
+	ssh.CertAlgoRSAv01:        2, // e, n
+	ssh.CertAlgoECDSA256v01:   2, // curve, point
+	ssh.CertAlgoECDSA384v01:   2,
+	ssh.CertAlgoECDSA521v01:   2,
+	ssh.CertAlgoSKECDSA256v01: 3, // curve, point, application
+	ssh.CertAlgoED25519v01:    1, // key
+	ssh.CertAlgoSKED25519v01:  2, // key, application
+	ssh.CertAlgoMLDSA44v01Go:  1,
+	ssh.CertAlgoMLDSA65v01Go:  1,
+	ssh.CertAlgoMLDSA87v01Go:  1,
+}
+
+var errNoDSA = errors.New("no DSA key in this certificate")
+
+// checkDSACert checks a certificate whose key or signing authority is DSA as
+// fully as 0.58 did. The DSA parts get 0.58's DSA checks; the certificate is
+// then rebuilt with non-DSA keys in their place and handed to
+// ssh.ParsePublicKey, so the nonce, principals, options, signature key and
+// signature are read by the same code 0.58 read them with. It returns errNoDSA
+// for a certificate with neither part DSA, which is not its to judge.
+func checkDSACert(algo string, body []byte) error {
+	var nonce struct {
+		Nonce []byte
+		Rest  []byte `ssh:"rest"`
+	}
+	if err := ssh.Unmarshal(body, &nonce); err != nil {
+		return err
+	}
+	keyFields := make([][]byte, certKeyFields[algo])
+	rest := nonce.Rest
+	for i := range keyFields {
+		var f struct {
+			Field []byte
+			Rest  []byte `ssh:"rest"`
+		}
+		if err := ssh.Unmarshal(rest, &f); err != nil {
+			return err
+		}
+		keyFields[i], rest = f.Field, f.Rest
+	}
+	var tail struct {
+		Serial                  uint64
+		CertType                uint32
+		KeyID                   string
+		ValidPrincipals         []byte
+		ValidAfter, ValidBefore uint64
+		CriticalOptions         []byte
+		Extensions              []byte
+		Reserved                []byte
+		SignatureKey            []byte
+		Signature               []byte
+	}
+	if err := ssh.Unmarshal(rest, &tail); err != nil {
+		return err
+	}
+
+	dsaCert := algo == dsaCertAlgo
+	var sigAlgo struct {
+		Algo string
+		Rest []byte `ssh:"rest"`
+	}
+	dsaCA := ssh.Unmarshal(tail.SignatureKey, &sigAlgo) == nil && sigAlgo.Algo == dsaKeyAlgo
+	if !dsaCert && !dsaCA {
+		return errNoDSA
+	}
+
+	pin := dsaPin.Marshal()
+	if dsaCert {
+		var w struct{ P, Q, G, Y *big.Int }
+		if err := ssh.Unmarshal(ssh.Marshal(struct{ P, Q, G, Y []byte }{keyFields[0], keyFields[1], keyFields[2], keyFields[3]}), &w); err != nil {
+			return err
+		}
+		if err := checkDSAKey(w.P, w.Q, w.G, w.Y); err != nil {
+			return err
+		}
+		var pinKey struct {
+			Algo string
+			Key  []byte
+		}
+		if err := ssh.Unmarshal(pin, &pinKey); err != nil {
+			return err
+		}
+		algo, keyFields = ssh.CertAlgoED25519v01, [][]byte{pinKey.Key}
+	}
+	if dsaCA {
+		var w struct{ P, Q, G, Y *big.Int }
+		if err := ssh.Unmarshal(sigAlgo.Rest, &w); err != nil {
+			return err
+		}
+		if err := checkDSAKey(w.P, w.Q, w.G, w.Y); err != nil {
+			return err
+		}
+		tail.SignatureKey = pin
+	}
+
+	rebuilt := ssh.Marshal(struct {
+		Algo  string
+		Nonce []byte
+	}{algo, nonce.Nonce})
+	for _, f := range keyFields {
+		rebuilt = append(rebuilt, ssh.Marshal(struct{ F []byte }{f})...)
+	}
+	rebuilt = append(rebuilt, ssh.Marshal(tail)...)
+	_, err := ssh.ParsePublicKey(rebuilt)
+	return err
 }
 
 // checkDSAKey makes the checks 0.58's parseDSA made on a DSA public key.
