@@ -367,7 +367,7 @@ func newKnownHostsCallback() (ssh.HostKeyCallback, error) {
 		}
 		f.Close()
 	}
-	cb, err := knownhosts.New(path)
+	cb, err := loadKnownHosts(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read known_hosts: %w", err)
 	}
@@ -542,7 +542,7 @@ func replaceHostKeys(khPath, name, addr string, newKey ssh.PublicKey, line strin
 	// named a temporary file that was already gone and counted only the lines
 	// that had been kept.
 	if len(data) > 0 {
-		if _, err := knownhosts.New(target); err != nil {
+		if _, err := loadKnownHosts(target); err != nil {
 			return fmt.Errorf("cannot read known_hosts: %w", err)
 		}
 	}
@@ -644,7 +644,7 @@ func knownHostsTarget(khPath string) (string, error) {
 // linesStillTrusting returns the lines of kept, the content written to path,
 // that make known_hosts accept a key other than newKey for addr.
 func linesStillTrusting(path, kept, addr string, newKey ssh.PublicKey) ([]string, error) {
-	cb, err := knownhosts.New(path)
+	cb, err := loadKnownHosts(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read known_hosts back: %w", err)
 	}
@@ -694,7 +694,7 @@ func lineAccepts(dir, line, addr string, remoteAddr net.Addr, key ssh.PublicKey)
 	if werr != nil {
 		return false, fmt.Errorf("failed to read known_hosts back: %w", werr)
 	}
-	cb, err := knownhosts.New(f.Name())
+	cb, err := loadKnownHosts(f.Name())
 	if err != nil {
 		return false, fmt.Errorf("failed to read known_hosts back: %w", err)
 	}
