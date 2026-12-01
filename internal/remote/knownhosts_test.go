@@ -1,10 +1,15 @@
 package remote
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/pem"
+	"errors"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,7 +18,73 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/Higangssh/homebutler/internal/config"
 )
+
+// dsaKey is a 1024-bit DSA public key as an ssh-dss line carries it. x/crypto
+// 0.58 parsed it; 0.59 parses no DSA key at all.
+const dsaKey = "AAAAB3NzaC1kc3MAAACBAOGt00dscTyjgM9XcwjYOVoo2bXq/H89uq5KIEtD9bGNY5aleX1GK2fyIeZGuPCcjk/b7PJL60i6IW+/n6nkCJ9JBLU8SXGklmKqlza+bbsYNY4WAvUx3Dx1r6S0i2snXAjI4/RTQTz5YYVvA8BmjMoNo48XRwE6lg4cYql44KGnAAAAFQCtejH6WOZZjIzBZxJnjkuyU9nTIwAAAIEAnwcXUKmoi1jkTqceYtlIAX5n62oOLmLb6h4HVMknLZWOj6UpzDCTnAeiKsxBpOBwXqc5tJ/tEpTO+Sb6J02Aj1AhKKaIieXec2yDPpBfz5jwP3+0FiAsN0lT4MEx4pnDa8CE46SJljC1UyU9y2QUuPLXnEqy4GkqpbttnlF9QMUAAACAXywFI5bGlPYlbk+e6K9THPmXKcll568RTY4a3vd1xRcSsMFvHe9ayX+S/6Wmp5npuZz7ZYDUHQV5kIA2irtkvcaa9qAlSNxQQBpEfTN/cQsCJD5XAGWfaLv6halByuMWeEza6zMBSrEs3cKUDwIQt4gXh6s4hh5Zp7ISaqwTGIE="
+
+// dsaParams returns P, Q, G and Y of dsaKey.
+func dsaParams(t *testing.T) (p, q, g, y *big.Int) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(dsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Name       string
+		P, Q, G, Y *big.Int
+	}
+	if err := ssh.Unmarshal(raw, &w); err != nil {
+		t.Fatal(err)
+	}
+	return w.P, w.Q, w.G, w.Y
+}
+
+// dsaWith re-encodes dsaKey with its values changed by edit.
+func dsaWith(t *testing.T, edit func(p, q, g, y *big.Int) (*big.Int, *big.Int, *big.Int, *big.Int)) string {
+	t.Helper()
+	p, q, g, y := edit(dsaParams(t))
+	return base64.StdEncoding.EncodeToString(ssh.Marshal(struct {
+		Name       string
+		P, Q, G, Y *big.Int
+	}{"ssh-dss", p, q, g, y}))
+}
+
+// dsaCert is an ssh-dss-cert-v01 host certificate for dsaKey, laid out as
+// OpenSSH writes one.
+func dsaCert(t *testing.T) string {
+	t.Helper()
+	p, q, g, y := dsaParams(t)
+	return base64.StdEncoding.EncodeToString(ssh.Marshal(struct {
+		Name                    string
+		Nonce                   []byte
+		P, Q, G, Y              *big.Int
+		Serial                  uint64
+		CertType                uint32
+		KeyID                   string
+		ValidPrincipals         []byte
+		ValidAfter, ValidBefore uint64
+		CriticalOptions         []byte
+		Extensions              []byte
+		Reserved                []byte
+		SignatureKey            []byte
+		Signature               []byte
+	}{
+		Name: "ssh-dss-cert-v01@openssh.com", Nonce: make([]byte, 32),
+		P: p, Q: q, G: g, Y: y,
+		CertType: ssh.HostCert, KeyID: "nas",
+		ValidPrincipals: ssh.Marshal(struct{ S string }{"nas.lan"}),
+		ValidBefore:     ssh.CertTimeInfinity,
+		SignatureKey:    newHostKey(t).Marshal(),
+		Signature: ssh.Marshal(struct {
+			Format string
+			Blob   []byte
+		}{ssh.KeyAlgoED25519, make([]byte, 64)}),
+	}))
+}
 
 // clientKeyFile writes a fresh private key for key authentication and returns
 // its path.
@@ -34,6 +105,37 @@ func clientKeyFile(t *testing.T) string {
 	return path
 }
 
+// keyAuthAt is serverAt signing in with a key, which is what gets an unknown
+// host trusted on first use.
+func keyAuthAt(t *testing.T, addr string) *config.ServerConfig {
+	t.Helper()
+	target := serverAt(t, addr)
+	target.AuthMode = "key"
+	target.Password = ""
+	target.KeyFile = clientKeyFile(t)
+	return target
+}
+
+func writeKnownHosts(t *testing.T, home, content string) string {
+	t.Helper()
+	path := filepath.Join(home, ".ssh", "known_hosts")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func assertUnchanged(t *testing.T, path, content string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != content {
+		t.Fatalf("known_hosts was written to:\n%s", data)
+	}
+}
+
 // A host whose own line in known_hosts is corrupt is not a host homebutler
 // has never seen. From x/crypto 0.59 knownhosts skips such a line, so the host
 // read as unknown and a key-auth connection trusted whatever key answered and
@@ -42,32 +144,122 @@ func clientKeyFile(t *testing.T) string {
 func TestACorruptLineForAHostIsNotTrustedOnFirstUse(t *testing.T) {
 	home := isolatedHome(t)
 	server := startRecordingSSHServer(t)
-
-	path := filepath.Join(home, ".ssh", "known_hosts")
 	content := entry("192.0.2.1", newHostKey(t)) + "\n" +
 		knownhosts.Normalize(server.addr) + " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5-truncated\n"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := writeKnownHosts(t, home, content)
 
-	target := serverAt(t, server.addr)
-	target.AuthMode = "key"
-	target.Password = ""
-	target.KeyFile = clientKeyFile(t)
-
-	_, err := connect(target)
+	_, err := connect(keyAuthAt(t, server.addr))
 	if err == nil {
 		t.Fatal("connected to a host whose known_hosts line could not be read")
 	}
 	if !strings.Contains(err.Error(), path+":2:") {
 		t.Fatalf("the error does not name %s line 2: %v", path, err)
 	}
-	data, readErr := os.ReadFile(path)
-	if readErr != nil {
-		t.Fatal(readErr)
+	assertUnchanged(t, path, content)
+}
+
+// A host pinned only by a DSA key is not unknown either. 0.58 read it as a
+// changed key, since the DSA pin did not match the key the server presented;
+// 0.59 skips the line, which would have read it as unknown and trusted
+// whatever answered. It is refused, saying why and what to run.
+func TestAHostPinnedOnlyByDSAIsNotTrustedOnFirstUse(t *testing.T) {
+	home := isolatedHome(t)
+	server := startRecordingSSHServer(t)
+	content := entry("192.0.2.1", newHostKey(t)) + "\n" +
+		knownhosts.Normalize(server.addr) + " ssh-dss " + dsaKey + "\n"
+	path := writeKnownHosts(t, home, content)
+
+	_, err := connect(keyAuthAt(t, server.addr))
+	if err == nil {
+		t.Fatal("connected to a host pinned by a DSA key")
 	}
-	if string(data) != content {
-		t.Fatalf("known_hosts was written to:\n%s", data)
+	for _, want := range []string{"DSA", "can no longer check", "homebutler trust nas --reset"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal does not mention %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "HOST KEY CHANGED") {
+		t.Fatalf("a DSA pin was reported as a changed key: %v", err)
+	}
+	if class := Classify(err); class != ClassHostKey {
+		t.Fatalf("classed %q, want %q", class, ClassHostKey)
+	}
+	assertUnchanged(t, path, content)
+}
+
+// One stale DSA entry for some other machine must not stop the rest of the
+// file working: 0.58, 0.59's own knownhosts and OpenSSH all load it.
+func TestADSALineForAnotherHostDoesNotBlockThisOne(t *testing.T) {
+	server := startTestSSHServer(t, func(string) (string, uint32) { return "ok", 0 })
+	t.Cleanup(server.cleanup)
+	home := tempHome(t)
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := "oldnas.lan ssh-dss " + dsaKey + "\n" +
+		knownhosts.Line([]string{knownhosts.Normalize(server.addr)}, server.pubKey) + "\n"
+	path := writeKnownHosts(t, home, content)
+
+	target := serverAt(t, server.addr)
+	target.User, target.Password = "tester", "secret"
+	client, err := connect(target)
+	if err != nil {
+		t.Fatalf("a DSA line for another host blocked this one: %v", err)
+	}
+	client.Close()
+	assertUnchanged(t, path, content)
+}
+
+// The DSA pin is handed to knownhosts under the real file and line, and only
+// a host with nothing but DSA pins is reported as one.
+func TestDSAPinsKeepTheirFileAndLine(t *testing.T) {
+	other := newHostKey(t)
+	content := "# keyscan\n" +
+		"nas.lan ssh-dss " + dsaKey + " old key\n" +
+		"@revoked * ssh-dss " + dsaKey + "\n" +
+		"mixed.lan ssh-dss " + dsaKey + "\n" +
+		entry("mixed.lan", other) + "\n" +
+		"@cert-authority *.lan ssh-dss " + dsaKey + "\n" +
+		"nas.lan ssh-dss-cert-v01@openssh.com " + dsaCert(t) + "\n"
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cb, err := loadKnownHosts(path)
+	if err != nil {
+		t.Fatalf("a known_hosts with DSA lines was refused: %v", err)
+	}
+	remote := &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 22}
+	presented := newHostKey(t)
+
+	var keyErr *knownhosts.KeyError
+	if err := cb("nas.lan:22", remote, presented); !errors.As(err, &keyErr) {
+		t.Fatalf("a DSA-pinned host answered %v, want a KeyError", err)
+	}
+	if !pinnedOnlyByDSA(keyErr.Want) {
+		t.Fatalf("nas.lan is pinned only by DSA lines, but was not reported so: %+v", keyErr.Want)
+	}
+	// knownhosts lists a matching @cert-authority line among the keys it
+	// wanted, so the DSA CA on line 6 is one of nas.lan's pins too.
+	var lines []int
+	for _, k := range keyErr.Want {
+		if k.Filename != path {
+			t.Fatalf("a pin names %s, not %s", k.Filename, path)
+		}
+		lines = append(lines, k.Line)
+	}
+	if len(lines) != 3 || lines[0] != 2 || lines[1] != 6 || lines[2] != 7 {
+		t.Fatalf("nas.lan's pins are on lines %v, want 2, 6 and 7", lines)
+	}
+
+	if err := cb("mixed.lan:22", remote, presented); !errors.As(err, &keyErr) || pinnedOnlyByDSA(keyErr.Want) {
+		t.Fatalf("a host with an ed25519 pin beside its DSA one was reported as DSA-only: %v", err)
+	}
+	if err := cb("mixed.lan:22", remote, other); err != nil {
+		t.Fatalf("the ed25519 pin beside a DSA one stopped working: %v", err)
+	}
+	if err := cb("unknown.example:22", remote, presented); !errors.As(err, &keyErr) || len(keyErr.Want) != 0 {
+		t.Fatalf("a host with no pins at all was not unknown: %v", err)
 	}
 }
 
@@ -84,10 +276,11 @@ func TestKnownHostsKeepsEveryLineOpenSSHWrites(t *testing.T) {
 		"  # an indented comment\n" +
 		entry("192.168.0.4,pi.lan", plain) + " root@pi\n" +
 		entry(knownhosts.HashHostname("192.168.0.9"), hashed) + "\n" +
-		"\t" + entry("[192.168.0.5]:2222", ported) + "\n" +
+		"\t" + entry("[192.168.0.5]:2222", ported) + "\r\n" +
 		entry("*.lan,!evil.lan", plain) + "\n" +
 		"@cert-authority " + entry("*.example.com", ca) + "\n" +
-		"@revoked " + entry("*", revoked) + "\n"
+		"@revoked " + entry("*", revoked) + "\n" +
+		"oldnas.lan ssh-dss " + dsaKey + "\n"
 	path := filepath.Join(t.TempDir(), "known_hosts")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -119,34 +312,98 @@ func TestKnownHostsKeepsEveryLineOpenSSHWrites(t *testing.T) {
 	}
 }
 
-// The check decides only what knownhosts would skip, so each line has to be
-// refused by both or by neither. knownhosts still refuses a file whose only
-// line is bad, which is what each line is compared against, so an upgrade
-// that changes what it can parse fails here rather than drifting quietly.
-func TestKnownHostsCheckAgreesWithKnownhostsOnEachLine(t *testing.T) {
+// knownHostsCorpus is lines knownhosts parses and lines it does not, chosen so
+// that loosening or reordering any rule in checkKnownHostsLine moves at least
+// one of them to the wrong side.
+func knownHostsCorpus(t *testing.T) (parses, fails []string) {
+	t.Helper()
 	key := newHostKey(t)
-	blob := strings.TrimPrefix(knownhosts.Line([]string{"h"}, key), "h ssh-ed25519 ")
-	rsaBlob := strings.Fields(knownhosts.Line([]string{"h"}, rsaHostKey(t)))[2]
+	blob := strings.Fields(entry("h", key))[2]
+	rsaBlob := strings.Fields(entry("h", rsaHostKey(t)))[2]
 
-	parses := []string{
+	ecdsaPrivate, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaKey, err := ssh.NewPublicKey(&ecdsaPrivate.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ecdsaWire struct {
+		Name, Curve string
+		Point       []byte
+	}
+	if err := ssh.Unmarshal(ecdsaKey.Marshal(), &ecdsaWire); err != nil {
+		t.Fatal(err)
+	}
+	skECDSA, err := ssh.ParsePublicKey(ssh.Marshal(struct {
+		Name, Curve string
+		Point       []byte
+		App         string
+	}{ssh.KeyAlgoSKECDSA256, "nistp256", ecdsaWire.Point, "ssh:"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	skEd25519, err := ssh.ParsePublicKey(ssh.Marshal(struct {
+		Name string
+		Key  []byte
+		App  string
+	}{ssh.KeyAlgoSKED25519, key.Marshal()[19:], "ssh:"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, caPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caSigner, err := ssh.NewSignerFromKey(caPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &ssh.Certificate{Key: key, CertType: ssh.HostCert, ValidPrincipals: []string{"h"}, ValidBefore: ssh.CertTimeInfinity}
+	if err := cert.SignCert(rand.Reader, caSigner); err != nil {
+		t.Fatal(err)
+	}
+
+	tabbed := "192.168.0.4\tssh-ed25519\t" + blob
+	parses = []string{
 		entry("192.168.0.4", key),
 		entry("192.168.0.4", key) + " a trailing comment",
 		entry(knownhosts.HashHostname("192.168.0.4"), key),
 		entry("[192.168.0.4]:2222,192.168.0.4", key),
 		entry("!bad,*.lan", key),
+		entry("![192.168.0.4]:2222,*.lan", key),
 		entry(",,host", key),
+		entry("2001:db8::1", key),
+		entry("[2001:db8::1]:2222", key),
+		entry("fe80::1%eth0", key),
+		tabbed,
+		"@cert-authority\t" + tabbed,
+		"192.168.0.4 \t ssh-ed25519\t \t" + blob + "\t comment",
+		entry("192.168.0.4", key) + "\r",   // a CRLF line ending; the scanner drops it
+		entry("192.168.0.4", key) + "\r\r", // and base64 skips the CR that is left
+		"\v" + entry("192.168.0.4", key),   // a host field may start with anything
+		entry("192.168.0.4", ecdsaKey),
+		entry("192.168.0.4", skECDSA),
+		entry("192.168.0.4", skEd25519),
+		entry("192.168.0.4", cert),
 		"@cert-authority " + entry("*", key),
+		"@cert-authority " + entry(knownhosts.HashHostname("192.168.0.4"), key),
 		"@revoked " + entry("*", key),
-		"@revoked " + entry("[unclosed", key), // a revoked key's host field is never read
+		"@revoked " + entry("[unclosed", key),            // a revoked key's host field is never read
+		"@revoked " + entry("|2|c2FsdA==|aGFzaA==", key), // nor hashed
 	}
-	fails := []string{
+	fails = []string{
 		"192.168.0.4",
 		"192.168.0.4 ssh-ed25519",
 		"192.168.0.4 ssh-ed25519 not*base64",
 		"192.168.0.4 ssh-ed25519 " + blob[:20],
 		"192.168.0.4 ssh-rsa " + blob,
 		"192.168.0.4 ssh-ed25519 " + rsaBlob,
+		"192.168.0.4\tssh-ed25519",
 		"@revoked",
+		"@cert-authority",
 		"@cert-authority @revoked " + entry("*", key),
 		"@unknown " + entry("*", key),
 		entry("|1|c2FsdA==", key),
@@ -155,18 +412,40 @@ func TestKnownHostsCheckAgreesWithKnownhostsOnEachLine(t *testing.T) {
 		entry("|2|c2FsdA==|aGFzaA==", key),
 		entry("host,!", key),
 		entry("[192.168.0.4", key),
+		entry("![192.168.0.4", key),
+		entry("*.lan,![192.168.0.4", key),
 		entry("[192.168.0.4]:22:22", key),
+		entry("[2001:db8::1", key),
+		"@cert-authority " + entry("[unclosed", key),
+		"@cert-authority " + entry("!", key),
+		"@cert-authority " + entry("|2|c2FsdA==|aGFzaA==", key),
+		"@cert-authority " + entry("|1|c2FsdA==", key),
+		entry("192.168.0.4", key) + "\v", // only space and tab are trimmed
+		"192.168.0.4 ssh-ed25519\v" + blob,
+		"192.168.0.4\rssh-ed25519 " + blob, // CR is not a separator
+		"192.168.0.4 ssh-ed25519-cert-v01@openssh.com " + blob,
+		"192.168.0.4 ssh-ed25519 " + strings.Fields(entry("h", cert))[2],
+		"192.168.0.4 ssh-dss " + blob,
 	}
+	return parses, fails
+}
 
+// The check decides only what knownhosts would skip, so each line has to be
+// refused by both or by neither. knownhosts still refuses a file whose only
+// line is bad, which is what each line is compared against, so an upgrade
+// that changes what it can parse fails here rather than drifting quietly.
+func TestKnownHostsCheckAgreesWithKnownhostsOnEachLine(t *testing.T) {
+	parses, fails := knownHostsCorpus(t)
 	dir := t.TempDir()
 	for i, line := range append(parses, fails...) {
 		wantErr := i >= len(parses)
 		path := filepath.Join(dir, "known_hosts")
-		if err := os.WriteFile(path, []byte(line+"\n"), 0o600); err != nil {
+		data := []byte(line + "\n")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_, theirs := knownhosts.New(path)
-		ours := checkKnownHosts(path)
+		_, ours := checkKnownHosts(path, data)
 		if (theirs != nil) != wantErr || (ours != nil) != wantErr {
 			t.Errorf("line %d %q: want an error %v; knownhosts says %v, the check says %v", i, line, wantErr, theirs, ours)
 		}
@@ -174,6 +453,69 @@ func TestKnownHostsCheckAgreesWithKnownhostsOnEachLine(t *testing.T) {
 			t.Errorf("line %d: the error does not name %s line 1: %v", i, path, ours)
 		}
 	}
+}
+
+// 0.59's knownhosts skips every DSA line, so it cannot be the reference for
+// them; these are the lines 0.58 parsed and refused. A DSA line whose key or
+// host field is malformed still stops the file, as it did.
+func TestDSALinesAreCheckedAsBefore(t *testing.T) {
+	parses, fails := dsaCorpus(t)
+	dir := t.TempDir()
+	for i, line := range append(parses, fails...) {
+		wantErr := i >= len(parses)
+		path := filepath.Join(dir, "known_hosts")
+		data := []byte(line + "\n")
+		_, err := checkKnownHosts(path, data)
+		if (err != nil) != wantErr {
+			t.Errorf("line %d %q: want an error %v, got %v", i, line, wantErr, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), path+":1:") {
+			t.Errorf("line %d: the error does not name %s line 1: %v", i, path, err)
+		}
+	}
+}
+
+// dsaCorpus is DSA lines 0.58 parsed and DSA lines it refused.
+func dsaCorpus(t *testing.T) (parses, fails []string) {
+	t.Helper()
+	cert := dsaCert(t)
+	parses = []string{
+		"nas.lan ssh-dss " + dsaKey,
+		"nas.lan,192.168.0.7 ssh-dss " + dsaKey + " root@nas",
+		knownhosts.HashHostname("nas.lan") + " ssh-dss " + dsaKey,
+		"[nas.lan]:2222\tssh-dss\t" + dsaKey,
+		"@cert-authority *.lan ssh-dss " + dsaKey,
+		"@revoked * ssh-dss " + dsaKey,
+		"nas.lan ssh-dss-cert-v01@openssh.com " + cert,
+	}
+	bigger := func(p, q, g, y *big.Int) (*big.Int, *big.Int, *big.Int, *big.Int) {
+		return new(big.Int).Lsh(p, 1), q, g, y
+	}
+	zeroY := func(p, q, g, _ *big.Int) (*big.Int, *big.Int, *big.Int, *big.Int) {
+		return p, q, g, big.NewInt(0)
+	}
+	gOverP := func(p, q, _, y *big.Int) (*big.Int, *big.Int, *big.Int, *big.Int) {
+		return p, q, new(big.Int).Add(p, big.NewInt(1)), y
+	}
+	rawKey, _ := base64.StdEncoding.DecodeString(dsaKey)
+	fails = []string{
+		"nas.lan ssh-dss " + dsaKey[:40] + "*" + dsaKey[41:],
+		"nas.lan ssh-dss " + dsaKey[:80],
+		"nas.lan ssh-dss " + base64.StdEncoding.EncodeToString(append(rawKey, 0)),
+		"nas.lan ssh-dss " + dsaWith(t, bigger),
+		"nas.lan ssh-dss " + dsaWith(t, zeroY),
+		"nas.lan ssh-dss " + dsaWith(t, gOverP),
+		"nas.lan ssh-ed25519 " + dsaKey,
+		"nas.lan ssh-dss-cert-v01@openssh.com " + dsaKey,
+		"nas.lan ssh-dss " + cert,
+		"nas.lan ssh-dss-cert-v01@openssh.com " + cert[:len(cert)-24],
+		"[nas.lan ssh-dss " + dsaKey,
+		"nas.lan,! ssh-dss " + dsaKey,
+		"|1|c2FsdA== ssh-dss " + dsaKey,
+		"@cert-authority [unclosed ssh-dss " + dsaKey,
+		"@bogus nas.lan ssh-dss " + dsaKey,
+	}
+	return parses, fails
 }
 
 // rsaHostKey is an RSA host key, for a line whose stated type does not match

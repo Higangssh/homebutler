@@ -214,6 +214,13 @@ func connect(server *config.ServerConfig) (*ssh.Client, error) {
 		// Wrap known_hosts errors with actionable messages
 		var keyErr *knownhosts.KeyError
 		if errors.As(err, &keyErr) {
+			if pinnedOnlyByDSA(keyErr.Want) {
+				// Not a changed key, and not an unknown host either: the
+				// pin is there, and nothing can compare against it any more.
+				return nil, classified(ClassHostKey, "[%s] ~/.ssh/known_hosts pins this host only with a DSA (ssh-dss) key, which homebutler can no longer check (%s)\n"+
+					"  DSA host keys are no longer supported, so the key the server presents now cannot be compared with the one recorded.\n"+
+					"  → Check the fingerprint it shows against the server's own (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there), then: homebutler trust %s --reset", server.Name, addr, server.Name)
+			}
 			if len(keyErr.Want) > 0 {
 				// Key mismatch — known_hosts has a different key
 				return nil, classified(ClassHostKey, "[%s] ⚠️  SSH HOST KEY CHANGED (%s)\n"+
