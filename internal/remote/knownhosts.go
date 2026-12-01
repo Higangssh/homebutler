@@ -38,33 +38,34 @@ func loadKnownHosts(path string) (ssh.HostKeyCallback, error) {
 	if err != nil {
 		return nil, err
 	}
-	content, err := checkKnownHosts(path, data)
+	swapped, err := checkKnownHosts(path, data)
 	if err != nil {
 		return nil, err
+	}
+	content := data
+	if swapped != nil {
+		content = swapped
 	}
 
 	// knownhosts reads files only. A copy of what was checked, rather than
 	// path a second time, means it reads exactly the lines that passed.
-	tmp, err := os.CreateTemp("", "homebutler-known_hosts-*")
-	if err != nil {
-		return nil, fmt.Errorf("cannot stage %s for reading: %w", path, err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	_, werr := tmp.Write(content)
-	if cerr := tmp.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		return nil, fmt.Errorf("cannot stage %s for reading: %w", path, werr)
+	var cb ssh.HostKeyCallback
+	tmpName, cleanup, err := stageKnownHosts(content)
+	if err == nil {
+		defer cleanup()
+		cb, err = knownhosts.New(tmpName)
+		if err != nil {
+			// Every line passed the check, so this is knownhosts and the
+			// check disagreeing; still name the file someone can open.
+			return nil, errors.New(strings.ReplaceAll(err.Error(), tmpName, path))
+		}
+	} else {
+		cb, err = loadKnownHostsInPlace(path, data, swapped != nil, err)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	cb, err := knownhosts.New(tmpName)
-	if err != nil {
-		// Every line passed the check, so this is knownhosts and the check
-		// disagreeing; still name the file someone can open.
-		return nil, errors.New(strings.ReplaceAll(err.Error(), tmpName, path))
-	}
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 		err := cb(hostname, remote, key)
 		var keyErr *knownhosts.KeyError
@@ -79,6 +80,55 @@ func loadKnownHosts(path string) (ssh.HostKeyCallback, error) {
 		}
 		return err
 	}, nil
+}
+
+// loadKnownHostsInPlace hands path itself to knownhosts, for when no copy can
+// be staged: a container with a read-only root and no writable $TMPDIR is a
+// common way to run homebutler, and failing every connection there is worse
+// than reading the file twice. The second read has to pass the same check and
+// hold the same bytes as the first. Anyone able to change the file between
+// the reads could already write it.
+//
+// A file with a DSA line is the exception. The pin that stands in for its key
+// exists only in a copy, and without it the host reads as unknown and is
+// trusted on first use, so it is refused instead.
+func loadKnownHostsInPlace(path string, data []byte, hasDSA bool, stageErr error) (ssh.HostKeyCallback, error) {
+	if hasDSA {
+		return nil, fmt.Errorf("%s has a DSA (ssh-dss) line, and homebutler can only keep the host it pins from being trusted anew by reading a copy, which could not be written: %w\n"+
+			"  → Make $TMPDIR writable, or remove the DSA lines from %s", path, stageErr, path)
+	}
+	again, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := checkKnownHosts(path, again); err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(again, data) {
+		return nil, fmt.Errorf("%s changed while it was being read; try again", path)
+	}
+	return knownhosts.New(path)
+}
+
+// stageKnownHosts writes content to a temporary file for knownhosts to read
+// and returns its name and a function that removes it. A variable so tests
+// can make staging fail without touching the real $TMPDIR.
+var stageKnownHosts = func(content []byte) (string, func(), error) {
+	tmp, err := os.CreateTemp("", "homebutler-known_hosts-*")
+	if err != nil {
+		return "", nil, err
+	}
+	name := tmp.Name()
+	cleanup := func() { os.Remove(name) }
+	_, werr := tmp.Write(content)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		cleanup()
+		return "", nil, werr
+	}
+	return name, cleanup, nil
 }
 
 // dsaPin stands in for a DSA key from known_hosts. Its bytes are a hash, not
@@ -113,11 +163,13 @@ func pinnedOnlyByDSA(want []knownhosts.KnownKey) bool {
 // checkKnownHosts reads data, the contents of path, line by line the way
 // knownhosts.Read does, and returns "knownhosts: <path>:<line>: <reason>" for
 // the first line it would skip, the error knownhosts returned itself before
-// 0.59. Otherwise it returns the content to give knownhosts: the same lines,
-// with each DSA key replaced by dsaPin. It decides only whether a line parses;
+// 0.59. When a line holds a DSA key it returns the content to give knownhosts
+// instead of data: the same lines, with each DSA key replaced by dsaPin; nil
+// means data can be given as it is. It decides only whether a line parses;
 // what a line matches is left to knownhosts.
 func checkKnownHosts(path string, data []byte) ([]byte, error) {
 	var out bytes.Buffer
+	swapped := false
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	lineNum := 0
 	for scanner.Scan() {
@@ -131,6 +183,7 @@ func checkKnownHosts(path string, data []byte) ([]byte, error) {
 			}
 			if pinned != nil {
 				raw = pinned
+				swapped = true
 			}
 		}
 		out.Write(raw)
@@ -138,6 +191,9 @@ func checkKnownHosts(path string, data []byte) ([]byte, error) {
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
+	}
+	if !swapped {
+		return nil, nil
 	}
 	return out.Bytes(), nil
 }

@@ -532,3 +532,118 @@ func rsaHostKey(t *testing.T) ssh.PublicKey {
 	}
 	return key
 }
+
+// noStaging makes staging a copy of known_hosts fail, the way it does with a
+// read-only root and no writable $TMPDIR. between, if given, runs between the
+// first read of the file and the second.
+func noStaging(t *testing.T, between func()) {
+	t.Helper()
+	orig := stageKnownHosts
+	stageKnownHosts = func([]byte) (string, func(), error) {
+		if between != nil {
+			between()
+		}
+		return "", nil, errors.New("read-only file system")
+	}
+	t.Cleanup(func() { stageKnownHosts = orig })
+}
+
+// A container with a read-only root is a common way to run homebutler, and
+// with nowhere to stage a copy the file itself is read, twice.
+func TestKnownHostsIsReadInPlaceWhenNoCopyCanBeStaged(t *testing.T) {
+	known, other := newHostKey(t), newHostKey(t)
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, []byte("# keyscan\n"+entry("192.168.0.4", known)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noStaging(t, nil)
+
+	cb, err := loadKnownHosts(path)
+	if err != nil {
+		t.Fatalf("known_hosts could not be read without a staged copy: %v", err)
+	}
+	remote := &net.TCPAddr{IP: net.ParseIP("192.168.0.4"), Port: 22}
+	if err := cb(piAddr, remote, known); err != nil {
+		t.Fatalf("the pinned key was refused: %v", err)
+	}
+	var keyErr *knownhosts.KeyError
+	if err := cb(piAddr, remote, other); !errors.As(err, &keyErr) || len(keyErr.Want) != 1 || keyErr.Want[0].Filename != path {
+		t.Fatalf("another key for a pinned host answered %v", err)
+	}
+}
+
+func TestAConnectionWorksWhenNoCopyCanBeStaged(t *testing.T) {
+	server := startTestSSHServer(t, func(string) (string, uint32) { return "ok", 0 })
+	t.Cleanup(server.cleanup)
+	writeKnownHostsForTest(t, server)
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	noStaging(t, nil)
+
+	target := serverAt(t, server.addr)
+	target.User, target.Password = "tester", "secret"
+	client, err := connect(target)
+	if err != nil {
+		t.Fatalf("connecting without a staged copy failed: %v", err)
+	}
+	client.Close()
+}
+
+// A line that goes bad between the two reads is caught by the second check,
+// against the line it is on.
+func TestTheSecondReadIsCheckedToo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	good := entry("192.168.0.4", newHostKey(t)) + "\n"
+	if err := os.WriteFile(path, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noStaging(t, func() {
+		if err := os.WriteFile(path, []byte(good+"192.168.0.9 ssh-ed25519 truncated\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	_, err := loadKnownHosts(path)
+	if err == nil || !strings.Contains(err.Error(), path+":2:") {
+		t.Fatalf("a line that went bad between the reads was not named: %v", err)
+	}
+}
+
+// Lines that still parse but are not the ones checked are not read either.
+func TestAFileThatChangedBetweenTheReadsIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(path, []byte(entry("192.168.0.4", newHostKey(t))+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noStaging(t, func() {
+		if err := os.WriteFile(path, []byte(entry("192.168.0.4", newHostKey(t))+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	_, err := loadKnownHosts(path)
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "changed while it was being read") {
+		t.Fatalf("a file that changed between the reads was not refused: %v", err)
+	}
+}
+
+// Read in place, a DSA line is skipped, and the host it pins would be trusted
+// on first use. Only that case is refused, saying what to do.
+func TestADSALineIsRefusedWhenNoCopyCanBeStaged(t *testing.T) {
+	home := isolatedHome(t)
+	server := startRecordingSSHServer(t)
+	content := entry("192.0.2.1", newHostKey(t)) + "\n" +
+		knownhosts.Normalize(server.addr) + " ssh-dss " + dsaKey + "\n"
+	path := writeKnownHosts(t, home, content)
+	noStaging(t, nil)
+
+	_, err := connect(keyAuthAt(t, server.addr))
+	if err == nil {
+		t.Fatal("connected to a DSA-pinned host with nowhere to stage the pin")
+	}
+	for _, want := range []string{path, "DSA", "$TMPDIR", "read-only file system"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal does not mention %q: %v", want, err)
+		}
+	}
+	assertUnchanged(t, path, content)
+}
