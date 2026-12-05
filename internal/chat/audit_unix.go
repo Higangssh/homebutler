@@ -4,6 +4,7 @@ package chat
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -21,4 +22,10 @@ func symlinkError(err error) error {
 		return errors.New("is a symbolic link, which the audit log does not follow")
 	}
 	return err
+}
+
+// extraLinks reports a file with more than one name.
+func extraLinks(info fs.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink > 1
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -83,6 +84,10 @@ type audit struct {
 	maxBytes int64
 	mu       sync.Mutex
 	now      func() time.Time
+	// writeLine and syncFile are f.Write and f.Sync, held so a test can cut
+	// a write short or count syncs.
+	writeLine func(f *os.File, b []byte) (int, error)
+	syncFile  func(f *os.File) error
 }
 
 func openAudit(path string, now func() time.Time, warn func(string)) (*audit, error) {
@@ -102,7 +107,11 @@ func openAudit(path string, now func() time.Time, warn func(string)) (*audit, er
 				path, info.Mode().Perm(), path))
 		}
 	}
-	return &audit{path: path, maxBytes: defaultAuditMaxBytes, now: now}, nil
+	return &audit{
+		path: path, maxBytes: defaultAuditMaxBytes, now: now,
+		writeLine: func(f *os.File, b []byte) (int, error) { return f.Write(b) },
+		syncFile:  func(f *os.File) error { return f.Sync() },
+	}, nil
 }
 
 // openAuditFile opens path for appending, creating it 0600 if it is not
@@ -126,6 +135,12 @@ func openAuditFile(path string) (*os.File, bool, error) {
 		_ = f.Close()
 		return nil, false, fmt.Errorf("audit log %s is not a regular file", path)
 	}
+	// A hard link is a second name for the same file, which may sit
+	// somewhere other accounts can read, or be a file that is not ours.
+	if extraLinks(info) {
+		_ = f.Close()
+		return nil, false, fmt.Errorf("audit log %s has another hard link; it must be a file of its own", path)
+	}
 	if created {
 		// The umask can only narrow 0600; this says exactly what it is.
 		if err := f.Chmod(0o600); err != nil {
@@ -138,7 +153,14 @@ func openAuditFile(path string) (*os.File, bool, error) {
 
 // write appends one entry, rotating first when it would take the file past
 // maxBytes. Its error is what the chat fails closed on.
-func (a *audit) write(e Entry) error {
+func (a *audit) write(e Entry) error { return a.append(e, false) }
+
+// writeSynced is write, then fsync. It is for the line written before an
+// approved call runs: the record the whole guarantee rests on, which has to
+// be on disk before the call can change anything.
+func (a *audit) writeSynced(e Entry) error { return a.append(e, true) }
+
+func (a *audit) append(e Entry, sync bool) error {
 	e.Time = a.now().UTC().Format(time.RFC3339Nano)
 	e.Command = readable(clip(e.Command, auditMaxField))
 	e.Result = readable(clip(e.Result, auditMaxField))
@@ -161,12 +183,32 @@ func (a *audit) write(e Entry) error {
 	if err != nil {
 		return err
 	}
-	_, werr := f.Write(line)
-	cerr := f.Close()
-	if werr != nil {
-		return fmt.Errorf("audit log: %w", werr)
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("audit log: %w", err)
 	}
-	return cerr
+	n, err := a.writeLine(f, line)
+	if err == nil && n < len(line) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		// Take the partial line back off, so the next entry starts on a
+		// line of its own instead of finishing this one's broken JSON.
+		terr := f.Truncate(info.Size())
+		_ = f.Close()
+		if terr != nil {
+			return fmt.Errorf("audit log: %w, and the partial line could not be removed: %v", err, terr)
+		}
+		return fmt.Errorf("audit log: %w", err)
+	}
+	if sync {
+		if err := a.syncFile(f); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("audit log: sync: %w", err)
+		}
+	}
+	return f.Close()
 }
 
 // readable escapes text that would not show as what it is. JSON keeps a

@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -16,6 +17,24 @@ func TestTheAuditLogMustBeARegularFile(t *testing.T) {
 	_, _, err := newAt(t, "/dev/null")
 	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("want /dev/null refused as not a regular file, got %v", err)
+	}
+}
+
+// A hard link is the same file under a second name, which could be anywhere
+// on the same filesystem and readable by anyone.
+func TestTheAuditLogMustNotBeHardLinked(t *testing.T) {
+	dir := t.TempDir()
+	other := filepath.Join(dir, "somewhere-else")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "audit.jsonl")
+	if err := os.Link(other, path); err != nil {
+		t.Skip("link:", err)
+	}
+	_, _, err := newAt(t, path)
+	if err == nil || !strings.Contains(err.Error(), "hard link") {
+		t.Fatalf("want a refusal naming the hard link, got %v", err)
 	}
 }
 

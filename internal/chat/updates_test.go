@@ -44,7 +44,7 @@ func TestGroupsAndChannelsAreIgnored(t *testing.T) {
 		t.Fatalf("want one noted line per chat, got %+v", entries)
 	}
 	for _, e := range entries {
-		if e.Decision != DecisionIgnored || e.Command != "" || e.UserID != 0 {
+		if e.Decision != DecisionIgnored || e.Command != "" || e.UserID != 0 || e.ChatID != 0 {
 			t.Errorf("a group update was recorded with more than that it happened: %+v", e)
 		}
 	}
@@ -65,39 +65,6 @@ func TestAMessageWithNoTextGetsNoReply(t *testing.T) {
 	}
 }
 
-// A command typed while homebutler was down arrives when it comes back. By
-// then nobody is waiting on it, and it must not become a fresh proposal.
-func TestStaleMessagesAreIgnored(t *testing.T) {
-	h := newHarness(t, capability.RiskWrite)
-
-	old := message(alice, aliceDM, "/restart nginx")
-	old.Message.Date = h.clock.Now().Add(-10 * time.Second).Unix() // before the chat started
-	h.deliver(old)
-
-	h.clock.Advance(10 * time.Minute)
-	late := message(alice, aliceDM, "/restart nginx")
-	late.Message.Date = h.clock.Now().Add(-3 * time.Minute).Unix() // after it started, too long ago
-	h.deliver(late)
-
-	if sent := h.tg.sentMessages(); len(sent) != 0 {
-		t.Fatalf("a stale command was answered: %+v", sent)
-	}
-	entries := h.entries()
-	if len(entries) != 2 {
-		t.Fatalf("want 2 entries, got %+v", entries)
-	}
-	for _, e := range entries {
-		if e.Decision != DecisionIgnored || !strings.Contains(e.Error, "before this chat could answer it") {
-			t.Errorf("audited as %+v", e)
-		}
-	}
-
-	fresh := message(alice, aliceDM, "/restart nginx")
-	fresh.Message.Date = h.clock.Now().Add(-30 * time.Second).Unix()
-	h.deliver(fresh)
-	h.proposal()
-}
-
 func raws(t *testing.T, updates ...any) []json.RawMessage {
 	t.Helper()
 	var out []json.RawMessage
@@ -116,8 +83,10 @@ func raws(t *testing.T, updates ...any) []json.RawMessage {
 	return out
 }
 
-func (h *harness) numbered(id int64, u tgUpdate) tgUpdate {
-	u = h.dated(u)
+// event is a message with its own message ID, so two of them are two events.
+func event(id int64, text string) tgUpdate {
+	u := message(alice, aliceDM, text)
+	u.Message.MessageID = id
 	u.UpdateID = id
 	return u
 }
@@ -133,7 +102,7 @@ func TestAnUndecodableUpdateDoesNotBlockTheBatch(t *testing.T) {
 			batch = append(batch, `{"update_id":4,"message":"not a message"}`)
 			continue
 		}
-		batch = append(batch, h.numbered(i, message(alice, aliceDM, "/help")))
+		batch = append(batch, event(i, "/help"))
 	}
 
 	if !h.bot.handleBatch(t.Context(), raws(t, batch...)) {
@@ -162,49 +131,17 @@ func TestAnUndecodableUpdateDoesNotBlockTheBatch(t *testing.T) {
 	}
 }
 
-// Telegram can start update_id again from a new value after a long quiet
-// spell. A batch entirely below the offset is that: it is handled, and the
-// offset follows it down.
-func TestUpdateIDsThatStartAgainAreFollowed(t *testing.T) {
-	h := newHarness(t, capability.RiskRead)
-	h.bot.offset = 900000
-
-	h.bot.handleBatch(t.Context(), raws(t,
-		h.numbered(5, message(alice, aliceDM, "/help")),
-		h.numbered(6, message(alice, aliceDM, "/help"))))
-
-	if n := len(h.tg.sentMessages()); n != 2 {
-		t.Fatalf("a restarted sequence was not handled: %d answers", n)
-	}
-	if h.bot.offset != 7 {
-		t.Errorf("offset %d, want 7", h.bot.offset)
-	}
-	// Below the offset in a batch that also has new updates: already handled.
-	h.bot.handleBatch(t.Context(), raws(t,
-		h.numbered(6, message(alice, aliceDM, "/help")),
-		h.numbered(7, message(alice, aliceDM, "/help"))))
-	if n := len(h.tg.sentMessages()); n != 3 {
-		t.Errorf("want only update 7 handled, %d answers", n)
-	}
-}
-
 // A server that keeps serving the same update makes no progress. That is
 // backed off from, not asked again at once for ever.
 func TestNoProgressBacksOff(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
 	h.tg.replay = true
+	stop := h.running()
 	h.push(message(alice, aliceDM, "/status"))
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- h.bot.Run(ctx) }()
 	time.Sleep(400 * time.Millisecond)
-	cancel()
-	<-done
+	stop()
 
-	h.tg.mu.Lock()
-	polls := len(h.tg.offsets)
-	h.tg.mu.Unlock()
+	polls := h.longPolls()
 	// 10ms doubling to 40ms is about a dozen polls in 400ms; a spin is
 	// thousands.
 	if polls > 25 {
@@ -223,9 +160,7 @@ func TestStoppingMidBatchLeavesTheRestUnconfirmed(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	h.bot.handleBatch(ctx, raws(t,
-		h.numbered(1, message(alice, aliceDM, "/help")),
-		h.numbered(2, message(alice, aliceDM, "/help"))))
+	h.bot.handleBatch(ctx, raws(t, event(1, "/help"), event(2, "/help")))
 
 	if h.bot.offset != 1 {
 		t.Errorf("offset moved to %d past updates that were not handled", h.bot.offset)
@@ -270,9 +205,7 @@ func TestAPanicIsContainedToItsUpdate(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
 	h.tools.panicOn = "system_status"
 
-	h.bot.handleBatch(t.Context(), raws(t,
-		h.numbered(1, message(alice, aliceDM, "/status")),
-		h.numbered(2, message(alice, aliceDM, "/help"))))
+	h.bot.handleBatch(t.Context(), raws(t, event(1, "/status"), event(2, "/help")))
 
 	if h.bot.offset != 3 {
 		t.Errorf("offset %d, want 3", h.bot.offset)

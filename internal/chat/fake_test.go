@@ -3,6 +3,7 @@ package chat
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,7 +159,14 @@ func (f *fakeTelegram) getUpdates(w http.ResponseWriter, r *http.Request, body [
 	for {
 		f.mu.Lock()
 		var out []json.RawMessage
-		if !f.replay {
+		if p.Offset < 0 && !f.replay {
+			// Telegram: a negative offset asks for that many of the newest
+			// updates and forgets everything before them.
+			keep := int(-p.Offset)
+			if len(f.queue) > keep {
+				f.queue = f.queue[len(f.queue)-keep:]
+			}
+		} else if !f.replay {
 			kept := f.queue[:0]
 			for _, u := range f.queue {
 				if u.id >= p.Offset {
@@ -351,10 +360,13 @@ func chatType(chatID int64) string {
 	return "supergroup"
 }
 
-// message is sent "now" unless its Date is set: deliver and push fill it in
-// from the harness clock.
+// nextMessageID gives each test message an ID of its own, as Telegram does;
+// two messages with one ID in one chat are one event to the dedupe.
+var nextMessageID atomic.Int64
+
 func message(from, chatID int64, text string) tgUpdate {
-	return tgUpdate{Message: &tgMessage{MessageID: 900, From: &tgUser{ID: from}, Chat: tgChat{ID: chatID, Type: chatType(chatID)}, Text: text}}
+	id := 900 + nextMessageID.Add(1)
+	return tgUpdate{Message: &tgMessage{MessageID: id, From: &tgUser{ID: from}, Chat: tgChat{ID: chatID, Type: chatType(chatID)}, Text: text}}
 }
 
 func press(from, chatID, messageID int64, data string) tgUpdate {
@@ -364,25 +376,47 @@ func press(from, chatID, messageID int64, data string) tgUpdate {
 	}}
 }
 
-func (h *harness) dated(u tgUpdate) tgUpdate {
-	if u.Message != nil && u.Message.Date == 0 {
-		m := *u.Message
-		m.Date = h.clock.Now().Unix()
-		u.Message = &m
-	}
-	return u
-}
-
 // deliver hands updates to the bot the way Run does, one at a time.
 func (h *harness) deliver(updates ...tgUpdate) {
 	h.t.Helper()
 	for _, u := range updates {
-		h.bot.handleSafely(h.t.Context(), h.dated(u))
+		h.bot.handleSafely(h.t.Context(), u)
 	}
 }
 
 func (h *harness) push(u tgUpdate) int64 {
-	return h.tg.push(h.dated(u))
+	return h.tg.push(u)
+}
+
+// longPolls counts the getUpdates calls that held the poll open, which the
+// startup drain never does.
+func (h *harness) longPolls() int {
+	h.tg.mu.Lock()
+	defer h.tg.mu.Unlock()
+	n := 0
+	for _, to := range h.tg.timeouts {
+		if to > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// running starts Run and waits until the startup drain is over and a long
+// poll is open, so what the test pushes next is not skipped as backlog. The
+// function it returns stops Run and fails the test if Run returned an error.
+func (h *harness) running() func() {
+	h.t.Helper()
+	ctx, cancel := context.WithCancel(h.t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.bot.Run(ctx) }()
+	waitFor(h.t, func() bool { return h.longPolls() > 0 })
+	return func() {
+		cancel()
+		if err := <-done; err != nil {
+			h.t.Errorf("Run returned %v", err)
+		}
+	}
 }
 
 func (h *harness) entries() []Entry {

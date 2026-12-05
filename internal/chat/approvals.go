@@ -247,7 +247,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 	// and the proposal keeps waiting for when it can.
 	before := entry
 	before.Decision, before.Result = DecisionApproved, "running"
-	if err := b.record(before); err != nil {
+	if err := b.recordSynced(before); err != nil {
 		b.answer(ctx, q.ID, "Not run: the audit log cannot be written.")
 		b.reply(ctx, p.chatID, "Not run: "+auditDown+". The proposal is still waiting. ("+err.Error()+")")
 		return
@@ -257,6 +257,16 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 	p.state = DecisionApproved
 	b.answer(ctx, q.ID, "Running "+p.call.Tool+".")
 	entry.Decision = DecisionApproved
+	defer func() {
+		// A call that panics is recorded as an error by handleSafely, which
+		// cannot see the proposal. Its buttons would stay on, answering
+		// "already approved" to a call nobody knows the outcome of.
+		if r := recover(); r != nil {
+			b.settle(ctx, p, b.proposalText(p)+fmt.Sprintf(
+				"\n\nApproved by %d, and it stopped with an internal error. It may have partly run; check before trying again.", user))
+			panic(r)
+		}
+	}()
 	result, err := b.tools.Execute(p.call)
 	if err != nil {
 		text := mcp.ErrorText(err)

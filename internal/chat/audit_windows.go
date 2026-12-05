@@ -4,6 +4,7 @@ package chat
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 )
 
@@ -23,3 +24,7 @@ func openNoFollow(path string, flag int, perm os.FileMode) (*os.File, error) {
 }
 
 func symlinkError(err error) error { return err }
+
+// extraLinks is not checked on Windows, where os.Stat does not report a
+// link count.
+func extraLinks(fs.FileInfo) bool { return false }

@@ -39,9 +39,7 @@ type tgMessage struct {
 	MessageID int64   `json:"message_id"`
 	From      *tgUser `json:"from,omitempty"`
 	Chat      tgChat  `json:"chat"`
-	// Date is when Telegram received it, in Unix seconds.
-	Date int64  `json:"date"`
-	Text string `json:"text,omitempty"`
+	Text      string  `json:"text,omitempty"`
 }
 
 type tgCallbackQuery struct {
@@ -199,6 +197,7 @@ func (c *client) getUpdates(ctx context.Context, offset int64, timeout time.Dura
 	var updates []json.RawMessage
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
+		"limit":           100,
 		"timeout":         int(timeout / time.Second),
 		"allowed_updates": []string{"message", "callback_query"},
 	}, &updates)

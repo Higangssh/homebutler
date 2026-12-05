@@ -395,12 +395,9 @@ func TestDestructiveNeedsTwoConfirmations(t *testing.T) {
 
 func TestOffsetAdvancesSoUpdatesAreNotHandledTwice(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
+	stop := h.running()
 	first := h.push(message(alice, aliceDM, "/help"))
 	second := h.push(message(alice, aliceDM, "/help"))
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- h.bot.Run(ctx) }()
 	waitFor(t, func() bool { return len(h.tg.sentMessages()) == 2 })
 	// The poll after the batch has to ask past it.
 	waitFor(t, func() bool {
@@ -408,8 +405,7 @@ func TestOffsetAdvancesSoUpdatesAreNotHandledTwice(t *testing.T) {
 		defer h.tg.mu.Unlock()
 		return len(h.tg.offsets) >= 2 && h.tg.offsets[len(h.tg.offsets)-1] == second+1
 	})
-	cancel()
-	<-done
+	stop()
 
 	h.tg.mu.Lock()
 	offsets := append([]int64(nil), h.tg.offsets...)
@@ -430,18 +426,10 @@ func TestOffsetAdvancesSoUpdatesAreNotHandledTwice(t *testing.T) {
 func TestAnUpdateServedTwiceIsHandledOnce(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
 	h.tg.replay = true
+	stop := h.running()
 	h.push(message(alice, aliceDM, "/status"))
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- h.bot.Run(ctx) }()
-	waitFor(t, func() bool {
-		h.tg.mu.Lock()
-		defer h.tg.mu.Unlock()
-		return len(h.tg.offsets) >= 4
-	})
-	cancel()
-	<-done
+	waitFor(t, func() bool { return h.longPolls() >= 4 })
+	stop()
 
 	if n := len(h.tools.executed()); n != 1 {
 		t.Fatalf("one update ran %d times", n)
@@ -450,18 +438,14 @@ func TestAnUpdateServedTwiceIsHandledOnce(t *testing.T) {
 
 func TestRunStopsCleanlyAndConfirmsWhatItHandled(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
-	id := h.push(message(alice, aliceDM, "/help"))
-
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- h.bot.Run(ctx) }()
+	waitFor(t, func() bool { return h.longPolls() >= 1 })
+	id := h.push(message(alice, aliceDM, "/help"))
 	waitFor(t, func() bool { return len(h.tg.sentMessages()) == 1 })
 	// Cancel while the next long poll is held open.
-	waitFor(t, func() bool {
-		h.tg.mu.Lock()
-		defer h.tg.mu.Unlock()
-		return len(h.tg.offsets) >= 2
-	})
+	waitFor(t, func() bool { return h.longPolls() >= 2 })
 	start := time.Now()
 	cancel()
 	select {
@@ -498,14 +482,10 @@ func TestConfirmOnStopTellsTelegramWhatWasHandled(t *testing.T) {
 func TestAFailingPollBacksOffAndRecovers(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
 	h.tg.failNext, h.tg.failStatus = 3, http.StatusBadGateway
+	stop := h.running()
 	h.push(message(alice, aliceDM, "/help"))
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- h.bot.Run(ctx) }()
 	waitFor(t, func() bool { return len(h.tg.sentMessages()) == 1 })
-	cancel()
-	<-done
+	stop()
 
 	if n := strings.Count(h.log.String(), "trying again"); n != 3 {
 		t.Errorf("want 3 failures logged, got %d:\n%s", n, h.log.String())
@@ -569,14 +549,10 @@ func TestTheTokenNeverReachesTheLogOrTheAuditFile(t *testing.T) {
 	t.Run("telegram refuses the token", func(t *testing.T) {
 		h := newHarness(t, capability.RiskRead)
 		h.tg.failNext, h.tg.failStatus = 2, http.StatusUnauthorized
+		stop := h.running()
 		h.push(message(alice, aliceDM, "/status"))
-
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- h.bot.Run(ctx) }()
 		waitFor(t, func() bool { return len(h.tg.sentMessages()) == 1 })
-		cancel()
-		<-done
+		stop()
 
 		assertNoToken(t, h.log.String())
 		if !strings.Contains(h.log.String(), "does not recognise notify.telegram.bot_token") {

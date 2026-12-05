@@ -33,7 +33,7 @@ func TestAServerIsCheckedBeforeItIsProposed(t *testing.T) {
 // executeTool's error. The chat refuses it before proposing.
 func TestAnUnknownToolIsRefusedBeforeItIsProposed(t *testing.T) {
 	h := newHarness(t, capability.RiskDestructive)
-	m := h.dated(message(alice, aliceDM, "/x"))
+	m := message(alice, aliceDM, "/x")
 	h.bot.request(t.Context(), m.Message, "/x", "no_such_tool", nil, nil)
 
 	sent := h.tg.sentMessages()

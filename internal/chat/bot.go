@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,10 +67,6 @@ const (
 	defaultMinBackoff  = time.Second
 	defaultMaxBackoff  = time.Minute
 
-	// maxMessageAge is how old a message can be and still be answered. A
-	// command typed while homebutler was down arrives when it comes back,
-	// and by then it is not a request anyone is waiting on.
-	maxMessageAge = 2 * time.Minute
 	// noteEvery is how often one stranger, one group or one unreadable
 	// update is written to the audit log. Anyone can message a bot, and
 	// without it the log is theirs to fill.
@@ -77,9 +74,13 @@ const (
 	// stopBudget is how long stopping may spend telling Telegram and the
 	// people with pending proposals.
 	stopBudget = 3 * time.Second
-	// seenIDs is how many recent update IDs are remembered, so an update
-	// served again after the IDs restart is not handled twice.
-	seenIDs = 1024
+	// handledFor is how long a handled message or press is remembered, so
+	// the same event served again is not handled twice.
+	handledFor = 10 * time.Minute
+	// drainRounds bounds the startup drain. Telegram keeps 24 hours of
+	// updates and serves 100 at a time, so a backlog this long is a bot
+	// being flooded; past it the chat starts from the newest update.
+	drainRounds = 100
 )
 
 // Bot is one long-polling chat.
@@ -91,7 +92,6 @@ type Bot struct {
 	audit     *audit
 	log       io.Writer
 	now       func() time.Time
-	started   time.Time
 	poll      time.Duration
 	ttl       time.Duration
 	minWait   time.Duration
@@ -108,12 +108,15 @@ type Bot struct {
 	// forget; anything between the two is handled but not yet confirmed.
 	offset    int64
 	confirmed int64
+	// drained is set once the backlog waiting at startup has been skipped;
+	// backlog counts what was skipped.
+	drained bool
+	backlog int
 
-	mu     sync.Mutex
-	noted  map[string]time.Time
-	seen   map[int64]bool
-	seenQ  []int64
-	logged map[string]bool
+	mu      sync.Mutex
+	noted   *window
+	handled *window
+	logged  map[string]bool
 }
 
 // New checks the options and opens the audit log.
@@ -158,14 +161,13 @@ func New(opts Options) (*Bot, error) {
 		tools:     opts.Tools,
 		log:       opts.Log,
 		now:       opts.Now,
-		started:   opts.Now(),
 		poll:      opts.PollTimeout,
 		ttl:       opts.ApprovalTTL,
 		minWait:   opts.MinBackoff,
 		maxWait:   opts.MaxBackoff,
 		approvals: newApprovals(),
-		noted:     map[string]time.Time{},
-		seen:      map[int64]bool{},
+		noted:     newWindow(noteEvery),
+		handled:   newWindow(handledFor),
 		logged:    map[string]bool{},
 	}
 	a, err := openAudit(opts.AuditPath, opts.Now, func(s string) { b.logf("warning: %s", s) })
@@ -202,6 +204,20 @@ func (b *Bot) Run(ctx context.Context) error {
 		len(b.allowed), b.maxRisk, b.audit.path)
 	defer b.stop()
 	wait := b.minWait
+	for !b.drained {
+		b.identify(ctx)
+		if err := b.drain(ctx); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			b.logf("%v; trying again in %s", err, wait)
+			if !sleep(ctx, wait) {
+				return nil
+			}
+			wait = min(wait*2, b.maxWait)
+		}
+	}
+	wait = b.minWait
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -300,49 +316,98 @@ func (b *Bot) confirm() {
 	b.confirmed = b.offset
 }
 
-// handleBatch handles one getUpdates answer and reports whether the offset
-// moved.
-func (b *Bot) handleBatch(ctx context.Context, raws []json.RawMessage) bool {
-	before := b.offset
+// drain skips the backlog Telegram was holding when the chat started, and
+// says how much it skipped in one audit line.
+//
+// Whatever was sent while homebutler was down is not a request anyone is
+// still waiting on, and a /restart typed an hour ago must not come back as
+// a fresh proposal. Deciding that from each message's date would depend on
+// this machine's clock: a fast one drops every command and the chat looks
+// dead, a slow one (a Pi before NTP) lets the backlog through. Skipping by
+// offset depends on nothing but Telegram. It also means everything after
+// this point is answered however late it is handled.
+func (b *Bot) drain(ctx context.Context) error {
+	for round := 0; round < drainRounds; round++ {
+		sent := b.offset
+		raws, err := b.api.getUpdates(ctx, b.offset, 0)
+		if err != nil {
+			return err
+		}
+		b.confirmed = sent
+		if len(raws) == 0 {
+			b.finishDrain("")
+			return nil
+		}
+		next, ok := nextOffset(raws)
+		if !ok {
+			break
+		}
+		b.backlog += len(raws)
+		b.offset = next
+	}
+	// Still more, or nothing readable to step past: start after the newest
+	// update instead. offset -1 asks Telegram for that one alone.
+	raws, err := b.api.getUpdates(ctx, -1, 0)
+	if err != nil {
+		return err
+	}
+	if next, ok := nextOffset(raws); ok {
+		b.offset = next
+	}
+	b.finishDrain("more than ")
+	return nil
+}
 
-	// Telegram may start update_id again from a new value after a long
-	// quiet spell. A batch whose every ID is below the offset is that, not
-	// a batch to ignore: ignoring it asks for the same updates for ever.
-	reset, anyID := b.offset > 0, false
+func (b *Bot) finishDrain(more string) {
+	b.drained = true
+	if b.backlog == 0 && more == "" {
+		return
+	}
+	what := fmt.Sprintf("%s%d update(s) waiting from before the chat started", more, b.backlog)
+	b.logf("skipped %s", what)
+	_ = b.record(Entry{Decision: DecisionSkipped, Result: what})
+}
+
+// nextOffset is one past the highest update_id in a batch. An update_id at
+// the top of int64 has no next; the offset stays on it, and the event
+// dedupe keeps it from being handled twice.
+func nextOffset(raws []json.RawMessage) (int64, bool) {
+	var top int64
+	found := false
 	for _, raw := range raws {
-		if id, ok := rawUpdateID(raw); ok {
-			anyID = true
-			if id >= b.offset {
-				reset = false
-			}
+		if id, ok := rawUpdateID(raw); ok && (!found || id > top) {
+			top, found = id, true
 		}
 	}
-	reset = reset && anyID
-	if reset {
-		b.logf("update IDs started again below %d; following the new sequence", b.offset)
+	if !found {
+		return 0, false
 	}
+	if top == math.MaxInt64 {
+		return top, true
+	}
+	return top + 1, true
+}
 
+// handleBatch handles one getUpdates answer and reports whether the offset
+// moved.
+//
+// Every update in the batch is handled unless the same event was handled
+// already, and the offset becomes one past the highest ID. Comparing IDs
+// against the offset decided nothing well: Telegram can start its IDs again
+// from a new value, and a batch mixing old and new numbers had some of it
+// skipped. What makes an update a repeat is its event — the message in its
+// chat, or the button press — not its number.
+func (b *Bot) handleBatch(ctx context.Context, raws []json.RawMessage) bool {
+	before := b.offset
 	for _, raw := range raws {
 		if ctx.Err() != nil {
-			// Stopping: what is left stays unconfirmed and is delivered to
-			// the next process.
-			break
+			// Stopping: the offset does not move past this batch.
+			return false
 		}
 		id, ok := rawUpdateID(raw)
 		if !ok {
 			b.note("skipped:no-id", Entry{Decision: DecisionSkipped, Error: "an update with no readable update_id"})
 			continue
-		}
-		if !reset && id < b.offset {
-			continue
-		}
-		if reset {
-			b.offset = id + 1
-		} else {
-			b.offset = max(b.offset, id+1)
-		}
-		if b.remember(id) {
-			continue // handled already, before the IDs started again
 		}
 		var u tgUpdate
 		if err := json.Unmarshal(raw, &u); err != nil {
@@ -350,26 +415,35 @@ func (b *Bot) handleBatch(ctx context.Context, raws []json.RawMessage) bool {
 				Error: "could not read the update: " + err.Error()})
 			continue
 		}
+		if key := eventKey(u); key != "" && b.handledAlready(key) {
+			continue
+		}
 		b.handleSafely(ctx, u)
+	}
+	if next, ok := nextOffset(raws); ok {
+		b.offset = next
 	}
 	return b.offset != before
 }
 
-// remember records an update ID as handled and reports whether it already
-// was.
-func (b *Bot) remember(id int64) bool {
+// eventKey names the event an update carries: a message by its chat and
+// message ID, a button press by the query ID Telegram gives it.
+func eventKey(u tgUpdate) string {
+	switch {
+	case u.Message != nil:
+		return "m:" + strconv.FormatInt(u.Message.Chat.ID, 10) + ":" + strconv.FormatInt(u.Message.MessageID, 10)
+	case u.CallbackQuery != nil && u.CallbackQuery.ID != "":
+		return "c:" + u.CallbackQuery.ID
+	}
+	return ""
+}
+
+// handledAlready records an event as handled and reports whether it was
+// within the last handledFor.
+func (b *Bot) handledAlready(key string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.seen[id] {
-		return true
-	}
-	b.seen[id] = true
-	b.seenQ = append(b.seenQ, id)
-	if len(b.seenQ) > seenIDs {
-		delete(b.seen, b.seenQ[0])
-		b.seenQ = b.seenQ[1:]
-	}
-	return false
+	return b.handled.recent(key, b.now())
 }
 
 // safely runs fn and turns a panic into a log line.
@@ -441,27 +515,26 @@ func (b *Bot) record(e Entry) error {
 	return nil
 }
 
+// recordSynced is record for the line an approved call waits on, which
+// is on disk before the call runs.
+func (b *Bot) recordSynced(e Entry) error {
+	if err := b.audit.writeSynced(e); err != nil {
+		b.logf("could not write the audit log: %v", err)
+		return err
+	}
+	return nil
+}
+
 // note records an entry at most once a minute per key: per stranger, per
 // group, per unreadable update. The first one says it happened; the rest
 // would only say it again.
 func (b *Bot) note(key string, e Entry) {
-	now := b.now()
 	b.mu.Lock()
-	last, ok := b.noted[key]
-	if ok && now.Sub(last) < noteEvery {
-		b.mu.Unlock()
-		return
-	}
-	b.noted[key] = now
-	if len(b.noted) > 4096 {
-		for k, t := range b.noted {
-			if now.Sub(t) >= noteEvery {
-				delete(b.noted, k)
-			}
-		}
-	}
+	recent := b.noted.recent(key, b.now())
 	b.mu.Unlock()
-	_ = b.record(e)
+	if !recent {
+		_ = b.record(e)
+	}
 }
 
 func (b *Bot) reply(ctx context.Context, chatID int64, text string) {
@@ -486,7 +559,9 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 		// Groups, supergroups and channels: nothing is run and nothing is
 		// said, and what was said there is not written down. Members who
 		// are not on the list would see every answer and every proposal.
-		b.note("chat:"+strconv.FormatInt(chatID, 10), Entry{ChatID: chatID, Decision: DecisionIgnored,
+		// The chat is not named either: the line says a group spoke, not
+		// which one. The key still rate-limits per chat.
+		b.note("chat:"+strconv.FormatInt(chatID, 10), Entry{Decision: DecisionIgnored,
 			Error: "not a private chat"})
 		return
 	}
@@ -503,13 +578,6 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Decision: DecisionIgnored, Error: "no text"})
 		return
 	}
-	sent := time.Unix(m.Date, 0)
-	if sent.Before(b.started.Truncate(time.Second)) || b.now().Sub(sent) > maxMessageAge {
-		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionIgnored,
-			Error: "sent at " + sent.UTC().Format(time.RFC3339) + ", before this chat could answer it"})
-		return
-	}
-
 	// Before the text is split: strings.Fields treats U+2028 as a space,
 	// so a line separator would otherwise vanish into an argument boundary.
 	if !displaySafe(text) {
