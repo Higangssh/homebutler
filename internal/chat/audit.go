@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Decision is what happened to one request. The words are written to the
@@ -223,12 +225,35 @@ func (a *audit) append(e Entry, sync bool) error {
 // readable escapes text that would not show as what it is. JSON keeps a
 // right-to-left override as the character itself, and a person reading the
 // log with cat or less would see the line reordered by it.
+//
+// Only the characters that would mislead are escaped, so the rest of a
+// message in Korean or Persian stays readable: a line break as \n, a tab
+// as \t, and any other control, format, separator or blank-looking
+// character as its code point, such as \u202e.
 func readable(s string) string {
-	if displaySafe(s) {
+	if displaySafe(s) && !strings.ContainsFunc(s, blankLookalike) {
 		return s
 	}
-	q := strconv.QuoteToASCII(s)
-	return q[1 : len(q)-1]
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == utf8.RuneError:
+			b.WriteString(`\ufffd`)
+		case unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || blankLookalike(r):
+			if r > 0xFFFF {
+				fmt.Fprintf(&b, `\U%08x`, r)
+			} else {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // argsJSON is a call's arguments as the audit log records them.

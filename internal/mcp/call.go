@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 
 	"github.com/Higangssh/homebutler/internal/capability"
 	"github.com/Higangssh/homebutler/internal/config"
@@ -112,6 +113,15 @@ func (s *Server) Check(call Call) error {
 	if !ok {
 		return fmt.Errorf("unknown tool: %s", call.Tool)
 	}
+	// An argument the schema does not declare would be ignored when the
+	// call runs, and shown when it is proposed: a name a model chose, such
+	// as "Risk", reads as part of the proposal and does nothing.
+	for _, name := range sortedKeys(call.Args) {
+		// server has rules of its own below, with a better answer.
+		if _, declared := c.Tool.InputSchema.Properties[name]; !declared && name != "server" {
+			return fmt.Errorf("tool %q has no argument %q", call.Tool, name)
+		}
+	}
 	if err := validateContainerArgs(call.Tool, call.Args); err != nil {
 		return err
 	}
@@ -133,6 +143,15 @@ func (s *Server) Check(call Call) error {
 		return fmt.Errorf("tool %q cannot be pointed at a server", call.Tool)
 	}
 	return nil
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // ErrorText is what a failed call answers with. Most errors are their own

@@ -130,12 +130,25 @@ func (m *memory) note(chatID int64, text string) {
 	}
 }
 
-func (m *memory) takeNotes(c *conversation) []string {
+// pendingNotes are the outcomes the model has not yet been told about in
+// a turn that finished. They stay on the conversation until one does:
+// a turn the provider failed, or that stopped short, told the model
+// nothing it can be counted as having read.
+func (m *memory) pendingNotes(c *conversation) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := c.notes
-	c.notes = nil
-	return n
+	return append([]string(nil), c.notes...)
+}
+
+// delivered drops the first n notes, once a turn that carried them has
+// been answered.
+func (m *memory) delivered(c *conversation, n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n > len(c.notes) {
+		n = len(c.notes)
+	}
+	c.notes = c.notes[n:]
 }
 
 func (m *memory) keep(c *conversation, turn []json.RawMessage) {
@@ -310,7 +323,8 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 
 	conv := b.memory.get(chatID, b.now())
 	question := text
-	if notes := b.memory.takeNotes(conv); len(notes) > 0 {
+	notes := b.memory.pendingNotes(conv)
+	if len(notes) > 0 {
 		question = strings.Join(notes, "\n\n") + "\n\nThe user's message:\n" + text
 	}
 	t := &turn{m: m, text: text}
@@ -394,6 +408,7 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 	if kept != nil {
 		b.memory.keep(conv, kept)
 	}
+	b.memory.delivered(conv, len(notes))
 	entry.Decision = DecisionAllowed
 	entry.Result = fmt.Sprintf("answered after %d tool call(s), %d tokens", t.calls, t.tokens)
 	if err := b.record(entry); err != nil {

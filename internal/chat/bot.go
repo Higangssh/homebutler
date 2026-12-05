@@ -779,7 +779,7 @@ func freeTextSafe(s string) bool {
 func argsSafe(v any) bool {
 	switch t := v.(type) {
 	case string:
-		return displaySafe(t) && plainSpaces(t)
+		return argShowable(t) && plainSpaces(t)
 	case map[string]any:
 		for k, x := range t {
 			if !plainName(k) || !argsSafe(x) {
@@ -794,6 +794,49 @@ func argsSafe(v any) bool {
 		}
 	}
 	return true
+}
+
+// argShowable reports whether every character of a displayed argument is
+// one a person can see and tell apart: printable (which already leaves out
+// control, format and separator characters, and every space but U+0020),
+// not one of the characters that render as nothing or as a blank, and not
+// beginning with a combining mark, which would join the opening quote.
+func argShowable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for i, r := range s {
+		if !unicode.IsPrint(r) || blankLookalike(r) {
+			return false
+		}
+		if i == 0 && unicode.Is(unicode.M, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// blankLookalike is a printable character that shows as nothing, or as a
+// space, in most fonts: the Hangul fillers, the Braille blank, variation
+// selectors and the other invisible marks. unicode.IsPrint counts them as
+// letters, marks or symbols.
+func blankLookalike(r rune) bool {
+	switch {
+	case r == 0x034F, // combining grapheme joiner
+		r == 0x115F, r == 0x1160, r == 0x3164, r == 0xFFA0, // Hangul fillers
+		r == 0x2800,              // Braille pattern blank
+		r == 0x17B4, r == 0x17B5, // Khmer inherent vowels
+		r >= 0x180B && r <= 0x180F,   // Mongolian variation selectors and vowel separator
+		r >= 0xFE00 && r <= 0xFE0F,   // variation selectors
+		r >= 0xE0100 && r <= 0xE01EF, // variation selectors supplement
+		r >= 0x200B && r <= 0x200F,   // zero-width characters and marks
+		r >= 0x2060 && r <= 0x206F,   // word joiner and invisible operators
+		r == 0xFEFF,                  // zero-width no-break space
+		r == 0x1D159,                 // musical null notehead
+		r >= 0x1D173 && r <= 0x1D17A: // musical format characters
+		return true
+	}
+	return false
 }
 
 func plainSpaces(s string) bool {

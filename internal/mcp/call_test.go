@@ -66,6 +66,7 @@ func TestCheckRefusesWhatCouldNotRun(t *testing.T) {
 		{"docker_restart", map[string]any{"name": "nginx", "server": "rpi5"}, ""},
 		{"docker_restart", map[string]any{"name": "nginx", "server": "here"}, ""},
 		{"system_status", nil, ""},
+		{"docker_restart", map[string]any{"name": "nginx", "Risk": "read"}, `tool "docker_restart" has no argument "Risk"`},
 	}
 	for _, tc := range cases {
 		err := s.Check(Call{Tool: tc.tool, Args: tc.args})
