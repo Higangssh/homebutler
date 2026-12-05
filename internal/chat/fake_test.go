@@ -39,6 +39,7 @@ type fakeTelegram struct {
 	sent      []sentMessage
 	edits     []sentMessage
 	answers   []map[string]any
+	actions   []map[string]any
 	// failNext makes that many getUpdates calls fail with this status.
 	failNext   int
 	failStatus int
@@ -61,11 +62,12 @@ type queued struct {
 }
 
 type sentMessage struct {
-	ChatID    int64       `json:"chat_id"`
-	MessageID int64       `json:"message_id"`
-	Text      string      `json:"text"`
-	ParseMode string      `json:"parse_mode"`
-	Markup    *tgKeyboard `json:"reply_markup"`
+	ChatID    int64          `json:"chat_id"`
+	MessageID int64          `json:"message_id"`
+	Text      string         `json:"text"`
+	ParseMode string         `json:"parse_mode"`
+	Markup    *tgKeyboard    `json:"reply_markup"`
+	Preview   map[string]any `json:"link_preview_options"`
 }
 
 func newFakeTelegram(t *testing.T) *fakeTelegram {
@@ -118,6 +120,13 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		ok(w, true)
 	case "getMe":
 		ok(w, map[string]any{"id": 42, "is_bot": true, "username": "homebutler_bot"})
+	case "sendChatAction":
+		var m map[string]any
+		_ = json.Unmarshal(body, &m)
+		f.mu.Lock()
+		f.actions = append(f.actions, m)
+		f.mu.Unlock()
+		ok(w, true)
 	case "answerCallbackQuery":
 		var m map[string]any
 		_ = json.Unmarshal(body, &m)
@@ -241,15 +250,25 @@ type countingTools struct {
 	mu      sync.Mutex
 	runs    []mcp.Call
 	panicOn string
+	// answers replaces what a tool returns, for a result a test writes.
+	answers map[string]any
+	// delay makes every call take this long, for the turn's time limit.
+	delay time.Duration
 }
 
 func (c *countingTools) Execute(call mcp.Call) (any, error) {
 	c.mu.Lock()
 	c.runs = append(c.runs, call)
 	panicking := c.panicOn == call.Tool
+	answer, canned := c.answers[call.Tool]
+	delay := c.delay
 	c.mu.Unlock()
+	time.Sleep(delay)
 	if panicking {
 		panic("a tool fell over")
+	}
+	if canned {
+		return answer, nil
 	}
 	return c.Server.Execute(call)
 }
@@ -315,6 +334,13 @@ const (
 
 func newHarness(t *testing.T, maxRisk capability.Risk, allowed ...int64) *harness {
 	t.Helper()
+	return newHarnessWith(t, maxRisk, nil, allowed...)
+}
+
+// newHarnessWith is newHarness with the options changed by set before the
+// bot is made.
+func newHarnessWith(t *testing.T, maxRisk capability.Risk, set func(*Options), allowed ...int64) *harness {
+	t.Helper()
 	if len(allowed) == 0 {
 		allowed = []int64{alice}
 	}
@@ -327,7 +353,7 @@ func newHarness(t *testing.T, maxRisk capability.Risk, allowed ...int64) *harnes
 	auditPath := filepath.Join(t.TempDir(), "chat", "audit.jsonl")
 	clock := &fakeClock{now: time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)}
 	log := &syncBuffer{}
-	bot, err := New(Options{
+	opts := Options{
 		Token:        testToken,
 		APIURL:       tg.srv.URL,
 		AllowedUsers: allowed,
@@ -339,7 +365,11 @@ func newHarness(t *testing.T, maxRisk capability.Risk, allowed ...int64) *harnes
 		PollTimeout:  time.Second,
 		MinBackoff:   10 * time.Millisecond,
 		MaxBackoff:   40 * time.Millisecond,
-	})
+	}
+	if set != nil {
+		set(&opts)
+	}
+	bot, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

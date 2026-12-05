@@ -120,7 +120,7 @@ depending on yet. These four had writes shipped against them.
 | **Order within a list** | Unless a field says otherwise. Sort what you depend on |
 | **The dashboard's HTML, CSS and bundle** | The routes it calls are frozen; what it renders with them is not |
 | **Unknown config keys** | They are ignored with a warning today. How that warning reads may change |
-| **The chat's audit log** | The keys of `~/.homebutler/chat/audit.jsonl` and the words its `decision` can hold are documented for a person reading the file, not frozen. They will change while the chat grows a model and alerts with buttons in #434. A log meant for parsing would need a schema version, and this one has none on purpose |
+| **The chat's audit log** | The keys of `~/.homebutler/chat/audit.jsonl` and the words its `decision` can hold are documented for a person reading the file, not frozen. They will change while the chat grows alerts with buttons in #434, as they did when it gained a model and `via`, `provider` and `model`. A log meant for parsing would need a schema version, and this one has none on purpose |
 | **Anything undocumented** | A field nobody wrote down is not a contract. If you depend on one, open an issue and it can become one |
 
 ## Still allowed after 1.0

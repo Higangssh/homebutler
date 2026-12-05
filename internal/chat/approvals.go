@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +38,20 @@ type approval struct {
 	// answered approval stays in the map for a while so a replayed button
 	// is told what happened to it rather than that it never existed.
 	state Decision
+	// via is viaModel for a call a model proposed, with the provider and
+	// model it came from, which every line about it records. Its outcome
+	// is also kept for the model's next message in the chat.
+	via      string
+	provider string
+	model    string
+}
+
+// stamp marks an entry about this approval with where it came from.
+func (p *approval) stamp(e Entry) Entry {
+	if p.via != "" {
+		e.Via, e.Provider, e.Model = p.via, p.provider, p.model
+	}
+	return e
 }
 
 type approvals struct {
@@ -94,23 +110,69 @@ func humanDuration(d time.Duration) string {
 // proposalText is what a person approves. Everything in it was checked by
 // request to be shown whole and as typed.
 func (b *Bot) proposalText(p *approval) string {
-	args := "{}"
-	if raw, err := json.Marshal(p.call.Args); err == nil && len(p.call.Args) > 0 {
-		args = string(raw)
+	args := showArgs(p.call.Args)
+	if p.via == viaModel {
+		return fmt.Sprintf("Proposed by the model: %s\nArguments:\n%s\nRisk: %s\nFrom %d's message: %s\nOnly they can answer, within %s.",
+			p.call.Tool, args, p.call.Risk, p.userID, quoteForProposal(p.command), humanDuration(b.ttl))
 	}
-	return fmt.Sprintf("Proposed: %s\nArguments: %s\nRisk: %s\nAsked by %d with %s. Only they can answer, within %s.",
+	return fmt.Sprintf("Proposed: %s\nArguments:\n%s\nRisk: %s\nAsked by %d with %s. Only they can answer, within %s.",
 		p.call.Tool, args, p.call.Risk, p.userID, p.command, humanDuration(b.ttl))
+}
+
+// showArgs is the arguments as a block of their own: one argument a line,
+// indented, its name bare and its value as JSON, so a string is always in
+// quotes with any quote inside it escaped. Text a model chose, such as a
+// name containing "Risk: read" or `", "server": "x`, stays inside its quotes
+// on its own line and cannot read as the proposal's structure. vet has
+// already refused keys that are not plain names and strings with control,
+// format or unusual space characters, so nothing here is changed to show it:
+// what is shown is what runs.
+func showArgs(args map[string]any) string {
+	if len(args) == 0 {
+		return "  (none)"
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		var v bytes.Buffer
+		enc := json.NewEncoder(&v)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(args[k]); err != nil {
+			fmt.Fprintf(&b, "  %s = (cannot be shown: %v)", k, err)
+			continue
+		}
+		fmt.Fprintf(&b, "  %s = %s", k, strings.TrimSuffix(v.String(), "\n"))
+	}
+	return b.String()
+}
+
+// quoteForProposal is the message a model proposal came from, short enough
+// that the proposal always fits one message whole, on one line, with
+// anything that would not show as itself escaped. It is not what runs; the
+// tool and arguments are, and are never shortened or changed.
+func quoteForProposal(text string) string {
+	return "\"" + clip(readable(strings.Join(strings.Fields(text), " ")), 120) + "\""
 }
 
 const auditDown = "the audit log cannot be written, and nothing above read runs without it"
 
-func (b *Bot) propose(ctx context.Context, m *tgMessage, command string, call mcp.Call, entry Entry) {
+// propose sends a call for the person who asked to approve, and reports
+// the approval's ID and whether it was sent. via is viaModel when a model
+// asked for the call, "" for a command.
+func (b *Bot) propose(ctx context.Context, m *tgMessage, command string, call mcp.Call, entry Entry, via string) (string, bool) {
 	id, err := newApprovalID()
 	if err != nil {
 		b.reply(ctx, m.Chat.ID, "Could not make an approval for this, so nothing was run.")
 		entry.Decision, entry.Error = DecisionRefused, "no approval id: "+err.Error()
 		_ = b.record(entry)
-		return
+		return "", false
 	}
 	now := b.now()
 	p := &approval{
@@ -118,24 +180,28 @@ func (b *Bot) propose(ctx context.Context, m *tgMessage, command string, call mc
 		userID: m.From.ID, chatID: m.Chat.ID,
 		created: now, expires: now.Add(b.ttl), stage: 1,
 	}
+	if via == viaModel {
+		p.via, p.provider, p.model = viaModel, b.model.Provider, b.model.Model
+	}
 
 	entry.Decision, entry.Approval = DecisionProposed, id
-	if err := b.record(entry); err != nil {
+	if err := b.record(p.stamp(entry)); err != nil {
 		b.reply(ctx, p.chatID, "Not proposed: "+auditDown+". ("+err.Error()+")")
-		return
+		return "", false
 	}
 	msgID, err := b.api.sendMessage(ctx, p.chatID, fitMessage(b.proposalText(p)), stageOneKeyboard(id))
 	if err != nil {
 		b.logf("could not send a proposal: %v", err)
 		entry.Decision, entry.Error = DecisionRefused, "the proposal could not be sent"
-		_ = b.record(entry)
-		return
+		_ = b.record(p.stamp(entry))
+		return "", false
 	}
 	p.messageID = msgID
 
 	b.approvals.mu.Lock()
 	b.approvals.m[id] = p
 	b.approvals.mu.Unlock()
+	return id, true
 }
 
 func (b *Bot) answer(ctx context.Context, id, text string) {
@@ -192,6 +258,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 		return
 	}
 	entry.Command, entry.Tool, entry.Args, entry.Risk = p.command, p.call.Tool, argsJSON(p.call.Args), string(p.call.Risk)
+	entry = p.stamp(entry)
 
 	if p.state != "" {
 		b.answer(ctx, q.ID, fmt.Sprintf("This was already %s.", p.state))
@@ -222,6 +289,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 		b.answer(ctx, q.ID, "Declined.")
 		entry.Decision = DecisionDeclined
 		_ = b.record(entry)
+		b.noteOutcome(p, "was declined by the user and did not run", nil)
 		return
 	case actionApprove:
 		if p.stage != 1 {
@@ -273,12 +341,14 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 		b.settle(ctx, p, b.proposalText(p)+fmt.Sprintf("\n\nApproved by %d, and it failed: %s", user, text))
 		entry.Error = text
 		_ = b.record(entry)
+		b.noteOutcome(p, "was approved by the user and failed: "+text, nil)
 		return
 	}
 	out := jsonText(result)
 	b.settle(ctx, p, b.proposalText(p)+fmt.Sprintf("\n\nApproved by %d and ran.\n%s", user, out))
 	entry.Result = strings.Join(strings.Fields(out), " ")
 	_ = b.record(entry)
+	b.noteOutcome(p, "was approved by the user and ran", result)
 }
 
 // firstConfirmation moves a destructive proposal to its second step. The
@@ -308,8 +378,9 @@ func (b *Bot) firstConfirmation(ctx context.Context, q *tgCallbackQuery, p *appr
 func (b *Bot) expire(ctx context.Context, p *approval, outcome, why string) {
 	p.state = DecisionExpired
 	_ = b.edit(ctx, p, b.proposalText(p)+"\n\n"+outcome, nil)
-	_ = b.record(Entry{UserID: p.userID, ChatID: p.chatID, Command: p.command, Tool: p.call.Tool,
-		Args: argsJSON(p.call.Args), Risk: string(p.call.Risk), Decision: DecisionExpired, Approval: p.id, Error: why})
+	_ = b.record(p.stamp(Entry{UserID: p.userID, ChatID: p.chatID, Command: p.command, Tool: p.call.Tool,
+		Args: argsJSON(p.call.Args), Risk: string(p.call.Risk), Decision: DecisionExpired, Approval: p.id, Error: why}))
+	b.noteOutcome(p, "expired without an answer and did not run", nil)
 }
 
 // sweep expires what nobody answered, so the buttons come off the message and

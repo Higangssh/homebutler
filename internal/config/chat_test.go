@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,5 +92,80 @@ chat:
 		if s.Name == "chat" && (!s.Present || !strings.Contains(s.Summary, "0 allowed users")) {
 			t.Errorf("chat section: %+v", s)
 		}
+	}
+}
+
+func TestChatModelProblems(t *testing.T) {
+	cases := []struct {
+		name   string
+		model  ChatModelConfig
+		fields []string
+	}{
+		{"anthropic", ChatModelConfig{Provider: "anthropic", Model: "claude-opus-5-5", APIKey: "k"}, nil},
+		{"ollama", ChatModelConfig{Provider: "openai-compatible", Model: "qwen3", BaseURL: "http://127.0.0.1:11434/v1"}, nil},
+		{"no provider", ChatModelConfig{Model: "m"}, []string{"chat.model.provider"}},
+		{"unknown provider", ChatModelConfig{Provider: "gemini", Model: "m"}, []string{"chat.model.provider"}},
+		{"no model", ChatModelConfig{Provider: "openai", APIKey: "k"}, []string{"chat.model.model"}},
+		{"hosted without a key", ChatModelConfig{Provider: "openai", Model: "m"}, []string{"chat.model.api_key"}},
+		{"compatible without a url", ChatModelConfig{Provider: "openai-compatible", Model: "m"}, []string{"chat.model.base_url"}},
+		{"not a url", ChatModelConfig{Provider: "openai-compatible", Model: "m", BaseURL: "ollama:11434"}, []string{"chat.model.base_url"}},
+		{"a key in the clear", ChatModelConfig{Provider: "anthropic", Model: "m", APIKey: "k", BaseURL: "http://proxy.example.com"}, []string{"chat.model.base_url"}},
+		{"a key over http on the LAN", ChatModelConfig{Provider: "openai-compatible", Model: "m", APIKey: "k", BaseURL: "http://192.168.1.20:8000/v1"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.model
+			cfg := Config{Chat: ChatConfig{Model: &m}}
+			var fields []string
+			for _, f := range cfg.ChatProblems() {
+				fields = append(fields, f.Field)
+			}
+			if strings.Join(fields, ",") != strings.Join(tc.fields, ",") {
+				t.Errorf("fields %v, want %v", fields, tc.fields)
+			}
+		})
+	}
+}
+
+// Whether a model may read container logs. Only an address that cannot be
+// anywhere else counts as local without saying so.
+func TestChatModelIsLocal(t *testing.T) {
+	yes, no := true, false
+	cases := []struct {
+		model ChatModelConfig
+		want  bool
+	}{
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "http://127.0.0.1:11434/v1"}, true},
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "http://localhost:8080/v1"}, true},
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "http://[::1]:8080/v1"}, true},
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "http://192.168.1.20:8000/v1"}, true},
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "http://10.0.0.5/v1"}, true},
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "http://ollama.lan/v1"}, false},
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "https://api.together.xyz/v1"}, false},
+		{ChatModelConfig{Provider: "openai-compatible", BaseURL: "http://192.168.1.20:4000", Local: &no}, false},
+		{ChatModelConfig{Provider: "anthropic"}, false},
+		{ChatModelConfig{Provider: "openai", BaseURL: "http://10.0.0.5:4000/v1"}, false},
+		{ChatModelConfig{Provider: "openai", BaseURL: "https://gateway.example.com/v1", Local: &yes}, true},
+	}
+	for _, tc := range cases {
+		if got := tc.model.IsLocal(); got != tc.want {
+			t.Errorf("%s %s local=%v: IsLocal %v, want %v", tc.model.Provider, tc.model.BaseURL, tc.model.Local, got, tc.want)
+		}
+	}
+}
+
+// api_key is a credential like bot_token: it makes the config subject to
+// the 0600 rule, and is never serialized.
+func TestChatModelKeyIsASecret(t *testing.T) {
+	cfg := &Config{Chat: ChatConfig{Model: &ChatModelConfig{Provider: "anthropic", Model: "m", APIKey: "sk-ant-secret"}}}
+	if !hasSecrets(cfg) {
+		t.Error("a config holding chat.model.api_key is not treated as holding a secret")
+	}
+	b, err := json.Marshal(cfg.Chat.Model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "sk-ant-secret") {
+		t.Errorf("the key was serialized: %s", b)
 	}
 }

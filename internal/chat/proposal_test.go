@@ -24,7 +24,7 @@ func TestAServerIsCheckedBeforeItIsProposed(t *testing.T) {
 
 	h.deliver(message(alice, aliceDM, "/restart nginx rpi5"))
 	prop, _ := h.proposal()
-	if !strings.Contains(prop.Text, `"server":"rpi5"`) {
+	if !strings.Contains(prop.Text, `server = "rpi5"`) {
 		t.Errorf("a configured server was not proposed: %q", prop.Text)
 	}
 }

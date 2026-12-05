@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Higangssh/homebutler/internal/capability"
+	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/mcp"
 )
 
@@ -37,6 +38,9 @@ type Tools interface {
 	Prepare(name string, args map[string]any) (mcp.Call, error)
 	Check(call mcp.Call) error
 	Execute(call mcp.Call) (any, error)
+	// ListTools is what the ceiling allows, as tools/list shows it. It is
+	// the list a model is offered.
+	ListTools() []capability.Definition
 }
 
 // Options configures a Bot. Token, AllowedUsers, Tools and AuditPath are
@@ -53,6 +57,18 @@ type Options struct {
 	// Log receives operational lines: started, a poll that failed, a
 	// message that could not be sent. Nil discards them.
 	Log io.Writer
+
+	// Model answers messages that are not commands. Nil answers commands
+	// only.
+	Model *ModelOptions
+	// OllamaURL is where to look for a local Ollama to mention when no
+	// model is configured. Empty does not look.
+	OllamaURL string
+	// MaxToolCalls, TurnTimeout and TurnTokens bound one message the model
+	// answers. Zero takes the default.
+	MaxToolCalls int
+	TurnTimeout  time.Duration
+	TurnTokens   int
 
 	Now         func() time.Time
 	PollTimeout time.Duration
@@ -97,6 +113,20 @@ type Bot struct {
 	minWait   time.Duration
 	maxWait   time.Duration
 	approvals *approvals
+
+	// model is the configured model and llm speaks to it; llm is nil when
+	// there is none, and the chat answers commands only.
+	model        ModelOptions
+	llm          provider
+	memory       *memory
+	maxToolCalls int
+	turnTimeout  time.Duration
+	turnTokens   int
+
+	ollamaURL   string
+	ollamaOnce  sync.Once
+	ollamaFound bool
+	ollamaTold  map[int64]bool
 
 	// username is the bot's own, from getMe. Until it is known no
 	// /cmd@name is taken as addressed to this bot.
@@ -154,6 +184,15 @@ func New(opts Options) (*Bot, error) {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
+	if opts.MaxToolCalls <= 0 {
+		opts.MaxToolCalls = defaultMaxToolCalls
+	}
+	if opts.TurnTimeout <= 0 {
+		opts.TurnTimeout = defaultTurnTimeout
+	}
+	if opts.TurnTokens <= 0 {
+		opts.TurnTokens = defaultTurnTokens
+	}
 	b := &Bot{
 		api:       newClient(opts.APIURL, opts.Token, opts.PollTimeout),
 		allowed:   slices.Clone(opts.AllowedUsers),
@@ -169,6 +208,27 @@ func New(opts Options) (*Bot, error) {
 		noted:     newWindow(noteEvery),
 		handled:   newWindow(handledFor),
 		logged:    map[string]bool{},
+
+		memory:       newMemory(),
+		maxToolCalls: opts.MaxToolCalls,
+		turnTimeout:  opts.TurnTimeout,
+		turnTokens:   opts.TurnTokens,
+		ollamaURL:    opts.OllamaURL,
+		ollamaTold:   map[int64]bool{},
+	}
+	if opts.Model != nil {
+		llm, err := newProvider(*opts.Model)
+		if err != nil {
+			return nil, err
+		}
+		b.model, b.llm = *opts.Model, llm
+		// local: true is the operator's word, and it is taken: but on an
+		// address that is not local it sends container logs off the
+		// network, which is worth saying every time the chat starts.
+		if base := b.model.baseURL(); b.model.Local && !config.LocalAddress(base) {
+			b.logf("warning: chat.model.local is true, but %s is not a local address; container logs will be sent to it",
+				safeHost(base))
+		}
 	}
 	a, err := openAudit(opts.AuditPath, opts.Now, func(s string) { b.logf("warning: %s", s) })
 	if err != nil {
@@ -202,6 +262,13 @@ func (b *Bot) logOnce(key, format string, args ...any) {
 func (b *Bot) Run(ctx context.Context) error {
 	b.logf("answering %d allowed user(s) in private chats on Telegram, max_risk %s, audit log %s",
 		len(b.allowed), b.maxRisk, b.audit.path)
+	if b.llm != nil {
+		where := "hosted: tools that return container logs are not offered to it"
+		if b.model.Local {
+			where = "local"
+		}
+		b.logf("questions in plain words go to %s model %s (%s)", b.model.Provider, b.model.Model, where)
+	}
 	defer b.stop()
 	wait := b.minWait
 	for !b.drained {
@@ -578,6 +645,21 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Decision: DecisionIgnored, Error: "no text"})
 		return
 	}
+	// Words for the model are not a command and are never shown in a
+	// proposal as they are, so they keep their lines, tabs and the format
+	// characters ordinary writing needs: a Persian ZWNJ, an emoji's ZWJ.
+	// What a proposal shows is checked on its own, in vet, and the message
+	// it quotes is escaped there.
+	if b.llm != nil && !strings.HasPrefix(text, "/") {
+		if !freeTextSafe(text) {
+			b.reply(ctx, chatID, "Refused: the message contains control characters. Nothing was sent to the model.")
+			_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused,
+				Error: "control characters"})
+			return
+		}
+		b.converse(ctx, m, text)
+		return
+	}
 	// Before the text is split: strings.Fields treats U+2028 as a space,
 	// so a line separator would otherwise vanish into an argument boundary.
 	if !displaySafe(text) {
@@ -591,6 +673,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 	if !strings.HasPrefix(fields[0], "/") {
 		b.reply(ctx, chatID, "For now I answer commands only. /help lists them.")
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused, Error: "not a command"})
+		b.offerOllama(ctx, chatID)
 		return
 	}
 	cmd, to, addressed := strings.Cut(strings.ToLower(fields[0]), "@")
@@ -603,7 +686,22 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 
 	switch cmd {
 	case "/start", "/help":
-		b.reply(ctx, chatID, helpText+fmt.Sprintf("\n\nchat.max_risk is %s: anything classed above it is refused.", b.maxRisk))
+		help := helpText
+		if b.llm != nil {
+			help += "\n/new — forget this conversation and start again\n\n" + fmt.Sprintf(
+				"Anything else is answered by %s %s, which calls these same tools. It can propose a change for you to approve, and cannot run one itself.",
+				b.model.Provider, b.model.Model)
+		}
+		b.reply(ctx, chatID, help+fmt.Sprintf("\n\nchat.max_risk is %s: anything classed above it is refused.", b.maxRisk))
+		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionAllowed})
+	case "/new":
+		if b.llm == nil {
+			b.reply(ctx, chatID, "I don't know that one. /help lists what I answer.")
+			_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused, Error: "unknown command"})
+			return
+		}
+		b.memory.reset(chatID)
+		b.reply(ctx, chatID, "Started a new conversation. Nothing said before this is remembered.")
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionAllowed})
 	case "/status":
 		b.request(ctx, m, text, "system_status", nil, renderStatus)
@@ -659,13 +757,32 @@ func displaySafe(s string) bool {
 	return true
 }
 
+// freeTextSafe is the check on words sent to a model: valid UTF-8 with no
+// control characters but line breaks and tabs.
+func freeTextSafe(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+// argsSafe reports whether arguments show in a proposal as exactly what
+// runs. Every string is display-safe, and its spaces are single plain
+// spaces: a no-break space, an ideographic space or a run of them reads as
+// one space and is not one. Every key is a plain name, since a key is shown
+// unquoted.
 func argsSafe(v any) bool {
 	switch t := v.(type) {
 	case string:
-		return displaySafe(t)
+		return argShowable(t) && plainSpaces(t)
 	case map[string]any:
 		for k, x := range t {
-			if !displaySafe(k) || !argsSafe(x) {
+			if !plainName(k) || !argsSafe(x) {
 				return false
 			}
 		}
@@ -679,51 +796,141 @@ func argsSafe(v any) bool {
 	return true
 }
 
-// request runs a read and proposes anything above one. Every path through it
-// writes one audit entry, and nothing above read gets past a failed one.
-func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, args map[string]any, render func(any) string) {
-	user, chatID := m.From.ID, m.Chat.ID
-	entry := Entry{UserID: user, ChatID: chatID, Command: command, Tool: tool}
-	if c, ok := capability.For(tool); ok {
-		entry.Risk = string(c.Risk)
+// argShowable reports whether every character of a displayed argument is
+// one a person can see and tell apart: printable (which already leaves out
+// control, format and separator characters, and every space but U+0020),
+// not one of the characters that render as nothing or as a blank, and not
+// beginning with a combining mark, which would join the opening quote.
+func argShowable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
 	}
-	refuse := func(why, logged string) {
-		b.reply(ctx, chatID, "Refused: "+why+" Nothing was run.")
-		entry.Decision, entry.Error = DecisionRefused, logged
-		_ = b.record(entry)
+	for i, r := range s {
+		if !unicode.IsPrint(r) || blankLookalike(r) {
+			return false
+		}
+		if i == 0 && unicode.Is(unicode.M, r) {
+			return false
+		}
 	}
+	return true
+}
 
-	if !displaySafe(command) || !argsSafe(map[string]any(args)) {
-		refuse("the request contains control or formatting characters, which would make the proposal read differently from what runs.",
-			"control or formatting characters")
-		return
+// blankLookalike is a printable character that shows as nothing, or as a
+// space, in most fonts: the Hangul fillers, the Braille blank, variation
+// selectors and the other invisible marks. unicode.IsPrint counts them as
+// letters, marks or symbols.
+func blankLookalike(r rune) bool {
+	switch {
+	case r == 0x034F, // combining grapheme joiner
+		r == 0x115F, r == 0x1160, r == 0x3164, r == 0xFFA0, // Hangul fillers
+		r == 0x2800,              // Braille pattern blank
+		r == 0x17B4, r == 0x17B5, // Khmer inherent vowels
+		r >= 0x180B && r <= 0x180F,   // Mongolian variation selectors and vowel separator
+		r >= 0xFE00 && r <= 0xFE0F,   // variation selectors
+		r >= 0xE0100 && r <= 0xE01EF, // variation selectors supplement
+		r >= 0x200B && r <= 0x200F,   // zero-width characters and marks
+		r >= 0x2060 && r <= 0x206F,   // word joiner and invisible operators
+		r == 0xFEFF,                  // zero-width no-break space
+		r == 0x1D159,                 // musical null notehead
+		r >= 0x1D173 && r <= 0x1D17A: // musical format characters
+		return true
 	}
-	entry.Args = argsJSON(args)
-	if utf8.RuneCountInString(command) > maxCommandRunes || len(entry.Args) > maxArgsBytes {
-		refuse("the request is longer than a proposal can show in full.", "too long to show")
-		return
+	return false
+}
+
+func plainSpaces(s string) bool {
+	prev := false
+	for _, r := range s {
+		space := unicode.IsSpace(r)
+		if space && (r != ' ' || prev) {
+			return false
+		}
+		prev = space
+	}
+	return true
+}
+
+func plainName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// verdict is what the gate made of a call: the call to run, or why not.
+// refused is said to a person, logged goes to the audit log.
+type verdict struct {
+	call    mcp.Call
+	args    json.RawMessage
+	risk    string
+	refused string
+	logged  string
+}
+
+// vet puts a call through every check that comes before running or
+// proposing it, for a command and for a model alike: characters that would
+// make it read as something else, a size a proposal could not show whole,
+// the ceiling (Prepare), and the tool's own rules and the server it names
+// (Check). Nothing reaches a proposal without passing all of them.
+func (b *Bot) vet(tool string, args map[string]any, command string) verdict {
+	v := verdict{}
+	if c, ok := capability.For(tool); ok {
+		v.risk = string(c.Risk)
+	}
+	refuse := func(why, logged string) verdict {
+		v.refused, v.logged = why, logged
+		return v
+	}
+	if !displaySafe(tool) || !displaySafe(command) || !argsSafe(map[string]any(args)) {
+		return refuse("the request contains control or formatting characters, which would make the proposal read differently from what runs.",
+			"control or formatting characters")
+	}
+	v.args = argsJSON(args)
+	if utf8.RuneCountInString(command) > maxCommandRunes || len(v.args) > maxArgsBytes || utf8.RuneCountInString(tool) > maxCommandRunes {
+		return refuse("the request is longer than a proposal can show in full.", "too long to show")
 	}
 
 	call, err := b.tools.Prepare(tool, args)
 	if err != nil {
 		var refusal *mcp.Refusal
 		if errors.As(err, &refusal) {
-			refuse(fmt.Sprintf("%s is classed %s, and chat.max_risk is %s.", tool, refusal.Risk, refusal.MaxRisk),
+			return refuse(fmt.Sprintf("%s is classed %s, and chat.max_risk is %s.", tool, refusal.Risk, refusal.MaxRisk),
 				fmt.Sprintf("above chat.max_risk %s", refusal.MaxRisk))
-		} else {
-			refuse(err.Error()+".", err.Error())
 		}
-		return
+		return refuse(err.Error()+".", err.Error())
 	}
-	entry.Args = argsJSON(call.Args)
-	entry.Risk = string(call.Risk)
+	v.args = argsJSON(call.Args)
+	v.risk = string(call.Risk)
 	if err := b.tools.Check(call); err != nil {
-		refuse(err.Error()+".", err.Error())
+		return refuse(err.Error()+".", err.Error())
+	}
+	v.call = call
+	return v
+}
+
+// request runs a read and proposes anything above one. Every path through it
+// writes one audit entry, and nothing above read gets past a failed one.
+func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, args map[string]any, render func(any) string) {
+	user, chatID := m.From.ID, m.Chat.ID
+	entry := Entry{UserID: user, ChatID: chatID, Command: command, Tool: tool}
+	v := b.vet(tool, args, command)
+	entry.Args, entry.Risk = v.args, v.risk
+	if v.refused != "" {
+		b.reply(ctx, chatID, "Refused: "+v.refused+" Nothing was run.")
+		entry.Decision, entry.Error = DecisionRefused, v.logged
+		_ = b.record(entry)
 		return
 	}
+	call := v.call
 
 	if call.Risk != capability.RiskRead {
-		b.propose(ctx, m, command, call, entry)
+		b.propose(ctx, m, command, call, entry, "")
 		return
 	}
 
