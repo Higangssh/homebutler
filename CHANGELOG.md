@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.11.0](https://github.com/Higangssh/homebutler/compare/v1.10.0...v1.11.0) - 2026-12-05
+
+**The SSH library homebutler is built on stopped reading DSA keys and started skipping known_hosts lines it cannot parse, which would have let a host whose pinned line was corrupt be trusted again on first use; known_hosts stays as strict as it was, and `install status` answers in one state for an app with more than one service.**
+
+Two things to check before upgrading. If `~/.ssh/known_hosts` still pins a server only with a DSA (`ssh-dss`) key, that server is refused with a message saying so instead of `SSH HOST KEY CHANGED`; check its fingerprint and run `homebutler trust <name> --reset`. And a server presenting a host certificate that lists no principals now fails to connect: reissue it with the host's name as a principal.
+
 ### ⚠️ Behavior changes
 
 - **A host whose only lines in `~/.ssh/known_hosts` involve DSA (`ssh-dss`) is refused with its own message** (#432). That covers a DSA key, a DSA certificate, a certificate signed by a DSA authority, and a DSA `@cert-authority` line. golang.org/x/crypto 0.59 no longer reads DSA keys at all. Such a host used to be refused as `SSH HOST KEY CHANGED`, because the DSA key never matched the one the server presented. It now says known_hosts pins the host only with DSA, which homebutler can no longer check, and points to `homebutler trust <name> --reset` once you have checked the fingerprint. It is still never trusted on first use. A DSA line for some other host blocks nothing. A malformed DSA line, certificates included, still stops the file and names the line, as before. Keeping that pin takes a temporary copy of known_hosts; where none can be written, such as a container with a read-only root and no writable `$TMPDIR`, a known_hosts with a DSA line is refused and the message says to make `$TMPDIR` writable or remove the DSA lines. Without a DSA line, known_hosts is read where it is, as before
