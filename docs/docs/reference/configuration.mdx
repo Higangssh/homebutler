@@ -210,6 +210,17 @@ Notification channels, all off until configured. A channel is used only when its
 | `ntfy` | `url`, `topic`, `token` | `url` and `topic` required. `token` is for a protected topic. |
 | `gotify` | `url`, `token` | Both required. `token` is an application token. |
 
+## chat
+
+The [Telegram chat](/monitoring/chat). It answers through `notify.telegram.bot_token`, which it needs.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Run the chat inside `watch start`, and let `homebutler chat` start. |
+| `allowed_users` | list of integers | none | Telegram user IDs that may use the chat. Required when `enabled` is `true`; the chat refuses to start without it. A negative number is a group's chat ID and is an error. |
+| `max_risk` | string | `read` | Highest tool class the chat offers: `read`, `write` or `destructive`. Anything above `read` is proposed and runs only on Approve. |
+| `audit_log` | string | `~/.homebutler/chat/audit.jsonl` | Append-only JSON lines file of every request. Created with mode `0600`; a symbolic link, a hard link or anything but a regular file is refused. Directories above it are not checked. Rotated to `audit.jsonl.1` at 10 MB. Nothing above `read` runs when it cannot be written. |
+
 ## watch
 
 Settings for [`watch`](/monitoring/watch). All keys are optional.
@@ -307,9 +318,16 @@ alerts:
       action: restart
       cooldown: 5m
 notify:
+  telegram:
+    bot_token: "<bot-token>"
+    chat_id: "<chat-id>"
   ntfy:
     url: https://ntfy.example.com
     topic: homelab
+chat:
+  enabled: true
+  allowed_users: [123456789]
+  max_risk: write
 watch:
   notify:
     enabled: true

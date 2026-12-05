@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -428,40 +427,22 @@ func (s *Server) handleToolCall(req *jsonRPCRequest) {
 		return
 	}
 
-	ok, forced := s.allowed(params.Name)
-	if !ok {
-		c, _ := capability.For(params.Name)
+	call, err := s.Prepare(params.Name, params.Arguments)
+	if err != nil {
 		s.writeResult(req.ID, toolsCallResult{
 			ResultType: "complete",
-			Content: []contentItem{{Type: "text", Text: fmt.Sprintf(
-				"tool %q is not available: this server was started with --max-risk %s, and %s is classed %s",
-				params.Name, s.maxRisk, params.Name, c.Risk)}},
-			IsError: true,
-			Meta:    responseMeta{ServerInfo: serverInfo{Name: "homebutler", Version: s.version}},
+			Content:    []contentItem{{Type: "text", Text: err.Error()}},
+			IsError:    true,
+			Meta:       responseMeta{ServerInfo: serverInfo{Name: "homebutler", Version: s.version}},
 		})
 		return
 	}
-	if len(forced) > 0 {
-		args := make(map[string]any, len(params.Arguments)+len(forced))
-		for k, v := range params.Arguments {
-			args[k] = v
-		}
-		for k, v := range forced {
-			args[k] = v
-		}
-		params.Arguments = args
-	}
 
-	result, toolErr := s.executeTool(params.Name, params.Arguments)
+	result, toolErr := s.Execute(call)
 	if toolErr != nil {
-		text := toolErr.Error()
-		if errors.Is(toolErr, system.ErrContainerCannotSeeHost) {
-			// The sentence serve shows, which names both ways out.
-			text = system.ContainerCannotSeeHost
-		}
 		s.writeResult(req.ID, toolsCallResult{
 			ResultType: "complete",
-			Content:    []contentItem{{Type: "text", Text: text}},
+			Content:    []contentItem{{Type: "text", Text: ErrorText(toolErr)}},
 			IsError:    true,
 			Meta:       responseMeta{ServerInfo: serverInfo{Name: "homebutler", Version: s.version}},
 		})

@@ -28,6 +28,7 @@ type Config struct {
 	Backup    BackupConfig          `yaml:"backup,omitempty"`
 	BackupDir string                `yaml:"backup_dir,omitempty"`
 	Web       WebConfig             `yaml:"web,omitempty"`
+	Chat      ChatConfig            `yaml:"chat,omitempty"`
 
 	// Certificates lists host:port TLS endpoints whose certificate doctor
 	// reads for expiry and name. Proxmox endpoints are checked without being

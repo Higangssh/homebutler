@@ -81,7 +81,7 @@ func (r *ValidationResult) add(severity, field, message, hint string) {
 }
 
 // topLevelKeys mirrors the yaml tags on Config, in the order they are reported.
-var topLevelKeys = []string{"servers", "proxmox", "wake", "alerts", "notify", "watch", "backup", "backup_dir", "web", "certificates", "doctor"}
+var topLevelKeys = []string{"servers", "proxmox", "wake", "alerts", "notify", "watch", "backup", "backup_dir", "web", "chat", "certificates", "doctor"}
 
 // Validate resolves the config the same way every other command does, then
 // reports what it found without applying it. It never contacts a remote
@@ -154,6 +154,7 @@ func Validate(explicit string) *ValidationResult {
 	r.checkBackupDir(cfg)
 	r.checkCertificates(cfg)
 	r.checkDoctor(cfg)
+	r.checkChat(cfg)
 
 	r.Valid = r.Errors() == 0
 	return r
@@ -488,6 +489,16 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 			return "no token · dashboard is read-only"
 		}
 		return "token set · dashboard can edit the config"
+
+	case "chat":
+		c := cfg.Chat
+		if !c.Enabled {
+			if present {
+				return "off"
+			}
+			return "not set"
+		}
+		return fmt.Sprintf("on · %s · max_risk=%s", plural(len(c.AllowedUsers), "allowed user"), c.Risk())
 
 	case "doctor":
 		u := cfg.Doctor.ImageUpdates
