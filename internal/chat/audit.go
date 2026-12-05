@@ -60,7 +60,16 @@ type Entry struct {
 	Approval string          `json:"approval,omitempty"`
 	Result   string          `json:"result,omitempty"`
 	Error    string          `json:"error,omitempty"`
+	// Via is "model" for a call a model asked for and for a message it
+	// answered, with the provider and model ID it went to. A command
+	// leaves all three out. The API key is never here.
+	Via      string `json:"via,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
 }
+
+// viaModel marks an entry that came from a model rather than a command.
+const viaModel = "model"
 
 // auditMaxField bounds the free text in one entry. An entry is a record of
 // what happened rather than a copy of what was returned.

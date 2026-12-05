@@ -220,6 +220,11 @@ The [Telegram chat](/monitoring/chat). It answers through `notify.telegram.bot_t
 | `allowed_users` | list of integers | none | Telegram user IDs that may use the chat. Required when `enabled` is `true`; the chat refuses to start without it. A negative number is a group's chat ID and is an error. |
 | `max_risk` | string | `read` | Highest tool class the chat offers: `read`, `write` or `destructive`. Anything above `read` is proposed and runs only on Approve. |
 | `audit_log` | string | `~/.homebutler/chat/audit.jsonl` | Append-only JSON lines file of every request. Created with mode `0600`; a symbolic link, a hard link or anything but a regular file is refused. Directories above it are not checked. Rotated to `audit.jsonl.1` at 10 MB. Nothing above `read` runs when it cannot be written. |
+| `model.provider` | string | none | The model that answers messages that are not commands: `anthropic`, `openai`, or `openai-compatible` for Ollama, llama.cpp, vLLM and the like. Without a `model` block the chat answers commands only. See [questions in plain words](/monitoring/chat#questions-in-plain-words). |
+| `model.model` | string | none | The provider's model ID. Required with `model`. A frontier model is recommended. |
+| `model.api_key` | string | none | The provider's key. Required for `anthropic` and `openai`. Kept like `bot_token`: the config must be mode `0600`, and the key is never logged, audited or shown. |
+| `model.base_url` | string | the provider's API | The API's address. Required for `openai-compatible`, such as `http://127.0.0.1:11434/v1` for Ollama. A key is refused over plain `http` to an address that is not local. |
+| `model.local` | boolean | inferred | Whether the model may read container logs. Unset, an `openai-compatible` `base_url` at `localhost` or a loopback, private or link-local IP address is local, and everything else is hosted. Set `false` for a private address that forwards to a hosted provider. |
 
 ## watch
 

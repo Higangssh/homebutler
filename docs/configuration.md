@@ -176,10 +176,28 @@ chat:
   allowed_users: [123456789]    # Telegram user IDs; required, no default lets anyone in
   max_risk: read                # read, write or destructive; above read asks first
   audit_log: ~/.homebutler/chat/audit.jsonl   # the default; append-only, 0600, rotated at 10 MB
+  model:                        # optional; without it the chat answers commands only
+    provider: anthropic         # anthropic, openai, or openai-compatible (Ollama, llama.cpp, vLLM)
+    model: claude-opus-5-5
+    api_key: "<api-key>"        # kept like bot_token; the config must be 0600
+    base_url: ""                # required for openai-compatible, e.g. http://127.0.0.1:11434/v1
+    local: false                # unset: openai-compatible at localhost or a private IP is local
 ```
 
 `homebutler chat` refuses to start, and `config validate` reports an error,
-when the chat is enabled with no `allowed_users` or without a bot token.
+when the chat is enabled with no `allowed_users` or without a bot token, or
+when `model` names no provider or model, lacks the key `anthropic` and
+`openai` need, or would send a key over plain http to an address that is not
+local.
+
+With `model`, a message that is not a command is answered by that model
+through homebutler's tools. It runs reads itself and can only propose
+anything above `read`, through the same approval a `/restart` gets. A model
+that is not local is never sent raw container logs: `docker_logs` is not
+offered to it, `watch_history` and `incident_context` lose `include_logs`,
+and log fields are taken out of any result it is sent. See the
+[chat docs](https://docs.homebutler.dev/monitoring/chat#questions-in-plain-words)
+for which tools that leaves, and why a frontier model is recommended.
 
 ## Alert Thresholds
 

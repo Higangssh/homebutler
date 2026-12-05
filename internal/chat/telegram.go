@@ -261,3 +261,9 @@ func (c *client) answerCallbackQuery(ctx context.Context, id, text string) error
 	}
 	return c.call(ctx, "answerCallbackQuery", params, nil)
 }
+
+// sendChatAction shows "typing…" in the chat for five seconds, or until a
+// message is sent, whichever comes first.
+func (c *client) sendChatAction(ctx context.Context, chatID int64, action string) error {
+	return c.call(ctx, "sendChatAction", map[string]any{"chat_id": chatID, "action": action}, nil)
+}

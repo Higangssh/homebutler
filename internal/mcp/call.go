@@ -86,6 +86,13 @@ func effectiveRisk(name string, args map[string]any) capability.Risk {
 	return c.Risk
 }
 
+// ListTools is tools/list for this server's ceiling: the tools Prepare
+// allows, as an MCP client would be shown them. The chat offers a model the
+// same list, so a model cannot be shown a tool an agent would not be.
+func (s *Server) ListTools() []capability.Definition {
+	return s.listedTools()
+}
+
 // Execute runs a call Prepare allowed.
 func (s *Server) Execute(call Call) (any, error) {
 	return s.executeTool(call.Tool, call.Args)

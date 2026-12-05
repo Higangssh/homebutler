@@ -1,0 +1,305 @@
+package chat
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Higangssh/homebutler/internal/capability"
+)
+
+const testAPIKey = "sk-ant-test-0123456789abcdefSECRET"
+
+// step is one scripted answer from a fake model: words, tool calls, or an
+// HTTP error. The fake writes it in whichever API shape it speaks.
+type step struct {
+	text   string
+	calls  []fakeCall
+	tokens int
+	// status and errBody make the answer an API error.
+	status  int
+	errBody string
+	// delay holds the answer back, for the turn's time limit.
+	delay time.Duration
+	// stop overrides the stop reason: "refusal" or "max_tokens".
+	stop string
+}
+
+type fakeCall struct {
+	name string
+	args map[string]any
+}
+
+func say(text string) step { return step{text: text} }
+
+func call(name string, args map[string]any) step {
+	return step{calls: []fakeCall{{name, args}}}
+}
+
+// fakeModel is the Anthropic Messages API or OpenAI's chat completions API,
+// answering from a script. Every request body is kept so a test can read
+// what the model was sent: the tools it was offered, and what came back.
+type fakeModel struct {
+	t      *testing.T
+	kind   string
+	srv    *httptest.Server
+	mu     sync.Mutex
+	script []step
+	// then answers once the script is used up.
+	then     func(n int) step
+	requests []map[string]any
+	headers  []http.Header
+	paths    []string
+	nextID   int
+}
+
+func newFakeModel(t *testing.T, kind string, script ...step) *fakeModel {
+	t.Helper()
+	f := &fakeModel{t: t, kind: kind, script: script}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeModel) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var req map[string]any
+	_ = json.Unmarshal(body, &req)
+	f.mu.Lock()
+	f.requests = append(f.requests, req)
+	f.headers = append(f.headers, r.Header.Clone())
+	f.paths = append(f.paths, r.URL.Path)
+	n := len(f.requests)
+	var s step
+	switch {
+	case len(f.script) > 0:
+		s, f.script = f.script[0], f.script[1:]
+	case f.then != nil:
+		s = f.then(n)
+	default:
+		s = say("done")
+	}
+	f.mu.Unlock()
+
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if s.status != 0 {
+		w.WriteHeader(s.status)
+		_, _ = io.WriteString(w, s.errBody)
+		return
+	}
+	if s.tokens == 0 {
+		s.tokens = 100
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if f.kind == ProviderAnthropic {
+		_ = json.NewEncoder(w).Encode(f.anthropicAnswer(s))
+	} else {
+		_ = json.NewEncoder(w).Encode(f.openAIAnswer(s))
+	}
+}
+
+func (f *fakeModel) id() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	return fmt.Sprintf("call_%d", f.nextID)
+}
+
+func (f *fakeModel) anthropicAnswer(s step) map[string]any {
+	// A thinking block first, as current Claude models send one, which has
+	// to come back unchanged on the next request.
+	content := []any{map[string]any{"type": "thinking", "thinking": "", "signature": "sig-abc"}}
+	if s.text != "" {
+		content = append(content, map[string]any{"type": "text", "text": s.text})
+	}
+	stop := "end_turn"
+	for _, c := range s.calls {
+		content = append(content, map[string]any{"type": "tool_use", "id": f.id(), "name": c.name, "input": c.args})
+		stop = "tool_use"
+	}
+	if s.stop != "" {
+		stop = s.stop
+	}
+	return map[string]any{
+		"id": "msg_1", "type": "message", "role": "assistant", "content": content, "stop_reason": stop,
+		"usage": map[string]any{"input_tokens": s.tokens / 2, "output_tokens": s.tokens - s.tokens/2},
+	}
+}
+
+func (f *fakeModel) openAIAnswer(s step) map[string]any {
+	msg := map[string]any{"role": "assistant", "content": s.text}
+	finish := "stop"
+	var calls []any
+	for _, c := range s.calls {
+		args, _ := json.Marshal(c.args)
+		calls = append(calls, map[string]any{"id": f.id(), "type": "function",
+			"function": map[string]any{"name": c.name, "arguments": string(args)}})
+		finish = "tool_calls"
+	}
+	if len(calls) > 0 {
+		msg["tool_calls"] = calls
+	}
+	switch s.stop {
+	case "refusal":
+		msg["refusal"] = "I can't help with that."
+	case "max_tokens":
+		finish = "length"
+	}
+	return map[string]any{
+		"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finish}},
+		"usage":   map[string]any{"total_tokens": s.tokens},
+	}
+}
+
+func (f *fakeModel) requestCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.requests)
+}
+
+func (f *fakeModel) request(i int) map[string]any {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if i < 0 {
+		i += len(f.requests)
+	}
+	if i < 0 || i >= len(f.requests) {
+		f.t.Fatalf("no request %d; the model was asked %d times", i, len(f.requests))
+	}
+	return f.requests[i]
+}
+
+// raw is request i as JSON text, for looking for a string anywhere in it.
+func (f *fakeModel) raw(i int) string {
+	b, _ := json.Marshal(f.request(i))
+	return string(b)
+}
+
+// offered lists the tool names request i offered, with each tool's
+// argument names.
+func (f *fakeModel) offered(i int) map[string][]string {
+	req := f.request(i)
+	out := map[string][]string{}
+	tools, _ := req["tools"].([]any)
+	for _, t := range tools {
+		m := t.(map[string]any)
+		var name string
+		var schema map[string]any
+		if f.kind == ProviderAnthropic {
+			name, _ = m["name"].(string)
+			schema, _ = m["input_schema"].(map[string]any)
+		} else {
+			fn := m["function"].(map[string]any)
+			name, _ = fn["name"].(string)
+			schema, _ = fn["parameters"].(map[string]any)
+		}
+		props, _ := schema["properties"].(map[string]any)
+		var args []string
+		for k := range props {
+			args = append(args, k)
+		}
+		out[name] = args
+	}
+	return out
+}
+
+// modelHarness is a harness whose bot answers plain words with a fake
+// model of the given kind.
+func modelHarness(t *testing.T, kind string, maxRisk capability.Risk, local bool, script ...step) (*harness, *fakeModel) {
+	t.Helper()
+	fm := newFakeModel(t, kind, script...)
+	base := fm.srv.URL
+	if kind != ProviderAnthropic {
+		base += "/v1"
+	}
+	h := newHarnessWith(t, maxRisk, func(o *Options) {
+		o.Model = &ModelOptions{Provider: kind, Model: "test-model", APIKey: testAPIKey, BaseURL: base, Local: local}
+	})
+	return h, fm
+}
+
+// bothShapes runs a test once against each API shape.
+func bothShapes(t *testing.T, test func(t *testing.T, kind string)) {
+	for _, kind := range []string{ProviderAnthropic, ProviderOpenAI} {
+		t.Run(kind, func(t *testing.T) { test(t, kind) })
+	}
+}
+
+// lastText is the text of the last message sent to the chat.
+func (h *harness) lastText() string {
+	h.t.Helper()
+	sent := h.tg.sentMessages()
+	if len(sent) == 0 {
+		h.t.Fatal("nothing was sent to the chat")
+	}
+	return sent[len(sent)-1].Text
+}
+
+// proposals counts the messages sent with buttons.
+func (h *harness) proposals() int {
+	n := 0
+	for _, m := range h.tg.sentMessages() {
+		if m.Markup != nil && len(m.Markup.InlineKeyboard) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// modelEntries are the audit lines a model's calls made.
+func (h *harness) modelEntries() []Entry {
+	var out []Entry
+	for _, e := range h.entries() {
+		if e.Via == viaModel && e.Tool != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// lastUserContent is what the last user message of a request said, in
+// either shape, as text.
+func lastUserContent(req map[string]any) string {
+	msgs, _ := req["messages"].([]any)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i].(map[string]any)
+		if m["role"] != "user" {
+			continue
+		}
+		b, _ := json.Marshal(m["content"])
+		return string(b)
+	}
+	return ""
+}
+
+func countRole(req map[string]any, role string) int {
+	msgs, _ := req["messages"].([]any)
+	n := 0
+	for _, m := range msgs {
+		if m.(map[string]any)["role"] == role {
+			n++
+		}
+	}
+	return n
+}
+
+func hasString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

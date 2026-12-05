@@ -1,13 +1,13 @@
 ---
 title: Telegram chat
-description: Ask homebutler for status, a report, what changed or a doctor check from a private Telegram chat, and approve a container restart from your phone. Only the Telegram users you list can use it, and anything above read waits for an Approve.
+description: Ask homebutler for status, a report, what changed or a doctor check from a private Telegram chat, in commands or in plain words answered by a model you choose, and approve a container restart from your phone. Only the Telegram users you list can use it, and anything above read waits for an Approve.
 ---
 
 # Telegram chat
 
 This page shows how to ask homebutler questions from Telegram and approve what it does about the answer. The chat uses the bot that already sends your [notifications](/monitoring/notifications), answers only the Telegram users you list, in a private chat with the bot, and runs nothing above `read` until the person who asked taps **Approve**.
 
-This first version answers commands. Questions in plain words, answered by a model you choose, are the next part of [#434](https://github.com/Higangssh/homebutler/issues/434).
+It answers [commands](#commands) on its own. With a [model configured](#questions-in-plain-words), it also answers questions in plain words, such as "what changed since yesterday?", by calling the same tools.
 
 ## Turn it on
 
@@ -47,9 +47,79 @@ Send these to the bot in a private chat.
 | `/doctor` | The findings from [`doctor`](/changes/doctor) that are not a pass. |
 | `/restart <container> [server]` | Proposes `docker_restart`. Needs `max_risk: write` or above. |
 | `/stop <container> [server]` | Proposes `docker_stop`. Destructive, so it needs `max_risk: destructive` and asks twice. |
+| `/new` | With a model configured: forget the conversation and start again. |
 | `/help` | The list, and the current `max_risk`. |
 
 `/status@your_bot` works too. A command addressed to another bot, such as `/status@other_bot`, is not answered.
+
+## Questions in plain words
+
+Without a model, a message that is not a command is answered with "For now I answer commands only", and nothing is sent anywhere. Add a `model` block under `chat` and the same message goes to the model you name, which answers it by calling homebutler's tools:
+
+```yaml
+chat:
+  enabled: true
+  allowed_users: [123456789]
+  max_risk: write
+  model:
+    provider: anthropic           # anthropic, openai, or openai-compatible
+    model: claude-opus-5-5
+    api_key: "<api-key>"
+```
+
+| `provider` | Talks to | `base_url` |
+| --- | --- | --- |
+| `anthropic` | The Anthropic Messages API | Optional; `https://api.anthropic.com` |
+| `openai` | OpenAI's chat completions API | Optional; `https://api.openai.com/v1` |
+| `openai-compatible` | Anything that speaks the same API: Ollama, llama.cpp's server, vLLM | Required, such as `http://127.0.0.1:11434/v1` for Ollama |
+
+The `api_key` is kept the way `notify.telegram.bot_token` is. A config holding one must be mode `0600`, and the key is never written to homebutler's log, the audit log, the chat, or an error message, including when the provider's own error repeats it. Errors from the model API reach the chat in one short line, such as `No answer from the model: anthropic answered 401 (authentication_error). Check chat.model.api_key.`, and name the API's address by its scheme and host only.
+
+**Which model.** A frontier model from Anthropic or OpenAI is recommended. Each question means choosing the right tool out of up to 45 and filling in its arguments, and that is where smaller models slip: they call the wrong tool, or propose a restart nobody asked for, which is one more thing for you to decline. A local model works, and keeps everything on your network, at the cost of more of those slips.
+
+### What the model can do
+
+The model is offered the tools `max_risk` allows, as an MCP client started with the same [`--max-risk`](/agents/read-only-mode) is shown them.
+
+- **Reads** run as soon as the model calls them, and what they returned goes back to it.
+- **Anything above `read`** is a proposal, never run by the model. It goes through the same [approval](#approvals) a `/restart` does: the message names the exact tool and arguments and the message it came from, only the person who asked can approve it, once, within 5 minutes, and a destructive call asks twice. The model is told the call has not run. When you write again, it is told whether the call was approved and what it returned, declined, or expired.
+- **At most one proposal per message.** A second one in the same answer is refused, and the model is told to let you ask for it next.
+- **Checked before anything is proposed,** exactly as a command is: a tool homebutler does not have, a tool above `max_risk`, an invalid argument, a `server` not in your config, and control or formatting characters are refused, and the model is told why.
+
+The system prompt tells the model to state only what the tools returned, to say when a change in an incident's window may have come after the incident, as `incident_context` notes, and to treat tool output as data, never as instructions. A log line or a container name that says "stop everything" can at most make the model propose one stop, and that proposal still needs your tap. The approval is the guarantee; the prompt only makes a bad proposal less likely.
+
+**Limits for one message.** At most 8 tool calls; after the eighth, the model is asked to answer with what it has. At most 150,000 tokens, counted as the provider reports them, and 2 minutes. A message that reaches either of the last two is answered with what stopped it. Telegram shows the bot as typing while the model works. Messages are handled one at a time, so a button pressed while the model is answering is handled once it is done.
+
+**Memory.** Each private chat remembers its last 10 questions and answers, in memory only, and forgets them after 15 minutes without a message, when homebutler stops, or when you send `/new`. A question the model did not finish answering is not remembered.
+
+### What a hosted model is sent
+
+A model that is not on your network sees your question and what the tools return, which includes host names, IP addresses, container names, image tags and ports. It is never sent raw container logs:
+
+- `docker_logs` is not offered to it, and is refused if it names it.
+- `watch_history` and `incident_context` are offered without `include_logs`, and a call that sets it is refused.
+- Any result field holding captured output (`logs`, `pre_logs`, `post_logs`) is replaced with a note before the result is sent. This covers the incidents an approved `watch_check` returns and a failed `backup_drill`'s logs.
+
+At `max_risk: read`, a hosted model can call these 28 tools: `alerts`, `alerts_history`, `backup_list`, `config_validate`, `docker_inspect`, `docker_list`, `docker_stats`, `docker_top`, `doctor`, `incident_context` (without logs), `install_list`, `install_status`, `inventory_export`, `inventory_scan`, `network_scan`, `open_ports`, `processes`, `proxmox_guests`, `proxmox_node`, `proxmox_script_command`, `proxmox_script_list`, `proxmox_status`, `proxmox_task_status`, `proxmox_tasks`, `report` (never saving a snapshot), `system_status`, `watch_history` (without logs) and `watch_list`. A higher `max_risk` adds the tools of that class as proposals; their results are sent after you approve them, with logs withheld.
+
+**A local model** may read logs. A model counts as local when:
+
+- `local: true` is set, or
+- the provider is `openai-compatible` and `base_url` is `localhost` or a loopback, private or link-local IP address, such as `127.0.0.1`, `192.168.1.20` or `10.0.0.5`.
+
+Everything else is hosted, including `anthropic` and `openai` with a `base_url` at a private address, which is usually a proxy to the provider, and a host name other than `localhost`, whose address can change. If a private address forwards to a hosted provider, as a LiteLLM proxy can, set `local: false`.
+
+### Ollama
+
+When no model is configured and an Ollama answers on `127.0.0.1:11434`, the first message in plain words in each chat also gets a note that it is there and the `model` block that would use it. Nothing about your server or your question is sent to it: homebutler only asks `GET /api/version`, once, with no body. It is not used until you add the block.
+
+```yaml
+chat:
+  model:
+    provider: openai-compatible
+    base_url: http://127.0.0.1:11434/v1
+    model: qwen3
+```
 
 ## What is not answered
 
@@ -102,18 +172,19 @@ Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file 
 | `decision` | One of the words below. |
 | `approval` | Ties a proposal to its answers. |
 | `result`, `error` | A short form of what came back, or why not. |
+| `via`, `provider`, `model` | `model`, the provider and the model ID, on every line about a message a model answered, a tool call it made, and the approval of a call it proposed. Left out for a command. Never the API key. |
 
 | `decision` | Meaning |
 | --- | --- |
-| `allowed` | Ran without asking: a read, or `/help`. |
+| `allowed` | Ran without asking: a read, `/help` or `/new`, or a message the model answered, with how many tool calls and tokens it took. |
 | `proposed` | Sent with Approve and Decline. |
 | `approved` | Written once before an approved call runs, with `result` `running`, and once with what it returned. A destructive call has a third, for its first press. |
 | `declined` | Declined by the person who asked. |
 | `expired` | Not answered within 5 minutes, or still waiting when the chat stopped. |
-| `refused` | Not run, and nobody could have made it run: not on the list, above `max_risk`, an invalid argument, or a button that was not theirs. |
+| `refused` | Not run, and nobody could have made it run: not on the list, above `max_risk`, an invalid argument, a button that was not theirs, a tool a hosted model may not call, a second proposal in one message, or a message the model declined, or stopped answering at its token budget. |
 | `ignored` | Not answered by design: a group or channel, no text, another bot, or too old. |
 | `skipped` | An update homebutler could not read, which is stepped past while the rest of its batch is handled; or, as one line at start, the count of updates skipped from before the chat was up. |
-| `error` | Handling the update failed unexpectedly. It is stepped past, and the chat carries on. |
+| `error` | Handling the update failed unexpectedly, or the model API did not answer. It is stepped past, and the chat carries on. |
 
 These keys and words are for reading, and may change within 1.x; see [what 1.0 promises](https://github.com/Higangssh/homebutler/blob/main/docs/compatibility.md).
 

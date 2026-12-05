@@ -13,7 +13,13 @@ homebutler chat [flags]
 
 The chat long-polls the Telegram Bot API, so nothing new listens on the network. It runs until it is stopped with Ctrl+C or `SIGTERM`. `homebutler watch start` runs the same chat when `chat.enabled` is `true`; use this command when nothing is being watched. Only one process can read a bot's updates at a time.
 
-For the commands it answers, approvals and the audit log, see [Telegram chat](/monitoring/chat).
+With `chat.model` set, messages that are not commands are answered by that model through the same tools, and the start line names it:
+
+```text
+chat: questions in plain words go to anthropic model claude-opus-5-5 (hosted: tools that return container logs are not offered to it)
+```
+
+For the commands it answers, the model, approvals and the audit log, see [Telegram chat](/monitoring/chat).
 
 ## Flags
 

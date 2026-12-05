@@ -37,6 +37,9 @@ type Tools interface {
 	Prepare(name string, args map[string]any) (mcp.Call, error)
 	Check(call mcp.Call) error
 	Execute(call mcp.Call) (any, error)
+	// ListTools is what the ceiling allows, as tools/list shows it. It is
+	// the list a model is offered.
+	ListTools() []capability.Definition
 }
 
 // Options configures a Bot. Token, AllowedUsers, Tools and AuditPath are
@@ -53,6 +56,18 @@ type Options struct {
 	// Log receives operational lines: started, a poll that failed, a
 	// message that could not be sent. Nil discards them.
 	Log io.Writer
+
+	// Model answers messages that are not commands. Nil answers commands
+	// only.
+	Model *ModelOptions
+	// OllamaURL is where to look for a local Ollama to mention when no
+	// model is configured. Empty does not look.
+	OllamaURL string
+	// MaxToolCalls, TurnTimeout and TurnTokens bound one message the model
+	// answers. Zero takes the default.
+	MaxToolCalls int
+	TurnTimeout  time.Duration
+	TurnTokens   int
 
 	Now         func() time.Time
 	PollTimeout time.Duration
@@ -97,6 +112,20 @@ type Bot struct {
 	minWait   time.Duration
 	maxWait   time.Duration
 	approvals *approvals
+
+	// model is the configured model and llm speaks to it; llm is nil when
+	// there is none, and the chat answers commands only.
+	model        ModelOptions
+	llm          provider
+	memory       *memory
+	maxToolCalls int
+	turnTimeout  time.Duration
+	turnTokens   int
+
+	ollamaURL   string
+	ollamaOnce  sync.Once
+	ollamaFound bool
+	ollamaTold  map[int64]bool
 
 	// username is the bot's own, from getMe. Until it is known no
 	// /cmd@name is taken as addressed to this bot.
@@ -154,6 +183,15 @@ func New(opts Options) (*Bot, error) {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
+	if opts.MaxToolCalls <= 0 {
+		opts.MaxToolCalls = defaultMaxToolCalls
+	}
+	if opts.TurnTimeout <= 0 {
+		opts.TurnTimeout = defaultTurnTimeout
+	}
+	if opts.TurnTokens <= 0 {
+		opts.TurnTokens = defaultTurnTokens
+	}
 	b := &Bot{
 		api:       newClient(opts.APIURL, opts.Token, opts.PollTimeout),
 		allowed:   slices.Clone(opts.AllowedUsers),
@@ -169,6 +207,20 @@ func New(opts Options) (*Bot, error) {
 		noted:     newWindow(noteEvery),
 		handled:   newWindow(handledFor),
 		logged:    map[string]bool{},
+
+		memory:       newMemory(),
+		maxToolCalls: opts.MaxToolCalls,
+		turnTimeout:  opts.TurnTimeout,
+		turnTokens:   opts.TurnTokens,
+		ollamaURL:    opts.OllamaURL,
+		ollamaTold:   map[int64]bool{},
+	}
+	if opts.Model != nil {
+		llm, err := newProvider(*opts.Model)
+		if err != nil {
+			return nil, err
+		}
+		b.model, b.llm = *opts.Model, llm
 	}
 	a, err := openAudit(opts.AuditPath, opts.Now, func(s string) { b.logf("warning: %s", s) })
 	if err != nil {
@@ -202,6 +254,13 @@ func (b *Bot) logOnce(key, format string, args ...any) {
 func (b *Bot) Run(ctx context.Context) error {
 	b.logf("answering %d allowed user(s) in private chats on Telegram, max_risk %s, audit log %s",
 		len(b.allowed), b.maxRisk, b.audit.path)
+	if b.llm != nil {
+		where := "hosted: tools that return container logs are not offered to it"
+		if b.model.Local {
+			where = "local"
+		}
+		b.logf("questions in plain words go to %s model %s (%s)", b.model.Provider, b.model.Model, where)
+	}
 	defer b.stop()
 	wait := b.minWait
 	for !b.drained {
@@ -589,8 +648,13 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 
 	fields := strings.Fields(text)
 	if !strings.HasPrefix(fields[0], "/") {
+		if b.llm != nil {
+			b.converse(ctx, m, text)
+			return
+		}
 		b.reply(ctx, chatID, "For now I answer commands only. /help lists them.")
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused, Error: "not a command"})
+		b.offerOllama(ctx, chatID)
 		return
 	}
 	cmd, to, addressed := strings.Cut(strings.ToLower(fields[0]), "@")
@@ -603,7 +667,22 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 
 	switch cmd {
 	case "/start", "/help":
-		b.reply(ctx, chatID, helpText+fmt.Sprintf("\n\nchat.max_risk is %s: anything classed above it is refused.", b.maxRisk))
+		help := helpText
+		if b.llm != nil {
+			help += "\n/new — forget this conversation and start again\n\n" + fmt.Sprintf(
+				"Anything else is answered by %s %s, which calls these same tools. It can propose a change for you to approve, and cannot run one itself.",
+				b.model.Provider, b.model.Model)
+		}
+		b.reply(ctx, chatID, help+fmt.Sprintf("\n\nchat.max_risk is %s: anything classed above it is refused.", b.maxRisk))
+		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionAllowed})
+	case "/new":
+		if b.llm == nil {
+			b.reply(ctx, chatID, "I don't know that one. /help lists what I answer.")
+			_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused, Error: "unknown command"})
+			return
+		}
+		b.memory.reset(chatID)
+		b.reply(ctx, chatID, "Started a new conversation. Nothing said before this is remembered.")
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionAllowed})
 	case "/status":
 		b.request(ctx, m, text, "system_status", nil, renderStatus)
@@ -679,51 +758,74 @@ func argsSafe(v any) bool {
 	return true
 }
 
-// request runs a read and proposes anything above one. Every path through it
-// writes one audit entry, and nothing above read gets past a failed one.
-func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, args map[string]any, render func(any) string) {
-	user, chatID := m.From.ID, m.Chat.ID
-	entry := Entry{UserID: user, ChatID: chatID, Command: command, Tool: tool}
-	if c, ok := capability.For(tool); ok {
-		entry.Risk = string(c.Risk)
-	}
-	refuse := func(why, logged string) {
-		b.reply(ctx, chatID, "Refused: "+why+" Nothing was run.")
-		entry.Decision, entry.Error = DecisionRefused, logged
-		_ = b.record(entry)
-	}
+// verdict is what the gate made of a call: the call to run, or why not.
+// refused is said to a person, logged goes to the audit log.
+type verdict struct {
+	call    mcp.Call
+	args    json.RawMessage
+	risk    string
+	refused string
+	logged  string
+}
 
-	if !displaySafe(command) || !argsSafe(map[string]any(args)) {
-		refuse("the request contains control or formatting characters, which would make the proposal read differently from what runs.",
-			"control or formatting characters")
-		return
+// vet puts a call through every check that comes before running or
+// proposing it, for a command and for a model alike: characters that would
+// make it read as something else, a size a proposal could not show whole,
+// the ceiling (Prepare), and the tool's own rules and the server it names
+// (Check). Nothing reaches a proposal without passing all of them.
+func (b *Bot) vet(tool string, args map[string]any, command string) verdict {
+	v := verdict{}
+	if c, ok := capability.For(tool); ok {
+		v.risk = string(c.Risk)
 	}
-	entry.Args = argsJSON(args)
-	if utf8.RuneCountInString(command) > maxCommandRunes || len(entry.Args) > maxArgsBytes {
-		refuse("the request is longer than a proposal can show in full.", "too long to show")
-		return
+	refuse := func(why, logged string) verdict {
+		v.refused, v.logged = why, logged
+		return v
+	}
+	if !displaySafe(tool) || !displaySafe(command) || !argsSafe(map[string]any(args)) {
+		return refuse("the request contains control or formatting characters, which would make the proposal read differently from what runs.",
+			"control or formatting characters")
+	}
+	v.args = argsJSON(args)
+	if utf8.RuneCountInString(command) > maxCommandRunes || len(v.args) > maxArgsBytes || utf8.RuneCountInString(tool) > maxCommandRunes {
+		return refuse("the request is longer than a proposal can show in full.", "too long to show")
 	}
 
 	call, err := b.tools.Prepare(tool, args)
 	if err != nil {
 		var refusal *mcp.Refusal
 		if errors.As(err, &refusal) {
-			refuse(fmt.Sprintf("%s is classed %s, and chat.max_risk is %s.", tool, refusal.Risk, refusal.MaxRisk),
+			return refuse(fmt.Sprintf("%s is classed %s, and chat.max_risk is %s.", tool, refusal.Risk, refusal.MaxRisk),
 				fmt.Sprintf("above chat.max_risk %s", refusal.MaxRisk))
-		} else {
-			refuse(err.Error()+".", err.Error())
 		}
-		return
+		return refuse(err.Error()+".", err.Error())
 	}
-	entry.Args = argsJSON(call.Args)
-	entry.Risk = string(call.Risk)
+	v.args = argsJSON(call.Args)
+	v.risk = string(call.Risk)
 	if err := b.tools.Check(call); err != nil {
-		refuse(err.Error()+".", err.Error())
+		return refuse(err.Error()+".", err.Error())
+	}
+	v.call = call
+	return v
+}
+
+// request runs a read and proposes anything above one. Every path through it
+// writes one audit entry, and nothing above read gets past a failed one.
+func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, args map[string]any, render func(any) string) {
+	user, chatID := m.From.ID, m.Chat.ID
+	entry := Entry{UserID: user, ChatID: chatID, Command: command, Tool: tool}
+	v := b.vet(tool, args, command)
+	entry.Args, entry.Risk = v.args, v.risk
+	if v.refused != "" {
+		b.reply(ctx, chatID, "Refused: "+v.refused+" Nothing was run.")
+		entry.Decision, entry.Error = DecisionRefused, v.logged
+		_ = b.record(entry)
 		return
 	}
+	call := v.call
 
 	if call.Risk != capability.RiskRead {
-		b.propose(ctx, m, command, call, entry)
+		b.propose(ctx, m, command, call, entry, "")
 		return
 	}
 

@@ -498,7 +498,15 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 			}
 			return "not set"
 		}
-		return fmt.Sprintf("on · %s · max_risk=%s", plural(len(c.AllowedUsers), "allowed user"), c.Risk())
+		line := fmt.Sprintf("on · %s · max_risk=%s", plural(len(c.AllowedUsers), "allowed user"), c.Risk())
+		if m := c.Model; m != nil {
+			where := "hosted"
+			if m.IsLocal() {
+				where = "local"
+			}
+			line += fmt.Sprintf(" · model %s %s (%s)", m.Provider, m.Model, where)
+		}
+		return line
 
 	case "doctor":
 		u := cfg.Doctor.ImageUpdates

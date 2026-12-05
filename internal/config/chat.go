@@ -2,9 +2,12 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Higangssh/homebutler/internal/capability"
 )
@@ -26,6 +29,72 @@ type ChatConfig struct {
 	// AuditLog is the append-only JSON lines file every request goes to.
 	// Empty means ~/.homebutler/chat/audit.jsonl.
 	AuditLog string `yaml:"audit_log,omitempty"`
+	// Model answers messages that are not commands. Without it the chat
+	// answers commands only, as it always has.
+	Model *ChatModelConfig `yaml:"model,omitempty"`
+}
+
+// The providers chat.model.provider accepts.
+const (
+	ProviderAnthropic        = "anthropic"
+	ProviderOpenAI           = "openai"
+	ProviderOpenAICompatible = "openai-compatible"
+)
+
+// ChatModelConfig is the model that answers questions in plain words. It
+// only words what the tools return and picks which one to call; anything it
+// calls above read is a proposal a person approves.
+type ChatModelConfig struct {
+	// Provider is anthropic, openai, or openai-compatible for any server
+	// speaking OpenAI's chat completions API: Ollama, llama.cpp, vLLM.
+	Provider string `yaml:"provider,omitempty"`
+	// Model is the provider's model ID.
+	Model string `yaml:"model,omitempty"`
+	// APIKey is the provider's key. Kept like bot_token: it makes the
+	// config subject to the 0600 rule, and is never logged or serialized.
+	APIKey string `yaml:"api_key,omitempty" json:"-" secret:"true"`
+	// BaseURL is the API's address. anthropic and openai have a default;
+	// openai-compatible needs one.
+	BaseURL string `yaml:"base_url,omitempty"`
+	// Local says whether the endpoint is on hardware you control, which is
+	// what decides whether it may read container logs. Unset, an
+	// openai-compatible base_url at localhost or a loopback, private or
+	// link-local IP address is local, and everything else is hosted.
+	Local *bool `yaml:"local,omitempty"`
+}
+
+// IsLocal is whether the model may be sent what a hosted one is not.
+//
+// anthropic and openai are hosted unless local is set: a base_url for them
+// is most often a proxy in front of the provider, at whatever address. A
+// host name other than localhost is hosted too, because what it resolves to
+// can change after this was decided.
+func (m ChatModelConfig) IsLocal() bool {
+	if m.Local != nil {
+		return *m.Local
+	}
+	if m.Provider != ProviderOpenAICompatible {
+		return false
+	}
+	return LocalAddress(m.BaseURL)
+}
+
+// LocalAddress reports whether a URL's host is this machine or a private
+// network: localhost, or a loopback, private or link-local IP address.
+func LocalAddress(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
 // Risk is max_risk with its default applied.
@@ -71,6 +140,9 @@ func (c *Config) ChatProblems() []Finding {
 				"User IDs are positive. A negative number is a group's chat ID; list the people in it instead.")
 		}
 	}
+	if chat.Model != nil {
+		out = append(out, chat.Model.problems()...)
+	}
 	if !chat.Enabled {
 		return out
 	}
@@ -83,6 +155,43 @@ func (c *Config) ChatProblems() []Finding {
 		add("notify.telegram.bot_token",
 			"Chat is enabled but there is no notify.telegram.bot_token for it to answer through.",
 			"The chat uses the bot notify.telegram already sends alerts with.")
+	}
+	return out
+}
+
+func (m ChatModelConfig) problems() []Finding {
+	var out []Finding
+	add := func(field, message, hint string) {
+		out = append(out, Finding{Severity: SeverityError, Field: "chat.model." + field, Message: message, Hint: hint})
+	}
+	switch m.Provider {
+	case ProviderAnthropic, ProviderOpenAI, ProviderOpenAICompatible:
+	case "":
+		add("provider", "No provider, so the chat would not know how to ask the model.",
+			`Use "anthropic", "openai", or "openai-compatible" for Ollama, llama.cpp, vLLM and the like.`)
+	default:
+		add("provider", fmt.Sprintf("Unknown provider %q.", m.Provider),
+			`Valid values are "anthropic", "openai" and "openai-compatible".`)
+	}
+	if m.Model == "" {
+		add("model", "No model ID.", "Name the model the provider should answer with.")
+	}
+	if m.APIKey == "" && (m.Provider == ProviderAnthropic || m.Provider == ProviderOpenAI) {
+		add("api_key", fmt.Sprintf("%s needs an api_key.", m.Provider),
+			"It is kept like bot_token: the config file has to be mode 0600.")
+	}
+	if m.BaseURL == "" && m.Provider == ProviderOpenAICompatible {
+		add("base_url", "openai-compatible needs a base_url.", "For Ollama on this machine: http://127.0.0.1:11434/v1")
+	}
+	if m.BaseURL != "" {
+		u, err := url.Parse(m.BaseURL)
+		switch {
+		case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+			add("base_url", "Not an http or https URL.", "")
+		case u.Scheme == "http" && m.APIKey != "" && !LocalAddress(m.BaseURL):
+			// The key would cross a network nobody here controls in the clear.
+			add("base_url", "The api_key would be sent over plain http to an address that is not local.", "Use https.")
+		}
 	}
 	return out
 }

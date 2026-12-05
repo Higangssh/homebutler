@@ -175,7 +175,7 @@ homebutler report --json
 - **Map your server** — see containers, exposed ports, system ports, and service topology
 - **Run a doctor check** — diagnose resource pressure, stopped containers, image tags their registry has moved, public ports, backup hygiene, notifications, report baseline readiness, configured Proxmox endpoint reachability, expiring certificates, and pending security updates or reboots
 - **Catch crashes** — save logs before/after Docker, systemd, or PM2 restarts and detect flapping loops
-- **Ask from Telegram** — `/report`, `/changes`, `/doctor` and `/status` in a private chat with the bot that sends your alerts, for the user IDs you list; a restart is proposed with Approve and Decline and runs only when you approve it, and every request goes to an audit log ([docs](https://docs.homebutler.dev/monitoring/chat))
+- **Ask from Telegram** — `/report`, `/changes`, `/doctor` and `/status` in a private chat with the bot that sends your alerts, for the user IDs you list, or plain questions answered by a model you choose (Anthropic, OpenAI, or a local one such as Ollama) from homebutler's own tools; a restart is proposed with Approve and Decline and runs only when you approve it, a hosted model is never sent container logs, and every request goes to an audit log ([docs](https://docs.homebutler.dev/monitoring/chat))
 - **Verify backups** — boot backups in isolated containers before you trust them
 - **See a Proxmox cluster** — nodes, QEMU and LXC guests, storage, task status, and honest dashboard freshness, with power actions that name their target explicitly
 - **Use it anywhere** — CLI, JSON, web dashboard, or MCP for AI agents without giving them SSH

@@ -29,6 +29,9 @@ func newChatCmd() *cobra.Command {
 users in chat.allowed_users. Anything above read is proposed with Approve and
 Decline buttons, and runs only when the person who asked approves it.
 
+With chat.model set, a message that is not a command is answered by that
+model through the same tools. It runs reads, and can only propose the rest.
+
 watch start runs the same chat when chat.enabled is true; run this instead when
 nothing is being watched. Only one process can read a bot's updates at a time.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -123,7 +126,7 @@ func newChatBot(c *config.Config, path, apiURL string, demo bool, log io.Writer)
 	}
 	srv.SetConfigPath(path)
 
-	return chat.New(chat.Options{
+	opts := chat.Options{
 		Token:        c.Notify.Telegram.BotToken,
 		APIURL:       apiURL,
 		AllowedUsers: c.Chat.AllowedUsers,
@@ -131,5 +134,19 @@ func newChatBot(c *config.Config, path, apiURL string, demo bool, log io.Writer)
 		Tools:        srv,
 		AuditPath:    c.Chat.AuditLogPath(),
 		Log:          log,
-	})
+	}
+	if m := c.Chat.Model; m != nil {
+		opts.Model = &chat.ModelOptions{
+			Provider: m.Provider,
+			Model:    m.Model,
+			APIKey:   m.APIKey,
+			BaseURL:  m.BaseURL,
+			Local:    m.IsLocal(),
+		}
+	} else {
+		// Only asked whether it is there, and only when someone writes in
+		// plain words; nothing is sent to a model nobody configured.
+		opts.OllamaURL = chat.OllamaURL
+	}
+	return chat.New(opts)
 }
