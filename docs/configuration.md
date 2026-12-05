@@ -166,15 +166,16 @@ homebutler notify test        # one message per configured channel, reported per
 ## Telegram Chat
 
 The Telegram bot can also answer `/status`, `/report`, `/changes` and
-`/doctor`, and propose a container restart for you to approve. It reuses
-`notify.telegram.bot_token`; who may use it is a separate list.
+`/doctor` in a private chat, and propose a container restart for you to
+approve. It reuses `notify.telegram.bot_token`; who may use it is a separate
+list. Groups and channels are not answered.
 
 ```yaml
 chat:
   enabled: true                 # run inside watch start; homebutler chat runs it alone
   allowed_users: [123456789]    # Telegram user IDs; required, no default lets anyone in
   max_risk: read                # read, write or destructive; above read asks first
-  audit_log: ~/.homebutler/chat/audit.jsonl   # the default; append-only, 0600
+  audit_log: ~/.homebutler/chat/audit.jsonl   # the default; append-only, 0600, rotated at 10 MB
 ```
 
 `homebutler chat` refuses to start, and `config validate` reports an error,

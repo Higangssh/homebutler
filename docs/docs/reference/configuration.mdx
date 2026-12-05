@@ -219,7 +219,7 @@ The [Telegram chat](/monitoring/chat). It answers through `notify.telegram.bot_t
 | `enabled` | boolean | `false` | Run the chat inside `watch start`, and let `homebutler chat` start. |
 | `allowed_users` | list of integers | none | Telegram user IDs that may use the chat. Required when `enabled` is `true`; the chat refuses to start without it. A negative number is a group's chat ID and is an error. |
 | `max_risk` | string | `read` | Highest tool class the chat offers: `read`, `write` or `destructive`. Anything above `read` is proposed and runs only on Approve. |
-| `audit_log` | string | `~/.homebutler/chat/audit.jsonl` | Append-only JSON lines file of every request, mode `0600`. |
+| `audit_log` | string | `~/.homebutler/chat/audit.jsonl` | Append-only JSON lines file of every request. Created with mode `0600`; a symbolic link or anything but a regular file is refused. Rotated to `audit.jsonl.1` at 10 MB. Nothing above `read` runs when it cannot be written. |
 
 ## watch
 

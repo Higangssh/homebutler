@@ -5,7 +5,7 @@ description: "Answers commands from Telegram for the users in chat.allowed_users
 
 # homebutler chat
 
-Answers commands from Telegram for the users in `chat.allowed_users`, and asks before running anything above `read`.
+Answers commands from Telegram, in private chats with the users in `chat.allowed_users`, and asks before running anything above `read`.
 
 ```bash
 homebutler chat [flags]
@@ -30,7 +30,7 @@ homebutler chat
 ```
 
 ```text
-chat: answering 1 allowed user(s) on Telegram, max_risk read, audit log /home/you/.homebutler/chat/audit.jsonl
+chat: answering 1 allowed user(s) in private chats on Telegram, max_risk read, audit log /home/you/.homebutler/chat/audit.jsonl
 ```
 
 A chat that is enabled with no allowed users refuses to start.

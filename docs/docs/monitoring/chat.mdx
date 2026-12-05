@@ -1,11 +1,11 @@
 ---
 title: Telegram chat
-description: Ask homebutler for status, a report, what changed or a doctor check from Telegram, and approve a container restart from your phone. Only the Telegram users you list can use it, and anything above read waits for an Approve.
+description: Ask homebutler for status, a report, what changed or a doctor check from a private Telegram chat, and approve a container restart from your phone. Only the Telegram users you list can use it, and anything above read waits for an Approve.
 ---
 
 # Telegram chat
 
-This page shows how to ask homebutler questions from Telegram and approve what it does about the answer. The chat uses the bot that already sends your [notifications](/monitoring/notifications), answers only the Telegram users you list, and runs nothing above `read` until the person who asked taps **Approve**.
+This page shows how to ask homebutler questions from Telegram and approve what it does about the answer. The chat uses the bot that already sends your [notifications](/monitoring/notifications), answers only the Telegram users you list, in a private chat with the bot, and runs nothing above `read` until the person who asked taps **Approve**.
 
 This first version answers commands. Questions in plain words, answered by a model you choose, are the next part of [#434](https://github.com/Higangssh/homebutler/issues/434).
 
@@ -28,7 +28,7 @@ chat:
 
 Then start it in one of two ways:
 
-- `homebutler watch start` runs the chat alongside the monitors when `chat.enabled` is `true`. If the chat cannot start, watch prints why and keeps monitoring without it.
+- `homebutler watch start` runs the chat alongside the monitors when `chat.enabled` is `true`. If the chat cannot start, or stops on an error, watch prints why and keeps monitoring without it.
 - [`homebutler chat`](/cli/chat) runs the chat on its own, for a machine where nothing is watched.
 
 Telegram lets one process at a time read a bot's updates. Run one or the other, not both.
@@ -36,6 +36,8 @@ Telegram lets one process at a time read a bot's updates. Run one or the other, 
 `homebutler config validate` reports a chat that will not start: enabled with no `allowed_users`, enabled without a `notify.telegram.bot_token`, a `max_risk` that is not a class, or a negative ID in `allowed_users`, which is a group's chat ID rather than a person.
 
 ## Commands
+
+Send these to the bot in a private chat.
 
 | Command | What it answers |
 | --- | --- |
@@ -47,7 +49,18 @@ Telegram lets one process at a time read a bot's updates. Run one or the other, 
 | `/stop <container> [server]` | Proposes `docker_stop`. Destructive, so it needs `max_risk: destructive` and asks twice. |
 | `/help` | The list, and the current `max_risk`. |
 
-In a group, `/status@your_bot` works as well as `/status`.
+`/status@your_bot` works too. A command addressed to another bot, such as `/status@other_bot`, is not answered.
+
+## What is not answered
+
+The chat says nothing, and runs nothing, for:
+
+- **Groups, supergroups and channels.** Every member of a group would see the answers and the proposals, and most of them are not on the list. This holds even for someone on the list, and for a button pressed under a message in a group.
+- **Anyone not in `allowed_users`.** A refusal would tell a stranger the bot is alive and whose it is.
+- **A message with no text**, such as a photo.
+- **A message sent before the chat could answer it**: dated before the process started, or more than 2 minutes old. A command typed while homebutler was down arrives when it comes back, and it does not become a fresh proposal.
+
+Each of these is written to the [audit log](#audit-log), without the message's text. A stranger, a group and a channel are each noted at most once a minute, so nobody can fill the log by messaging the bot.
 
 ## Approvals
 
@@ -55,20 +68,20 @@ Every call goes through the same gate as [`mcp --max-risk`](/agents/read-only-mo
 
 - **At or below `read`:** it runs and the answer comes back.
 - **Above `read` and within `max_risk`:** homebutler sends a proposal naming the exact tool and arguments, with **Approve** and **Decline**. It runs only when the person who asked taps **Approve**, in the chat it was proposed in. Another allowed user cannot approve it for them.
-- **Destructive:** the first **Approve** asks once more, with **Decline** and **Confirm** swapped round, so a double tap does not confirm. A second **Approve** is not a confirmation.
+- **Destructive:** the first **Approve** asks once more, with **Decline** and **Confirm** swapped round, so a double tap does not confirm. A second **Approve** is not a confirmation. If the message cannot be changed to show **Confirm**, the proposal stays at its first step and **Approve** still works.
 - **Above `max_risk`:** refused, naming the tool's class and the ceiling.
 
-A proposal works once and expires after 5 minutes. When it is answered or expires, the message is edited to say what happened and the buttons come off. Pending proposals are held in memory, so restarting the process forgets them; a button pressed after that says nothing is waiting on it.
+A proposal works once and expires after 5 minutes. When it is answered or expires, the message is edited to say what happened and the buttons come off; if the edit fails, the outcome is sent as a new message. Proposals are held in memory: when the chat stops, each one still waiting is edited to say the chat stopped before it was answered.
 
-A container name is checked before anything is proposed, so nobody is asked to approve a call that could never run.
+What you approve is what runs, so before anything is proposed homebutler refuses:
 
-## Who is ignored
-
-A message or a button press from someone not in `allowed_users` gets no answer at all. A refusal would tell a stranger the bot is alive and whose it is. The attempt is written to the audit log.
+- a container name that is not valid, or a `server` that is not in your config;
+- a message containing control or formatting characters, such as the right-to-left override (U+202E) or a zero-width space, which can make text read differently from what it is;
+- a command over 200 characters or arguments over 512 bytes, which a proposal could not show in full.
 
 ## Audit log
 
-Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file `chat.audit_log` names. The file is created with mode `0600`, an existing one is set to `0600` when the chat starts, and lines are only ever appended.
+Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file `chat.audit_log` names.
 
 ```json
 {"time":"2026-12-06T09:00:00Z","user_id":123456789,"chat_id":123456789,"command":"/restart nginx","tool":"docker_restart","args":{"name":"nginx"},"risk":"write","decision":"approved","approval":"eb5d1445beed9ab2","result":"{ \"action\": \"restart\", \"container\": \"nginx\", \"status\": \"restarted\" }"}
@@ -77,18 +90,39 @@ Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file 
 | Key | Meaning |
 | --- | --- |
 | `time` | When, in UTC. |
-| `user_id`, `chat_id` | Who asked or pressed, and where. |
-| `command` | What they typed. |
+| `user_id`, `chat_id` | Who asked or pressed, and where. Left out for a group or channel. |
+| `update_id` | The Telegram update, for one that could not be read or that failed. |
+| `command` | What they typed, for someone on the list only. |
 | `tool`, `args`, `risk` | The call, as it would run. |
-| `decision` | `allowed`, `refused`, `proposed`, `approved`, `declined` or `expired`. A destructive call is `approved` twice: once for each confirmation. |
-| `approval` | Ties a proposal to its answer. |
-| `result`, `error` | A short form of what came back. |
+| `decision` | One of the words below. |
+| `approval` | Ties a proposal to its answers. |
+| `result`, `error` | A short form of what came back, or why not. |
+
+| `decision` | Meaning |
+| --- | --- |
+| `allowed` | Ran without asking: a read, or `/help`. |
+| `proposed` | Sent with Approve and Decline. |
+| `approved` | Written once before an approved call runs, with `result` `running`, and once with what it returned. A destructive call has a third, for its first press. |
+| `declined` | Declined by the person who asked. |
+| `expired` | Not answered within 5 minutes, or still waiting when the chat stopped. |
+| `refused` | Not run, and nobody could have made it run: not on the list, above `max_risk`, an invalid argument, or a button that was not theirs. |
+| `ignored` | Not answered by design: a group or channel, no text, another bot, or too old. |
+| `skipped` | An update homebutler could not read. It is stepped past, and the rest of its batch is handled. |
+| `error` | Handling the update failed unexpectedly. It is stepped past, and the chat carries on. |
+
+These keys and words are for reading, and may change within 1.x; see [what 1.0 promises](https://github.com/Higangssh/homebutler/blob/main/docs/compatibility.md).
+
+**Nothing above `read` runs without its record.** If an entry cannot be written, no proposal is sent and no approved call runs, and the chat says why. The proposal keeps waiting, so it can still be approved once the log can be written. A read has already run by the time its entry is written, so it is answered, and the answer says the entry is missing.
+
+**Size.** When the file would pass 10 MB it is renamed to `audit.jsonl.1`, replacing the one before, and a new file is started. The log never holds more than about 20 MB.
+
+**The file.** homebutler creates it with mode `0600` in a `0700` directory. It does not change the mode of a file that was already there; if that file can be read by other accounts, the chat says so when it starts, with the `chmod 600` to run. It refuses a path that is a symbolic link or not a regular file, so a link planted at the path cannot make it write somewhere else. On Windows, which has no way to open a file without following a link, it checks the path for a link just before opening it.
 
 The bot token is never written to the audit log or to homebutler's own log, including in an error about a request that failed.
 
 ## What the messages look like
 
-Messages are plain text, with no Markdown or HTML parse mode, so a container named `<b>` or a log line with an underscore is shown as it is. A long answer is cut at Telegram's 4096-character limit and says it was cut.
+Messages are plain text, with no Markdown or HTML parse mode, so a container named `<b>` or a log line with an underscore is shown as it is. A long answer is cut at Telegram's 4096-character limit and says it was cut. A proposal is never cut: the limits above keep it well inside one message.
 
 ## Related
 
