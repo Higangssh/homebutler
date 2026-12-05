@@ -431,6 +431,8 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 			sig := make(chan os.Signal, 1)
 			signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 
+			chatDone := startWatchChat(ctx)
+
 			// Resource thresholds and, when configured, the rules engine run in
 			// this same process. Polling a level is a different detection model
 			// from reacting to a restart, but it is the same job from the
@@ -551,6 +553,8 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 				case inc, ok := <-incidents:
 					if !ok {
 						fmt.Println("\nAll monitors stopped.")
+						cancel()
+						waitForChat(chatDone)
 						return nil
 					}
 
@@ -645,8 +649,14 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 					// process exit first, leaving the child reparented to pid 1
 					// (#360). Wait for the monitors, but not for ever, and let
 					// a second signal cut the wait short.
+					stopped := make(chan struct{})
+					go func() {
+						<-monitorsDone
+						<-chatDone
+						close(stopped)
+					}()
 					select {
-					case <-monitorsDone:
+					case <-stopped:
 					case <-sig:
 					case <-time.After(monitorStopTimeout):
 						fmt.Fprintf(os.Stderr, "warning: monitors did not stop within %s; exiting anyway\n", monitorStopTimeout)

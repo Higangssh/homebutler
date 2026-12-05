@@ -1,0 +1,45 @@
+---
+title: chat
+description: "Answers commands from Telegram for the users in chat.allowed_users, and asks before running anything above read."
+---
+
+# homebutler chat
+
+Answers commands from Telegram for the users in `chat.allowed_users`, and asks before running anything above `read`.
+
+```bash
+homebutler chat [flags]
+```
+
+The chat long-polls the Telegram Bot API, so nothing new listens on the network. It runs until it is stopped with Ctrl+C or `SIGTERM`. `homebutler watch start` runs the same chat when `chat.enabled` is `true`; use this command when nothing is being watched. Only one process can read a bot's updates at a time.
+
+For the commands it answers, approvals and the audit log, see [Telegram chat](/monitoring/chat).
+
+## Flags
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--demo` | boolean | `false` | Answer with realistic demo data instead of this machine's. |
+
+## Examples
+
+Start the chat with the config in the default location.
+
+```bash
+homebutler chat
+```
+
+```text
+chat: answering 1 allowed user(s) on Telegram, max_risk read, audit log /home/you/.homebutler/chat/audit.jsonl
+```
+
+A chat that is enabled with no allowed users refuses to start.
+
+```bash
+homebutler chat
+```
+
+```text
+error: chat will not start:
+  chat.allowed_users: Chat is enabled but allowed_users is empty, so it will not start.
+```

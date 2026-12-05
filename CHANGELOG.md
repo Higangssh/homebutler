@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### ✨ Features
+
+- `homebutler chat` answers from Telegram, through the bot `notify.telegram` already sends alerts with: `/status`, `/report`, `/changes` (what changed since the last saved report) and `/doctor`. `/report` and `/changes` never save a snapshot, so asking from a phone does not move the baseline the nightly report compares against. `watch start` runs the same chat when `chat.enabled` is `true`; a chat that cannot start is reported and the monitors run without it. It long-polls, so nothing new listens on the network. This is the first part of #434: commands only, with no model yet
+- Only the Telegram user IDs in `chat.allowed_users` are answered, and there is no default that lets anyone in: a chat enabled without them refuses to start, and `config validate` says so. Anyone else gets no reply at all. `chat.max_risk`, `read` by default, is enforced by the same gate as `mcp --max-risk`. Above `read`, `/restart <container>` and `/stop <container>` are sent as a proposal naming the tool and its arguments, with Approve and Decline; it runs only when the person who asked approves it, in the chat it was proposed in, once, within 5 minutes, and `docker_stop` asks a second time. Every request, refusal and answer is a line in `~/.homebutler/chat/audit.jsonl`, mode `0600`, and the bot token is never written to it or to the log (#434)
+
 ## [1.11.0](https://github.com/Higangssh/homebutler/compare/v1.10.0...v1.11.0) - 2026-12-05
 
 **The SSH library homebutler is built on stopped reading DSA keys and started skipping known_hosts lines it cannot parse, which would have let a host whose pinned line was corrupt be trusted again on first use; known_hosts stays as strict as it was, and `install status` answers in one state for an app with more than one service.**

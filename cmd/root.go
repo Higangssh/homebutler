@@ -57,6 +57,7 @@ func init() {
 		newUpgradeCmd(),
 		newServeCmd(),
 		newMCPCmd(),
+		newChatCmd(),
 		newVersionCmd(),
 		newWatchCmd(),
 		newInitCmd(),

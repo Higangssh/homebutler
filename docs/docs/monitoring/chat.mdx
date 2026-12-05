@@ -1,0 +1,98 @@
+---
+title: Telegram chat
+description: Ask homebutler for status, a report, what changed or a doctor check from Telegram, and approve a container restart from your phone. Only the Telegram users you list can use it, and anything above read waits for an Approve.
+---
+
+# Telegram chat
+
+This page shows how to ask homebutler questions from Telegram and approve what it does about the answer. The chat uses the bot that already sends your [notifications](/monitoring/notifications), answers only the Telegram users you list, and runs nothing above `read` until the person who asked taps **Approve**.
+
+This first version answers commands. Questions in plain words, answered by a model you choose, are the next part of [#434](https://github.com/Higangssh/homebutler/issues/434).
+
+## Turn it on
+
+Add a `chat` block next to `notify.telegram`. The chat reuses its `bot_token`; `chat_id` is only for alerts.
+
+```yaml
+notify:
+  telegram:
+    bot_token: "<bot-token>"
+    chat_id: "<chat-id>"
+chat:
+  enabled: true
+  allowed_users: [123456789]
+  max_risk: read
+```
+
+`allowed_users` is required. Anyone can find a bot and message it, so a bot token alone is not who may use the chat, and there is no default that lets anyone in. To find your user ID, message `@userinfobot` on Telegram, or send your bot a message and read `message.from.id` from `https://api.telegram.org/bot<bot-token>/getUpdates`.
+
+Then start it in one of two ways:
+
+- `homebutler watch start` runs the chat alongside the monitors when `chat.enabled` is `true`. If the chat cannot start, watch prints why and keeps monitoring without it.
+- [`homebutler chat`](/cli/chat) runs the chat on its own, for a machine where nothing is watched.
+
+Telegram lets one process at a time read a bot's updates. Run one or the other, not both.
+
+`homebutler config validate` reports a chat that will not start: enabled with no `allowed_users`, enabled without a `notify.telegram.bot_token`, a `max_risk` that is not a class, or a negative ID in `allowed_users`, which is a group's chat ID rather than a person.
+
+## Commands
+
+| Command | What it answers |
+| --- | --- |
+| `/status` | CPU, memory, disks and uptime. |
+| `/report` | What needs attention, what changed since the last saved report, and the current state. It never saves a snapshot, at any `max_risk`, so asking from your phone does not move the baseline the nightly report compares against. |
+| `/changes` | Only the changes from the same report. |
+| `/doctor` | The findings from [`doctor`](/changes/doctor) that are not a pass. |
+| `/restart <container> [server]` | Proposes `docker_restart`. Needs `max_risk: write` or above. |
+| `/stop <container> [server]` | Proposes `docker_stop`. Destructive, so it needs `max_risk: destructive` and asks twice. |
+| `/help` | The list, and the current `max_risk`. |
+
+In a group, `/status@your_bot` works as well as `/status`.
+
+## Approvals
+
+Every call goes through the same gate as [`mcp --max-risk`](/agents/read-only-mode): a tool's risk class is the one the MCP server reports, and so is the ceiling.
+
+- **At or below `read`:** it runs and the answer comes back.
+- **Above `read` and within `max_risk`:** homebutler sends a proposal naming the exact tool and arguments, with **Approve** and **Decline**. It runs only when the person who asked taps **Approve**, in the chat it was proposed in. Another allowed user cannot approve it for them.
+- **Destructive:** the first **Approve** asks once more, with **Decline** and **Confirm** swapped round, so a double tap does not confirm. A second **Approve** is not a confirmation.
+- **Above `max_risk`:** refused, naming the tool's class and the ceiling.
+
+A proposal works once and expires after 5 minutes. When it is answered or expires, the message is edited to say what happened and the buttons come off. Pending proposals are held in memory, so restarting the process forgets them; a button pressed after that says nothing is waiting on it.
+
+A container name is checked before anything is proposed, so nobody is asked to approve a call that could never run.
+
+## Who is ignored
+
+A message or a button press from someone not in `allowed_users` gets no answer at all. A refusal would tell a stranger the bot is alive and whose it is. The attempt is written to the audit log.
+
+## Audit log
+
+Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file `chat.audit_log` names. The file is created with mode `0600`, an existing one is set to `0600` when the chat starts, and lines are only ever appended.
+
+```json
+{"time":"2026-12-06T09:00:00Z","user_id":123456789,"chat_id":123456789,"command":"/restart nginx","tool":"docker_restart","args":{"name":"nginx"},"risk":"write","decision":"approved","approval":"eb5d1445beed9ab2","result":"{ \"action\": \"restart\", \"container\": \"nginx\", \"status\": \"restarted\" }"}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `time` | When, in UTC. |
+| `user_id`, `chat_id` | Who asked or pressed, and where. |
+| `command` | What they typed. |
+| `tool`, `args`, `risk` | The call, as it would run. |
+| `decision` | `allowed`, `refused`, `proposed`, `approved`, `declined` or `expired`. A destructive call is `approved` twice: once for each confirmation. |
+| `approval` | Ties a proposal to its answer. |
+| `result`, `error` | A short form of what came back. |
+
+The bot token is never written to the audit log or to homebutler's own log, including in an error about a request that failed.
+
+## What the messages look like
+
+Messages are plain text, with no Markdown or HTML parse mode, so a container named `<b>` or a log line with an underscore is shown as it is. A long answer is cut at Telegram's 4096-character limit and says it was cut.
+
+## Related
+
+- [`homebutler chat`](/cli/chat)
+- [Notifications](/monitoring/notifications)
+- [Read-only mode](/agents/read-only-mode)
+- [Configuration reference](/reference/configuration#chat)
