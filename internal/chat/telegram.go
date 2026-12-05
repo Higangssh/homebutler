@@ -229,8 +229,14 @@ func (c *client) getMe(ctx context.Context) (string, error) {
 	return me.Username, nil
 }
 
+// noPreview turns off link previews on every message the chat sends or
+// edits. A model's answer, a container name or a log line can hold a URL,
+// and Telegram fetching it for a preview would tell that address the chat
+// read it, and when.
+var noPreview = map[string]bool{"is_disabled": true}
+
 func (c *client) sendMessage(ctx context.Context, chatID int64, text string, kb *tgKeyboard) (int64, error) {
-	params := map[string]any{"chat_id": chatID, "text": text}
+	params := map[string]any{"chat_id": chatID, "text": text, "link_preview_options": noPreview}
 	if kb != nil {
 		params["reply_markup"] = kb
 	}
@@ -245,7 +251,7 @@ func (c *client) sendMessage(ctx context.Context, chatID int64, text string, kb 
 // buttons, which is what an answered proposal needs: a button left on a
 // message that can no longer do anything invites a press that will be refused.
 func (c *client) editMessageText(ctx context.Context, chatID, messageID int64, text string, kb *tgKeyboard) error {
-	params := map[string]any{"chat_id": chatID, "message_id": messageID, "text": text}
+	params := map[string]any{"chat_id": chatID, "message_id": messageID, "text": text, "link_preview_options": noPreview}
 	if kb != nil {
 		params["reply_markup"] = kb
 	} else {

@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Higangssh/homebutler/internal/capability"
+	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/mcp"
 )
 
@@ -221,6 +222,13 @@ func New(opts Options) (*Bot, error) {
 			return nil, err
 		}
 		b.model, b.llm = *opts.Model, llm
+		// local: true is the operator's word, and it is taken: but on an
+		// address that is not local it sends container logs off the
+		// network, which is worth saying every time the chat starts.
+		if base := b.model.baseURL(); b.model.Local && !config.LocalAddress(base) {
+			b.logf("warning: chat.model.local is true, but %s is not a local address; container logs will be sent to it",
+				safeHost(base))
+		}
 	}
 	a, err := openAudit(opts.AuditPath, opts.Now, func(s string) { b.logf("warning: %s", s) })
 	if err != nil {
@@ -637,6 +645,21 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Decision: DecisionIgnored, Error: "no text"})
 		return
 	}
+	// Words for the model are not a command and are never shown in a
+	// proposal as they are, so they keep their lines, tabs and the format
+	// characters ordinary writing needs: a Persian ZWNJ, an emoji's ZWJ.
+	// What a proposal shows is checked on its own, in vet, and the message
+	// it quotes is escaped there.
+	if b.llm != nil && !strings.HasPrefix(text, "/") {
+		if !freeTextSafe(text) {
+			b.reply(ctx, chatID, "Refused: the message contains control characters. Nothing was sent to the model.")
+			_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused,
+				Error: "control characters"})
+			return
+		}
+		b.converse(ctx, m, text)
+		return
+	}
 	// Before the text is split: strings.Fields treats U+2028 as a space,
 	// so a line separator would otherwise vanish into an argument boundary.
 	if !displaySafe(text) {
@@ -648,10 +671,6 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 
 	fields := strings.Fields(text)
 	if !strings.HasPrefix(fields[0], "/") {
-		if b.llm != nil {
-			b.converse(ctx, m, text)
-			return
-		}
 		b.reply(ctx, chatID, "For now I answer commands only. /help lists them.")
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused, Error: "not a command"})
 		b.offerOllama(ctx, chatID)
@@ -738,13 +757,32 @@ func displaySafe(s string) bool {
 	return true
 }
 
+// freeTextSafe is the check on words sent to a model: valid UTF-8 with no
+// control characters but line breaks and tabs.
+func freeTextSafe(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+// argsSafe reports whether arguments show in a proposal as exactly what
+// runs. Every string is display-safe, and its spaces are single plain
+// spaces: a no-break space, an ideographic space or a run of them reads as
+// one space and is not one. Every key is a plain name, since a key is shown
+// unquoted.
 func argsSafe(v any) bool {
 	switch t := v.(type) {
 	case string:
-		return displaySafe(t)
+		return displaySafe(t) && plainSpaces(t)
 	case map[string]any:
 		for k, x := range t {
-			if !displaySafe(k) || !argsSafe(x) {
+			if !plainName(k) || !argsSafe(x) {
 				return false
 			}
 		}
@@ -753,6 +791,30 @@ func argsSafe(v any) bool {
 			if !argsSafe(x) {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+func plainSpaces(s string) bool {
+	prev := false
+	for _, r := range s {
+		space := unicode.IsSpace(r)
+		if space && (r != ' ' || prev) {
+			return false
+		}
+		prev = space
+	}
+	return true
+}
+
+func plainName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
 		}
 	}
 	return true

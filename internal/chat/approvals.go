@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,23 +110,55 @@ func humanDuration(d time.Duration) string {
 // proposalText is what a person approves. Everything in it was checked by
 // request to be shown whole and as typed.
 func (b *Bot) proposalText(p *approval) string {
-	args := "{}"
-	if raw, err := json.Marshal(p.call.Args); err == nil && len(p.call.Args) > 0 {
-		args = string(raw)
-	}
+	args := showArgs(p.call.Args)
 	if p.via == viaModel {
-		return fmt.Sprintf("Proposed by the model: %s\nArguments: %s\nRisk: %s\nFrom %d's message: %s\nOnly they can answer, within %s.",
+		return fmt.Sprintf("Proposed by the model: %s\nArguments:\n%s\nRisk: %s\nFrom %d's message: %s\nOnly they can answer, within %s.",
 			p.call.Tool, args, p.call.Risk, p.userID, quoteForProposal(p.command), humanDuration(b.ttl))
 	}
-	return fmt.Sprintf("Proposed: %s\nArguments: %s\nRisk: %s\nAsked by %d with %s. Only they can answer, within %s.",
+	return fmt.Sprintf("Proposed: %s\nArguments:\n%s\nRisk: %s\nAsked by %d with %s. Only they can answer, within %s.",
 		p.call.Tool, args, p.call.Risk, p.userID, p.command, humanDuration(b.ttl))
 }
 
+// showArgs is the arguments as a block of their own: one argument a line,
+// indented, its name bare and its value as JSON, so a string is always in
+// quotes with any quote inside it escaped. Text a model chose, such as a
+// name containing "Risk: read" or `", "server": "x`, stays inside its quotes
+// on its own line and cannot read as the proposal's structure. vet has
+// already refused keys that are not plain names and strings with control,
+// format or unusual space characters, so nothing here is changed to show it:
+// what is shown is what runs.
+func showArgs(args map[string]any) string {
+	if len(args) == 0 {
+		return "  (none)"
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		var v bytes.Buffer
+		enc := json.NewEncoder(&v)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(args[k]); err != nil {
+			fmt.Fprintf(&b, "  %s = (cannot be shown: %v)", k, err)
+			continue
+		}
+		fmt.Fprintf(&b, "  %s = %s", k, strings.TrimSuffix(v.String(), "\n"))
+	}
+	return b.String()
+}
+
 // quoteForProposal is the message a model proposal came from, short enough
-// that the proposal always fits one message whole. The tool and arguments
-// are what runs, and are never shortened; this is only where it came from.
+// that the proposal always fits one message whole, on one line, with
+// anything that would not show as itself escaped. It is not what runs; the
+// tool and arguments are, and are never shortened or changed.
 func quoteForProposal(text string) string {
-	return "\"" + clip(strings.Join(strings.Fields(text), " "), 120) + "\""
+	return "\"" + clip(readable(strings.Join(strings.Fields(text), " ")), 120) + "\""
 }
 
 const auditDown = "the audit log cannot be written, and nothing above read runs without it"

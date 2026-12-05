@@ -175,7 +175,7 @@ func TestApproveRunsTheProposedCallOnce(t *testing.T) {
 		t.Fatalf("a write ran before it was approved")
 	}
 	prop, id := h.proposal()
-	for _, want := range []string{"docker_restart", `{"name":"nginx"}`, "write", "1001"} {
+	for _, want := range []string{"docker_restart", `name = "nginx"`, "write", "1001"} {
 		if !strings.Contains(prop.Text, want) {
 			t.Errorf("proposal %q does not name %q", prop.Text, want)
 		}

@@ -62,11 +62,12 @@ type queued struct {
 }
 
 type sentMessage struct {
-	ChatID    int64       `json:"chat_id"`
-	MessageID int64       `json:"message_id"`
-	Text      string      `json:"text"`
-	ParseMode string      `json:"parse_mode"`
-	Markup    *tgKeyboard `json:"reply_markup"`
+	ChatID    int64          `json:"chat_id"`
+	MessageID int64          `json:"message_id"`
+	Text      string         `json:"text"`
+	ParseMode string         `json:"parse_mode"`
+	Markup    *tgKeyboard    `json:"reply_markup"`
+	Preview   map[string]any `json:"link_preview_options"`
 }
 
 func newFakeTelegram(t *testing.T) *fakeTelegram {
@@ -251,6 +252,8 @@ type countingTools struct {
 	panicOn string
 	// answers replaces what a tool returns, for a result a test writes.
 	answers map[string]any
+	// delay makes every call take this long, for the turn's time limit.
+	delay time.Duration
 }
 
 func (c *countingTools) Execute(call mcp.Call) (any, error) {
@@ -258,7 +261,9 @@ func (c *countingTools) Execute(call mcp.Call) (any, error) {
 	c.runs = append(c.runs, call)
 	panicking := c.panicOn == call.Tool
 	answer, canned := c.answers[call.Tool]
+	delay := c.delay
 	c.mu.Unlock()
+	time.Sleep(delay)
 	if panicking {
 		panic("a tool fell over")
 	}

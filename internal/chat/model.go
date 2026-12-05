@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -95,16 +94,40 @@ type provider interface {
 }
 
 func newProvider(o ModelOptions) (provider, error) {
-	h := modelHTTP{provider: o.Provider, key: o.APIKey, http: &http.Client{Timeout: modelRequestTimeout}}
+	h := modelHTTP{provider: o.Provider, key: o.APIKey, http: noRedirects(modelRequestTimeout)}
 	switch o.Provider {
 	case ProviderAnthropic:
-		h.base = strings.TrimRight(orDefault(o.BaseURL, defaultAnthropicURL), "/")
+		h.base = strings.TrimRight(o.baseURL(), "/")
 		return &anthropicProvider{h: h, model: o.Model}, nil
 	case ProviderOpenAI, ProviderOpenAICompatible:
-		h.base = strings.TrimRight(orDefault(o.BaseURL, defaultOpenAIURL), "/")
+		h.base = strings.TrimRight(o.baseURL(), "/")
 		return &openAIProvider{h: h, model: o.Model, compatible: o.Provider == ProviderOpenAICompatible}, nil
 	}
 	return nil, fmt.Errorf("unknown model provider %q", o.Provider)
+}
+
+// noRedirects is a client that answers a redirect with the redirect itself.
+// Whether a model is local decides what it may be sent, and that decision is
+// about base_url: a redirect would carry the key and the conversation to an
+// address nobody configured, local or not.
+func noRedirects(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// baseURL is the address a model's requests go to, with its default.
+func (o ModelOptions) baseURL() string {
+	switch o.Provider {
+	case ProviderAnthropic:
+		return orDefault(o.BaseURL, defaultAnthropicURL)
+	case ProviderOpenAI:
+		return orDefault(o.BaseURL, defaultOpenAIURL)
+	}
+	return o.BaseURL
 }
 
 func orDefault(s, def string) string {
@@ -114,14 +137,28 @@ func orDefault(s, def string) string {
 	return s
 }
 
-// modelError is a model API that answered with an error. Brief is what the
-// person in the chat is told; Detail goes to homebutler's log. Neither
-// carries the key, and the address is only ever its scheme and host.
+// modelError is a model API that answered with an error: its status, and
+// its error code when the code is one of knownErrorCodes. Nothing else of
+// the body is kept. A provider's message can repeat the key, whole or in
+// part, with or without a prefix, and no redaction rule catches every way
+// of doing that; a code from a fixed list cannot carry it.
 type modelError struct {
 	Provider string
 	Status   int
 	Kind     string
-	Detail   string
+}
+
+// knownErrorCodes are the error types and codes the Anthropic and OpenAI
+// APIs document. Anything else a body says is dropped.
+var knownErrorCodes = map[string]bool{
+	// Anthropic error types.
+	"invalid_request_error": true, "authentication_error": true, "permission_error": true,
+	"not_found_error": true, "request_too_large": true, "rate_limit_error": true,
+	"api_error": true, "overloaded_error": true, "billing_error": true, "timeout_error": true,
+	// OpenAI error types and codes.
+	"invalid_api_key": true, "insufficient_quota": true, "rate_limit_exceeded": true,
+	"model_not_found": true, "context_length_exceeded": true, "server_error": true,
+	"invalid_organization": true, "unsupported_country_region_territory": true,
 }
 
 func (e *modelError) Error() string {
@@ -141,19 +178,7 @@ type modelHTTP struct {
 	http     *http.Client
 }
 
-// keyish catches what a provider may echo back of a key, such as OpenAI's
-// "Incorrect API key provided: sk-proj-****abcd", which is not the key as
-// configured and so not caught by replacing it.
-var keyish = regexp.MustCompile(`(?i)\b(sk|key)-[^\s"',]+`)
-
-func (h modelHTTP) redact(s string) string {
-	if h.key != "" {
-		s = strings.ReplaceAll(s, h.key, "[api key]")
-	}
-	return keyish.ReplaceAllString(s, "[redacted]")
-}
-
-func (h modelHTTP) post(ctx context.Context, path string, headers map[string]string, body any, out any, readError func([]byte) (kind, detail string)) error {
+func (h modelHTTP) post(ctx context.Context, path string, headers map[string]string, body any, out any, readError func([]byte) []string) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("%s: %w", h.provider, err)
@@ -190,9 +215,19 @@ func (h modelHTTP) post(ctx context.Context, path string, headers map[string]str
 	if err != nil {
 		return fmt.Errorf("%s: the answer could not be read", h.provider)
 	}
+	if resp.StatusCode/100 == 3 {
+		return fmt.Errorf("%s at %s answered with a redirect (%d), which homebutler does not follow; set base_url to the address it answers at",
+			h.provider, safeHost(h.base), resp.StatusCode)
+	}
 	if resp.StatusCode/100 != 2 {
-		kind, detail := readError(data)
-		return &modelError{Provider: h.provider, Status: resp.StatusCode, Kind: h.redact(clip(kind, 60)), Detail: h.redact(clip(detail, 300))}
+		e := &modelError{Provider: h.provider, Status: resp.StatusCode}
+		for _, code := range readError(data) {
+			if knownErrorCodes[code] {
+				e.Kind = code
+				break
+			}
+		}
+		return e
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("%s answered with something that is not its API's JSON", h.provider)
@@ -287,15 +322,15 @@ func (p *anthropicProvider) complete(ctx context.Context, system string, tools [
 	return reply, nil
 }
 
-func readAnthropicError(data []byte) (string, string) {
+// readAnthropicError is the error type a body names, if any.
+func readAnthropicError(data []byte) []string {
 	var e struct {
 		Error struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
+			Type string `json:"type"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(data, &e)
-	return e.Error.Type, e.Error.Message
+	return []string{e.Error.Type}
 }
 
 func (p *anthropicProvider) userText(text string) json.RawMessage {
@@ -419,20 +454,17 @@ func (p *openAIProvider) complete(ctx context.Context, system string, tools []ca
 	return reply, nil
 }
 
-func readOpenAIError(data []byte) (string, string) {
+// readOpenAIError is the code and type a body names, the code first.
+func readOpenAIError(data []byte) []string {
 	var e struct {
 		Error struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-			Code    any    `json:"code"`
+			Type string `json:"type"`
+			Code any    `json:"code"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(data, &e)
-	kind := e.Error.Type
-	if s, ok := e.Error.Code.(string); ok && s != "" {
-		kind = s
-	}
-	return kind, e.Error.Message
+	code, _ := e.Error.Code.(string)
+	return []string{code, e.Error.Type}
 }
 
 func (p *openAIProvider) userText(text string) json.RawMessage {

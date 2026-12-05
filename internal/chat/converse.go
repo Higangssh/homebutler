@@ -37,6 +37,13 @@ const (
 	memoryIdle = 15 * time.Minute
 	// maxToolResult bounds one tool result as the model reads it.
 	maxToolResult = 12_000
+	// maxHistoryResult bounds one tool result as the conversation
+	// remembers it, for the messages after.
+	maxHistoryResult = 1_500
+	// bytesPerToken is how a request's size is estimated before it is
+	// sent. JSON in English runs nearer four bytes a token; three makes
+	// the estimate err large.
+	bytesPerToken = 3
 	// maxOutcomeResult bounds an approved call's result in the note the
 	// model is given on the next message.
 	maxOutcomeResult = 2_000
@@ -137,6 +144,25 @@ func (m *memory) keep(c *conversation, turn []json.RawMessage) {
 	c.turns = append(c.turns, turn)
 	if len(c.turns) > memoryTurns {
 		c.turns = c.turns[len(c.turns)-memoryTurns:]
+	}
+}
+
+// fit forgets the oldest turns until what is left is at most room bytes.
+// Whole turns go, so a tool call is never kept without its result.
+func (m *memory) fit(c *conversation, room int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	size := 0
+	for _, t := range c.turns {
+		for _, msg := range t {
+			size += len(msg)
+		}
+	}
+	for len(c.turns) > 0 && size > room {
+		for _, msg := range c.turns[0] {
+			size -= len(msg)
+		}
+		c.turns = c.turns[1:]
 	}
 }
 
@@ -287,22 +313,32 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 	if notes := b.memory.takeNotes(conv); len(notes) > 0 {
 		question = strings.Join(notes, "\n\n") + "\n\nThe user's message:\n" + text
 	}
-	msgs := append(b.memory.history(conv), b.llm.userText(question))
-	start := len(msgs) - 1
-
 	t := &turn{m: m, text: text}
 	tools := b.offeredTools()
 	system := systemPrompt
 	if !b.model.Local {
 		system += hostedPromptNote
 	}
+	asked := b.llm.userText(question)
+	// What every request of this turn resends: fitted to a quarter of the
+	// turn's budget by forgetting the oldest exchanges first, so a long
+	// conversation leaves room to answer rather than spending the budget
+	// on its own history.
+	toolsJSON, _ := json.Marshal(tools)
+	room := b.turnTokens/4*bytesPerToken - len(system) - len(toolsJSON) - len(asked)
+	b.memory.fit(conv, room)
+	msgs := append(b.memory.history(conv), asked)
+	// kept is the turn as it is remembered: the same messages, with each
+	// tool result cut shorter than the model read it this time.
+	kept := []json.RawMessage{asked}
 	entry := Entry{UserID: user, ChatID: chatID, Command: text, Via: viaModel, Provider: b.model.Provider, Model: b.model.Model}
 
 	var answer string
 	for {
 		allowTools := t.calls < b.maxToolCalls
 		if t.tokens >= b.turnTokens {
-			b.endTurn(ctx, entry, fmt.Sprintf("Stopped: this message used more than %d tokens without an answer. Nothing more was run.", b.turnTokens),
+			b.endTurn(ctx, entry, fmt.Sprintf(
+				"Stopped: this message used more than %d tokens without an answer. Nothing more was run. Send /new to start again without the earlier conversation.", b.turnTokens),
 				"token budget spent", t)
 			return
 		}
@@ -313,6 +349,7 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 		}
 		t.tokens += reply.tokens
 		msgs = append(msgs, reply.message)
+		kept = append(kept, reply.message)
 		if reply.refused {
 			b.endTurn(ctx, entry, "The model declined to answer that.", "the model refused", t)
 			return
@@ -325,7 +362,7 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 			if len(reply.calls) > 0 {
 				// Asked to answer in words and called a tool anyway: not
 				// run, and not kept, since nothing answers those calls.
-				msgs = nil
+				kept = nil
 			}
 			break
 		}
@@ -334,6 +371,14 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 			outcomes = append(outcomes, b.modelCall(ctx, t, c))
 		}
 		msgs = append(msgs, b.llm.results(outcomes)...)
+		short := make([]toolOutcome, len(outcomes))
+		for i, o := range outcomes {
+			short[i] = o
+			if len(o.content) > maxHistoryResult {
+				short[i].content = clipBytes(o.content, maxHistoryResult) + " … (cut for the conversation history)"
+			}
+		}
+		kept = append(kept, b.llm.results(short)...)
 		if ctx.Err() != nil {
 			b.modelFailed(ctx, entry, ctx.Err(), t)
 			return
@@ -344,10 +389,10 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 		answer = fmt.Sprintf("The model gave no answer after %d tool call(s).", t.calls)
 		// Not kept: an empty answer is not one the next request can
 		// carry, and there is nothing in it to remember.
-		msgs = nil
+		kept = nil
 	}
-	if msgs != nil {
-		b.memory.keep(conv, msgs[start:])
+	if kept != nil {
+		b.memory.keep(conv, kept)
 	}
 	entry.Decision = DecisionAllowed
 	entry.Result = fmt.Sprintf("answered after %d tool call(s), %d tokens", t.calls, t.tokens)
@@ -373,11 +418,7 @@ func (b *Bot) modelFailed(ctx context.Context, entry Entry, err error, t *turn) 
 	var me *modelError
 	switch {
 	case errors.As(err, &me):
-		detail := ""
-		if me.Detail != "" {
-			detail = ": " + me.Detail
-		}
-		b.logf("model: %v%s", me, detail)
+		b.logf("model: %v", me)
 		if me.Status == http.StatusUnauthorized || me.Status == http.StatusForbidden {
 			brief += ". Check chat.model.api_key"
 		}
@@ -409,6 +450,11 @@ func (b *Bot) modelCall(ctx context.Context, t *turn, c modelCall) toolOutcome {
 		return toolOutcome{id: c.id, content: "Refused, nothing was run: " + why, isError: true}
 	}
 
+	if ctx.Err() != nil {
+		// Past the turn's time limit, nothing more starts: not a read,
+		// not a proposal. A tool already running is not interrupted.
+		return refuse("the time limit for this message passed before it could run")
+	}
 	t.calls++
 	if t.calls > b.maxToolCalls {
 		return refuse(fmt.Sprintf("the limit of %d tool calls for one message is reached", b.maxToolCalls))
@@ -531,7 +577,7 @@ func (b *Bot) ollamaDetected(ctx context.Context) bool {
 		if err != nil {
 			return
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := noRedirects(time.Second).Do(req)
 		if err != nil {
 			return
 		}

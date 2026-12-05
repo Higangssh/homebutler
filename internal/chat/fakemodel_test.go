@@ -28,6 +28,8 @@ type step struct {
 	delay time.Duration
 	// stop overrides the stop reason: "refusal" or "max_tokens".
 	stop string
+	// redirect answers 307 to this address.
+	redirect string
 }
 
 type fakeCall struct {
@@ -53,9 +55,13 @@ type fakeModel struct {
 	// then answers once the script is used up.
 	then     func(n int) step
 	requests []map[string]any
-	headers  []http.Header
-	paths    []string
-	nextID   int
+	// sizeTokens reports each request's tokens as its size in bytes over
+	// three, the way a long conversation grows its cost.
+	sizeTokens bool
+	sizes      []int
+	headers    []http.Header
+	paths      []string
+	nextID     int
 }
 
 func newFakeModel(t *testing.T, kind string, script ...step) *fakeModel {
@@ -74,6 +80,8 @@ func (f *fakeModel) serve(w http.ResponseWriter, r *http.Request) {
 	f.requests = append(f.requests, req)
 	f.headers = append(f.headers, r.Header.Clone())
 	f.paths = append(f.paths, r.URL.Path)
+	f.sizes = append(f.sizes, len(body))
+	sizeTokens := f.sizeTokens
 	n := len(f.requests)
 	var s step
 	switch {
@@ -92,6 +100,13 @@ func (f *fakeModel) serve(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if s.redirect != "" {
+		http.Redirect(w, r, s.redirect, http.StatusTemporaryRedirect)
+		return
+	}
+	if sizeTokens {
+		s.tokens = len(body) / 3
 	}
 	if s.status != 0 {
 		w.WriteHeader(s.status)
