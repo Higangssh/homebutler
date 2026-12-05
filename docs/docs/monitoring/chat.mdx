@@ -58,9 +58,14 @@ The chat says nothing, and runs nothing, for:
 - **Groups, supergroups and channels.** Every member of a group would see the answers and the proposals, and most of them are not on the list. This holds even for someone on the list, and for a button pressed under a message in a group.
 - **Anyone not in `allowed_users`.** A refusal would tell a stranger the bot is alive and whose it is.
 - **A message with no text**, such as a photo.
-- **A message sent before the chat could answer it**: dated before the process started, or more than 2 minutes old. A command typed while homebutler was down arrives when it comes back, and it does not become a fresh proposal.
 
-Each of these is written to the [audit log](#audit-log), without the message's text. A stranger, a group and a channel are each noted at most once a minute, so nobody can fill the log by messaging the bot.
+Each of these is written to the [audit log](#audit-log). A stranger's line has their user ID and no text; a group's or channel's has neither text nor any ID. Each stranger, group and channel is noted at most once a minute, so nobody can fill the log by messaging the bot. For someone on the list, the line keeps what they typed.
+
+## When it starts
+
+When the chat starts, it skips whatever Telegram was holding for the bot: anything sent while homebutler was down, or before the chat was up. A `/restart` typed an hour ago does not come back as a fresh proposal. The audit log gets one `skipped` line counting what was skipped, with no text. This does not depend on the clock of the machine homebutler runs on, which a Raspberry Pi without a clock battery gets wrong until NTP answers.
+
+After that, every message is answered however late it is handled. A `/status` sent while `/doctor` is still running is answered when `/doctor` is done. A message or button press Telegram delivers twice is handled once, for up to 10 minutes after the first time.
 
 ## Approvals
 
@@ -107,7 +112,7 @@ Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file 
 | `expired` | Not answered within 5 minutes, or still waiting when the chat stopped. |
 | `refused` | Not run, and nobody could have made it run: not on the list, above `max_risk`, an invalid argument, or a button that was not theirs. |
 | `ignored` | Not answered by design: a group or channel, no text, another bot, or too old. |
-| `skipped` | An update homebutler could not read. It is stepped past, and the rest of its batch is handled. |
+| `skipped` | An update homebutler could not read, which is stepped past while the rest of its batch is handled; or, as one line at start, the count of updates skipped from before the chat was up. |
 | `error` | Handling the update failed unexpectedly. It is stepped past, and the chat carries on. |
 
 These keys and words are for reading, and may change within 1.x; see [what 1.0 promises](https://github.com/Higangssh/homebutler/blob/main/docs/compatibility.md).
@@ -116,7 +121,11 @@ These keys and words are for reading, and may change within 1.x; see [what 1.0 p
 
 **Size.** When the file would pass 10 MB it is renamed to `audit.jsonl.1`, replacing the one before, and a new file is started. The log never holds more than about 20 MB.
 
-**The file.** homebutler creates it with mode `0600` in a `0700` directory. It does not change the mode of a file that was already there; if that file can be read by other accounts, the chat says so when it starts, with the `chmod 600` to run. It refuses a path that is a symbolic link or not a regular file, so a link planted at the path cannot make it write somewhere else. On Windows, which has no way to open a file without following a link, it checks the path for a link just before opening it.
+**The file.** homebutler creates it with mode `0600`, and creates its directory with mode `0700` when the directory is not there yet; a directory that already exists keeps its mode. It does not change the mode of a file that was already there either; if that file can be read by other accounts, the chat says so when it starts, with the `chmod 600` to run. It refuses a file that is a symbolic link, a hard link (a file with a second name somewhere else), or not a regular file.
+
+Only the file itself is checked. A symbolic link in a directory above it is followed, so keep the audit log in a directory only the account running homebutler can write to, as the default `~/.homebutler/chat` is. On Windows, which has no way to open a file without following a link, homebutler checks the file for a link just before opening it, and does not check for hard links.
+
+**A write that fails** is taken back: if a line is only partly written, the file is cut back to where it was, so the next line starts clean, and the call it was for does not run. The line written before an approved call runs is flushed to disk first; the others are not.
 
 The bot token is never written to the audit log or to homebutler's own log, including in an error about a request that failed.
 
