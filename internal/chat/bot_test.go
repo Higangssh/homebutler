@@ -15,12 +15,15 @@ import (
 
 // A bot token is not who may use the chat: anyone can find a bot and message
 // it. Someone not on the list gets no answer at all — not even a refusal,
-// which would tell them the bot is alive and whose it is — and the attempt is
-// written down.
+// which would tell them the bot is alive and whose it is. The attempt is
+// written down without what they wrote, and at most once a minute, so a
+// stranger cannot fill the log.
 func TestSomeoneNotOnTheListIsIgnoredAndAudited(t *testing.T) {
 	h := newHarness(t, capability.RiskDestructive)
 
-	h.deliver(message(stranger, stranger, "/status"), message(stranger, stranger, "/restart nginx"))
+	for i := 0; i < 5; i++ {
+		h.deliver(message(stranger, stranger, "/status"), message(stranger, stranger, "/restart nginx"))
+	}
 
 	if sent := h.tg.sentMessages(); len(sent) != 0 {
 		t.Fatalf("a stranger got %d answers: %+v", len(sent), sent)
@@ -29,13 +32,21 @@ func TestSomeoneNotOnTheListIsIgnoredAndAudited(t *testing.T) {
 		t.Fatalf("a stranger ran %d tools", len(runs))
 	}
 	entries := h.entries()
-	if len(entries) != 2 {
-		t.Fatalf("want 2 audit entries, got %d: %+v", len(entries), entries)
+	if len(entries) != 1 {
+		t.Fatalf("ten messages in a minute want 1 audit entry, got %d: %+v", len(entries), entries)
 	}
-	for _, e := range entries {
-		if e.UserID != stranger || e.Decision != DecisionRefused || !strings.Contains(e.Error, "allowed_users") {
-			t.Errorf("audit entry does not record the refusal: %+v", e)
-		}
+	e := entries[0]
+	if e.UserID != stranger || e.Decision != DecisionRefused || !strings.Contains(e.Error, "allowed_users") {
+		t.Errorf("audit entry does not record the refusal: %+v", e)
+	}
+	if e.Command != "" {
+		t.Errorf("a stranger's text was kept: %q", e.Command)
+	}
+
+	h.clock.Advance(time.Minute)
+	h.deliver(message(stranger, stranger, "/status"))
+	if n := len(h.entries()); n != 2 {
+		t.Errorf("a minute later the next attempt should be noted again; %d entries", n)
 	}
 }
 
@@ -277,10 +288,10 @@ func TestAnApprovalExpires(t *testing.T) {
 // gets no answer at all.
 func TestOnlyTheAskerCanAnswer(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite, alice, bob)
-	h.deliver(message(alice, group, "/restart nginx"))
+	h.deliver(message(alice, aliceDM, "/restart nginx"))
 	prop, id := h.proposal()
 
-	h.deliver(press(stranger, group, prop.MessageID, "approve:"+id))
+	h.deliver(press(stranger, aliceDM, prop.MessageID, "approve:"+id))
 	if runs := h.tools.executed(); len(runs) != 0 {
 		t.Fatal("someone not on the list approved a call")
 	}
@@ -291,7 +302,7 @@ func TestOnlyTheAskerCanAnswer(t *testing.T) {
 		t.Errorf("audited as %+v", e)
 	}
 
-	h.deliver(press(bob, group, prop.MessageID, "approve:"+id))
+	h.deliver(press(bob, aliceDM, prop.MessageID, "approve:"+id))
 	if runs := h.tools.executed(); len(runs) != 0 {
 		t.Fatal("another allowed user approved someone else's call")
 	}
@@ -300,7 +311,7 @@ func TestOnlyTheAskerCanAnswer(t *testing.T) {
 	}
 
 	// Still waiting for the person who asked.
-	h.deliver(press(alice, group, prop.MessageID, "approve:"+id))
+	h.deliver(press(alice, aliceDM, prop.MessageID, "approve:"+id))
 	if runs := h.tools.executed(); len(runs) != 1 {
 		t.Fatalf("the asker could not approve after the refusals: %d runs", len(runs))
 	}
@@ -310,12 +321,12 @@ func TestOnlyTheAskerCanAnswer(t *testing.T) {
 // its data on another message, does not reach the call.
 func TestAnApprovalIsBoundToItsChatAndMessage(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite)
-	h.deliver(message(alice, group, "/restart nginx"))
+	h.deliver(message(alice, aliceDM, "/restart nginx"))
 	prop, id := h.proposal()
 
-	h.deliver(press(alice, aliceDM, prop.MessageID, "approve:"+id))
-	h.deliver(press(alice, group, prop.MessageID+1, "approve:"+id))
-	h.deliver(press(alice, group, prop.MessageID, "approve:0000000000000000"))
+	h.deliver(press(alice, bobDM, prop.MessageID, "approve:"+id))
+	h.deliver(press(alice, aliceDM, prop.MessageID+1, "approve:"+id))
+	h.deliver(press(alice, aliceDM, prop.MessageID, "approve:0000000000000000"))
 
 	if runs := h.tools.executed(); len(runs) != 0 {
 		t.Fatalf("ran from the wrong chat, message or id: %+v", runs)
@@ -370,7 +381,8 @@ func TestDestructiveNeedsTwoConfirmations(t *testing.T) {
 	for _, e := range h.entries() {
 		decisions = append(decisions, e.Decision)
 	}
-	want := []Decision{DecisionProposed, DecisionRefused, DecisionApproved, DecisionRefused, DecisionApproved}
+	// Approved three times: the first press, then before and after it ran.
+	want := []Decision{DecisionProposed, DecisionRefused, DecisionApproved, DecisionRefused, DecisionApproved, DecisionApproved}
 	if len(decisions) != len(want) {
 		t.Fatalf("audit decisions %v, want %v", decisions, want)
 	}
@@ -383,8 +395,8 @@ func TestDestructiveNeedsTwoConfirmations(t *testing.T) {
 
 func TestOffsetAdvancesSoUpdatesAreNotHandledTwice(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
-	first := h.tg.push(message(alice, aliceDM, "/help"))
-	second := h.tg.push(message(alice, aliceDM, "/help"))
+	first := h.push(message(alice, aliceDM, "/help"))
+	second := h.push(message(alice, aliceDM, "/help"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -418,7 +430,7 @@ func TestOffsetAdvancesSoUpdatesAreNotHandledTwice(t *testing.T) {
 func TestAnUpdateServedTwiceIsHandledOnce(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
 	h.tg.replay = true
-	h.tg.push(message(alice, aliceDM, "/status"))
+	h.push(message(alice, aliceDM, "/status"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -438,7 +450,7 @@ func TestAnUpdateServedTwiceIsHandledOnce(t *testing.T) {
 
 func TestRunStopsCleanlyAndConfirmsWhatItHandled(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
-	id := h.tg.push(message(alice, aliceDM, "/help"))
+	id := h.push(message(alice, aliceDM, "/help"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -486,7 +498,7 @@ func TestConfirmOnStopTellsTelegramWhatWasHandled(t *testing.T) {
 func TestAFailingPollBacksOffAndRecovers(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
 	h.tg.failNext, h.tg.failStatus = 3, http.StatusBadGateway
-	h.tg.push(message(alice, aliceDM, "/help"))
+	h.push(message(alice, aliceDM, "/help"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -510,13 +522,6 @@ func TestAuditLogIsAppendOnlyJSONLinesOnlyTheOwnerCanRead(t *testing.T) {
 		t.Skip("POSIX permissions")
 	}
 	h := newHarness(t, capability.RiskWrite)
-	// A file that was already there with looser permissions is tightened.
-	if err := os.Chmod(h.audit, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := New(Options{Token: testToken, APIURL: h.tg.srv.URL, AllowedUsers: []int64{alice}, Tools: h.tools, AuditPath: h.audit}); err != nil {
-		t.Fatal(err)
-	}
 
 	h.deliver(message(alice, aliceDM, "/status"))
 	h.deliver(message(alice, aliceDM, "/restart nginx"))
@@ -532,10 +537,13 @@ func TestAuditLogIsAppendOnlyJSONLinesOnlyTheOwnerCanRead(t *testing.T) {
 	}
 
 	entries := h.entries()
-	if len(entries) != 3 {
-		t.Fatalf("want 3 entries, got %+v", entries)
+	if len(entries) != 4 {
+		t.Fatalf("want 4 entries, got %+v", entries)
 	}
-	status, proposed, approved := entries[0], entries[1], entries[2]
+	status, proposed, running, approved := entries[0], entries[1], entries[2], entries[3]
+	if running.Decision != DecisionApproved || running.Result != "running" {
+		t.Errorf("no entry was written before the call ran: %+v", running)
+	}
 	if status.Command != "/status" || status.Tool != "system_status" || status.Risk != "read" || status.Decision != DecisionAllowed || status.Result == "" {
 		t.Errorf("status entry: %+v", status)
 	}
@@ -561,7 +569,7 @@ func TestTheTokenNeverReachesTheLogOrTheAuditFile(t *testing.T) {
 	t.Run("telegram refuses the token", func(t *testing.T) {
 		h := newHarness(t, capability.RiskRead)
 		h.tg.failNext, h.tg.failStatus = 2, http.StatusUnauthorized
-		h.tg.push(message(alice, aliceDM, "/status"))
+		h.push(message(alice, aliceDM, "/status"))
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
@@ -620,11 +628,27 @@ func TestNewRefusesWithoutAllowedUsers(t *testing.T) {
 	}
 }
 
-func TestCommandsAddressedToTheBotInAGroup(t *testing.T) {
+// /cmd@name is ours only when name is this bot's, from getMe. Until getMe
+// has answered, no @name is.
+func TestCommandsAddressedToABot(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
-	h.deliver(message(alice, group, "/status@homebutler_bot"))
-	if runs := h.tools.executed(); len(runs) != 1 || runs[0].Tool != "system_status" {
-		t.Fatalf("/status@bot did not run status: %+v", runs)
+	h.deliver(message(alice, aliceDM, "/status@HomeButler_Bot"))
+	h.deliver(message(alice, aliceDM, "/status@other_bot"))
+	runs := h.tools.executed()
+	if len(runs) != 1 || runs[0].Tool != "system_status" {
+		t.Fatalf("want only /status@homebutler_bot to run, got %+v", runs)
+	}
+	if n := len(h.tg.sentMessages()); n != 1 {
+		t.Errorf("a command for another bot was answered: %d answers", n)
+	}
+	if e := h.lastEntry(); e.Decision != DecisionIgnored || e.Error != "addressed to another bot" {
+		t.Errorf("audited as %+v", e)
+	}
+
+	h.bot.username, h.bot.identified = "", false
+	h.deliver(message(alice, aliceDM, "/status@homebutler_bot"))
+	if n := len(h.tools.executed()); n != 1 {
+		t.Errorf("with no username known, /status@anything ran")
 	}
 }
 

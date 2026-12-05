@@ -29,7 +29,7 @@ type fakeTelegram struct {
 	srv *httptest.Server
 
 	mu        sync.Mutex
-	queue     []tgUpdate
+	queue     []queued
 	nextID    int64
 	nextMsgID int64
 	offsets   []int64
@@ -44,9 +44,18 @@ type fakeTelegram struct {
 	// like a server that lost track of confirmations.
 	replay  bool
 	arrived chan struct{}
+	// failEdits makes every editMessageText fail.
+	failEdits bool
 	// otherPaths records any request whose path did not carry the token,
 	// which would mean the client built the URL wrong.
 	badPaths []string
+}
+
+// queued is one update as the fake serves it: raw, so a test can serve one
+// that does not decode.
+type queued struct {
+	id  int64
+	raw json.RawMessage
 }
 
 type sentMessage struct {
@@ -94,9 +103,19 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		var m sentMessage
 		_ = json.Unmarshal(body, &m)
 		f.mu.Lock()
-		f.edits = append(f.edits, m)
+		fail := f.failEdits
+		if !fail {
+			f.edits = append(f.edits, m)
+		}
 		f.mu.Unlock()
+		if fail {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"Bad Request: message can't be edited"}`)
+			return
+		}
 		ok(w, true)
+	case "getMe":
+		ok(w, map[string]any{"id": 42, "is_bot": true, "username": "homebutler_bot"})
 	case "answerCallbackQuery":
 		var m map[string]any
 		_ = json.Unmarshal(body, &m)
@@ -137,17 +156,19 @@ func (f *fakeTelegram) getUpdates(w http.ResponseWriter, r *http.Request, body [
 	deadline := time.After(time.Duration(p.Timeout) * time.Second)
 	for {
 		f.mu.Lock()
-		var out []tgUpdate
+		var out []json.RawMessage
 		if !f.replay {
 			kept := f.queue[:0]
 			for _, u := range f.queue {
-				if u.UpdateID >= p.Offset {
+				if u.id >= p.Offset {
 					kept = append(kept, u)
 				}
 			}
 			f.queue = kept
 		}
-		out = append(out, f.queue...)
+		for _, u := range f.queue {
+			out = append(out, u.raw)
+		}
 		f.mu.Unlock()
 		if len(out) > 0 || p.Timeout == 0 {
 			ok(w, out)
@@ -156,7 +177,7 @@ func (f *fakeTelegram) getUpdates(w http.ResponseWriter, r *http.Request, body [
 		select {
 		case <-f.arrived:
 		case <-deadline:
-			ok(w, []tgUpdate{})
+			ok(w, []json.RawMessage{})
 			return
 		case <-r.Context().Done():
 			return
@@ -168,13 +189,22 @@ func (f *fakeTelegram) push(u tgUpdate) int64 {
 	f.mu.Lock()
 	f.nextID++
 	u.UpdateID = f.nextID
-	f.queue = append(f.queue, u)
+	id := u.UpdateID
+	f.mu.Unlock()
+	raw, _ := json.Marshal(u)
+	return f.pushRaw(id, raw)
+}
+
+// pushRaw queues an update exactly as given.
+func (f *fakeTelegram) pushRaw(id int64, raw json.RawMessage) int64 {
+	f.mu.Lock()
+	f.queue = append(f.queue, queued{id: id, raw: raw})
 	f.mu.Unlock()
 	select {
 	case f.arrived <- struct{}{}:
 	default:
 	}
-	return u.UpdateID
+	return id
 }
 
 func (f *fakeTelegram) sentMessages() []sentMessage {
@@ -199,14 +229,19 @@ func (f *fakeTelegram) callbackAnswers() []map[string]any {
 // gate is the real one: Prepare is not wrapped.
 type countingTools struct {
 	*mcp.Server
-	mu   sync.Mutex
-	runs []mcp.Call
+	mu      sync.Mutex
+	runs    []mcp.Call
+	panicOn string
 }
 
 func (c *countingTools) Execute(call mcp.Call) (any, error) {
 	c.mu.Lock()
 	c.runs = append(c.runs, call)
+	panicking := c.panicOn == call.Tool
 	c.mu.Unlock()
+	if panicking {
+		panic("a tool fell over")
+	}
 	return c.Server.Execute(call)
 }
 
@@ -265,6 +300,7 @@ const (
 	bob      int64 = 1002
 	stranger int64 = 6666
 	aliceDM  int64 = 1001
+	bobDM    int64 = 1002
 	group    int64 = -5000
 )
 
@@ -274,7 +310,7 @@ func newHarness(t *testing.T, maxRisk capability.Risk, allowed ...int64) *harnes
 		allowed = []int64{alice}
 	}
 	tg := newFakeTelegram(t)
-	srv := mcp.NewServer(&config.Config{}, "test", true)
+	srv := mcp.NewServer(&config.Config{Servers: []config.ServerConfig{{Name: "rpi5", Host: "192.168.1.5"}}}, "test", true)
 	if err := srv.SetMaxRisk(maxRisk); err != nil {
 		t.Fatal(err)
 	}
@@ -298,26 +334,55 @@ func newHarness(t *testing.T, maxRisk capability.Risk, allowed ...int64) *harnes
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, tg: tg, bot: bot, tools: tools, audit: auditPath, log: log, clock: clock}
+	h := &harness{t: t, tg: tg, bot: bot, tools: tools, audit: auditPath, log: log, clock: clock}
+	bot.identify(t.Context())
+	if bot.username != "homebutler_bot" {
+		t.Fatalf("getMe: username %q", bot.username)
+	}
+	return h
 }
 
+// chatType is what Telegram says a chat is: a positive ID is a person's
+// private chat, a negative one a group.
+func chatType(chatID int64) string {
+	if chatID > 0 {
+		return chatPrivate
+	}
+	return "supergroup"
+}
+
+// message is sent "now" unless its Date is set: deliver and push fill it in
+// from the harness clock.
 func message(from, chatID int64, text string) tgUpdate {
-	return tgUpdate{Message: &tgMessage{MessageID: 900, From: &tgUser{ID: from}, Chat: tgChat{ID: chatID}, Text: text}}
+	return tgUpdate{Message: &tgMessage{MessageID: 900, From: &tgUser{ID: from}, Chat: tgChat{ID: chatID, Type: chatType(chatID)}, Text: text}}
 }
 
 func press(from, chatID, messageID int64, data string) tgUpdate {
 	return tgUpdate{CallbackQuery: &tgCallbackQuery{
 		ID: "cb", From: tgUser{ID: from}, Data: data,
-		Message: &tgMessage{MessageID: messageID, Chat: tgChat{ID: chatID}},
+		Message: &tgMessage{MessageID: messageID, Chat: tgChat{ID: chatID, Type: chatType(chatID)}},
 	}}
+}
+
+func (h *harness) dated(u tgUpdate) tgUpdate {
+	if u.Message != nil && u.Message.Date == 0 {
+		m := *u.Message
+		m.Date = h.clock.Now().Unix()
+		u.Message = &m
+	}
+	return u
 }
 
 // deliver hands updates to the bot the way Run does, one at a time.
 func (h *harness) deliver(updates ...tgUpdate) {
 	h.t.Helper()
 	for _, u := range updates {
-		h.bot.handle(h.t.Context(), u)
+		h.bot.handleSafely(h.t.Context(), h.dated(u))
 	}
+}
+
+func (h *harness) push(u tgUpdate) int64 {
+	return h.tg.push(h.dated(u))
 }
 
 func (h *harness) entries() []Entry {

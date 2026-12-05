@@ -6,6 +6,7 @@ import (
 	"reflect"
 
 	"github.com/Higangssh/homebutler/internal/capability"
+	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/system"
 )
 
@@ -90,11 +91,41 @@ func (s *Server) Execute(call Call) (any, error) {
 	return s.executeTool(call.Tool, call.Args)
 }
 
-// ValidateArgs applies the argument rules executeTool applies first, so a
-// caller that asks a person before running a call can refuse a name that
-// would never run before anyone is asked to approve it.
-func ValidateArgs(name string, args map[string]any) error {
-	return validateContainerArgs(name, args)
+// Check refuses a prepared call that could not run as it reads: a tool the
+// registry does not know, arguments the tool's own rules refuse, or a server
+// the config does not name or the tool cannot be pointed at. A caller that
+// asks a person before running a call uses it so nobody is asked to approve
+// something that would only fail.
+//
+// tools/call does not go through it. MCP has always let an unknown name
+// reach executeTool and answered with that error, and its answers stay as
+// they were; the rules here are the ones executeTool applies, checked first.
+func (s *Server) Check(call Call) error {
+	c, ok := capability.For(call.Tool)
+	if !ok {
+		return fmt.Errorf("unknown tool: %s", call.Tool)
+	}
+	if err := validateContainerArgs(call.Tool, call.Args); err != nil {
+		return err
+	}
+	server := stringArg(call.Args, "server")
+	if server == "" {
+		return nil
+	}
+	if c.Supports(capability.TargetProxmox) {
+		return fmt.Errorf("tool %q cannot be pointed at a server; use endpoint", call.Tool)
+	}
+	var srv *config.ServerConfig
+	if s.cfg != nil {
+		srv = s.cfg.FindServer(server)
+	}
+	if srv == nil {
+		return fmt.Errorf("server %q not found in config", server)
+	}
+	if !srv.Local && !c.Supports(capability.TargetServer) {
+		return fmt.Errorf("tool %q cannot be pointed at a server", call.Tool)
+	}
+	return nil
 }
 
 // ErrorText is what a failed call answers with. Most errors are their own

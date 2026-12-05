@@ -73,9 +73,22 @@ func startWatchChat(ctx context.Context) <-chan struct{} {
 	fmt.Println("  Chat: answering on Telegram")
 	go func() {
 		defer close(done)
-		_ = bot.Run(ctx)
+		runChat(ctx, bot.Run)
 	}()
 	return done
+}
+
+// runChat runs the chat and keeps a panic in it from reaching the process.
+// The chat already recovers per update; this is for anything outside one,
+// because an unrecovered panic in any goroutine ends watch start and every
+// monitor with it.
+func runChat(ctx context.Context, run func(context.Context) error) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "warning: the chat stopped after a panic: %v\n  The monitors keep running.\n", r)
+		}
+	}()
+	_ = run(ctx)
 }
 
 // waitForChat gives the chat as long as the monitors get to stop.

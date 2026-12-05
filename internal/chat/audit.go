@@ -2,15 +2,20 @@ package chat
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"sync"
 	"time"
 )
 
 // Decision is what happened to one request. The words are written to the
-// audit log, so they are a vocabulary someone may grep for.
+// audit log for a person to read; docs/compatibility.md says they are not
+// frozen in 1.x.
 type Decision string
 
 const (
@@ -22,19 +27,30 @@ const (
 	DecisionRefused Decision = "refused"
 	// DecisionProposed is a call waiting for Approve or Decline.
 	DecisionProposed Decision = "proposed"
-	// DecisionApproved ran because the person who asked pressed Approve, or
-	// for a destructive call, is the first of its two presses.
+	// DecisionApproved is written before an approved call runs, with result
+	// "running", and again with what it returned. A destructive call has a
+	// third, for the first of its two presses.
 	DecisionApproved Decision = "approved"
 	DecisionDeclined Decision = "declined"
-	// DecisionExpired was proposed and left unanswered past its lifetime.
+	// DecisionExpired was proposed and not answered: left past its
+	// lifetime, or pending when homebutler stopped.
 	DecisionExpired Decision = "expired"
+	// DecisionIgnored is an update the chat does not answer by design: from
+	// a group or channel, with no text, addressed to another bot, or sent
+	// before the chat could have seen it.
+	DecisionIgnored Decision = "ignored"
+	// DecisionSkipped is an update that could not be read.
+	DecisionSkipped Decision = "skipped"
+	// DecisionError is an update whose handling panicked.
+	DecisionError Decision = "error"
 )
 
 // Entry is one line of the audit log.
 type Entry struct {
 	Time     string          `json:"time"`
-	UserID   int64           `json:"user_id"`
+	UserID   int64           `json:"user_id,omitempty"`
 	ChatID   int64           `json:"chat_id,omitempty"`
+	UpdateID int64           `json:"update_id,omitempty"`
 	Command  string          `json:"command,omitempty"`
 	Tool     string          `json:"tool,omitempty"`
 	Args     json.RawMessage `json:"args,omitempty"`
@@ -45,44 +61,88 @@ type Entry struct {
 	Error    string          `json:"error,omitempty"`
 }
 
-// auditMaxField bounds the free text in one entry. A stranger's message is
-// written here too, and an entry is a record of what happened rather than a
-// copy of what was said or returned.
+// auditMaxField bounds the free text in one entry. An entry is a record of
+// what happened rather than a copy of what was returned.
 const auditMaxField = 300
 
+// defaultAuditMaxBytes is where the file is rotated to audit.jsonl.1. One
+// old file is kept, so the log never holds more than about twice this.
+const defaultAuditMaxBytes = 10 << 20
+
 // audit appends to a JSON lines file only this user can read. Each entry is
-// opened, written and closed: an O_APPEND write of one line is atomic for
-// lines this short, so two processes sharing the file — watch start and a
-// homebutler chat started by hand — interleave whole lines rather than
-// pieces of them, and a rotated file is picked up on the next entry.
+// opened, written and closed: an O_APPEND write of one short line is atomic,
+// so two processes sharing the file interleave whole lines, and a file
+// rotated by one of them is picked up by the other on its next entry.
+//
+// The path is opened without following a symlink and must be a regular
+// file. The audit log is written by a long-running process, often as root
+// under a supervisor; a symlink planted at the path would otherwise make it
+// append to, or chmod, whatever the link names.
 type audit struct {
-	path string
-	mu   sync.Mutex
-	now  func() time.Time
+	path     string
+	maxBytes int64
+	mu       sync.Mutex
+	now      func() time.Time
 }
 
-func openAudit(path string, now func() time.Time) (*audit, error) {
+func openAudit(path string, now func() time.Time, warn func(string)) (*audit, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, created, err := openAuditFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("audit log: %w", err)
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	// A file that already existed keeps its mode through OpenFile. Who asked
-	// for what on this server is not for every account on it to read.
-	if err := f.Chmod(0o600); err != nil {
-		return nil, fmt.Errorf("audit log: %w", err)
+	if !created && runtime.GOOS != "windows" {
+		if info, err := f.Stat(); err == nil && info.Mode().Perm()&0o077 != 0 {
+			// Not changed: homebutler only sets the mode of a file it made.
+			// A file it did not make may be somebody's on purpose.
+			warn(fmt.Sprintf("audit log %s can be read by other accounts (%04o); run: chmod 600 %s",
+				path, info.Mode().Perm(), path))
+		}
 	}
-	return &audit{path: path, now: now}, nil
+	return &audit{path: path, maxBytes: defaultAuditMaxBytes, now: now}, nil
 }
 
+// openAuditFile opens path for appending, creating it 0600 if it is not
+// there. created says whether this call made it, which is the only case
+// its mode is set.
+func openAuditFile(path string) (*os.File, bool, error) {
+	f, err := openNoFollow(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, 0o600)
+	created := err == nil
+	if errors.Is(err, fs.ErrExist) {
+		f, err = openNoFollow(path, os.O_WRONLY|os.O_APPEND, 0)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("audit log %s: %w", path, symlinkError(err))
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, false, fmt.Errorf("audit log %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, false, fmt.Errorf("audit log %s is not a regular file", path)
+	}
+	if created {
+		// The umask can only narrow 0600; this says exactly what it is.
+		if err := f.Chmod(0o600); err != nil {
+			_ = f.Close()
+			return nil, false, fmt.Errorf("audit log %s: %w", path, err)
+		}
+	}
+	return f, created, nil
+}
+
+// write appends one entry, rotating first when it would take the file past
+// maxBytes. Its error is what the chat fails closed on.
 func (a *audit) write(e Entry) error {
 	e.Time = a.now().UTC().Format(time.RFC3339Nano)
-	e.Command = clip(e.Command, auditMaxField)
-	e.Result = clip(e.Result, auditMaxField)
-	e.Error = clip(e.Error, auditMaxField)
+	e.Command = readable(clip(e.Command, auditMaxField))
+	e.Result = readable(clip(e.Result, auditMaxField))
+	e.Error = readable(clip(e.Error, auditMaxField))
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -91,16 +151,33 @@ func (a *audit) write(e Entry) error {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if info, err := os.Lstat(a.path); err == nil && info.Mode().IsRegular() &&
+		info.Size() > 0 && info.Size()+int64(len(line)) > a.maxBytes {
+		if err := os.Rename(a.path, a.path+".1"); err != nil {
+			return fmt.Errorf("audit log: rotate: %w", err)
+		}
+	}
+	f, _, err := openAuditFile(a.path)
 	if err != nil {
 		return err
 	}
 	_, werr := f.Write(line)
 	cerr := f.Close()
 	if werr != nil {
-		return werr
+		return fmt.Errorf("audit log: %w", werr)
 	}
 	return cerr
+}
+
+// readable escapes text that would not show as what it is. JSON keeps a
+// right-to-left override as the character itself, and a person reading the
+// log with cat or less would see the line reordered by it.
+func readable(s string) string {
+	if displaySafe(s) {
+		return s
+	}
+	q := strconv.QuoteToASCII(s)
+	return q[1 : len(q)-1]
 }
 
 // argsJSON is a call's arguments as the audit log records them.

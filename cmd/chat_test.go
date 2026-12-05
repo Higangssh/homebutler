@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"io"
 	"path/filepath"
 	"strings"
@@ -50,5 +51,21 @@ func TestWatchStartCarriesOnWithoutAChatThatCannotStart(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("a chat that cannot start left watch start waiting on it")
+	}
+}
+
+// A panic in the chat outside any one update must not end watch start: an
+// unrecovered panic in any goroutine takes the whole process, monitors and
+// all.
+func TestAChatPanicDoesNotReachWatchStart(t *testing.T) {
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		runChat(t.Context(), func(context.Context) error { panic("the chat fell over") })
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("runChat did not return after the panic")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,18 +21,27 @@ const DefaultAPIURL = "https://api.telegram.org"
 // The Bot API types, cut down to the fields this package reads.
 
 type tgUser struct {
-	ID int64 `json:"id"`
+	ID       int64  `json:"id"`
+	Username string `json:"username,omitempty"`
 }
 
+// chatPrivate is the only chat type the chat answers in. In a group, every
+// member sees the proposals and the output, and most of them are not on the
+// list.
+const chatPrivate = "private"
+
 type tgChat struct {
-	ID int64 `json:"id"`
+	ID   int64  `json:"id"`
+	Type string `json:"type"`
 }
 
 type tgMessage struct {
 	MessageID int64   `json:"message_id"`
 	From      *tgUser `json:"from,omitempty"`
 	Chat      tgChat  `json:"chat"`
-	Text      string  `json:"text,omitempty"`
+	// Date is when Telegram received it, in Unix seconds.
+	Date int64  `json:"date"`
+	Text string `json:"text,omitempty"`
 }
 
 type tgCallbackQuery struct {
@@ -182,14 +192,42 @@ func safeHost(raw string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-func (c *client) getUpdates(ctx context.Context, offset int64, timeout time.Duration) ([]tgUpdate, error) {
-	var updates []tgUpdate
+// getUpdates returns each update undecoded. One update this package cannot
+// read must not make the nine beside it unreadable too, and an update that is
+// never read past is delivered again on every poll.
+func (c *client) getUpdates(ctx context.Context, offset int64, timeout time.Duration) ([]json.RawMessage, error) {
+	var updates []json.RawMessage
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
 		"timeout":         int(timeout / time.Second),
 		"allowed_updates": []string{"message", "callback_query"},
 	}, &updates)
 	return updates, err
+}
+
+// rawUpdateID reads update_id on its own, so an update whose body does not
+// decode can still be stepped past. A number written as a string is read too.
+func rawUpdateID(raw json.RawMessage) (int64, bool) {
+	var probe struct {
+		UpdateID json.RawMessage `json:"update_id"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil || len(probe.UpdateID) == 0 {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(strings.Trim(string(probe.UpdateID), `"`), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
+// getMe is the bot's own username, which says whether /cmd@name is ours.
+func (c *client) getMe(ctx context.Context) (string, error) {
+	var me tgUser
+	if err := c.call(ctx, "getMe", map[string]any{}, &me); err != nil {
+		return "", err
+	}
+	return me.Username, nil
 }
 
 func (c *client) sendMessage(ctx context.Context, chatID int64, text string, kb *tgKeyboard) (int64, error) {
