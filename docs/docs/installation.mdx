@@ -46,6 +46,19 @@ npm install -g homebutler
 
 The npm package downloads the Go binary and publishes one command, `homebutler-mcp`, which starts the [MCP server](/agents/mcp-server). It doesn't install the `homebutler` CLI. `npx -y homebutler@latest` also starts the MCP server. On Windows, the package needs Windows 10 version 1803 or later, because it extracts the release zip with the `tar.exe` that comes with Windows.
 
+## Release archive
+
+To install a specific version, or into a folder of your choice, download the archive for your system from the [releases page](https://github.com/Higangssh/homebutler/releases): `homebutler_<version>_<os>_<arch>.tar.gz`, or `.zip` for Windows, where `<os>` is `linux`, `darwin` or `windows` and `<arch>` is `amd64` or `arm64`. For example, for 1.12.0 on a 64-bit Intel or AMD Linux machine:
+
+```bash
+curl -fsSLO https://github.com/Higangssh/homebutler/releases/download/v1.12.0/homebutler_1.12.0_linux_amd64.tar.gz
+tar -xzf homebutler_1.12.0_linux_amd64.tar.gz homebutler
+mkdir -p ~/.local/bin
+install -m 755 homebutler ~/.local/bin/homebutler
+```
+
+The archive holds `homebutler`, `README.md`, `CHANGELOG.md` and `LICENSE`. Each release also has `checksums.txt` with the SHA-256 of every file.
+
 ## Windows
 
 Download `homebutler_<version>_windows_amd64.zip`, or `homebutler_<version>_windows_arm64.zip` on Windows on Arm, from the [latest release](https://github.com/Higangssh/homebutler/releases/latest). Extract `homebutler.exe` and put it in a folder on your `PATH`.
@@ -82,7 +95,7 @@ homebutler version
 ```
 
 ```text
-homebutler 1.9.0 (built 2026-11-25T01:55:46Z, go1.26.11)
+homebutler 1.12.0 (built 2026-12-06T16:35:44Z, go1.26.11)
 ```
 
 ## Uninstall

@@ -54,7 +54,7 @@ error: doctor found 8 warning(s) and 2 failure(s)
 A `pass` status exits `0` with or without `--strict`. An invalid argument, such as `--backup-max-age 5x`, exits `1`:
 
 ```text
-error: invalid argument "5x" for "--backup-max-age" flag: time: unknown unit "x" in duration "5x"
+error: invalid argument "5x" for "--backup-max-age" flag: must be a duration like "30s" or "5m"
 ```
 
 Use `--strict` in cron or CI so a warning stops the job.
@@ -131,7 +131,7 @@ With no `certificates` list and no Proxmox endpoint there is nothing to check, a
 | `Certificate for <endpoint> expires in N days` | `warn` | Fewer than 14 days are left. |
 | `N certificate(s) valid for at least 14 days` | `pass` | The detail lists each endpoint with its days left. |
 | `Could not read the certificate for <endpoint>` | `warn` | The connection or the TLS handshake failed. |
-| `Certificate endpoint "<entry>" cannot be checked` | `warn` | A `certificates` entry is not `host:port`. |
+| `Certificate endpoint "<entry>" cannot be checked` | `warn` | A `certificates` entry can't be read as a host or `host:port`, such as one whose port isn't a number. A host without a port is checked on 443. |
 
 ### Docker and exposure
 
@@ -271,4 +271,4 @@ When a collector fails, `doctor` adds an `incomplete` finding for each warning a
 }
 ```
 
-The top level carries `schema_version`, `timestamp`, `server_name`, `status` and `summary` (`pass`, `warn` and `fail` counts). The `watch install` and `serve install` commands are CLI-only because the unit records the path of the binary that installs it. See [JSON output](/reference/json-output) for the rest.
+The top level carries `schema_version`, `timestamp`, `server_name`, `status` and `summary` (`pass`, `warn`, `fail` and `info` counts). The `watch install` and `serve install` commands are CLI-only because the unit records the path of the binary that installs it. See [JSON output](/reference/json-output) for the rest.

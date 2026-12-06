@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
   title: homebutler web dashboard API
-  version: 1.9.0
+  version: 1.12.0
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
   description: |
-    The HTTP API behind the homebutler web dashboard. `homebutler serve` starts it, and every route on this page is the same one the dashboard calls, so anything the dashboard shows or does you can read or run from a script.
+    The HTTP API behind the homebutler web dashboard. `homebutler serve` starts it, and the dashboard calls these same routes, except `/api/docker/stats` and the backup routes, so anything the dashboard shows or does you can read or run from a script.
 
     Reads answer without a token when the server starts without one. Routes that change something exist only when the server starts with a token. Without a token those routes are not registered at all and answer `404`, not `401`.
 
@@ -570,6 +570,15 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: 'homebutler is running in a container, which cannot see the machine it is on. Watch that machine either by running homebutler on it directly, or by adding it to servers: and reaching it over SSH.'
+        '502':
+          description: The server named in `server` did not answer. The message is the SSH error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: |-
+                  [nas] failed to load SSH key (): no SSH key found (tried ~/.ssh/id_ed25519, ~/.ssh/id_rsa). Specify key path in config or use auth: password
   /api/doctor:
     get:
       tags:
@@ -657,6 +666,15 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: 'homebutler is running in a container, which cannot see the machine it is on. Watch that machine either by running homebutler on it directly, or by adding it to servers: and reaching it over SSH.'
+        '502':
+          description: The server named in `server` did not answer. The message is the SSH error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: |-
+                  [nas] failed to load SSH key (): no SSH key found (tried ~/.ssh/id_ed25519, ~/.ssh/id_rsa). Specify key path in config or use auth: password
   /api/docker:
     get:
       tags:
@@ -917,6 +935,15 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: 'homebutler is running in a container, which cannot see the machine it is on. Watch that machine either by running homebutler on it directly, or by adding it to servers: and reaching it over SSH.'
+        '502':
+          description: The server named in `server` did not answer. The message is the SSH error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: |-
+                  [nas] failed to load SSH key (): no SSH key found (tried ~/.ssh/id_ed25519, ~/.ssh/id_rsa). Specify key path in config or use auth: password
   /api/watch:
     get:
       tags:
@@ -2395,7 +2422,7 @@ paths:
         - Config
       operationId: saveProxmox
       summary: Save Proxmox endpoints
-      description: 'Adds, changes, renames or removes Proxmox endpoints in the config file. Protection: token. A token you leave out stays as it is. Send a token as `{"value": "..."}` to set it or `{"clear": true}` to remove it.'
+      description: 'Adds, changes, renames or removes Proxmox endpoints in the config file. Protection: token. A token you leave out stays as it is. Send a token as `{"value": "..."}` to set it or `{"clear": true}` to remove it. A token the endpoint needs, the read token or an action token while `action_token_id` is set, can''t be cleared: the save is refused with `400`.'
       x-protection: token
       security:
         - bearerAuth: []
@@ -2501,7 +2528,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Version'
               example:
-                version: 1.9.0
+                version: 1.12.0
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/:
@@ -3465,10 +3492,8 @@ components:
           type: string
           description: Logs captured at detection. Empty in a list.
         exit_code:
-          type:
-            - integer
-            - 'null'
-          description: The exit code of the previous run.
+          type: integer
+          description: The exit code of the previous run. Left out when the monitor doesn't know it.
         oom_killed:
           type: boolean
           description: '`true` when the kernel killed the process for memory.'
@@ -3779,7 +3804,7 @@ components:
           description: The services restored.
         volumes:
           type: integer
-          description: The number of mounts written.
+          description: The number of mounts the archive declares that were restored, counting a declared mount the archive holds no data for.
         refused:
           type: array
           description: Mounts the restore would not write.
@@ -4507,7 +4532,7 @@ components:
           description: A warning when the token travels over plain HTTP on a public address. Empty otherwise.
         revision:
           type: string
-          description: Send this back with a save. Present only when `editable` is `true` and the config file exists. It is valid until the file changes or the server restarts.
+          description: Send this back with a save. Present only when `editable` is `true`, and an empty string when the config file doesn't exist yet. It is valid until the file changes or the server restarts.
     SecretInput:
       type: object
       properties:

@@ -73,11 +73,12 @@ Sections
    ✓ proxmox     1 endpoint (pve)
    ✓ wake        1 target
    ✓ alerts      cpu 80% · memory 70% · disk 85% · held 1m before alerting · ignoring 1 container(s): nightly-backup
-   ✓ notify      ntfy
+   ✓ notify      ntfy, telegram
    ✓ watch       enabled=true · notify_on=incident · cooldown=10m
    ✓ backup      /home/you/backups
    · backup_dir  /home/you/backups
    ✓ web         token set · dashboard can edit the config
+   ✓ chat        on · 1 allowed user · max_risk=write
    ✓ certificates 1 endpoint
    ✓ doctor      image update check on · answers reused for 6h0m0s
 
@@ -104,18 +105,18 @@ Findings
 | Flag | Meaning |
 | --- | --- |
 | `--strict` | Exit `1` when there are warnings, not only errors. |
-| `--json` | Print the result as JSON: `path`, `source`, `exists`, `sections`, `findings` and `valid`. Each finding has `severity`, `field`, `message` and `hint`. |
+| `--json` | Print the result as JSON: `path`, `source`, `exists`, `sections`, `findings` and `valid`. Each finding has `severity` and `message`, and `field` and `hint` when they apply. `sections` is left out when the file doesn't exist. |
 | `--config <path>` | Check a specific file. |
 
 ## File permissions
 
-A config file that holds a secret must not be readable by group or others. When it is, every command except [`doctor`](/changes/doctor) refuses to start, and `config validate` reports an error:
+A config file that holds a secret must not be readable by group or others. When it is, every command except [`doctor`](/changes/doctor), `config validate` and `version` refuses to start, and `config validate` reports an error:
 
 ```text
 error: config error: config file /home/you/cfg/perm.yaml contains plaintext secrets but permissions are too open (0644); run: chmod 600 /home/you/cfg/perm.yaml
 ```
 
-Run `chmod 600` on the file. These keys count as secrets, and only when they hold a value: `servers[].password`, `proxmox[].token`, `proxmox[].action_token`, `notify.telegram.bot_token`, `notify.slack.webhook_url`, `notify.discord.webhook_url`, `notify.webhook.url`, `notify.ntfy.topic`, `notify.ntfy.token`, `notify.gotify.token` and `web.token`.
+Run `chmod 600` on the file. These keys count as secrets, and only when they hold a value: `servers[].password`, `proxmox[].token`, `proxmox[].action_token`, `notify.telegram.bot_token`, `notify.slack.webhook_url`, `notify.discord.webhook_url`, `notify.webhook.url`, `notify.ntfy.topic`, `notify.ntfy.token`, `notify.gotify.token`, `web.token` and `chat.model.api_key`.
 
 ## servers
 

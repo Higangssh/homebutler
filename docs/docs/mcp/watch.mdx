@@ -296,7 +296,7 @@ Lists the recorded restart incidents, newest first. The captured logs are left o
 
 | Argument | Type | Description |
 | --- | --- | --- |
-| `container` | string | Only incidents for this target. |
+| `container` | string | Only incidents for this target. A Docker target's listed name also returns the incidents recorded under its unit. |
 | `include_logs` | boolean | `true` fills `pre_logs` and `post_logs`. Otherwise both are empty strings. Default: `false`. |
 | `limit` | integer | Return the most recent N incidents. `0` returns all of them. Default: `10`. |
 | `server` | string | Server from your config to run on. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
@@ -306,7 +306,7 @@ Lists the recorded restart incidents, newest first. The captured logs are left o
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | Incident ID: the container name, the detection time and a suffix. |
-| `container` | string | Name of the watched target. |
+| `container` | string | Name of the watched target. For a Docker target added with `unit`, the unit: the container that restarted. |
 | `detected_at` | string | When homebutler detected the restart, in RFC 3339 format with the local offset. |
 | `restart_count` | integer | Restart count recorded with the incident. A one-shot check records Docker's count for the container. An incident from a running watcher records `0`. |
 | `prev_started_at` | string | When the previous run started, in RFC 3339 format (UTC). An empty string when the monitor doesn't know. |
@@ -320,7 +320,7 @@ Lists the recorded restart incidents, newest first. The captured logs are left o
 | `crash_analysis.patterns` | array of strings, optional | Log patterns that matched. Left out when none. |
 | `crash_analysis.reason` | string | One sentence on the cause, such as `Process killed by OOM killer`. |
 | `crash_analysis.signal` | string, optional | Signal that ended the process, such as `SIGKILL`. Left out when none. |
-| `exit_code` | integer or null, optional | Exit code of the process that ended, when the backend reported one. Left out when unknown, because `0` is a real exit code. |
+| `exit_code` | integer, optional | Exit code of the process that ended, when the backend reported one. Left out when unknown, because `0` is a real exit code. |
 | `flapping` | object or null, optional | Whether the target restarts too often. Set by a running watcher. |
 | `flapping.count` | integer | Number of restarts in the window. |
 | `flapping.is_flapping` | boolean | `true` when the restart count in a window reached its threshold. |

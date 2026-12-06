@@ -118,7 +118,7 @@ Take the baseline outside the agent, for example with `homebutler report` in a t
 
 Read-only mode limits what an agent can change. It doesn't limit what the agent can read.
 
-- **Logs and container details.** `docker_logs` returns log lines and `docker_inspect` returns a container's image, mounts, networks and ports. Either can contain a credential that something printed. `docker_inspect` doesn't return environment variable values. `docker_top` returns only each process's name, which can be a thread name such as `MainThread`, without its command line.
+- **Logs and container details.** `docker_logs` returns log lines and `docker_inspect` returns a container's image, mounts, networks and ports. Either can contain a credential that something printed. `docker_inspect` doesn't return environment variable values. `docker_top` returns only each process's name, which can be a thread name such as `node-MainThread`, without its command line.
 - **The shape of the machine.** `open_ports`, `inventory_scan`, `processes` and `system_status` return what is listening, what runs, and the host name, and they do it for every server in the config when the agent names each one.
 - **Outside requests.** "Read" means no state changes on this machine or a remote one. It includes asking things outside them. `network_scan` pings every address on the local subnet. The Proxmox reads, and the endpoint check in `doctor`, send HTTP requests to the Proxmox API you configured. `proxmox_script_command` returns a `curl` line for a Community Script and never runs it.
 - **Other ways in.** The mode covers this MCP server process only. The CLI, `homebutler serve` and any other tool on the machine are unaffected.

@@ -16,9 +16,9 @@ homebutler upgrade
 `upgrade` asks GitHub for the latest release, then handles the local binary and each remote server in turn. It updates only what is out of date. Progress goes to standard error:
 
 ```text
-checking latest version... v1.9.0
+checking latest version... v1.12.0
 
-upgrading local... ─ already v1.9.0
+upgrading local... ─ already v1.12.0
 
 1 already up-to-date
 ```
@@ -27,14 +27,14 @@ Pass `--local` to skip the remote servers and upgrade only the binary you are ru
 
 ```json
 {
-  "latest_version": "1.9.0",
+  "latest_version": "1.12.0",
   "results": [
     {
       "target": "local",
-      "prev_version": "1.9.0",
-      "new_version": "1.9.0",
+      "prev_version": "1.12.0",
+      "new_version": "1.12.0",
       "status": "up-to-date",
-      "message": "already v1.9.0"
+      "message": "already v1.12.0"
     }
   ]
 }
@@ -56,7 +56,7 @@ A server that has no homebutler yet reports `not installed — run 'homebutler d
 The output for a server that was upgraded and a server that was unreachable, shortened to those lines:
 
 ```text
-upgrading edge... ✓ v1.8.0 → v1.9.0 (linux/arm64)
+upgrading edge... ✓ v1.11.0 → v1.12.0 (linux/amd64)
 upgrading dead... ✗ ssh connect: [dead] SSH connection failed (127.0.0.1:2209): dial tcp 127.0.0.1:2209: connect: connection refused
   → Check: server online? correct host/port? firewall rules?
   → Config: /home/you/.config/homebutler/config.yaml
@@ -89,8 +89,15 @@ A container keeps your config and snapshots in the mounted folder and volume, so
 
 The binary on each remote server is separate from the one on the hub. After you upgrade the hub, run `homebutler upgrade` from a machine with SSH access to bring the servers level, or the [commands the hub runs on them](/running/multi-server#keep-versions-level) fail with `does not have` errors.
 
-## Check these when upgrading to 1.4, 1.5, 1.6, 1.7, 1.8 or 1.9
+## Check these when upgrading to 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 1.10, 1.11 or 1.12
 
+- **Thresholds wait a minute:** from 1.12.0, a CPU, memory or disk threshold is reported by `watch start` and `alerts --watch` only after its new level has held for `alerts.sustain`, one minute by default, and so is its recovery. Set `alerts.sustain: 0s` to report on one sample, as before.
+- **Restarts homebutler performed are not incidents:** from 1.12.0, a restart or stop through the chat, MCP, the dashboard, `homebutler docker restart` or an alert rule is not recorded as an incident, a notification or a flapping restart. A script that counted those incidents sees fewer.
+- **Notification wording:** from 1.12.0, plain Telegram, Slack and Discord messages give a threshold event a title such as `🔴 CPU at 91% (threshold 90%)` and leave out empty Action and Result lines. A filter that matched the old text, such as `cpu critical`, needs updating. The webhook payload is unchanged.
+- **A server pinned only with DSA:** from 1.11.0, a server whose only lines in `~/.ssh/known_hosts` are DSA (`ssh-dss`) keys, DSA certificates, or a DSA `@cert-authority` line is refused with a message saying so, where it got `SSH HOST KEY CHANGED`. Check the fingerprint it presents against the server's own, then run `homebutler trust <name> --reset`. A `known_hosts` with a DSA line also needs a writable `$TMPDIR`. See [Troubleshooting](/troubleshooting#pins-this-host-only-with-dsa-ssh-dss).
+- **Host certificates with no principals:** from 1.11.0, a server whose host certificate lists no principals fails to connect under a `@cert-authority` line. Reissue the certificate with the host's name as a principal (`ssh-keygen -s ca -h -n <host> …`). See [Troubleshooting](/troubleshooting#principal-host-not-in-the-set-of-valid-principals).
+- **Docker targets added with `--unit`:** from 1.10.0, `watch check` and `watch_check` inspect the unit and record incidents under it, so `watch check --json` and `watch_check` print the unit in `container` and in the incident ID. The first check after upgrading sets a new baseline for such a target. Rolling back to 1.9.0 afterwards can report one spurious incident for each such target whose listed name is also a container.
+- **Dashboard actions moved:** from 1.10.0, a running container's Restart and Stop, and a running guest's Reboot and Shut down, are behind the **⋯** button on its row. Nothing in the API changed.
 - **`doctor --strict` on a machine that passed:** from 1.9.0 it can exit `1` where it exited `0`. On Debian, Ubuntu, and RHEL-family systems with `needs-restarting`, a pending reboot, a pending security update, or an `apt-get --simulate` or `dnf -C check-update` that fails each raise a warning. So does a Proxmox endpoint, checked without being listed, whose certificate has expired, starts in the future, does not name the host or expires within 14 days, or cannot be read while the API answers. A cron job that runs `doctor --strict` against such a machine now sees a failure. See [Doctor](/changes/doctor#updates-and-reboot).
 - **`No obvious issues found` is gone:** from 1.9.0 `doctor` no longer prints it, nor the `overall` finding that carried it in `--json`, because the update check always adds a finding of its own. A script that looked for it should read `status`.
 - **A fourth severity, `info`:** from 1.9.0 a `doctor` finding can be `info`, and `summary` has an `info` count. A script that switches on `severity` meets a new word. `status` and the `--strict` exit code never count it.

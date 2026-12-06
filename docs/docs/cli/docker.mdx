@@ -85,7 +85,7 @@ homebutler docker logs <container> [lines] [flags]
 | Argument | Description |
 | --- | --- |
 | `container` | Container name. |
-| `lines` | Number of lines. Optional, a positive integer. The default is `50`. |
+| `lines` | Number of lines. Optional, a whole number; `0` prints none. The default is `50`. |
 
 ```bash
 homebutler docker logs webhook-sink 1
@@ -181,7 +181,7 @@ homebutler docker stop db
 
 ## `docker top`
 
-Lists the processes inside a container, read from the host with `docker top`. The table shows each process's full command line. With `--json`, `command` holds the kernel's process name for the process (the `comm` value of `ps`), which is not always the executable's name. A Node.js process shows `MainThread`.
+Lists the processes inside a container, read from the host with `docker top`. The table shows each process's full command line. With `--json`, `command` holds the kernel's process name for the process (the `comm` value of `ps`), which is not always the executable's name. A Node.js process shows `node-MainThread`.
 
 ```bash
 homebutler docker top <container> [flags]

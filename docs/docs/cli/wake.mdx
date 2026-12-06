@@ -11,7 +11,7 @@ Sends a Wake-on-LAN magic packet to a MAC address or to a device from your confi
 homebutler wake <mac-address|name> [broadcast] [flags]
 ```
 
-The packet is a UDP broadcast to port 9. The broadcast address is, in order: the second argument, the `broadcast` value of the matching `wake:` entry, then `255.255.255.255`.
+The packet is a UDP broadcast to port 9. The broadcast address is, in order: the second argument, the `ip` value of the matching `wake:` entry, then `255.255.255.255`.
 
 For the `wake:` config section, see [Wake-on-LAN](/apps/wake-on-lan).
 

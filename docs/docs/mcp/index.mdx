@@ -26,7 +26,7 @@ The pages in this tab show the parsed JSON inside `text`, not the envelope. When
 {"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"failed to stop missing: Error response from daemon: No such container: missing"}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"1.9.0"}}}}
 ```
 
-Arguments are checked by the tool, not by the transport. A missing required argument returns `missing required parameter: <name>`, except `watch_add` and `watch_remove`, which return `container is required`. A tool name that doesn't exist returns `unknown tool: <name>`. A number can be sent as a string, and a boolean as `"true"`; the tool converts it.
+Arguments are checked by the tool, not by the transport. A missing required argument returns `missing required parameter: <name>`, with these exceptions: `watch_add` and `watch_remove` return `container is required`; `install_status`, `install_uninstall` and `install_purge` return `app name must not be empty`; `install_app` returns `unknown app ""`; and the `proxmox_*` tools return `missing or invalid required parameter: <name>`. A tool name that doesn't exist returns `unknown tool: <name>`. A number can be sent as a string, and a boolean as `"true"`; the tool converts it. The Proxmox guest actions are the exception: their `vmid` must be a number and `confirm` the boolean `true`.
 
 ## Risk classes
 

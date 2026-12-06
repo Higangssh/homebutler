@@ -42,7 +42,7 @@ homebutler watch add [name] [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--kind` | string | `docker` | What the name refers to: `docker`, `systemd`, or `pm2`. Without `--kind`, a name makes the command ask you to pick the type, which fails when input is not a terminal. |
-| `--unit` | string | - | The real container, systemd unit or PM2 app name, when you list the target under another name. |
+| `--unit` | string | - | The real container, systemd unit or PM2 app name, when you list the target under another name. `watch start` and `watch check` watch the unit, and record its incidents under the unit. |
 
 <Note title="Names are not checked when you add them">
 
@@ -148,7 +148,7 @@ Alias: `incidents`.
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--container` | string | - | Show only the incidents of this target. |
+| `--container` | string | - | Show only the incidents of this target. A Docker target's listed name also shows the incidents recorded under its unit. |
 | `--limit` | integer | - | Show only the most recent N incidents. `0` shows all of them. |
 | `--logs` | boolean | `false` | Include the captured logs in `--json` output. The table never shows logs. |
 
@@ -169,6 +169,19 @@ homebutler watch history --container nothing
 
 ```text
 No restart history recorded.
+```
+
+A Docker target added as `watch add --kind docker web --unit realweb` has its incidents recorded under `realweb`. `watch history --container web` finds them by the listed name:
+
+```text
+CONTAINER             INCIDENT ID                           DETECTED              INFO
+realweb               realweb-20261206-073533.516-c64949    2026-12-06 07:35:33
+```
+
+When the watch list can't be read, the command filters by the name alone and says so on stderr. `--json` still prints only the list:
+
+```text
+warning: the watch list could not be read, so targets watched under a unit or by kind were not considered: permission denied
 ```
 
 ## `watch install`
