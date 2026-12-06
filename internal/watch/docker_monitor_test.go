@@ -527,7 +527,7 @@ func TestDockerMonitorSkipsOnlyTheRestartsOwnDeath(t *testing.T) {
 
 	oldRun := time.Now().Add(-time.Hour)
 	began := time.Now()
-	done := deliberate.Begin("restart", "nginx", true)
+	done := deliberate.Begin("restart", "nginx", oldRun)
 	time.Sleep(20 * time.Millisecond)
 	done(true)
 	ended := time.Now()
@@ -583,21 +583,24 @@ func TestWatchCheckKnowsARestartHomebutlerPerformed(t *testing.T) {
 	deliberate.Dir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { deliberate.Dir = saved })
 
-	done := deliberate.Begin("restart", "nginx", true)
+	done := deliberate.Begin("restart", "nginx", time.Now().Add(-time.Hour))
 	inside := time.Now().UTC().Format(time.RFC3339Nano)
 	done(true)
-	prev := &ContainerState{Container: "nginx", RestartCount: 0}
-	if !askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}, true) {
+	if !askedFor("nginx", &RestartEvent{RestartCount: 0, CurrStarted: inside}, "running") {
 		t.Error("a start inside the restart was not known")
 	}
-	if askedFor("nginx", prev, &RestartEvent{RestartCount: 4, CurrStarted: inside}, true) {
-		t.Error("crashes the restart policy counted were hidden by the restart")
+	// Docker counts from 0 after a restart someone asked for: saved 1,
+	// restarted, the new run crashed and the policy restarted it, back to 1.
+	if askedFor("nginx", &RestartEvent{RestartCount: 1, CurrStarted: inside}, "running") {
+		t.Error("a crash the policy counted since the restart was hidden by it")
 	}
-	if askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}, false) {
-		t.Error("a container down after the restart was taken for the restart")
+	for _, status := range []string{"restarting", "exited"} {
+		if askedFor("nginx", &RestartEvent{RestartCount: 0, CurrStarted: inside}, status) {
+			t.Errorf("a container %s after the restart was taken for the restart", status)
+		}
 	}
 	later := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
-	if askedFor("nginx", prev, &RestartEvent{CurrStarted: later}, true) || askedFor("nginx", prev, &RestartEvent{}, true) {
+	if askedFor("nginx", &RestartEvent{CurrStarted: later}, "running") || askedFor("nginx", &RestartEvent{}, "running") {
 		t.Error("a start outside it was taken for it")
 	}
 }
@@ -610,7 +613,7 @@ func TestDockerMonitorReportsADeathAfterRestartingAStoppedContainer(t *testing.T
 	deliberate.Dir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { deliberate.Dir = saved })
 
-	done := deliberate.Begin("restart", "nginx", false)
+	done := deliberate.Begin("restart", "nginx", time.Time{})
 	done(true)
 	ended := time.Now()
 	ev := fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"1"}},"timeNano":%d}`,
@@ -635,5 +638,94 @@ func TestDockerMonitorReportsADeathAfterRestartingAStoppedContainer(t *testing.T
 	case <-incCh:
 	case <-ctx.Done():
 		t.Fatal("the death after the restart was excused")
+	}
+}
+
+// Restarting a crash-looping container 0.23s after a crash: the crash just
+// before the restart is reported, the restart's own death of the run the
+// policy had started is not, and the crash of the run the restart started
+// is. Inspect never names the dying run here, because the policy has
+// already started the next.
+func TestDockerMonitorRestartJustAfterACrash(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	crashed := time.Now()
+	policyRun := crashed.Add(100 * time.Millisecond)
+	time.Sleep(230 * time.Millisecond)
+	began := time.Now()
+	done := deliberate.Begin("restart", "nginx", policyRun)
+	time.Sleep(50 * time.Millisecond)
+	done(true)
+	ended := time.Now()
+
+	die := func(at time.Time, code int) string {
+		return fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"%d"}},"timeNano":%d}`, code, at.UnixNano())
+	}
+	dm := &DockerMonitor{
+		Run: func(_ string, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "inspect" {
+				return time.Now().Add(time.Hour).Format(time.RFC3339Nano) + "|false", nil
+			}
+			return "", nil
+		},
+		PostLogDelay: time.Millisecond,
+		Events: fakeEventStream(
+			die(crashed, 3),                          // the crash
+			die(began.Add(10*time.Millisecond), 137), // the restart stops the policy's run
+			die(ended.Add(300*time.Millisecond), 3),  // the run the restart started crashes
+		),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	incCh := make(chan Incident, 10)
+	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	var codes []int
+	for len(codes) < 2 {
+		select {
+		case inc := <-incCh:
+			codes = append(codes, *inc.ExitCode)
+		case <-ctx.Done():
+			t.Fatalf("incidents %v; want both crashes", codes)
+		}
+	}
+	select {
+	case inc := <-incCh:
+		t.Fatalf("the restart's own death was reported too: %+v", inc)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if codes[0] != 3 || codes[1] != 3 {
+		t.Fatalf("incidents %v", codes)
+	}
+}
+
+// Restarting a crash-looping container 3s into its backoff: its status is
+// restarting, there is no run to end, and the crash that follows is
+// reported.
+func TestDockerMonitorRestartDuringBackoff(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	done := deliberate.Begin("restart", "nginx", time.Time{}) // status was restarting
+	done(true)
+	ev := fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"3"}},"timeNano":%d}`,
+		time.Now().Add(300*time.Millisecond).UnixNano())
+	dm := &DockerMonitor{
+		Run:          func(string, ...string) (string, error) { return "", fmt.Errorf("no inspect") },
+		PostLogDelay: time.Millisecond,
+		Events:       fakeEventStream(ev),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	incCh := make(chan Incident, 1)
+	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	select {
+	case <-incCh:
+	case <-ctx.Done():
+		t.Fatal("the crash after a restart during backoff was excused")
 	}
 }

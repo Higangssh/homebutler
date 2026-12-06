@@ -29,9 +29,11 @@ import (
 )
 
 const (
-	// skew allows for the daemon's event time and this process's clock
-	// being read a moment apart.
-	skew = 2 * time.Second
+	// skew allows for docker's record of a death and the end of the command
+	// that caused it being read a moment apart. Nothing is allowed before
+	// the start: the action's death cannot come before the action, and a
+	// crash just before it is a crash.
+	skew = 500 * time.Millisecond
 	// unfinished bounds an action that never wrote its end, such as one
 	// whose process was killed: long enough for docker's stop timeout.
 	unfinished = 30 * time.Second
@@ -75,10 +77,11 @@ type record struct {
 	Failed bool `json:"failed,omitempty"`
 	// Died is set once a death has been excused by this record.
 	Died bool `json:"died,omitempty"`
-	// Running is whether the container was running when the action began.
-	// One that was not has no run for the action to end, so no death is
-	// the action's.
-	Running bool `json:"running,omitempty"`
+	// Run is when the run the action is meant to end started, read when it
+	// began, and only when the container's status was running: one that
+	// was stopped, restarting in backoff or paused has no run for the
+	// action to end, and no death is the action's.
+	Run time.Time `json:"run,omitzero"`
 }
 
 func dir() (string, bool) {
@@ -86,17 +89,18 @@ func dir() (string, bool) {
 	return d, err == nil
 }
 
-// Begin records that homebutler is about to act on a container, which was
-// running or not, and returns the function that records how it finished. It
-// is best effort: a record that cannot be written leaves the action to be
-// reported as any death is.
-func Begin(action, container string, running bool) (done func(ok bool)) {
+// Begin records that homebutler is about to act on a container, whose
+// running run started at run (zero when it was not running, or that is not
+// known), and returns the function that records how it finished. It is best
+// effort: a record that cannot be written leaves the action to be reported
+// as any death is.
+func Begin(action, container string, run time.Time) (done func(ok bool)) {
 	d, ok := dir()
 	if !ok || !safeName.MatchString(container) {
 		return func(bool) {}
 	}
 	prune(d)
-	r := record{Action: action, Start: now(), Running: running}
+	r := record{Action: action, Start: now(), Run: run}
 	p := filepath.Join(d, "docker-"+container+"@"+strconv.FormatInt(r.Start.UnixNano(), 10)+".json")
 	if write(p, r) != nil {
 		return func(bool) {}
@@ -104,13 +108,21 @@ func Begin(action, container string, running bool) (done func(ok bool)) {
 	return func(ok bool) {
 		// Read back first, under the lock: the watcher may have marked the
 		// death while the action ran.
-		_ = locked(p, func() {
+		err := locked(p, func() {
 			if cur, found := read(p); found {
 				r = cur
 			}
 			r.End, r.Failed = now(), !ok
 			_ = write(p, r)
 		})
+		if err != nil {
+			// No lock: written anyway. A death mark another process wrote
+			// may be lost, which reports one death more; leaving the end
+			// unwritten would excuse deaths for half a minute after a
+			// restart that may have failed.
+			r.End, r.Failed = now(), !ok
+			_ = write(p, r)
+		}
 	}
 }
 
@@ -122,7 +134,8 @@ func prune(d string) {
 	}
 	cutoff := now().Add(-keep)
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "docker-") {
+		// Records, their locks, and temp files a crash left mid-write.
+		if !strings.HasPrefix(e.Name(), "docker-") && !strings.HasPrefix(e.Name(), ".deliberate-") {
 			continue
 		}
 		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
@@ -190,7 +203,7 @@ func (r record) covers(at time.Time) bool {
 	case end.Before(r.Start), end.Sub(r.Start) > longest:
 		return false
 	}
-	return !at.Before(r.Start.Add(-skew)) && !at.After(end.Add(skew))
+	return !at.Before(r.Start) && !at.After(end.Add(skew))
 }
 
 func records(container string) []string {
@@ -226,14 +239,23 @@ func Stopped(container string, runStarted, finished time.Time) (string, bool) {
 	return "", false
 }
 
-// excuses is the rule for a death: the container was running when the
-// action began, the run that died was that one, and the death falls inside
-// the action. runStarted zero is a run whose start is not known.
+// excuses is the rule for a death: the action recorded the run that was
+// going when it began, the death falls inside the action, and, when the
+// start of the run that died is known, it is that run. The run is the
+// record's, read before the action, not one read after the death, when a
+// restart policy may already have started another.
 func (r record) excuses(runStarted, died time.Time) bool {
-	if !r.Running || !r.covers(died) {
+	if r.Run.IsZero() || !r.covers(died) {
 		return false
 	}
-	return runStarted.IsZero() || runStarted.Before(r.Start)
+	return runStarted.IsZero() || sameRun(runStarted, r.Run)
+}
+
+// sameRun compares two reads of one start time, which docker reports to the
+// nanosecond.
+func sameRun(a, b time.Time) bool {
+	d := a.Sub(b)
+	return d > -time.Millisecond && d < time.Millisecond
 }
 
 // ClaimDeath reports whether a death at the given time was the one a

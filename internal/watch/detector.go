@@ -19,6 +19,9 @@ type InspectResult struct {
 	RestartCount int    `json:"restart_count"`
 	StartedAt    string `json:"started_at"`
 	Running      bool   `json:"running"`
+	// Status is docker's word for the state: running, restarting, exited
+	// and the rest. Running is true while a policy restart is backing off.
+	Status string `json:"status,omitempty"`
 }
 
 type RestartEvent struct {
@@ -30,7 +33,7 @@ type RestartEvent struct {
 
 func InspectContainer(name string) (*InspectResult, error) {
 	out, err := util.DockerCmd("inspect",
-		"--format", `{"restart_count":{{.RestartCount}},"started_at":"{{.State.StartedAt}}","running":{{.State.Running}}}`,
+		"--format", `{"restart_count":{{.RestartCount}},"started_at":"{{.State.StartedAt}}","running":{{.State.Running}},"status":"{{.State.Status}}"}`,
 		name)
 	if err != nil {
 		return nil, fmt.Errorf("docker inspect %s: %w", name, err)
@@ -145,7 +148,7 @@ func CheckTargets(dir string, keep int) (RunResult, error) {
 			// no baseline for this container, so this check sets one.
 			prev = nil
 		}
-		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, prev, ev, curr.Running) {
+		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, ev, curr.Status) {
 			recorded[name] = true
 			postLogs := captureLogsFunc(name, "100")
 			inc := Incident{
@@ -212,13 +215,12 @@ type WatchRemoveResult struct {
 }
 
 // askedFor reports whether a restart watch check found is one homebutler
-// performed, which is not an incident: the container is running, on a run
-// that started inside that restart. docker restart does not add to
-// RestartCount, which counts the restarts the daemon's policy made after a
-// crash, so a count that rose is a crash whatever the start time says; and
-// a container that is down after a restart died after it.
-func askedFor(name string, prev *ContainerState, ev *RestartEvent, running bool) bool {
-	if prev == nil || !running || ev.RestartCount > prev.RestartCount {
+// performed, which is not an incident: the container's status is running, on
+// a run that started inside that restart, and its restart count is 0. Docker
+// counts from 0 again after a restart someone asked for, so a count above 0
+// is the policy restarting it after a crash since then.
+func askedFor(name string, ev *RestartEvent, status string) bool {
+	if status != "running" || ev.RestartCount != 0 {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339Nano, ev.CurrStarted)

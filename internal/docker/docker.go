@@ -301,12 +301,30 @@ func ActionStatuses() []ActionStatus {
 	return []ActionStatus{ActionOK}
 }
 
-// isRunning is whether a container is running now, for the record of an
-// action on it: only a running container has a run for the action to end.
-// Not knowing counts as not running, so no death is excused by guess.
-func isRunning(name string) bool {
-	out, err := util.DockerCmd("inspect", "-f", "{{.State.Running}}", name)
-	return err == nil && strings.TrimSpace(out) == "true"
+// runningSince is when a container's running run started, for the record
+// of an action on it: the run the action is meant to end. Zero when its
+// status is anything but running — stopped, paused, or restarting in a
+// policy's backoff, which .State.Running still calls running — or when it
+// cannot be read, so no death is excused by guess.
+func runningSince(name string) time.Time {
+	out, err := util.DockerCmd("inspect", "-f", "{{.State.Status}}|{{.State.StartedAt}}", name)
+	if err != nil {
+		return time.Time{}
+	}
+	return runningFrom(out)
+}
+
+// runningFrom reads "status|startedAt" as runningSince wants it.
+func runningFrom(out string) time.Time {
+	status, started, _ := strings.Cut(strings.TrimSpace(out), "|")
+	if status != "running" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, started)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 func Restart(name string) (*ActionResult, error) {
@@ -314,7 +332,7 @@ func Restart(name string) (*ActionResult, error) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
 	// Recorded so the watcher does not report this restart as a crash.
-	done := deliberate.Begin("restart", name, isRunning(name))
+	done := deliberate.Begin("restart", name, runningSince(name))
 	out, err := util.DockerCmd("restart", name)
 	done(err == nil)
 	if err != nil {
@@ -327,7 +345,7 @@ func Stop(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
-	done := deliberate.Begin("stop", name, isRunning(name))
+	done := deliberate.Begin("stop", name, runningSince(name))
 	out, err := util.DockerCmd("stop", name)
 	done(err == nil)
 	if err != nil {

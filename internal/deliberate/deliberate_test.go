@@ -31,11 +31,14 @@ func useTempDir(t *testing.T) string {
 
 var t0 = time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
 
+// oldRun is when the run the actions end had started.
+var oldRun = t0.Add(-time.Hour)
+
 // restartTaking records a restart that ran from t0 for d.
 func restartTaking(t *testing.T, d time.Duration, ok bool) {
 	t.Helper()
 	c := clock(t, t0)
-	done := Begin("restart", "nginx", true)
+	done := Begin("restart", "nginx", oldRun)
 	*c = t0.Add(d)
 	done(ok)
 	*c = t0.Add(time.Hour / 2)
@@ -47,15 +50,17 @@ func TestARestartExcusesOnlyWhatItDid(t *testing.T) {
 	useTempDir(t)
 	restartTaking(t, 4*time.Second, true)
 	for name, at := range map[string]time.Time{
-		"while it ran":      t0.Add(2 * time.Second),
-		"a moment of skew":  t0.Add(5 * time.Second),
-		"just before, skew": t0.Add(-time.Second),
+		"while it ran":     t0.Add(2 * time.Second),
+		"a moment of skew": t0.Add(4300 * time.Millisecond),
+		"at the start":     t0,
 	} {
 		if _, ok := Stopped("nginx", time.Time{}, at); !ok {
 			t.Errorf("%s was not excused", name)
 		}
 	}
 	for name, at := range map[string]time.Time{
+		"a second before it":   t0.Add(-time.Second),
+		"1s after it returned": t0.Add(5 * time.Second),
 		"3s after it returned": t0.Add(7 * time.Second),
 		"9s after it returned": t0.Add(13 * time.Second),
 		"well before":          t0.Add(-time.Minute),
@@ -86,7 +91,7 @@ func TestARestartExcusesOneDeath(t *testing.T) {
 func TestTheEndDoesNotUnclaimADeath(t *testing.T) {
 	useTempDir(t)
 	c := clock(t, t0)
-	done := Begin("restart", "nginx", true)
+	done := Begin("restart", "nginx", oldRun)
 	if _, ok := ClaimDeath("nginx", t0.Add(time.Second), time.Time{}); !ok {
 		t.Fatal("not claimed")
 	}
@@ -110,7 +115,7 @@ func TestAFailedRestartExcusesNothing(t *testing.T) {
 func TestAnUnfinishedActionIsBounded(t *testing.T) {
 	useTempDir(t)
 	c := clock(t, t0)
-	_ = Begin("restart", "nginx", true)
+	_ = Begin("restart", "nginx", oldRun)
 	*c = t0.Add(time.Hour / 2)
 	if _, ok := Stopped("nginx", time.Time{}, t0.Add(20*time.Second)); !ok {
 		t.Error("a death inside a restart still running was not excused")
@@ -145,9 +150,9 @@ func TestImplausibleRecordsAreIgnored(t *testing.T) {
 func TestConcurrentActionsKeepTheirOwnRecords(t *testing.T) {
 	useTempDir(t)
 	c := clock(t, t0)
-	first := Begin("restart", "nginx", true)
+	first := Begin("restart", "nginx", oldRun)
 	*c = t0.Add(time.Second)
-	second := Begin("restart", "nginx", true)
+	second := Begin("restart", "nginx", oldRun)
 	*c = t0.Add(3 * time.Second)
 	second(true)
 	*c = t0.Add(4 * time.Second)
@@ -170,7 +175,7 @@ func TestOldRecordsArePruned(t *testing.T) {
 	if err := os.Chtimes(old, past, past); err != nil {
 		t.Fatal(err)
 	}
-	Begin("restart", "web", true)(true)
+	Begin("restart", "web", oldRun)(true)
 	if _, err := os.Stat(old); err == nil {
 		t.Error("a record two hours old was kept")
 	}
@@ -180,7 +185,7 @@ func TestOldRecordsArePruned(t *testing.T) {
 func TestUnsafeNamesAreNotRecorded(t *testing.T) {
 	dir := useTempDir(t)
 	for _, name := range []string{"../escape", ".hidden", "a/b", "a@b", ""} {
-		Begin("restart", name, true)(true)
+		Begin("restart", name, oldRun)(true)
 		if _, ok := Stopped(name, time.Time{}, time.Now()); ok {
 			t.Errorf("%q counted", name)
 		}
@@ -197,7 +202,7 @@ func TestUnsafeNamesAreNotRecorded(t *testing.T) {
 func TestARestartOfAStoppedContainerExcusesNoDeath(t *testing.T) {
 	useTempDir(t)
 	c := clock(t, t0)
-	done := Begin("restart", "nginx", false)
+	done := Begin("restart", "nginx", time.Time{})
 	*c = t0.Add(time.Second)
 	done(true)
 	if _, ok := ClaimDeath("nginx", t0.Add(1800*time.Millisecond), time.Time{}); ok {
@@ -216,7 +221,7 @@ func TestADeathOfTheRunTheRestartStartedIsACrash(t *testing.T) {
 	if _, ok := ClaimDeath("nginx", t0.Add(4500*time.Millisecond), t0.Add(3*time.Second)); ok {
 		t.Fatal("excused the death of the new run")
 	}
-	if _, ok := ClaimDeath("nginx", t0.Add(time.Second), t0.Add(-time.Hour)); !ok {
+	if _, ok := ClaimDeath("nginx", t0.Add(time.Second), oldRun); !ok {
 		t.Fatal("did not excuse the death of the run the restart ended")
 	}
 }
@@ -225,11 +230,11 @@ func TestADeathOfTheRunTheRestartStartedIsACrash(t *testing.T) {
 func TestAnOldRecordExcusesNothing(t *testing.T) {
 	useTempDir(t)
 	c := clock(t, t0)
-	done := Begin("stop", "nginx", true)
+	done := Begin("stop", "nginx", oldRun)
 	*c = t0.Add(time.Second)
 	done(true)
 	*c = t0.Add(30 * 24 * time.Hour)
-	if _, ok := Stopped("nginx", t0.Add(-time.Hour), t0.Add(500*time.Millisecond)); ok {
+	if _, ok := Stopped("nginx", oldRun, t0.Add(500*time.Millisecond)); ok {
 		t.Fatal("a month-old record excused a death")
 	}
 }
@@ -239,7 +244,7 @@ func TestAClaimAndAnEndDoNotLoseEachOther(t *testing.T) {
 	useTempDir(t)
 	for i := range 200 {
 		name := "c" + strconv.Itoa(i)
-		done := Begin("restart", name, true)
+		done := Begin("restart", name, oldRun)
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() { defer wg.Done(); done(true) }()
@@ -251,5 +256,69 @@ func TestAClaimAndAnEndDoNotLoseEachOther(t *testing.T) {
 		if r.End.IsZero() || r.Failed || (claimed && !r.Died) {
 			t.Fatalf("round %d: %+v, claimed %v", i, r, claimed)
 		}
+	}
+}
+
+// A container restarting in a policy's backoff has no run for a restart to
+// end: Begin records none, and the crash of the run the restart starts is
+// reported. The same holds whatever the status, when it is not running.
+func TestARestartDuringBackoffExcusesNoDeath(t *testing.T) {
+	useTempDir(t)
+	c := clock(t, t0)
+	done := Begin("restart", "nginx", time.Time{}) // runningSince saw "restarting"
+	*c = t0.Add(200 * time.Millisecond)
+	done(true)
+	if _, ok := ClaimDeath("nginx", t0.Add(500*time.Millisecond), time.Time{}); ok {
+		t.Fatal("the crash of the run the restart started was excused")
+	}
+}
+
+// A crash just before the restart began is not the restart's death, and a
+// death whose run is known to be another than the one recorded is not
+// either.
+func TestOnlyTheRecordedRunsDeathIsExcused(t *testing.T) {
+	useTempDir(t)
+	restartTaking(t, time.Second, true)
+	if _, ok := ClaimDeath("nginx", t0.Add(-230*time.Millisecond), time.Time{}); ok {
+		t.Fatal("a crash 0.23s before the restart was excused")
+	}
+	if _, ok := ClaimDeath("nginx", t0.Add(100*time.Millisecond), t0.Add(-time.Minute)); ok {
+		t.Fatal("the death of another run was excused")
+	}
+	if _, ok := ClaimDeath("nginx", t0.Add(100*time.Millisecond), oldRun); !ok {
+		t.Fatal("the recorded run's death was not excused")
+	}
+}
+
+// An end that cannot take the lock is written anyway: a restart that
+// failed must not be left looking unfinished, excusing deaths for half a
+// minute.
+func TestAnEndIsWrittenWithoutTheLock(t *testing.T) {
+	useTempDir(t)
+	c := clock(t, t0)
+	done := Begin("restart", "nginx", oldRun)
+	p := records("nginx")[0]
+	if err := os.WriteFile(p+".lock", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	*c = t0.Add(time.Second)
+	done(false)
+	r, _ := read(p)
+	if r.End.IsZero() || !r.Failed {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLeftoverTempFilesArePruned(t *testing.T) {
+	dir := useTempDir(t)
+	tmp := filepath.Join(dir, ".deliberate-123")
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(tmp, past, past)
+	Begin("restart", "web", oldRun)(true)
+	if _, err := os.Stat(tmp); err == nil {
+		t.Error("a leftover temp file was kept")
 	}
 }

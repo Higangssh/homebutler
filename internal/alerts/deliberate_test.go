@@ -43,7 +43,7 @@ func TestARestartHomebutlerPerformedIsNotAContainerAlert(t *testing.T) {
 
 	oldRun := time.Now().Add(-time.Hour)
 	emitContainerChanges(WatchConfig{}, prev, webState("running"), time.Now(), ch)
-	done := deliberate.Begin("restart", "web", true)
+	done := deliberate.Begin("restart", "web", oldRun)
 	r["web"] = run{started: oldRun, finished: time.Now()} // the restart ends the old run
 	emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now().Add(time.Minute), ch)
 	newRun := time.Now()
@@ -71,8 +71,9 @@ func TestACrashRightAfterAnExcusedStopIsReported(t *testing.T) {
 	runs(t, r)
 
 	emitContainerChanges(WatchConfig{}, prev, webState("running"), time.Now(), ch)
-	done := deliberate.Begin("restart", "web", true)
-	r["web"] = run{started: time.Now().Add(-time.Hour), finished: time.Now()}
+	oldRun := time.Now().Add(-time.Hour)
+	done := deliberate.Begin("restart", "web", oldRun)
+	r["web"] = run{started: oldRun, finished: time.Now()}
 	emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now(), ch)
 	newRun := time.Now()
 	done(true)
@@ -94,8 +95,9 @@ func TestAStopStaysExcusedAndOthersDoNot(t *testing.T) {
 
 	prev := newPrevState()
 	emitContainerChanges(WatchConfig{}, prev, webState("running"), time.Now(), ch)
-	done := deliberate.Begin("stop", "web", true)
-	r["web"] = run{started: time.Now().Add(-time.Hour), finished: time.Now()}
+	oldRun := time.Now().Add(-time.Hour)
+	done := deliberate.Begin("stop", "web", oldRun)
+	r["web"] = run{started: oldRun, finished: time.Now()}
 	done(true)
 	for i := 1; i <= 3; i++ {
 		emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now().Add(time.Duration(i)*time.Minute), ch)
@@ -108,8 +110,13 @@ func TestAStopStaysExcusedAndOthersDoNot(t *testing.T) {
 		prev = newPrevState()
 		c := []docker.Container{{Name: name, State: "running"}}
 		emitContainerChanges(WatchConfig{}, prev, c, time.Now(), ch)
-		end := deliberate.Begin("restart", name, running)
-		r[name] = run{started: time.Now().Add(-time.Hour), finished: time.Now()}
+		was := time.Now().Add(-time.Hour)
+		since := was
+		if !running {
+			since = time.Time{}
+		}
+		end := deliberate.Begin("restart", name, since)
+		r[name] = run{started: was, finished: time.Now()}
 		end(name != "failed")
 		c[0].State = "exited"
 		emitContainerChanges(WatchConfig{}, prev, c, time.Now(), ch)
