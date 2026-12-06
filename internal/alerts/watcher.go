@@ -94,6 +94,7 @@ func newPrevState() *prevState {
 type sample struct {
 	at    time.Time
 	level int
+	value float64
 }
 
 // levelRank orders the levels, so a stretch of samples can be read as the
@@ -111,7 +112,10 @@ var rankLevel = []string{string(LevelOK), string(LevelWarning), string(LevelCrit
 // sample from a build, is not reported, going up or coming back; nor is a
 // sawtooth that drops back to ok within every sustain. Zero sustain reports
 // every change at once, as before.
-func (p *prevState) settled(resource, severity string, now time.Time, sustain time.Duration) (string, bool) {
+//
+// The reading it returns is the latest one at the level reported, so the
+// message never says a reading that belongs to another level.
+func (p *prevState) settled(resource, severity string, value float64, now time.Time, sustain time.Duration) (string, float64, bool) {
 	reported, exists := p.resources[resource]
 	if !exists {
 		reported = string(LevelOK)
@@ -119,12 +123,12 @@ func (p *prevState) settled(resource, severity string, now time.Time, sustain ti
 	if sustain <= 0 {
 		p.resources[resource] = severity
 		if severity == reported {
-			return "", false
+			return "", 0, false
 		}
-		return severity, true
+		return severity, value, true
 	}
 
-	h := append(p.history[resource], sample{at: now, level: levelRank[severity]})
+	h := append(p.history[resource], sample{at: now, level: levelRank[severity], value: value})
 	// Keep what covers the last sustain: everything after the cutoff, and
 	// the last sample at or before it, which stood for the time up to the
 	// next one.
@@ -137,7 +141,7 @@ func (p *prevState) settled(resource, severity string, now time.Time, sustain ti
 	p.history[resource] = h
 	if h[0].at.After(cutoff) {
 		// Not watched for sustain yet.
-		return "", false
+		return "", 0, false
 	}
 	lowest, highest := h[0].level, h[0].level
 	for _, x := range h[1:] {
@@ -155,10 +159,17 @@ func (p *prevState) settled(resource, severity string, now time.Time, sustain ti
 		if !exists {
 			p.resources[resource] = reported
 		}
-		return "", false
+		return "", 0, false
 	}
 	p.resources[resource] = rankLevel[next]
-	return rankLevel[next], true
+	reading := value
+	for i := len(h) - 1; i >= 0; i-- {
+		if h[i].level == next {
+			reading = h[i].value
+			break
+		}
+	}
+	return rankLevel[next], reading, true
 }
 
 // containerChanged returns true if a container's status changed.
@@ -222,10 +233,11 @@ func checkAndEmit(cfg WatchConfig, prev *prevState, ch chan<- Event) {
 }
 
 func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource string, current, threshold float64, label string, sustain time.Duration) {
-	level, report := prev.settled(resource, string(statusFor(current, threshold)), now, sustain)
+	level, reading, report := prev.settled(resource, string(statusFor(current, threshold)), current, now, sustain)
 	if !report {
 		return
 	}
+	current = reading
 	severity := Level(level)
 
 	switch severity {
@@ -484,14 +496,16 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 
 		// A restart or stop homebutler performed is not news: not the
 		// container going down, and not it coming back. It is judged by
-		// when the container itself stopped, where docker says, rather
-		// than when this poll happened to look.
+		// the run that ended, as docker records it, rather than when this
+		// poll happened to look: a run that started before the action and
+		// ended inside it is the action's; a run the restart started, which
+		// is down now, died after it.
 		if status != "running" {
 			if excused, ok := prev.asked[name]; ok && !changed {
 				// Still down since a death that was excused. One that
 				// came after it is a new death.
-				if f, ok := finishedAt(name); ok && f.After(excused.Add(time.Second)) {
-					if _, deliberateToo := deliberate.During(name, f); !deliberateToo {
+				if started, f, ok := lastRun(name); ok && f.After(excused.Add(time.Second)) {
+					if _, deliberateToo := deliberate.Stopped(name, started, f); !deliberateToo {
 						delete(prev.asked, name)
 						down(name, status)
 					} else {
@@ -503,13 +517,11 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 			if !changed {
 				continue
 			}
-			when := now
-			if f, ok := finishedAt(name); ok {
-				when = f
-			}
-			if _, ok := deliberate.During(name, when); ok {
-				prev.asked[name] = when
-				continue
+			if started, f, ok := lastRun(name); ok {
+				if _, ok := deliberate.Stopped(name, started, f); ok {
+					prev.asked[name] = f
+					continue
+				}
 			}
 			delete(prev.asked, name)
 			down(name, status)
@@ -538,19 +550,24 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 	}
 }
 
-// finishedAt is when a container last stopped, from docker inspect. A test
-// replaces it.
-var finishedAt = func(name string) (time.Time, bool) {
+// lastRun is when a container's last run started and finished, from docker
+// inspect. A test replaces it.
+var lastRun = func(name string) (started, finished time.Time, ok bool) {
 	if !docker.ValidName(name) {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
 	}
-	out, err := util.DockerCmd("inspect", "-f", "{{.State.FinishedAt}}", name)
+	out, err := util.DockerCmd("inspect", "-f", "{{.State.StartedAt}}|{{.State.FinishedAt}}", name)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
 	}
-	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(out))
-	if err != nil || t.Year() < 2000 {
-		return time.Time{}, false
+	a, b, found := strings.Cut(strings.TrimSpace(out), "|")
+	if !found {
+		return time.Time{}, time.Time{}, false
 	}
-	return t, true
+	started, err1 := time.Parse(time.RFC3339Nano, a)
+	finished, err2 := time.Parse(time.RFC3339Nano, b)
+	if err1 != nil || err2 != nil || finished.Year() < 2000 {
+		return time.Time{}, time.Time{}, false
+	}
+	return started, finished, true
 }

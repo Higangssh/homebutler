@@ -1,7 +1,7 @@
 package cmd
 
 import (
-	"sync"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,115 +14,61 @@ type takesAlerts struct{}
 
 func (takesAlerts) Alert(watch.Incident, string, int64, func()) bool { return true }
 
-// sends records which channels each state line went to.
-type sends struct {
-	mu  sync.Mutex
-	got []string
-}
-
-func (s *sends) fn(to *alerts.NotifyConfig) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var chans []string
-	for _, c := range to.EnabledChannels() {
-		chans = append(chans, string(c))
-	}
-	s.got = append(s.got, joinChans(chans))
-}
-
-func joinChans(c []string) string {
-	out := ""
-	for i, x := range c {
-		if i > 0 {
-			out += "+"
-		}
-		out += x
-	}
-	return out
-}
-
-func (s *sends) list() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.got...)
-}
-
-func chatNotifier(t *testing.T) *watch.WatchNotifier {
-	t.Helper()
-	d := notify.NewDispatcher(&notify.ProviderConfig{}, 5*time.Minute)
-	d.SetSendFunc(func(*notify.ProviderConfig, notify.Event) []error { return nil })
-	return &watch.WatchNotifier{Chat: takesAlerts{}, CoveredChat: 1001, Dispatcher: d,
-		Settings: watch.NotifySettings{Enabled: true, OnIncident: true, OnFlapping: true, Cooldown: "5m"}}
-}
-
 func stateEvent(name, severity, message string) alerts.Event {
 	return alerts.Event{Time: time.Now(), Resource: "container:" + name, Severity: severity, Message: message}
 }
 
-// One crash, one message on Telegram: when the chat has just alerted on a
-// watched container's crash, its "is restarting" and "running again" lines
-// go to the other channels only. When the chat did not alert, the line
-// reaches Telegram after the wait, as it always did.
-func TestStateLinesLeaveTelegramOnlyWhenTheChatAlerted(t *testing.T) {
+// With the chat covering the chat_id, a watched container restarting itself
+// is the incident's to report: its "is restarting" and the "running again"
+// that ends it skip Telegram. Every state that means it stays down goes to
+// Telegram, and every other channel gets everything, as before.
+func TestStateLinesOnTelegram(t *testing.T) {
 	providers := &alerts.NotifyConfig{
 		Telegram: &notify.TelegramConfig{BotToken: "123:abc", ChatID: "1001"},
 		Ntfy:     &notify.NtfyConfig{URL: "https://ntfy.example", Topic: "x"},
 	}
 	docker := []watch.Target{{Container: "web", Kind: "docker"}, {Container: "api", Kind: "docker", Unit: "api-1"}}
-	wait := 50 * time.Millisecond
+	chat := &watch.WatchNotifier{Chat: takesAlerts{}, CoveredChat: 1001}
+	down := func(name, state string) alerts.Event {
+		return stateEvent(name, "critical", "Container '"+name+"' is "+state)
+	}
+	up := func(name string) alerts.Event {
+		return stateEvent(name, "ok", "Container '"+name+"' recovered (running)")
+	}
 
-	t.Run("the chat alerted", func(t *testing.T) {
-		n := chatNotifier(t)
-		lines := &stateLines{wait: wait, dropped: map[string]bool{}}
-		var s sends
-		lines.route(stateEvent("web", "critical", "Container 'web' is restarting"), providers, docker, n, s.fn)
-		_ = n.NotifyIncident(watch.Incident{Container: "web"}, watch.FlappingResult{}, nil, time.Now())
-		time.Sleep(4 * wait)
-		lines.route(stateEvent("web", "ok", "Container 'web' recovered (running)"), providers, docker, n, s.fn)
-		if got := s.list(); len(got) != 2 || got[0] != "ntfy" || got[1] != "ntfy" {
-			t.Fatalf("sent %v; want ntfy twice and Telegram never", got)
-		}
-	})
-	t.Run("the chat did not alert", func(t *testing.T) {
-		n := chatNotifier(t)
-		lines := &stateLines{wait: wait, dropped: map[string]bool{}}
-		var s sends
-		lines.route(stateEvent("web", "critical", "Container 'web' is exited"), providers, docker, n, s.fn)
-		time.Sleep(4 * wait)
-		lines.route(stateEvent("web", "ok", "Container 'web' recovered (running)"), providers, docker, n, s.fn)
-		if got := s.list(); len(got) != 3 || got[0] != "ntfy" || got[1] != "telegram" || got[2] != "telegram+ntfy" {
-			t.Fatalf("sent %v", got)
-		}
-	})
-	t.Run("an alert long ago does not count", func(t *testing.T) {
-		n := chatNotifier(t)
-		_ = n.NotifyIncident(watch.Incident{Container: "web"}, watch.FlappingResult{}, nil, time.Now())
-		lines := &stateLines{wait: wait, dropped: map[string]bool{}}
-		var s sends
-		e := stateEvent("web", "critical", "Container 'web' is restarting")
-		e.Time = time.Now().Add(10 * time.Minute)
-		lines.route(e, providers, docker, n, s.fn)
-		time.Sleep(4 * wait)
-		if got := s.list(); len(got) != 2 || got[1] != "telegram" {
-			t.Fatalf("sent %v", got)
-		}
-	})
-	for _, tc := range []struct {
-		name string
-		e    alerts.Event
-		n    *watch.WatchNotifier
+	cases := []struct {
+		name   string
+		n      *watch.WatchNotifier
+		events []alerts.Event
+		want   string
 	}{
-		{"paused, which the chat never covers", stateEvent("web", "critical", "Container 'web' is paused"), chatNotifier(t)},
-		{"an unwatched container", stateEvent("db", "critical", "Container 'db' is exited"), chatNotifier(t)},
-		{"disk", alerts.Event{Resource: "disk:/", Severity: "critical"}, chatNotifier(t)},
-		{"chat off", stateEvent("web", "critical", "Container 'web' is exited"), nil},
-	} {
+		{"restarting and back", chat, []alerts.Event{down("web", "restarting"), up("web")}, "ntfy,ntfy"},
+		{"a watched unit", chat, []alerts.Event{down("api-1", "restarting"), up("api-1")}, "ntfy,ntfy"},
+		{"exited and back", chat, []alerts.Event{down("web", "exited"), up("web")}, "telegram+ntfy,telegram+ntfy"},
+		{"restarting, then down for good", chat, []alerts.Event{down("web", "restarting"), down("web", "exited"), up("web")}, "ntfy,telegram+ntfy,telegram+ntfy"},
+		{"dead", chat, []alerts.Event{down("web", "dead")}, "telegram+ntfy"},
+		{"paused", chat, []alerts.Event{down("web", "paused")}, "telegram+ntfy"},
+		{"created", chat, []alerts.Event{down("web", "created")}, "telegram+ntfy"},
+		{"an unwatched container", chat, []alerts.Event{down("db", "restarting"), up("db")}, "telegram+ntfy,telegram+ntfy"},
+		{"disk", chat, []alerts.Event{{Resource: "disk:/", Severity: "critical"}}, "telegram+ntfy"},
+		{"chat off", nil, []alerts.Event{down("web", "restarting"), up("web")}, "telegram+ntfy,telegram+ntfy"},
+		{"chat not covering the chat_id", &watch.WatchNotifier{Chat: takesAlerts{}}, []alerts.Event{down("web", "restarting")}, "telegram+ntfy"},
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			lines := &stateLines{wait: wait, dropped: map[string]bool{}}
-			var s sends
-			lines.route(tc.e, providers, docker, tc.n, s.fn)
-			if got := s.list(); len(got) != 1 || got[0] != "telegram+ntfy" {
-				t.Fatalf("sent %v; want every channel at once", got)
+			lines := newStateLines()
+			var got []string
+			for _, e := range tc.events {
+				lines.route(e, providers, docker, tc.n, func(to *alerts.NotifyConfig) {
+					var chans []string
+					for _, c := range to.EnabledChannels() {
+						chans = append(chans, string(c))
+					}
+					got = append(got, strings.Join(chans, "+"))
+				})
+			}
+			if strings.Join(got, ",") != tc.want {
+				t.Errorf("sent %v, want %s", got, tc.want)
 			}
 		})
 	}

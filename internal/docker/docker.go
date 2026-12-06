@@ -301,12 +301,20 @@ func ActionStatuses() []ActionStatus {
 	return []ActionStatus{ActionOK}
 }
 
+// isRunning is whether a container is running now, for the record of an
+// action on it: only a running container has a run for the action to end.
+// Not knowing counts as not running, so no death is excused by guess.
+func isRunning(name string) bool {
+	out, err := util.DockerCmd("inspect", "-f", "{{.State.Running}}", name)
+	return err == nil && strings.TrimSpace(out) == "true"
+}
+
 func Restart(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
 	// Recorded so the watcher does not report this restart as a crash.
-	done := deliberate.Begin("restart", name)
+	done := deliberate.Begin("restart", name, isRunning(name))
 	out, err := util.DockerCmd("restart", name)
 	done(err == nil)
 	if err != nil {
@@ -319,7 +327,7 @@ func Stop(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
-	done := deliberate.Begin("stop", name)
+	done := deliberate.Begin("stop", name, isRunning(name))
 	out, err := util.DockerCmd("stop", name)
 	done(err == nil)
 	if err != nil {

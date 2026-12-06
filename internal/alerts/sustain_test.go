@@ -123,3 +123,38 @@ func TestASawtoothThroughOKIsNotReported(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// The reading a report shows is one at the level it reports: coming down
+// from critical through warning to ok, the warning names a warning reading.
+func TestTheReadingShownMatchesTheLevel(t *testing.T) {
+	start := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	prev, ch := newPrevState(), make(chan Event, 16)
+	runSamples(prev, ch, start, 10*time.Second, 8, func(int) float64 { return 95 })
+	_ = drain(ch)
+	runSamples(prev, ch, start.Add(80*time.Second), 10*time.Second, 7, func(i int) float64 {
+		if i < 2 {
+			return 85
+		}
+		return 10
+	})
+	warnings := 0
+	for {
+		select {
+		case e := <-ch:
+			if e.Severity == "warning" {
+				warnings++
+				if e.Current != 85 {
+					t.Fatalf("warning reported with reading %.0f", e.Current)
+				}
+			}
+			if e.Severity == "ok" && e.Current != 10 {
+				t.Fatalf("ok reported with reading %.0f", e.Current)
+			}
+		default:
+			if warnings != 1 {
+				t.Fatalf("%d warnings; want the one on the way down", warnings)
+			}
+			return
+		}
+	}
+}

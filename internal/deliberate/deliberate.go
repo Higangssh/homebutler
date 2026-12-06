@@ -7,11 +7,13 @@
 // ~/.homebutler/watch/deliberate, written before the action and again when
 // it returns, with whether it succeeded.
 //
-// What is excused is only what the action itself did: a death or a start
-// between its start and its end, give or take a couple of seconds of clock
-// skew, and at most one death per action. A death after the action returned
-// is a new one, a failed action excuses nothing, and so a crash right after a
-// restart is still a crash.
+// What is excused is only what the action itself did: the death of the run
+// that was going when it began, and the start of the run it began. That run
+// has to have been running, and to have started before the action did; the
+// death has to fall between the action's start and end, give or take a
+// moment of clock skew; and an action excuses one death. The death of the run
+// a restart started is a crash, however soon it comes, and a failed action
+// excuses nothing.
 package deliberate
 
 import (
@@ -22,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,8 +38,13 @@ const (
 	// longest is the longest an action can sensibly have taken. A record
 	// claiming longer, or starting in the future, is not trusted.
 	longest = 10 * time.Minute
-	// keep is how long a record is kept before it is pruned.
+	// keep is how long a record is kept, and how old one can be and still
+	// excuse anything.
 	keep = time.Hour
+	// lockWait bounds how long a record waits for another process holding
+	// it, and lockStale is when a lock left behind is taken over.
+	lockWait  = 2 * time.Second
+	lockStale = 10 * time.Second
 	// maxFile is far more than a record holds.
 	maxFile = 1024
 )
@@ -67,6 +75,10 @@ type record struct {
 	Failed bool `json:"failed,omitempty"`
 	// Died is set once a death has been excused by this record.
 	Died bool `json:"died,omitempty"`
+	// Running is whether the container was running when the action began.
+	// One that was not has no run for the action to end, so no death is
+	// the action's.
+	Running bool `json:"running,omitempty"`
 }
 
 func dir() (string, bool) {
@@ -74,28 +86,31 @@ func dir() (string, bool) {
 	return d, err == nil
 }
 
-// Begin records that homebutler is about to act on a container, and returns
-// the function that records how it finished. It is best effort: a record
-// that cannot be written leaves the action to be reported as any death is.
-func Begin(action, container string) (done func(ok bool)) {
+// Begin records that homebutler is about to act on a container, which was
+// running or not, and returns the function that records how it finished. It
+// is best effort: a record that cannot be written leaves the action to be
+// reported as any death is.
+func Begin(action, container string, running bool) (done func(ok bool)) {
 	d, ok := dir()
 	if !ok || !safeName.MatchString(container) {
 		return func(bool) {}
 	}
 	prune(d)
-	r := record{Action: action, Start: now()}
+	r := record{Action: action, Start: now(), Running: running}
 	p := filepath.Join(d, "docker-"+container+"@"+strconv.FormatInt(r.Start.UnixNano(), 10)+".json")
 	if write(p, r) != nil {
 		return func(bool) {}
 	}
 	return func(ok bool) {
-		// Read back first: the watcher may have marked the death while
-		// the action ran.
-		if cur, found := read(p); found {
-			r = cur
-		}
-		r.End, r.Failed = now(), !ok
-		_ = write(p, r)
+		// Read back first, under the lock: the watcher may have marked the
+		// death while the action ran.
+		_ = locked(p, func() {
+			if cur, found := read(p); found {
+				r = cur
+			}
+			r.End, r.Failed = now(), !ok
+			_ = write(p, r)
+		})
 	}
 }
 
@@ -165,7 +180,7 @@ func read(p string) (record, bool) {
 
 // covers reports whether at falls inside what the action itself did.
 func (r record) covers(at time.Time) bool {
-	if r.Failed || r.Start.After(now().Add(skew)) {
+	if r.Failed || r.Start.After(now().Add(skew)) || now().Sub(r.Start) > keep {
 		return false
 	}
 	end := r.End
@@ -187,31 +202,93 @@ func records(container string) []string {
 	return paths
 }
 
-// During reports whether at falls inside a restart or stop homebutler
-// performed on the container, and which. It is for a start time, which a
-// restart sets once, or a state a poll saw.
-func During(container string, at time.Time) (string, bool) {
+// Started reports whether a run that started at the given time is the one
+// a restart homebutler performed started, and which action it was.
+func Started(container string, at time.Time) (string, bool) {
 	for _, p := range records(container) {
-		if r, ok := read(p); ok && r.covers(at) {
+		if r, ok := read(p); ok && r.Action == "restart" && r.covers(at) {
 			return r.Action, true
 		}
 	}
 	return "", false
 }
 
-// ClaimDeath reports whether a death at the given time was the one a
-// restart or stop homebutler performed caused, and marks that action's
-// death as accounted for: an action excuses one death, and a second one in
-// its window is a crash.
-func ClaimDeath(container string, at time.Time) (string, bool) {
+// Stopped reports whether a container that is down now was put down by an
+// action homebutler performed: the run that ended started before the action
+// began, the container was running then, and it ended at a time the action
+// covers. A run the action itself started, which died after, is not.
+func Stopped(container string, runStarted, finished time.Time) (string, bool) {
 	for _, p := range records(container) {
-		r, ok := read(p)
-		if !ok || r.Died || !r.covers(at) {
-			continue
+		if r, ok := read(p); ok && r.excuses(runStarted, finished) {
+			return r.Action, true
 		}
-		r.Died = true
-		_ = write(p, r)
-		return r.Action, true
 	}
 	return "", false
+}
+
+// excuses is the rule for a death: the container was running when the
+// action began, the run that died was that one, and the death falls inside
+// the action. runStarted zero is a run whose start is not known.
+func (r record) excuses(runStarted, died time.Time) bool {
+	if !r.Running || !r.covers(died) {
+		return false
+	}
+	return runStarted.IsZero() || runStarted.Before(r.Start)
+}
+
+// ClaimDeath reports whether a death at the given time was the one a
+// restart or stop homebutler performed caused, and marks that action's
+// death as accounted for: an action excuses one death, and a second one is
+// a crash. runStarted is when the run that died had started, when that is
+// known; a run that started after the action began is one it started, and
+// its death is a crash.
+func ClaimDeath(container string, died, runStarted time.Time) (string, bool) {
+	for _, p := range records(container) {
+		action, claimed := "", false
+		_ = locked(p, func() {
+			r, ok := read(p)
+			if !ok || r.Died || !r.excuses(runStarted, died) {
+				return
+			}
+			r.Died = true
+			if write(p, r) == nil {
+				action, claimed = r.Action, true
+			}
+		})
+		if claimed {
+			return action, true
+		}
+	}
+	return "", false
+}
+
+var mu sync.Mutex
+
+// locked runs fn holding a lock on the record: a mutex in this process and
+// a lock file across processes, so a claim and an end written at once do
+// not lose one another. A lock that cannot be had within lockWait is an
+// error and fn does not run; the caller treats the record as unread.
+func locked(p string, fn func()) error {
+	mu.Lock()
+	defer mu.Unlock()
+	lock := p + ".lock"
+	deadline := time.Now().Add(lockWait)
+	for {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			break
+		}
+		if info, serr := os.Stat(lock); serr == nil && time.Since(info.ModTime()) > lockStale {
+			_ = os.Remove(lock)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	defer func() { _ = os.Remove(lock) }()
+	fn()
+	return nil
 }

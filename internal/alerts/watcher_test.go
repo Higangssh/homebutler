@@ -229,6 +229,6 @@ func searchStr(s, substr string) bool {
 
 // changed is settled with no sustain: every change at once.
 func changed(p *prevState, resource, severity string) bool {
-	_, ok := p.settled(resource, severity, time.Now(), 0)
+	_, _, ok := p.settled(resource, severity, 0, time.Now(), 0)
 	return ok
 }

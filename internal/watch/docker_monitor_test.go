@@ -525,8 +525,9 @@ func TestDockerMonitorSkipsOnlyTheRestartsOwnDeath(t *testing.T) {
 	deliberate.Dir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { deliberate.Dir = saved })
 
+	oldRun := time.Now().Add(-time.Hour)
 	began := time.Now()
-	done := deliberate.Begin("restart", "nginx")
+	done := deliberate.Begin("restart", "nginx", true)
 	time.Sleep(20 * time.Millisecond)
 	done(true)
 	ended := time.Now()
@@ -535,7 +536,13 @@ func TestDockerMonitorSkipsOnlyTheRestartsOwnDeath(t *testing.T) {
 		return fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"%d"}},"timeNano":%d}`, code, at.UnixNano())
 	}
 	dm := &DockerMonitor{
-		Run:          func(string, ...string) (string, error) { return "", nil },
+		// inspect says the run that died is the one from before the restart.
+		Run: func(_ string, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "inspect" {
+				return oldRun.Format(time.RFC3339Nano) + "|false", nil
+			}
+			return "", nil
+		},
 		PostLogDelay: time.Millisecond,
 		Events: fakeEventStream(
 			die(began.Add(5*time.Millisecond), 143), // the restart's own
@@ -576,18 +583,57 @@ func TestWatchCheckKnowsARestartHomebutlerPerformed(t *testing.T) {
 	deliberate.Dir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { deliberate.Dir = saved })
 
-	done := deliberate.Begin("restart", "nginx")
+	done := deliberate.Begin("restart", "nginx", true)
 	inside := time.Now().UTC().Format(time.RFC3339Nano)
 	done(true)
 	prev := &ContainerState{Container: "nginx", RestartCount: 0}
-	if !askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}) {
+	if !askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}, true) {
 		t.Error("a start inside the restart was not known")
 	}
-	if askedFor("nginx", prev, &RestartEvent{RestartCount: 4, CurrStarted: inside}) {
+	if askedFor("nginx", prev, &RestartEvent{RestartCount: 4, CurrStarted: inside}, true) {
 		t.Error("crashes the restart policy counted were hidden by the restart")
 	}
+	if askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}, false) {
+		t.Error("a container down after the restart was taken for the restart")
+	}
 	later := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
-	if askedFor("nginx", prev, &RestartEvent{CurrStarted: later}) || askedFor("nginx", prev, &RestartEvent{}) {
+	if askedFor("nginx", prev, &RestartEvent{CurrStarted: later}, true) || askedFor("nginx", prev, &RestartEvent{}, true) {
 		t.Error("a start outside it was taken for it")
+	}
+}
+
+// A restart of a container that was already down ends no run: the death
+// that follows, even a moment after the restart returned, is a crash.
+func TestDockerMonitorReportsADeathAfterRestartingAStoppedContainer(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	done := deliberate.Begin("restart", "nginx", false)
+	done(true)
+	ended := time.Now()
+	ev := fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"1"}},"timeNano":%d}`,
+		ended.Add(800*time.Millisecond).UnixNano())
+	dm := &DockerMonitor{
+		Run: func(_ string, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "inspect" {
+				// The policy has already started it again: which run died
+				// is not known from here.
+				return ended.Add(5*time.Second).Format(time.RFC3339Nano) + "|false", nil
+			}
+			return "", nil
+		},
+		PostLogDelay: time.Millisecond,
+		Events:       fakeEventStream(ev),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	incCh := make(chan Incident, 1)
+	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	select {
+	case <-incCh:
+	case <-ctx.Done():
+		t.Fatal("the death after the restart was excused")
 	}
 }

@@ -11,7 +11,7 @@ import (
 // TestMain keeps the tests off this machine: no docker inspect, and records
 // of deliberate restarts in a directory of their own.
 func TestMain(m *testing.M) {
-	finishedAt = func(string) (time.Time, bool) { return time.Time{}, false }
+	lastRun = func(string) (time.Time, time.Time, bool) { return time.Time{}, time.Time{}, false }
 	dir, err := os.MkdirTemp("", "deliberate")
 	if err != nil {
 		panic(err)

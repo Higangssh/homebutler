@@ -16,45 +16,48 @@ func useDeliberateDir(t *testing.T) {
 	t.Cleanup(func() { deliberate.Dir = saved })
 }
 
-// stoppedAt makes docker say a container last stopped at the given time.
-func stoppedAt(t *testing.T, times map[string]time.Time) {
+type run struct{ started, finished time.Time }
+
+// runs makes docker say when each container's last run started and ended.
+func runs(t *testing.T, r map[string]run) {
 	t.Helper()
-	saved := finishedAt
-	finishedAt = func(name string) (time.Time, bool) {
-		at, ok := times[name]
-		return at, ok
+	saved := lastRun
+	lastRun = func(name string) (time.Time, time.Time, bool) {
+		x, ok := r[name]
+		return x.started, x.finished, ok
 	}
-	t.Cleanup(func() { finishedAt = saved })
+	t.Cleanup(func() { lastRun = saved })
 }
 
 func webState(s string) []docker.Container { return []docker.Container{{Name: "web", State: s}} }
 
-// A restart homebutler performed is reported neither going down nor coming
-// back; a crash of the same container afterwards still is.
+// The stop a restart homebutler performed is not reported, going down or
+// coming back, however late the poll sees it. A run the restart started that
+// is down afterwards died after it, and is a crash.
 func TestARestartHomebutlerPerformedIsNotAContainerAlert(t *testing.T) {
 	useDeliberateDir(t)
-	cfg := WatchConfig{}
 	prev := newPrevState()
 	ch := make(chan Event, 16)
-	died := map[string]time.Time{}
-	stoppedAt(t, died)
+	r := map[string]run{}
+	runs(t, r)
 
-	emitContainerChanges(cfg, prev, webState("running"), time.Now(), ch)
-	done := deliberate.Begin("restart", "web")
-	died["web"] = time.Now()
+	oldRun := time.Now().Add(-time.Hour)
+	emitContainerChanges(WatchConfig{}, prev, webState("running"), time.Now(), ch)
+	done := deliberate.Begin("restart", "web", true)
+	r["web"] = run{started: oldRun, finished: time.Now()} // the restart ends the old run
+	emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now().Add(time.Minute), ch)
+	newRun := time.Now()
 	done(true)
-	// The poll lands a minute later: judged by when docker says it stopped.
-	emitContainerChanges(cfg, prev, webState("exited"), time.Now().Add(time.Minute), ch)
-	emitContainerChanges(cfg, prev, webState("running"), time.Now().Add(2*time.Minute), ch)
+	emitContainerChanges(WatchConfig{}, prev, webState("running"), time.Now().Add(2*time.Minute), ch)
 	if got := drain(ch); len(got) != 0 {
-		t.Fatalf("a restart homebutler performed was reported: %v", got)
+		t.Fatalf("the restart homebutler performed was reported: %v", got)
 	}
 
-	died["web"] = time.Now().Add(10 * time.Minute)
-	emitContainerChanges(cfg, prev, webState("restarting"), time.Now().Add(10*time.Minute), ch)
-	emitContainerChanges(cfg, prev, webState("running"), time.Now().Add(11*time.Minute), ch)
-	if got := drain(ch); len(got) != 2 {
-		t.Fatalf("a crash after it was not reported: %v", got)
+	// The run it started dies a moment later, still inside skew of its end.
+	r["web"] = run{started: newRun, finished: time.Now()}
+	emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now(), ch)
+	if got := drain(ch); len(got) != 1 || got[0] != "critical container:web" {
+		t.Fatalf("the death of the run the restart started: %v", got)
 	}
 }
 
@@ -64,34 +67,35 @@ func TestACrashRightAfterAnExcusedStopIsReported(t *testing.T) {
 	useDeliberateDir(t)
 	prev := newPrevState()
 	ch := make(chan Event, 16)
-	died := map[string]time.Time{}
-	stoppedAt(t, died)
+	r := map[string]run{}
+	runs(t, r)
 
 	emitContainerChanges(WatchConfig{}, prev, webState("running"), time.Now(), ch)
-	done := deliberate.Begin("restart", "web")
-	died["web"] = time.Now()
+	done := deliberate.Begin("restart", "web", true)
+	r["web"] = run{started: time.Now().Add(-time.Hour), finished: time.Now()}
 	emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now(), ch)
+	newRun := time.Now()
 	done(true)
-	// Up again, then down again between two polls.
-	died["web"] = time.Now().Add(5 * time.Second)
+	r["web"] = run{started: newRun, finished: time.Now().Add(5 * time.Second)}
 	emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now().Add(10*time.Second), ch)
 	if got := drain(ch); len(got) != 1 || got[0] != "critical container:web" {
 		t.Fatalf("the crash after the restart: %v", got)
 	}
 }
 
-// A stop homebutler performed stays excused however late the poll is, and
-// a restart that failed excuses nothing.
-func TestAStopStaysExcusedAndAFailedRestartDoesNot(t *testing.T) {
+// A stop homebutler performed stays excused however late the poll is; a
+// restart that failed, or one of a container that was already down,
+// excuses nothing.
+func TestAStopStaysExcusedAndOthersDoNot(t *testing.T) {
 	useDeliberateDir(t)
-	died := map[string]time.Time{}
-	stoppedAt(t, died)
+	r := map[string]run{}
+	runs(t, r)
+	ch := make(chan Event, 16)
 
 	prev := newPrevState()
-	ch := make(chan Event, 16)
 	emitContainerChanges(WatchConfig{}, prev, webState("running"), time.Now(), ch)
-	done := deliberate.Begin("stop", "web")
-	died["web"] = time.Now()
+	done := deliberate.Begin("stop", "web", true)
+	r["web"] = run{started: time.Now().Add(-time.Hour), finished: time.Now()}
 	done(true)
 	for i := 1; i <= 3; i++ {
 		emitContainerChanges(WatchConfig{}, prev, webState("exited"), time.Now().Add(time.Duration(i)*time.Minute), ch)
@@ -100,13 +104,17 @@ func TestAStopStaysExcusedAndAFailedRestartDoesNot(t *testing.T) {
 		t.Fatalf("a stop homebutler performed was reported: %v", got)
 	}
 
-	prev = newPrevState()
-	emitContainerChanges(WatchConfig{}, prev, []docker.Container{{Name: "api", State: "running"}}, time.Now(), ch)
-	failed := deliberate.Begin("restart", "api")
-	died["api"] = time.Now()
-	failed(false)
-	emitContainerChanges(WatchConfig{}, prev, []docker.Container{{Name: "api", State: "exited"}}, time.Now(), ch)
-	if got := drain(ch); len(got) != 1 {
-		t.Fatalf("a failed restart excused the death: %v", got)
+	for name, running := range map[string]bool{"failed": true, "wasdown": false} {
+		prev = newPrevState()
+		c := []docker.Container{{Name: name, State: "running"}}
+		emitContainerChanges(WatchConfig{}, prev, c, time.Now(), ch)
+		end := deliberate.Begin("restart", name, running)
+		r[name] = run{started: time.Now().Add(-time.Hour), finished: time.Now()}
+		end(name != "failed")
+		c[0].State = "exited"
+		emitContainerChanges(WatchConfig{}, prev, c, time.Now(), ch)
+		if got := drain(ch); len(got) != 1 {
+			t.Errorf("%s: %v; want the death reported", name, got)
+		}
 	}
 }

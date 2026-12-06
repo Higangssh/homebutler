@@ -297,15 +297,6 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 				continue
 			}
 			diedAt := ev.at()
-			// A restart or stop homebutler performed — from the chat, MCP,
-			// the dashboard or the command line — is not a crash: it is not
-			// recorded, sent or counted towards flapping.
-			if action, ok := deliberate.ClaimDeath(name, diedAt); ok {
-				delete(lastOOM, name)
-				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for a %s asked for through homebutler; not an incident\n", name, action)
-				continue
-			}
-
 			// Docker's oom event is the evidence the OOM killer was involved.
 			// Inspect is only a second source: a restart policy that brings
 			// the container straight back writes a new State, and with it
@@ -325,11 +316,23 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			// this one, so it is left out rather than written in the wrong
 			// field.
 			prevStarted := ""
+			var dyingStart time.Time
 			if st, ok := inspectState(run, name); ok {
 				oomKilled = oomKilled || st.OOMKilled
 				if !st.StartedAt.After(diedAt) {
 					prevStarted = StartTime(st.StartedAt)
+					dyingStart = st.StartedAt
 				}
+			}
+
+			// A restart or stop homebutler performed — from the chat, MCP,
+			// the dashboard, the command line or an alert rule — ends the
+			// run that was going, and that one death is not a crash: it is
+			// not recorded, sent or counted towards flapping. The death of
+			// a run the restart started is.
+			if action, ok := deliberate.ClaimDeath(name, diedAt, dyingStart); ok {
+				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for a %s asked for through homebutler; not an incident\n", name, action)
+				continue
 			}
 
 			now := time.Now()

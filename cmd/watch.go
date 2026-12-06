@@ -1022,30 +1022,24 @@ func alertsLoadWarning(err error) string {
 }
 
 // stateLines decides where the watcher's container state lines go. Every
-// channel, as always, except when the chat has just alerted on the same
-// crash in the private chat notify.telegram.chat_id names: then Telegram
-// does not also get "web is restarting" (or exited), nor the "running again"
-// that follows it, so the crash is one message on the phone.
-//
-// The decision is made on what the chat actually did, not on how it is
-// configured. A state line can arrive before the incident it belongs to, so
-// the Telegram copy of a down line waits stateLineWait for the chat's alert
-// and is sent if none came: a crash inside the cooldown, a flapping target
-// watch.notify does not send, or a paused, dead or created container the
-// chat never covers all keep their line.
+// channel, as always, with one exception, decided without timers: when the
+// chat covers notify.telegram.chat_id and the container is on the docker
+// watch list, Telegram does not get "web is restarting" or the "web is
+// running again" that ends it. A container restarting itself is a crash the
+// incident path reports, under watch.notify's notify_on and cooldown, which
+// is what the user set for hearing about those. Every state that means it
+// stays down or is stuck, exited, dead, paused, created, still goes to
+// Telegram, even when the chat has said so too: a container that is down for
+// good is never left silent.
 type stateLines struct {
-	mu      sync.Mutex
-	wait    time.Duration
-	dropped map[string]bool
+	mu sync.Mutex
+	// last is each watched container's last state line, so a "running
+	// again" goes where the line it ends went.
+	last map[string]string
 }
 
-// stateLineWait is how long a down line's Telegram copy waits for the chat:
-// the docker monitor waits 5 seconds for post-crash logs before it records
-// an incident.
-const stateLineWait = 20 * time.Second
-
 func newStateLines() *stateLines {
-	return &stateLines{wait: stateLineWait, dropped: map[string]bool{}}
+	return &stateLines{last: map[string]string{}}
 }
 
 func (s *stateLines) route(e alerts.Event, providers *alerts.NotifyConfig, docker []watch.Target, n *watch.WatchNotifier, send func(*alerts.NotifyConfig)) {
@@ -1056,36 +1050,24 @@ func (s *stateLines) route(e alerts.Event, providers *alerts.NotifyConfig, docke
 	}
 	rest := *providers
 	rest.Telegram = nil
-	telegram := &alerts.NotifyConfig{Telegram: providers.Telegram}
 
+	s.mu.Lock()
+	var restarting bool
 	if e.Severity == "ok" {
-		s.mu.Lock()
-		dropped := s.dropped[name]
-		delete(s.dropped, name)
-		s.mu.Unlock()
-		if dropped {
-			send(&rest)
-		} else {
-			send(providers)
-		}
+		restarting = s.last[name] == "restarting"
+		delete(s.last, name)
+	} else {
+		_, state, _ := strings.Cut(e.Message, "' is ")
+		s.last[name] = state
+		restarting = state == "restarting"
+	}
+	s.mu.Unlock()
+
+	if restarting {
+		send(&rest)
 		return
 	}
-	_, state, _ := strings.Cut(e.Message, "' is ")
-	if state != "restarting" && state != "exited" {
-		send(providers)
-		return
-	}
-	send(&rest)
-	since := e.Time.Add(-time.Minute)
-	time.AfterFunc(s.wait, func() {
-		if n.ChatAlerted(name, since) {
-			s.mu.Lock()
-			s.dropped[name] = true
-			s.mu.Unlock()
-			return
-		}
-		send(telegram)
-	})
+	send(providers)
 }
 
 func watchedDocker(name string, docker []watch.Target) bool {
