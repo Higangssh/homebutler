@@ -19,6 +19,8 @@ With `chat.model` set, messages that are not commands are answered by that model
 chat: questions in plain words go to anthropic model claude-opus-5-5 (hosted: tools that return container logs are not offered to it)
 ```
 
+With `chat.digest.at` set, it also sends the [daily digest](/monitoring/chat#daily-digest). Alerts with buttons come only from `watch start`, which is what sees incidents.
+
 For the commands it answers, the model, approvals and the audit log, see [Telegram chat](/monitoring/chat).
 
 ## Flags

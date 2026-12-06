@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/chat"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/mcp"
+	"github.com/Higangssh/homebutler/internal/watch"
 	"github.com/spf13/cobra"
 )
 
@@ -31,6 +34,8 @@ Decline buttons, and runs only when the person who asked approves it.
 
 With chat.model set, a message that is not a command is answered by that
 model through the same tools. It runs reads, and can only propose the rest.
+
+With chat.digest.at set, it sends the allowed users a digest once a day.
 
 watch start runs the same chat when chat.enabled is true; run this instead when
 nothing is being watched. Only one process can read a bot's updates at a time.`,
@@ -56,29 +61,62 @@ nothing is being watched. Only one process can read a bot's updates at a time.`,
 }
 
 // startWatchChat runs the chat inside watch start when chat.enabled is true,
-// and returns a channel closed once it has stopped. One that cannot start is
+// and returns a channel closed once it has stopped, and the chat, which is
+// nil when it is not running. One that cannot start is
 // reported and left out rather than stopping the monitors, which are why
 // this process exists — the same call watch start makes for alert rules that
 // do not load, and the one a supervisor needs, since exiting here would only
 // restart the process into the same refusal every few seconds.
-func startWatchChat(ctx context.Context) <-chan struct{} {
+func startWatchChat(ctx context.Context, apiURL string) (<-chan struct{}, *chat.Bot) {
 	done := make(chan struct{})
 	if cfg == nil || !cfg.Chat.Enabled {
 		close(done)
-		return done
+		return done, nil
 	}
-	bot, err := newChatBot(cfg, cfgPath, chat.DefaultAPIURL, false, os.Stderr)
+	bot, err := newChatBot(cfg, cfgPath, apiURL, false, os.Stderr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n  The monitors run without it; `homebutler config validate` lists the same problems.\n", err)
 		close(done)
-		return done
+		return done, nil
 	}
 	fmt.Println("  Chat: answering on Telegram")
 	go func() {
 		defer close(done)
 		runChat(ctx, bot.Run)
 	}()
-	return done
+	return done, bot
+}
+
+// alertThroughChat has the watcher's alerts also arrive as chat messages,
+// with context and buttons. Which incidents are told, and how often, stays
+// watch.notify's decision. When notify.telegram.chat_id is the private chat
+// of a user the chat already alerts, an alert the chat took skips the plain
+// Telegram line there, so one incident reaches the phone once; a chat_id
+// that is a group, a channel or someone else keeps getting the plain line.
+func alertThroughChat(n *watch.WatchNotifier, bot *chat.Bot, c *config.Config) {
+	if bot == nil {
+		return
+	}
+	if n == nil {
+		fmt.Println("  Chat: incidents are not sent to the chat while watch.notify.enabled is false")
+		return
+	}
+	n.Chat = bot
+	n.ChatCoversTelegram = chatCoversTelegram(c)
+	fmt.Println("  Chat: incidents watch.notify tells you about arrive with their context")
+}
+
+// chatCoversTelegram reports whether notify.telegram.chat_id is one of the
+// chat's allowed users. A private chat's ID is its user's ID.
+func chatCoversTelegram(c *config.Config) bool {
+	if c == nil || c.Notify.Telegram == nil {
+		return false
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(c.Notify.Telegram.ChatID), 10, 64)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(c.Chat.AllowedUsers, id)
 }
 
 // runChat runs the chat and keeps a panic in it from reaching the process.
@@ -147,6 +185,10 @@ func newChatBot(c *config.Config, path, apiURL string, demo bool, log io.Writer)
 		// Only asked whether it is there, and only when someone writes in
 		// plain words; nothing is sent to a model nobody configured.
 		opts.OllamaURL = chat.OllamaURL
+	}
+	if d := c.Chat.Digest; d != nil {
+		hour, minute, _ := d.DigestTime()
+		opts.Digest = &chat.DigestOptions{Hour: hour, Minute: minute}
 	}
 	return chat.New(opts)
 }

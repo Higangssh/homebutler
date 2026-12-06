@@ -506,6 +506,9 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 			}
 			line += fmt.Sprintf(" · model %s %s (%s)", m.Provider, m.Model, where)
 		}
+		if d := c.Digest; d != nil {
+			line += " · digest at " + d.At
+		}
 		return line
 
 	case "doctor":

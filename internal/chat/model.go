@@ -275,12 +275,16 @@ func (p *anthropicProvider) complete(ctx context.Context, system string, tools [
 		"max_tokens": modelMaxTokens,
 		"system":     system,
 		"messages":   msgs,
-		"tools":      defs,
 	}
-	if !allowTools {
-		// The tools stay defined, because the conversation already holds
-		// tool_use blocks and the API refuses those without them.
-		body["tool_choice"] = map[string]string{"type": "none"}
+	// A request with no tools to offer, such as wording an alert, leaves
+	// both keys out: neither API takes a tool_choice without tools.
+	if len(defs) > 0 {
+		body["tools"] = defs
+		if !allowTools {
+			// The tools stay defined, because the conversation already
+			// holds tool_use blocks and the API refuses those without them.
+			body["tool_choice"] = map[string]string{"type": "none"}
+		}
 	}
 	var r anthropicResponse
 	err := p.h.post(ctx, "/v1/messages", map[string]string{
@@ -396,7 +400,10 @@ func (p *openAIProvider) complete(ctx context.Context, system string, tools []ca
 	body := map[string]any{
 		"model":    p.model,
 		"messages": all,
-		"tools":    defs,
+	}
+	if len(defs) > 0 {
+		// OpenAI refuses an empty tools list.
+		body["tools"] = defs
 	}
 	if p.compatible {
 		// What Ollama, llama.cpp and vLLM read. OpenAI's own reasoning
@@ -405,7 +412,7 @@ func (p *openAIProvider) complete(ctx context.Context, system string, tools []ca
 	} else {
 		body["max_completion_tokens"] = modelMaxTokens
 	}
-	if !allowTools {
+	if !allowTools && len(defs) > 0 {
 		body["tool_choice"] = "none"
 	}
 	headers := map[string]string{}

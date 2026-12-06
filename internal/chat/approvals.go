@@ -246,6 +246,11 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 			Error: "not in chat.allowed_users"})
 		return
 	}
+	switch action {
+	case actionAlertRestart, actionAlertLogs, actionAlertDismiss:
+		b.handleAlertButton(ctx, q, action, id)
+		return
+	}
 	entry := Entry{UserID: user, ChatID: chatID, Approval: id}
 
 	b.approvals.mu.Lock()

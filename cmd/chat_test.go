@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/chat"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/notify"
 )
@@ -46,7 +47,7 @@ func TestWatchStartCarriesOnWithoutAChatThatCannotStart(t *testing.T) {
 		Notify: notify.ProviderConfig{Telegram: &notify.TelegramConfig{BotToken: "123:abc"}},
 		Chat:   config.ChatConfig{Enabled: true, AuditLog: filepath.Join(t.TempDir(), "audit.jsonl")},
 	}
-	done := startWatchChat(t.Context())
+	done, _ := startWatchChat(t.Context(), chat.DefaultAPIURL)
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -67,5 +68,29 @@ func TestAChatPanicDoesNotReachWatchStart(t *testing.T) {
 	case <-returned:
 	case <-time.After(time.Second):
 		t.Fatal("runChat did not return after the panic")
+	}
+}
+
+// The plain Telegram line is skipped only where the chat already sends the
+// alert: a chat_id that is one of the allowed users' private chats.
+func TestChatCoversTelegram(t *testing.T) {
+	for chatID, want := range map[string]bool{
+		"1001":        true,
+		" 1001 ":      true,
+		"1002":        false,
+		"-1001234567": false,
+		"@channel":    false,
+		"":            false,
+	} {
+		c := &config.Config{
+			Notify: notify.ProviderConfig{Telegram: &notify.TelegramConfig{BotToken: "123:abc", ChatID: chatID}},
+			Chat:   config.ChatConfig{Enabled: true, AllowedUsers: []int64{1001}},
+		}
+		if got := chatCoversTelegram(c); got != want {
+			t.Errorf("chat_id %q: %v, want %v", chatID, got, want)
+		}
+	}
+	if chatCoversTelegram(&config.Config{Chat: config.ChatConfig{AllowedUsers: []int64{1001}}}) {
+		t.Error("no notify.telegram block covered")
 	}
 }

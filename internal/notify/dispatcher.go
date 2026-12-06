@@ -54,6 +54,22 @@ func (d *Dispatcher) Send(key string, event Event, now time.Time) []error {
 	return errs
 }
 
+// Due reports whether key is outside its cooldown, and starts the cooldown
+// when it is. It is Send's cooldown on its own, for a caller that delivers
+// the event somewhere besides the providers and wants one decision for both.
+func (d *Dispatcher) Due(key string, now time.Time) bool {
+	if key == "" || d.Cooldown <= 0 {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if last, ok := d.cooldowns[key]; ok && now.Before(last.Add(d.Cooldown)) {
+		return false
+	}
+	d.cooldowns[key] = now
+	return true
+}
+
 func (d *Dispatcher) SendImmediate(event Event) []error {
 	providers := d.resolveProviders(event)
 	if providers == nil || providers.IsEmpty() {

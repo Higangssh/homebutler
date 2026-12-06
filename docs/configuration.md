@@ -182,6 +182,8 @@ chat:
     api_key: "<api-key>"        # kept like bot_token; the config must be 0600
     base_url: ""                # required for openai-compatible, e.g. http://127.0.0.1:11434/v1
     local: false                # unset: openai-compatible at localhost or a private IP is local
+  digest:                       # optional; without it no digest is sent
+    at: "08:00"                 # HH:MM, 24-hour, this machine's local time
 ```
 
 `homebutler chat` refuses to start, and `config validate` reports an error,
@@ -198,6 +200,21 @@ offered to it, `watch_history` and `incident_context` lose `include_logs`,
 and log fields are taken out of any result it is sent. See the
 [chat docs](https://docs.homebutler.dev/monitoring/chat#questions-in-plain-words)
 for which tools that leaves, and why a frontier model is recommended.
+
+Inside `watch start`, an incident `watch.notify` sends is also sent to each
+allowed user as a chat message carrying what `incident_context` found around
+it, with **Restart**, **Logs** and **Dismiss** buttons. **Restart** opens a
+fresh proposal, so it runs only on Approve and only within `max_risk`. When
+`notify.telegram.chat_id` is one of `allowed_users`, that chat gets the chat
+message instead of the plain line, so an incident arrives once; a `chat_id`
+that is a group or someone else keeps the plain line. With chat off, alerts
+are sent exactly as before.
+
+With `digest.at`, every allowed user gets a digest once a day at that time:
+what `report`, `doctor` and the watch history say. It is sent at most once a
+day, recorded in `digest.json` next to the audit log, so a restart does not
+send it again, and one more than an hour late is skipped rather than sent.
+`config validate` reports an `at` that is not a time of day.
 
 ## Alert Thresholds
 

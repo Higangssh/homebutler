@@ -11,6 +11,24 @@ import (
 type WatchNotifier struct {
 	Settings   NotifySettings
 	Dispatcher *notify.Dispatcher
+
+	// Chat, when set, also takes each incident worth telling as a chat
+	// message with its context and buttons (#434). Settings still decide
+	// which incidents are worth telling, and the cooldown still applies:
+	// the chat changes how an alert arrives, not whether it does.
+	Chat ChatAlerter
+	// ChatCoversTelegram is set when notify.telegram.chat_id is a private
+	// chat the chat already sends to. An incident the chat took then skips
+	// the plain Telegram line, so the same incident does not reach the
+	// phone twice; the other channels are sent as before. When the chat
+	// did not take it, the Telegram line goes out as it always has.
+	ChatCoversTelegram bool
+}
+
+// ChatAlerter takes an incident for the chat. Alert reports whether it was
+// taken; one that was not is sent through every channel as before.
+type ChatAlerter interface {
+	Alert(inc Incident, status string) bool
 }
 
 func NewWatchNotifier(settings NotifySettings, providers *notify.ProviderConfig) *WatchNotifier {
@@ -66,7 +84,35 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 		Fingerprint: kind + ":" + inc.Container,
 	}
 
-	errs := wn.Dispatcher.Send(event.Fingerprint, event, now)
+	if wn.Chat == nil {
+		errs := wn.Dispatcher.Send(event.Fingerprint, event, now)
+		if len(errs) > 0 {
+			return errs[0]
+		}
+		return nil
+	}
+
+	// One cooldown for both routes: the chat message and the plain line
+	// are the same alert.
+	if !wn.Dispatcher.Due(event.Fingerprint, now) {
+		return nil
+	}
+	if wn.Chat.Alert(inc, status) && wn.ChatCoversTelegram {
+		var rest []notify.Channel
+		if wn.Dispatcher.Providers != nil {
+			for _, ch := range wn.Dispatcher.Providers.EnabledChannels() {
+				if ch != notify.ChannelTelegram {
+					rest = append(rest, ch)
+				}
+			}
+		}
+		if len(rest) == 0 {
+			// An empty list would mean every channel.
+			return nil
+		}
+		event.Channels = rest
+	}
+	errs := wn.Dispatcher.SendImmediate(event)
 	if len(errs) > 0 {
 		return errs[0]
 	}

@@ -234,6 +234,8 @@ Each captured log is capped at 64 KB. A longer log keeps its end, which holds th
 
 Watch writes incidents to disk and prints them. To also send them, set `watch.notify.enabled` to `true` and configure a channel under `notify`. The settings, `notify_on` and `cooldown`, are covered in [Notifications](/monitoring/notifications).
 
+With the [Telegram chat](/monitoring/chat#alerts) enabled, the same incidents also arrive in it with what changed around them and a **Restart** button that asks before it runs.
+
 ## Restart targets with alert rules
 
 An alert rule under `alerts.rules` can restart a target when it stops. A rule with `metric: container` fires when a named target isn't running, and `action: restart` restarts it. `kind` says what the names are: `docker` (the default), `systemd` or `pm2`. The trigger looks each name up among Docker containers whatever the `kind`, and a name that isn't a running container counts as down. The `kind` decides only which command restarts it.
