@@ -9,12 +9,15 @@ import (
 )
 
 type fakeAlerter struct {
-	take   bool
-	alerts []string
+	take        bool
+	alerts      []string
+	covered     int64
+	undelivered func()
 }
 
-func (f *fakeAlerter) Alert(inc Incident, status string) bool {
+func (f *fakeAlerter) Alert(inc Incident, status string, covered int64, undelivered func()) bool {
 	f.alerts = append(f.alerts, inc.Container+":"+status)
+	f.covered, f.undelivered = covered, undelivered
 	return f.take
 }
 
@@ -31,9 +34,11 @@ func chatNotifier(chat *fakeAlerter, covers bool, sent *[][]notify.Channel) *Wat
 		return nil
 	})
 	wn := &WatchNotifier{
-		Settings:           NotifySettings{Enabled: true, OnIncident: true, OnFlapping: true, Cooldown: "5m"},
-		Dispatcher:         d,
-		ChatCoversTelegram: covers,
+		Settings:   NotifySettings{Enabled: true, OnIncident: true, OnFlapping: true, Cooldown: "5m"},
+		Dispatcher: d,
+	}
+	if covers {
+		wn.CoveredChat = 1001
 	}
 	if chat != nil {
 		wn.Chat = chat
@@ -134,5 +139,24 @@ func TestNotifyIncidentSettingsDecideForTheChatToo(t *testing.T) {
 	}
 	if len(chat.alerts) != 1 || chat.alerts[0] != "pve:recovered" {
 		t.Fatalf("a Proxmox recovery reached the chat as %v", chat.alerts)
+	}
+}
+
+// An alert the chat took and could not deliver is handed back: the plain
+// Telegram line goes out then, and only it.
+func TestNotifyIncidentTheChatCouldNotDeliverGoesOutPlain(t *testing.T) {
+	var sent [][]notify.Channel
+	chat := &fakeAlerter{take: true}
+	wn := chatNotifier(chat, true, &sent)
+	now := time.Now()
+	if err := wn.NotifyIncident(baseIncident("nginx", now), FlappingResult{}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if chat.covered != 1001 || chat.undelivered == nil {
+		t.Fatalf("the chat was told covered %d, fallback %v", chat.covered, chat.undelivered != nil)
+	}
+	chat.undelivered()
+	if len(sent) != 2 || !slices.Equal(sent[1], []notify.Channel{notify.ChannelTelegram}) {
+		t.Fatalf("sent through %v; want ntfy, then Telegram alone", sent)
 	}
 }

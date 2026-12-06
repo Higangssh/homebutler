@@ -207,8 +207,9 @@ it, with **Restart**, **Logs** and **Dismiss** buttons. **Restart** opens a
 fresh proposal, so it runs only on Approve and only within `max_risk`. When
 `notify.telegram.chat_id` is one of `allowed_users`, that chat gets the chat
 message instead of the plain line, so an incident arrives once; a `chat_id`
-that is a group or someone else keeps the plain line. With chat off, alerts
-are sent exactly as before.
+that is a group or someone else keeps the plain line, and so does an incident
+the chat took and could not deliver there. With chat off, alerts are sent
+exactly as before.
 
 With `digest.at`, every allowed user gets a digest once a day at that time:
 what `report`, `doctor` and the watch history say. It is sent at most once a

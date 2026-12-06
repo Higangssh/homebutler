@@ -49,6 +49,11 @@ type fakeTelegram struct {
 	arrived chan struct{}
 	// failEdits makes every editMessageText fail.
 	failEdits bool
+	// failSends makes that many sendMessage calls fail with sendStatus,
+	// asking for sendRetryAfter seconds when it is set.
+	failSends      int
+	sendStatus     int
+	sendRetryAfter int
 	// otherPaths records any request whose path did not carry the token,
 	// which would mean the client built the URL wrong.
 	badPaths []string
@@ -98,6 +103,18 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		var m sentMessage
 		_ = json.Unmarshal(body, &m)
 		f.mu.Lock()
+		if f.failSends > 0 {
+			f.failSends--
+			status, after := f.sendStatus, f.sendRetryAfter
+			f.mu.Unlock()
+			w.WriteHeader(status)
+			resp := map[string]any{"ok": false, "error_code": status, "description": http.StatusText(status)}
+			if after > 0 {
+				resp["parameters"] = map[string]any{"retry_after": after}
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+			return
+		}
 		m.MessageID = f.nextMsgID
 		f.nextMsgID++
 		f.sent = append(f.sent, m)
@@ -254,6 +271,18 @@ type countingTools struct {
 	answers map[string]any
 	// delay makes every call take this long, for the turn's time limit.
 	delay time.Duration
+	// panicPrepare makes Prepare panic for this tool.
+	panicPrepare string
+}
+
+func (c *countingTools) Prepare(name string, args map[string]any) (mcp.Call, error) {
+	c.mu.Lock()
+	panicking := c.panicPrepare != "" && c.panicPrepare == name
+	c.mu.Unlock()
+	if panicking {
+		panic("Prepare fell over")
+	}
+	return c.Server.Prepare(name, args)
 }
 
 func (c *countingTools) Execute(call mcp.Call) (any, error) {

@@ -102,21 +102,21 @@ func alertThroughChat(n *watch.WatchNotifier, bot *chat.Bot, c *config.Config) {
 		return
 	}
 	n.Chat = bot
-	n.ChatCoversTelegram = chatCoversTelegram(c)
+	n.CoveredChat = coveredChat(c)
 	fmt.Println("  Chat: incidents watch.notify tells you about arrive with their context")
 }
 
-// chatCoversTelegram reports whether notify.telegram.chat_id is one of the
-// chat's allowed users. A private chat's ID is its user's ID.
-func chatCoversTelegram(c *config.Config) bool {
+// coveredChat is notify.telegram.chat_id when it is one of the chat's
+// allowed users, and zero otherwise. A private chat's ID is its user's ID.
+func coveredChat(c *config.Config) int64 {
 	if c == nil || c.Notify.Telegram == nil {
-		return false
+		return 0
 	}
 	id, err := strconv.ParseInt(strings.TrimSpace(c.Notify.Telegram.ChatID), 10, 64)
-	if err != nil {
-		return false
+	if err != nil || !slices.Contains(c.Chat.AllowedUsers, id) {
+		return 0
 	}
-	return slices.Contains(c.Chat.AllowedUsers, id)
+	return id
 }
 
 // runChat runs the chat and keeps a panic in it from reaching the process.

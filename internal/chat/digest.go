@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,6 +36,8 @@ const (
 	digestListed    = 10
 	// digestStateFile sits next to the audit log.
 	digestStateFile = "digest.json"
+	// digestStateMax is far more than the file ever holds.
+	digestStateMax = 4096
 )
 
 // DigestOptions is when the digest is sent.
@@ -65,11 +68,30 @@ func (d DigestOptions) slotFor(now time.Time) time.Time {
 // that cannot be read is an error, and no digest is sent while it lasts:
 // one that cannot say what was sent cannot keep a restart from sending it
 // again.
+//
+// It is opened the way the audit log is: not through a symbolic link, not
+// blocking on a FIFO, and only as a regular file of a sensible size, so a
+// planted link cannot make it read another file and a pipe cannot hang it.
 func (b *Bot) lastSlot() (time.Time, error) {
-	data, err := os.ReadFile(b.digestPath)
+	f, err := openNoFollow(b.digestPath, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return time.Time{}, nil
 	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s %w", b.digestPath, symlinkError(err))
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return time.Time{}, fmt.Errorf("%s is not a regular file", b.digestPath)
+	}
+	if info.Size() > digestStateMax {
+		return time.Time{}, fmt.Errorf("%s is %d bytes, too large to be a digest state file", b.digestPath, info.Size())
+	}
+	data, err := io.ReadAll(io.LimitReader(f, digestStateMax))
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -147,6 +169,14 @@ func (b *Bot) digestTick(ctx context.Context) bool {
 	if err != nil {
 		b.logOnce("digest-state", "no digest is sent until the digest state can be read: %v", err)
 		return false
+	}
+	if last.After(now) {
+		// Only a slot already passed is ever recorded. One still to come
+		// would silence every digest until then, so it is not trusted: a
+		// clock that went back, or a file that was not written here.
+		b.logOnce("digest-future:"+last.String(), "%s records a digest at %s, which has not come yet; ignoring it",
+			b.digestPath, last.Format(time.RFC3339))
+		last = time.Time{}
 	}
 	if !last.Before(slot) {
 		return false
@@ -256,7 +286,7 @@ func (b *Bot) digestText(ctx context.Context, since, slot time.Time) string {
 	} else {
 		part("watch_history, the incidents in the window", incidents, nil)
 	}
-	worded, err := b.word(ctx, digestPrompt, data.String(), "digest")
+	worded, err := b.word(ctx, b.turnTimeout, digestPrompt, data.String(), "digest")
 	if err != nil {
 		return head + "\n\n" + structured + "\n\n(The model did not word this: " + err.Error() + ".)"
 	}

@@ -74,23 +74,23 @@ func TestAChatPanicDoesNotReachWatchStart(t *testing.T) {
 // The plain Telegram line is skipped only where the chat already sends the
 // alert: a chat_id that is one of the allowed users' private chats.
 func TestChatCoversTelegram(t *testing.T) {
-	for chatID, want := range map[string]bool{
-		"1001":        true,
-		" 1001 ":      true,
-		"1002":        false,
-		"-1001234567": false,
-		"@channel":    false,
-		"":            false,
+	for chatID, want := range map[string]int64{
+		"1001":        1001,
+		" 1001 ":      1001,
+		"1002":        0,
+		"-1001234567": 0,
+		"@channel":    0,
+		"":            0,
 	} {
 		c := &config.Config{
 			Notify: notify.ProviderConfig{Telegram: &notify.TelegramConfig{BotToken: "123:abc", ChatID: chatID}},
 			Chat:   config.ChatConfig{Enabled: true, AllowedUsers: []int64{1001}},
 		}
-		if got := chatCoversTelegram(c); got != want {
+		if got := coveredChat(c); got != want {
 			t.Errorf("chat_id %q: %v, want %v", chatID, got, want)
 		}
 	}
-	if chatCoversTelegram(&config.Config{Chat: config.ChatConfig{AllowedUsers: []int64{1001}}}) {
+	if coveredChat(&config.Config{Chat: config.ChatConfig{AllowedUsers: []int64{1001}}}) != 0 {
 		t.Error("no notify.telegram block covered")
 	}
 }

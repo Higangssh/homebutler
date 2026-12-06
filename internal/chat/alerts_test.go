@@ -69,7 +69,7 @@ func (h *harness) ran(tool string) int {
 
 func (h *harness) sendAlert(inc watch.Incident, status string) {
 	h.t.Helper()
-	h.bot.sendAlert(h.t.Context(), alertJob{inc: inc, status: status})
+	h.bot.sendAlert(h.t.Context(), &alertJob{inc: inc, status: status})
 }
 
 func TestAlertCarriesWhatChangedAndTheNote(t *testing.T) {
@@ -389,16 +389,16 @@ func TestAlertFallsBackWhenTheModelFails(t *testing.T) {
 // Alert is taken only while the chat runs, and what it takes is sent once.
 func TestAlertIsTakenOnlyWhileRunning(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite)
-	if h.bot.Alert(demoIncident(), alertRestart) {
+	if h.bot.Alert(demoIncident(), alertRestart, 0, nil) {
 		t.Fatal("a chat that is not running took an alert")
 	}
 	stop := h.running()
-	if !h.bot.Alert(demoIncident(), alertRestart) {
+	if !h.bot.Alert(demoIncident(), alertRestart, 0, nil) {
 		t.Fatal("a running chat did not take an alert")
 	}
 	waitFor(t, func() bool { return len(h.alertMessages()) == 1 })
 	stop()
-	if h.bot.Alert(demoIncident(), alertRestart) {
+	if h.bot.Alert(demoIncident(), alertRestart, 0, nil) {
 		t.Fatal("a stopped chat took an alert")
 	}
 }
@@ -417,7 +417,7 @@ func TestOneIncidentReachesThePhoneOnce(t *testing.T) {
 	})
 	wn := &watch.WatchNotifier{
 		Settings:   watch.NotifySettings{Enabled: true, OnIncident: true, OnFlapping: true, Cooldown: "5m"},
-		Dispatcher: d, Chat: h.bot, ChatCoversTelegram: true,
+		Dispatcher: d, Chat: h.bot, CoveredChat: 1001,
 	}
 	stop := h.running()
 	defer stop()

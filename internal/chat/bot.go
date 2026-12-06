@@ -74,6 +74,10 @@ type Options struct {
 
 	// AlertTTL is how long an alert's buttons answer. Zero is a day.
 	AlertTTL time.Duration
+	// AlertContextWithin and AlertWordWithin bound incident_context and
+	// the model's wording for one alert. Zero takes the default.
+	AlertContextWithin time.Duration
+	AlertWordWithin    time.Duration
 	// Digest sends a daily digest. Nil sends none.
 	Digest *DigestOptions
 
@@ -151,11 +155,14 @@ type Bot struct {
 	backlog int
 
 	// alive is set while Run runs, which is when an alert can be taken.
-	alive    atomic.Bool
-	alertQ   chan alertJob
-	alertTTL time.Duration
-	alertsMu sync.Mutex
-	alerts   map[string]*alertMsg
+	alive         atomic.Bool
+	alertMu       sync.Mutex
+	alertQ        chan *alertJob
+	alertTTL      time.Duration
+	contextWithin time.Duration
+	wordWithin    time.Duration
+	alertsMu      sync.Mutex
+	alerts        map[string]*alertMsg
 
 	// digest is nil when no digest is configured.
 	digest     *DigestOptions
@@ -214,6 +221,12 @@ func New(opts Options) (*Bot, error) {
 	if opts.AlertTTL <= 0 {
 		opts.AlertTTL = defaultAlertTTL
 	}
+	if opts.AlertContextWithin <= 0 {
+		opts.AlertContextWithin = alertContextWithin
+	}
+	if opts.AlertWordWithin <= 0 {
+		opts.AlertWordWithin = alertWordWithin
+	}
 	b := &Bot{
 		api:       newClient(opts.APIURL, opts.Token, opts.PollTimeout),
 		allowed:   slices.Clone(opts.AllowedUsers),
@@ -237,9 +250,11 @@ func New(opts Options) (*Bot, error) {
 		ollamaURL:    opts.OllamaURL,
 		ollamaTold:   map[int64]bool{},
 
-		alertQ:   make(chan alertJob, alertQueue),
-		alertTTL: opts.AlertTTL,
-		alerts:   map[string]*alertMsg{},
+		alertQ:        make(chan *alertJob, alertQueue),
+		alertTTL:      opts.AlertTTL,
+		contextWithin: opts.AlertContextWithin,
+		wordWithin:    opts.AlertWordWithin,
+		alerts:        map[string]*alertMsg{},
 	}
 	if d := opts.Digest; d != nil {
 		if d.Hour < 0 || d.Hour > 23 || d.Minute < 0 || d.Minute > 59 {
