@@ -19,10 +19,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -69,6 +71,15 @@ type Options struct {
 	MaxToolCalls int
 	TurnTimeout  time.Duration
 	TurnTokens   int
+
+	// AlertTTL is how long an alert's buttons answer. Zero is a day.
+	AlertTTL time.Duration
+	// AlertContextWithin and AlertWordWithin bound incident_context and
+	// the model's wording for one alert. Zero takes the default.
+	AlertContextWithin time.Duration
+	AlertWordWithin    time.Duration
+	// Digest sends a daily digest. Nil sends none.
+	Digest *DigestOptions
 
 	Now         func() time.Time
 	PollTimeout time.Duration
@@ -143,6 +154,23 @@ type Bot struct {
 	drained bool
 	backlog int
 
+	// alive is set while Run runs, which is when an alert can be taken.
+	alive         atomic.Bool
+	alertMu       sync.Mutex
+	alertQ        chan *alertJob
+	alertTTL      time.Duration
+	contextWithin time.Duration
+	// abandoned counts incident_context calls given up on and still
+	// running.
+	abandoned  atomic.Int32
+	wordWithin time.Duration
+	alertsMu   sync.Mutex
+	alerts     map[string]*alertMsg
+
+	// digest is nil when no digest is configured.
+	digest     *DigestOptions
+	digestPath string
+
 	mu      sync.Mutex
 	noted   *window
 	handled *window
@@ -193,6 +221,15 @@ func New(opts Options) (*Bot, error) {
 	if opts.TurnTokens <= 0 {
 		opts.TurnTokens = defaultTurnTokens
 	}
+	if opts.AlertTTL <= 0 {
+		opts.AlertTTL = defaultAlertTTL
+	}
+	if opts.AlertContextWithin <= 0 {
+		opts.AlertContextWithin = alertContextWithin
+	}
+	if opts.AlertWordWithin <= 0 {
+		opts.AlertWordWithin = alertWordWithin
+	}
 	b := &Bot{
 		api:       newClient(opts.APIURL, opts.Token, opts.PollTimeout),
 		allowed:   slices.Clone(opts.AllowedUsers),
@@ -215,6 +252,23 @@ func New(opts Options) (*Bot, error) {
 		turnTokens:   opts.TurnTokens,
 		ollamaURL:    opts.OllamaURL,
 		ollamaTold:   map[int64]bool{},
+
+		alertQ:        make(chan *alertJob, alertQueue),
+		alertTTL:      opts.AlertTTL,
+		contextWithin: opts.AlertContextWithin,
+		wordWithin:    opts.AlertWordWithin,
+		alerts:        map[string]*alertMsg{},
+	}
+	if d := opts.Digest; d != nil {
+		if d.Hour < 0 || d.Hour > 23 || d.Minute < 0 || d.Minute > 59 {
+			return nil, fmt.Errorf("chat.digest.at %02d:%02d is not a time of day", d.Hour, d.Minute)
+		}
+		dd := *d
+		b.digest = &dd
+		b.digestPath = dd.StatePath
+		if b.digestPath == "" {
+			b.digestPath = filepath.Join(filepath.Dir(opts.AuditPath), digestStateFile)
+		}
 	}
 	if opts.Model != nil {
 		llm, err := newProvider(*opts.Model)
@@ -270,6 +324,26 @@ func (b *Bot) Run(ctx context.Context) error {
 		b.logf("questions in plain words go to %s model %s (%s)", b.model.Provider, b.model.Model, where)
 	}
 	defer b.stop()
+
+	// Alerts and the digest run beside the poll, so a model wording one
+	// does not hold up a command, and stop with it.
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	b.alive.Store(true)
+	defer b.alive.Store(false)
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		b.alertLoop(ctx)
+	}()
+	if b.digest != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			b.digestLoop(ctx)
+		}()
+	}
+
 	wait := b.minWait
 	for !b.drained {
 		b.identify(ctx)

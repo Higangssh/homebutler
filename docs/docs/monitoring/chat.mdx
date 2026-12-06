@@ -7,7 +7,7 @@ description: Ask homebutler for status, a report, what changed or a doctor check
 
 This page shows how to ask homebutler questions from Telegram and approve what it does about the answer. The chat uses the bot that already sends your [notifications](/monitoring/notifications), answers only the Telegram users you list, in a private chat with the bot, and runs nothing above `read` until the person who asked taps **Approve**.
 
-It answers [commands](#commands) on its own. With a [model configured](#questions-in-plain-words), it also answers questions in plain words, such as "what changed since yesterday?", by calling the same tools.
+It answers [commands](#commands) on its own. With a [model configured](#questions-in-plain-words), it also answers questions in plain words, such as "what changed since yesterday?", by calling the same tools. Inside `watch start` it sends [alerts](#alerts) with what changed around an incident and a restart one tap away, and it can send a [daily digest](#daily-digest).
 
 ## Turn it on
 
@@ -139,6 +139,56 @@ chat:
     model: qwen3
 ```
 
+## Alerts
+
+When the chat runs inside `watch start`, an incident that `watch.notify` sends is also sent to every allowed user, in their private chat with the bot, as a message of its own. `watch.notify` still decides which incidents are sent: `notify_on` and `cooldown` apply to the chat message as they do to the plain one, and with `watch.notify.enabled` off no alert reaches the chat. `homebutler chat` on its own sends none, since nothing is watched there.
+
+```text
+nextcloud (docker) restarted, 2026-12-06 03:10 KST
+Crash: killed for running out of memory (oom, high confidence)
+Exit code 137, killed for running out of memory
+
+What changed between 2026-12-06T00:00:00Z and 2026-12-06T06:00:00Z:
+To it:
+- image: nextcloud — nextcloud:28 → nextcloud:29
+Elsewhere:
+- new: redis-cache — now running
+
+Note: These are the changes between the report at 2026-12-06T00:00:00Z and the next one at 2026-12-06T06:00:00Z, around the incident at 2026-12-06T03:09:41+09:00 (curr_started_at). Any of them may have happened after the incident rather than before it.
+```
+
+[Restart] [Logs] [Dismiss]
+
+The changes come from [`incident_context`](/mcp/watch#incident_context), run through the same gate and the same execution as every other call, without logs, and its note is shown as it came on every alert: two snapshots bracket an incident without ordering what changed between them. With a model configured, the model words the changes in a few lines instead of the list, from the same answer; a [hosted model](#what-a-hosted-model-is-sent) gets it with every log field withheld, and is offered no tools. If the model does not answer within 20 seconds, the alert carries the list and says the model did not word it. If `incident_context` does not answer within 15 seconds, as with a `docker` that hangs, the alert goes out without the changes and says so. While 8 such calls are still hanging, no new one is started and alerts go out without the changes at once. Up to 8 targets' alerts are put together at once, so one that is slow does not hold up the rest, and one target's alerts arrive in the order they happened, so a recovery is never followed by the alert it recovered from. A Proxmox endpoint's alert carries its one line from the monitor.
+
+**The buttons.** Each person's alert has buttons of its own, and they answer only that person, in that chat, on that message.
+
+- **Restart** opens a new [proposal](#approvals) for `docker_restart`, the same one `/restart` would make, with its own 5 minutes and **Approve** and **Decline**. Nothing runs from the alert itself. An alert read an hour later therefore asks about the container as it is when you tap, rather than approving something decided an hour ago, and a proposal that expires leaves the alert able to open another. A second tap while its proposal is still waiting points at that one. It is offered only on a Docker target that restarted and is not flapping, and only when `max_risk` allows `docker_restart`; otherwise the alert says why there is none. A tap is checked against `max_risk` again.
+- **Logs** sends the last 30 lines of the container's log to you, in the chat. They are not sent to a model.
+- **Dismiss** takes the buttons off.
+
+A recovery, a systemd unit and a pm2 app get **Dismiss** only. An alert's buttons answer for a day; after that, and after homebutler restarts, they say so and do nothing. A tap from anyone else, in a group, on another message, or on a dismissed alert does nothing, and is written to the audit log; a stranger's and a group's are not answered.
+
+**One incident, one message.** When `notify.telegram.chat_id` is the private chat of one of `allowed_users`, an incident the chat sends skips the plain Telegram line, so it does not reach your phone twice. Every other channel under `notify` gets its message as before. A `chat_id` that is a group, a channel or someone not on the list keeps getting the plain line, since the chat does not send there. If the chat cannot take an incident, because it is not running or too many alerts are waiting, the plain line goes out as it always has. So does one it took and could not get to that chat: Telegram refused it, after one wait when it asks for 30 seconds or less; putting the alert together failed; or the chat stopped before sending it, which hands it back at once rather than waiting on a tool that hangs. A taken incident reaches the phone one way or the other. With the chat off, nothing about notifications changes.
+
+## Daily digest
+
+With `digest.at`, every allowed user gets a digest once a day at that time, in the machine's local time:
+
+```yaml
+chat:
+  digest:
+    at: "08:00"
+```
+
+It is built from three reads: [`report`](/changes/report), never saving a snapshot, for what needs attention and what changed since the last saved report; [`doctor`](/changes/doctor), for its warnings and failures; and the watch history, for the incidents since the last digest. It makes no judgment those tools did not make. Without a model it lists them; with one, the model words them, with the same limits on what a hosted model is sent.
+
+A digest is sent at most once a day. Before it goes out, the day's slot is written to `digest.json` next to the audit log, mode `0600`, so a restart after it was sent does not send it again; a stop between the two loses that one digest rather than doubling it. A digest more than an hour late is skipped, so a machine that was off at 08:00 does not send it at noon, and days the chat was not running are not sent all at once when it starts. If `digest.json` cannot be read or written, no digest is sent and the log says why. It is read the way the audit log is opened: not through a symbolic link, never blocking on a pipe, and only as a regular file. The file keeps the last 14 slots sent, and a slot in it is never sent again, so a clock that jumps ahead and back does not send a day twice. A recorded slot that has not come yet, from a clock that went back or a file not written here, is said in the log and does not hold back the digests before it.
+
+The digest is sent by whichever process runs the chat. Run `watch start` with the chat or `homebutler chat`, not both: Telegram lets only one of them read the bot's updates, and two would each send the digest.
+
+`config validate` reports an `at` that is not a time of day on a 24-hour clock, such as `8am` or `24:00`.
+
 ## What is not answered
 
 The chat says nothing, and runs nothing, for:
@@ -194,7 +244,7 @@ Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file 
 
 | `decision` | Meaning |
 | --- | --- |
-| `allowed` | Ran without asking: a read, `/help` or `/new`, or a message the model answered, with how many tool calls and tokens it took. |
+| `allowed` | Ran without asking: a read, `/help` or `/new`, a message the model answered, with how many tool calls and tokens it took, an alert or a digest sent, with `command` `alert: <target>` or `digest`, or an alert dismissed. |
 | `proposed` | Sent with Approve and Decline. |
 | `approved` | Written once before an approved call runs, with `result` `running`, and once with what it returned. A destructive call has a third, for its first press. |
 | `declined` | Declined by the person who asked. |
@@ -202,7 +252,7 @@ Every request is one JSON line in `~/.homebutler/chat/audit.jsonl`, or the file 
 | `refused` | Not run, and nobody could have made it run: not on the list, above `max_risk`, an invalid argument, a button that was not theirs, a tool a hosted model may not call, a second proposal in one message, a tool call after the message's time limit, or a message the model declined, or stopped answering at its token budget. |
 | `ignored` | Not answered by design: a group or channel, no text, another bot, or too old. |
 | `skipped` | An update homebutler could not read, which is stepped past while the rest of its batch is handled; or, as one line at start, the count of updates skipped from before the chat was up. |
-| `error` | Handling the update failed unexpectedly, or the model API did not answer. It is stepped past, and the chat carries on. |
+| `error` | Handling the update failed unexpectedly, the model API did not answer, or an alert or digest could not be sent. It is stepped past, and the chat carries on. |
 
 These keys and words are for reading, and may change within 1.x; see [what 1.0 promises](https://github.com/Higangssh/homebutler/blob/main/docs/compatibility.md).
 

@@ -224,6 +224,7 @@ The [Telegram chat](/monitoring/chat). It answers through `notify.telegram.bot_t
 | `model.model` | string | none | The provider's model ID. Required with `model`. A frontier model is recommended. |
 | `model.api_key` | string | none | The provider's key. Required for `anthropic` and `openai`. Kept like `bot_token`: the config must be mode `0600`, and the key is never logged, audited or shown. |
 | `model.base_url` | string | the provider's API | The API's address. Required for `openai-compatible`, such as `http://127.0.0.1:11434/v1` for Ollama. A key is refused over plain `http` to an address that is not local. |
+| `digest.at` | string | none | Send every allowed user a [daily digest](/monitoring/chat#daily-digest) at this local time, as `HH:MM` on a 24-hour clock, such as `"08:00"`. Without a `digest` block none is sent. Anything that is not a time of day is an error in `config validate`, and the chat does not start. |
 | `model.local` | boolean | inferred | Whether the model may read container logs. Unset, an `openai-compatible` `base_url` at `localhost` or a loopback, private or link-local IP address is local, and everything else is hosted. Set `false` for a private address that forwards to a hosted provider. |
 
 ## watch

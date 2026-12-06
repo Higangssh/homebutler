@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/capability"
 )
@@ -32,6 +33,26 @@ type ChatConfig struct {
 	// Model answers messages that are not commands. Without it the chat
 	// answers commands only, as it always has.
 	Model *ChatModelConfig `yaml:"model,omitempty"`
+	// Digest sends the allowed users a summary once a day. Without it no
+	// digest is sent.
+	Digest *ChatDigestConfig `yaml:"digest,omitempty"`
+}
+
+// ChatDigestConfig is the daily digest: what changed and what needs
+// attention, built from report, doctor and watch history.
+type ChatDigestConfig struct {
+	// At is the local time of day it is sent, as HH:MM on a 24-hour clock.
+	At string `yaml:"at,omitempty"`
+}
+
+// DigestTime reads at as hours and minutes past midnight. ok is false when
+// it is not a time of day.
+func (d ChatDigestConfig) DigestTime() (hour, minute int, ok bool) {
+	t, err := time.Parse("15:04", strings.TrimSpace(d.At))
+	if err != nil {
+		return 0, 0, false
+	}
+	return t.Hour(), t.Minute(), true
 }
 
 // The providers chat.model.provider accepts.
@@ -142,6 +163,15 @@ func (c *Config) ChatProblems() []Finding {
 	}
 	if chat.Model != nil {
 		out = append(out, chat.Model.problems()...)
+	}
+	if d := chat.Digest; d != nil {
+		if _, _, ok := d.DigestTime(); !ok {
+			msg := fmt.Sprintf("%q is not a time of day.", d.At)
+			if strings.TrimSpace(d.At) == "" {
+				msg = "No time to send the digest at."
+			}
+			add("chat.digest.at", msg, `Use HH:MM on a 24-hour clock, in this machine's local time, such as "08:00". Remove the digest block to send none.`)
+		}
 	}
 	if !chat.Enabled {
 		return out

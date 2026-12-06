@@ -27,6 +27,11 @@ func TestChatProblems(t *testing.T) {
 		// Off, the block is still checked for values that are wrong in any
 		// state, so turning it on later does not surprise anyone.
 		{"off with a bad ceiling", Config{Chat: ChatConfig{MaxRisk: "admin"}}, []string{"chat.max_risk"}},
+		{"a digest at a time of day", Config{Notify: notify.ProviderConfig{Telegram: token}, Chat: ChatConfig{Enabled: true, AllowedUsers: []int64{42}, Digest: &ChatDigestConfig{At: "08:00"}}}, nil},
+		{"a digest at 7:30", Config{Notify: notify.ProviderConfig{Telegram: token}, Chat: ChatConfig{Enabled: true, AllowedUsers: []int64{42}, Digest: &ChatDigestConfig{At: "7:30"}}}, nil},
+		{"a digest at 24:00", Config{Notify: notify.ProviderConfig{Telegram: token}, Chat: ChatConfig{Enabled: true, AllowedUsers: []int64{42}, Digest: &ChatDigestConfig{At: "24:00"}}}, []string{"chat.digest.at"}},
+		{"a digest at 8am", Config{Notify: notify.ProviderConfig{Telegram: token}, Chat: ChatConfig{Enabled: true, AllowedUsers: []int64{42}, Digest: &ChatDigestConfig{At: "8am"}}}, []string{"chat.digest.at"}},
+		{"a digest with no time", Config{Chat: ChatConfig{Digest: &ChatDigestConfig{}}}, []string{"chat.digest.at"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

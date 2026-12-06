@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
+	"github.com/Higangssh/homebutler/internal/chat"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/report"
 	"github.com/Higangssh/homebutler/internal/service"
@@ -326,6 +327,7 @@ const monitorStopTimeout = 10 * time.Second
 
 func newWatchStartCmd() *cobra.Command {
 	var interval string
+	var chatAPIURL string
 
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -431,7 +433,8 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 			sig := make(chan os.Signal, 1)
 			signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 
-			chatDone := startWatchChat(ctx)
+			chatDone, chatBot := startWatchChat(ctx, chatAPIURL)
+			alertThroughChat(notifier, chatBot, cfg)
 
 			// Resource thresholds and, when configured, the rules engine run in
 			// this same process. Polling a level is a different detection model
@@ -668,6 +671,10 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 	}
 
 	cmd.Flags().StringVar(&interval, "interval", "30s", "Check/poll interval (e.g. 30s, 1m, 5m)")
+	// The chat's Bot API base, as homebutler chat --api-url: for a
+	// self-hosted Bot API server, and for testing against a fake one.
+	cmd.Flags().StringVar(&chatAPIURL, "chat-api-url", chat.DefaultAPIURL, "Telegram Bot API base URL for the chat")
+	_ = cmd.Flags().MarkHidden("chat-api-url")
 	return cmd
 }
 
