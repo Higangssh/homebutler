@@ -216,6 +216,7 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			cmd := exec.CommandContext(ctx, "docker", "events",
 				"--filter", "event=die",
 				"--filter", "event=oom",
+				"--filter", "event=kill",
 				"--format", "{{json .}}")
 			stdout, err := cmd.StdoutPipe()
 			if err != nil {
@@ -279,6 +280,8 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 
 	// The last oom event per container, kept until the die it explains.
 	lastOOM := map[string]time.Time{}
+	// The last kill per container, kept until the die after it.
+	lastKill := map[string]time.Time{}
 
 	for {
 		select {
@@ -294,6 +297,13 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			}
 			if ev.action() == "oom" {
 				lastOOM[name] = ev.at()
+				continue
+			}
+			// A kill is docker signalling the container, which a restart
+			// or a stop does to the run it ends. It is kept for the death
+			// it may explain, and is not an incident itself.
+			if ev.action() == "kill" {
+				lastKill[name] = ev.at()
 				continue
 			}
 			diedAt := ev.at()
@@ -330,7 +340,9 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			// run that was going, and that one death is not a crash: it is
 			// not recorded, sent or counted towards flapping. The death of
 			// a run the restart started is.
-			if action, ok := deliberate.ClaimDeath(name, diedAt, dyingStart); ok {
+			killedAt := lastKill[name]
+			delete(lastKill, name)
+			if action, ok := deliberate.ClaimDeath(name, diedAt, dyingStart, killedAt); ok {
 				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for a %s asked for through homebutler; not an incident\n", name, action)
 				continue
 			}

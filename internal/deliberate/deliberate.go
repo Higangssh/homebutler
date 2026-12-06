@@ -13,7 +13,18 @@
 // death has to fall between the action's start and end, give or take a
 // moment of clock skew; and an action excuses one death. The death of the run
 // a restart started is a crash, however soon it comes, and a failed action
-// excuses nothing.
+// excuses nothing. The event monitor also needs docker's kill of the run
+// inside the action, so a run that exits on its own before the action
+// signals it is a crash. watch check needs the run it last saw to be the one
+// the action recorded, so a crash before the action is reported.
+//
+// Known limits. The state watcher behind alerts --watch and the container
+// state lines sees no kill events, so a run that exits on its own between
+// the action beginning and docker signalling it, a moment, is excused
+// there. The other limits report more, not less: an action by container ID
+// rather than name is not matched to the watched name, and a docker daemon
+// whose clock runs behind this machine's, as Docker Desktop's, colima's or a
+// remote one can, puts the action's own kill and death before its start.
 package deliberate
 
 import (
@@ -216,10 +227,13 @@ func records(container string) []string {
 }
 
 // Started reports whether a run that started at the given time is the one
-// a restart homebutler performed started, and which action it was.
-func Started(container string, at time.Time) (string, bool) {
+// a restart homebutler performed started, in place of the run that started
+// at prevRun: the run seen last has to be the one the restart was recorded
+// ending. A crash before the restart started another run first, and a
+// restart of a container that was down ended none, so neither is excused.
+func Started(container string, prevRun, at time.Time) (string, bool) {
 	for _, p := range records(container) {
-		if r, ok := read(p); ok && r.Action == "restart" && r.covers(at) {
+		if r, ok := read(p); ok && r.Action == "restart" && !r.Run.IsZero() && sameRun(r.Run, prevRun) && r.covers(at) {
 			return r.Action, true
 		}
 	}
@@ -264,12 +278,16 @@ func sameRun(a, b time.Time) bool {
 // a crash. runStarted is when the run that died had started, when that is
 // known; a run that started after the action began is one it started, and
 // its death is a crash.
-func ClaimDeath(container string, died, runStarted time.Time) (string, bool) {
+//
+// killed is when docker last signalled the container before this death: a
+// restart or a stop kills the run it ends, and a run that dies on its own
+// gets no kill. A death with no kill inside the action is not the action's.
+func ClaimDeath(container string, died, runStarted, killed time.Time) (string, bool) {
 	for _, p := range records(container) {
 		action, claimed := "", false
 		_ = locked(p, func() {
 			r, ok := read(p)
-			if !ok || r.Died || !r.excuses(runStarted, died) {
+			if !ok || r.Died || !r.excuses(runStarted, died) || killed.Before(r.Start) || killed.After(died) {
 				return
 			}
 			r.Died = true

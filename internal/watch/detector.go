@@ -148,7 +148,7 @@ func CheckTargets(dir string, keep int) (RunResult, error) {
 			// no baseline for this container, so this check sets one.
 			prev = nil
 		}
-		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, ev, curr.Status) {
+		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, prev, ev, curr.Status) {
 			recorded[name] = true
 			postLogs := captureLogsFunc(name, "100")
 			inc := Incident{
@@ -219,14 +219,22 @@ type WatchRemoveResult struct {
 // a run that started inside that restart, and its restart count is 0. Docker
 // counts from 0 again after a restart someone asked for, so a count above 0
 // is the policy restarting it after a crash since then.
-func askedFor(name string, ev *RestartEvent, status string) bool {
-	if status != "running" || ev.RestartCount != 0 {
+//
+// And the run it replaced has to be the one this check saw last: a crash
+// before the restart, which the policy restarted or which left it down,
+// changed the run first, and is reported.
+func askedFor(name string, prev *ContainerState, ev *RestartEvent, status string) bool {
+	if prev == nil || status != "running" || ev.RestartCount != 0 {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339Nano, ev.CurrStarted)
 	if err != nil {
 		return false
 	}
-	_, ok := deliberate.Started(name, at)
+	prevRun, err := time.Parse(time.RFC3339Nano, prev.StartedAt)
+	if err != nil {
+		return false
+	}
+	_, ok := deliberate.Started(name, prevRun, at)
 	return ok
 }

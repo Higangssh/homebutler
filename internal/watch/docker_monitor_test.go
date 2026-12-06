@@ -545,6 +545,7 @@ func TestDockerMonitorSkipsOnlyTheRestartsOwnDeath(t *testing.T) {
 		},
 		PostLogDelay: time.Millisecond,
 		Events: fakeEventStream(
+			kill(began.Add(4*time.Millisecond)),     // docker signals the run
 			die(began.Add(5*time.Millisecond), 143), // the restart's own
 			die(began.Add(10*time.Millisecond), 1),  // a second death inside it
 			die(ended.Add(3*time.Second), 2),        // after it returned
@@ -583,24 +584,26 @@ func TestWatchCheckKnowsARestartHomebutlerPerformed(t *testing.T) {
 	deliberate.Dir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { deliberate.Dir = saved })
 
-	done := deliberate.Begin("restart", "nginx", time.Now().Add(-time.Hour))
+	seen := time.Now().Add(-time.Hour)
+	done := deliberate.Begin("restart", "nginx", seen)
 	inside := time.Now().UTC().Format(time.RFC3339Nano)
+	prev := &ContainerState{Container: "nginx", StartedAt: seen.UTC().Format(time.RFC3339Nano)}
 	done(true)
-	if !askedFor("nginx", &RestartEvent{RestartCount: 0, CurrStarted: inside}, "running") {
+	if !askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}, "running") {
 		t.Error("a start inside the restart was not known")
 	}
 	// Docker counts from 0 after a restart someone asked for: saved 1,
 	// restarted, the new run crashed and the policy restarted it, back to 1.
-	if askedFor("nginx", &RestartEvent{RestartCount: 1, CurrStarted: inside}, "running") {
+	if askedFor("nginx", prev, &RestartEvent{RestartCount: 1, CurrStarted: inside}, "running") {
 		t.Error("a crash the policy counted since the restart was hidden by it")
 	}
 	for _, status := range []string{"restarting", "exited"} {
-		if askedFor("nginx", &RestartEvent{RestartCount: 0, CurrStarted: inside}, status) {
+		if askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}, status) {
 			t.Errorf("a container %s after the restart was taken for the restart", status)
 		}
 	}
 	later := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
-	if askedFor("nginx", &RestartEvent{CurrStarted: later}, "running") || askedFor("nginx", &RestartEvent{}, "running") {
+	if askedFor("nginx", prev, &RestartEvent{CurrStarted: later}, "running") || askedFor("nginx", prev, &RestartEvent{}, "running") {
 		t.Error("a start outside it was taken for it")
 	}
 }
@@ -674,7 +677,8 @@ func TestDockerMonitorRestartJustAfterACrash(t *testing.T) {
 		PostLogDelay: time.Millisecond,
 		Events: fakeEventStream(
 			die(crashed, 3),                          // the crash
-			die(began.Add(10*time.Millisecond), 137), // the restart stops the policy's run
+			kill(began.Add(9*time.Millisecond)),      // the restart signals the policy's run
+			die(began.Add(10*time.Millisecond), 137), // and it stops
 			die(ended.Add(300*time.Millisecond), 3),  // the run the restart started crashes
 		),
 	}
@@ -727,5 +731,81 @@ func TestDockerMonitorRestartDuringBackoff(t *testing.T) {
 	case <-incCh:
 	case <-ctx.Done():
 		t.Fatal("the crash after a restart during backoff was excused")
+	}
+}
+
+func kill(at time.Time) string {
+	return fmt.Sprintf(`{"status":"kill","id":"abc","Actor":{"Attributes":{"name":"nginx","signal":"15"}},"timeNano":%d}`, at.UnixNano())
+}
+
+// A run that exits on its own between the restart beginning and docker
+// signalling it gets no kill: its death is a crash, though it falls inside
+// the restart. And a kill is not an incident.
+func TestDockerMonitorDeathWithoutAKillIsACrash(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	began := time.Now()
+	done := deliberate.Begin("restart", "nginx", began.Add(-time.Hour))
+	time.Sleep(20 * time.Millisecond)
+	done(true)
+	die := func(at time.Time, code int) string {
+		return fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"%d"}},"timeNano":%d}`, code, at.UnixNano())
+	}
+	dm := &DockerMonitor{
+		Run:          func(string, ...string) (string, error) { return "", fmt.Errorf("no inspect") },
+		PostLogDelay: time.Millisecond,
+		Events: fakeEventStream(
+			die(began.Add(2*time.Millisecond), 7),   // exits on its own, unsignalled
+			kill(began.Add(5*time.Millisecond)),     // then the restart's kill
+			die(began.Add(6*time.Millisecond), 137), // reaches the run the policy started
+		),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	incCh := make(chan Incident, 4)
+	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	select {
+	case inc := <-incCh:
+		if *inc.ExitCode != 7 {
+			t.Fatalf("incident %+v; want the unsignalled exit", inc)
+		}
+	case <-ctx.Done():
+		t.Fatal("the unsignalled exit inside the restart was excused")
+	}
+	select {
+	case inc := <-incCh:
+		t.Fatalf("a second incident, for the kill or the restart's own death: %+v", inc)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// watch check: a crash before a homebutler restart changed the run first,
+// so the restart's start is not excused, with or without a restart policy.
+func TestWatchCheckReportsACrashBeforeARestart(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	s0 := time.Now().Add(-time.Hour)
+	s1 := time.Now().Add(-time.Minute) // the policy restarted it after a crash
+	done := deliberate.Begin("restart", "nginx", s1)
+	s2 := time.Now()
+	done(true)
+	prev := &ContainerState{Container: "nginx", StartedAt: s0.UTC().Format(time.RFC3339Nano)}
+	ev := &RestartEvent{RestartCount: 0, CurrStarted: s2.UTC().Format(time.RFC3339Nano)}
+	if askedFor("nginx", prev, ev, "running") {
+		t.Error("the crash between the last check and the restart was hidden")
+	}
+
+	// No policy: it crashed and stayed down, and the restart found it so.
+	down := deliberate.Begin("restart", "redis", time.Time{})
+	s3 := time.Now()
+	down(true)
+	if askedFor("redis", prev, &RestartEvent{CurrStarted: s3.UTC().Format(time.RFC3339Nano)}, "running") {
+		t.Error("a restart of a container found down hid what put it down")
 	}
 }
