@@ -30,6 +30,11 @@ func TestProposalNamesThePersonAndSaysWhatRan(t *testing.T) {
 	if !strings.Contains(p.Text, "Asked by Alice Kim (@alice) with /restart nginx") || strings.Contains(p.Text, "1001") {
 		t.Fatalf("proposal:\n%s", p.Text)
 	}
+	// The call is set in monospace line by line, not in a block: Telegram's
+	// apps label a block with a guessed language, and one read as Lua.
+	if strings.Contains(p.HTML, "<pre") || !strings.Contains(p.HTML, "<code>docker_restart</code>\n<code>  name = &quot;nginx&quot;</code>") && !strings.Contains(p.HTML, "<code>docker_restart</code>\n<code>  name = \"nginx\"</code>") {
+		t.Fatalf("proposal markup:\n%s", p.HTML)
+	}
 	h.deliver(named(press(alice, aliceDM, p.MessageID, callbackData(actionApprove, id)), "Alice", "Kim", "alice"))
 	edits := h.tg.editedMessages()
 	last := edits[len(edits)-1].Text

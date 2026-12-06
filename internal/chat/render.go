@@ -51,7 +51,7 @@ func jsonText(result any) string {
 }
 
 // renderJSON is jsonText as a message: preformatted, escaped.
-func renderJSON(result any) htmlText { return pre(jsonText(result)) }
+func renderJSON(result any) htmlText { return preAs(langJSON, jsonText(result)) }
 
 // bullet is one item of a list.
 func bullet(item htmlText) htmlText { return "• " + item }

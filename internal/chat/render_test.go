@@ -78,3 +78,24 @@ func TestCommandWithMarkupIsRefusedAsTyped(t *testing.T) {
 		t.Fatalf("got %+v", sent)
 	}
 }
+
+// A block names its language, so Telegram's apps do not guess one and label
+// an approval or a log as some programming language; a cut through such a
+// block still closes it.
+func TestBlocksNameTheirLanguageAndSurviveACut(t *testing.T) {
+	for _, lang := range []blockLang{langLog, langJSON, langText} {
+		msg := fitHTML(bold("title") + "\n" + preAs(lang, strings.Repeat("log line & <tag>\n", 600)))
+		if _, err := parseTelegramHTML(string(msg)); err != nil {
+			t.Fatalf("%s: %v\n%s", lang, err, msg[len(msg)-200:])
+		}
+		if !strings.Contains(string(msg), `<pre><code class="language-`+string(lang)+`">`) {
+			t.Fatalf("%s: block lost its language", lang)
+		}
+	}
+	if _, err := parseTelegramHTML(`<code class="language-text">x</code>`); err == nil {
+		t.Fatal("a language outside a pre was accepted")
+	}
+	if _, err := parseTelegramHTML(`<pre><code class="language-lua">x</code></pre>`); err == nil {
+		t.Fatal("a language outside the fixed set was accepted")
+	}
+}
