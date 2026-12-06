@@ -139,7 +139,7 @@ func TestDigestSaysWhatTheToolsSaid(t *testing.T) {
 	text := h.digests()[0].Text
 	for _, want := range []string{
 		"Needs attention",
-		"⚠️ Latest backup is older than expected",
+		"• Latest backup is older than expected",
 		"Changed since",
 		"Incidents",
 		"• nextcloud crashed at Sun 03:10: killed for running out of memory",
@@ -150,6 +150,10 @@ func TestDigestSaysWhatTheToolsSaid(t *testing.T) {
 	}
 	if strings.Contains(text, "postgres") {
 		t.Error("an incident from before the window is in the digest")
+	}
+	// The heading says these need attention; a warning is not marked again.
+	if strings.Contains(text, "• ⚠️") {
+		t.Errorf("a warning under Needs attention is marked twice:\n%s", text)
 	}
 	// Reads only, and report without saving.
 	for _, c := range h.tools.executed() {

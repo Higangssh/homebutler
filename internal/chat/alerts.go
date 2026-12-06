@@ -795,7 +795,7 @@ func renderLogs(result any) htmlText {
 	}
 	if err := decode(result, &v); err != nil || v.Logs == "" {
 		if s, ok := result.(string); ok {
-			return pre(s)
+			return preAs(langText, s)
 		}
 		return renderJSON(result)
 	}
@@ -815,7 +815,7 @@ func renderLogs(result any) htmlText {
 	if cut {
 		title += "\n" + italic("earlier lines left out to fit one message")
 	}
-	return title + "\n" + pre(logs)
+	return title + "\n" + preAs(langLog, logs)
 }
 
 // logsRoom is what a log may take of one message, leaving the title room.

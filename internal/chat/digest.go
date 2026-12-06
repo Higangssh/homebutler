@@ -363,7 +363,13 @@ func digestStructured(report any, reportErr error, doctor any, doctorErr error, 
 	if doctorOK {
 		for _, f := range d.Findings {
 			if f.Severity == "warn" || f.Severity == "fail" {
-				attention = append(attention, htmlText(severityMark(f.Severity)+" ")+esc(f.Title))
+				// The heading already says these need attention; only a failure
+				// is marked apart from the warnings.
+				mark := htmlText("")
+				if f.Severity == "fail" {
+					mark = htmlText(severityMark(f.Severity) + " ")
+				}
+				attention = append(attention, mark+esc(f.Title))
 				if f.Category == "report" {
 					baselineSaid = true
 				}

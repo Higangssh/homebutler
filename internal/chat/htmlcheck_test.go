@@ -2,11 +2,14 @@ package chat
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // allowedTags are the tags this package writes. Telegram accepts more; a
 // message here using any other is a mistake.
+var codeLanguage = regexp.MustCompile(`^class="language-(log|json|text)"$`)
+
 var allowedTags = map[string]bool{"b": true, "i": true, "code": true, "pre": true}
 
 // parseTelegramHTML checks a message the way Telegram's HTML parser reads it
@@ -26,6 +29,14 @@ func parseTelegramHTML(s string) (string, error) {
 			tag := s[i+1 : i+end]
 			closing := strings.HasPrefix(tag, "/")
 			name := strings.TrimPrefix(tag, "/")
+			if attrs, ok := strings.CutPrefix(name, "code "); ok && !closing {
+				// The one attribute written: the language of a code block
+				// directly inside a pre, from a fixed set.
+				if !codeLanguage.MatchString(attrs) || len(open) == 0 || open[len(open)-1] != "pre" {
+					return "", fmt.Errorf("tag <%s> is not one this package writes", tag)
+				}
+				name = "code"
+			}
 			if !allowedTags[name] {
 				return "", fmt.Errorf("tag <%s> is not one this package writes", tag)
 			}

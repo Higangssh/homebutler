@@ -33,6 +33,33 @@ func italic(s string) htmlText { return "<i>" + esc(s) + "</i>" }
 func code(s string) htmlText   { return "<code>" + esc(s) + "</code>" }
 func pre(s string) htmlText    { return "<pre>" + esc(s) + "</pre>" }
 
+// preAs is a preformatted block that names what it holds. Telegram's apps
+// guess a language for a block that names none, and label and colour it by
+// the guess: an approval once read as Lua. lang is one of the constants
+// below, never text from outside.
+func preAs(lang blockLang, s string) htmlText {
+	return htmlText(`<pre><code class="language-`+string(lang)+`">`) + esc(s) + "</code></pre>"
+}
+
+type blockLang string
+
+const (
+	langLog  blockLang = "log"
+	langJSON blockLang = "json"
+	langText blockLang = "text"
+)
+
+// codeLines sets each line in monospace on its own, with no block around
+// them, so nothing is labelled.
+func codeLines(s string) htmlText {
+	lines := strings.Split(s, "\n")
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = string(code(l))
+	}
+	return htmlText(strings.Join(out, "\n"))
+}
+
 // htmlBuilder assembles a message. write takes markup this package wrote;
 // text takes anything else and escapes it.
 type htmlBuilder struct{ b strings.Builder }
@@ -83,7 +110,7 @@ func fitHTML(s htmlText) htmlText {
 				continue
 			}
 			tag := str[i : i+end+1]
-			name := strings.Trim(tag, "</>")
+			name := tagName(tag)
 			if strings.HasPrefix(tag, "</") {
 				if n := len(open); n > 0 {
 					open = open[:n-1]
@@ -125,6 +152,15 @@ done:
 	}
 	out.WriteString(string(note))
 	return htmlText(out.String())
+}
+
+// tagName is the name in a tag this package wrote, without its attributes.
+func tagName(tag string) string {
+	name := strings.Trim(tag, "</>")
+	if i := strings.IndexByte(name, ' '); i >= 0 {
+		name = name[:i]
+	}
+	return name
 }
 
 // visibleLen is the length Telegram counts: UTF-16 units of the text with

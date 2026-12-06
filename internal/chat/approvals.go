@@ -120,7 +120,7 @@ func (b *Bot) proposalText(p *approval) htmlText {
 	} else {
 		h.line("🛠 ", bold("Approve "+p.call.Tool+"?"))
 	}
-	h.line(pre(p.call.Tool + "\n" + showArgs(p.call.Args)))
+	h.line(codeLines(p.call.Tool + "\n" + showArgs(p.call.Args)))
 	h.line(esc("Risk: "), bold(string(p.call.Risk)))
 	who := p.asker
 	if who == "" {
