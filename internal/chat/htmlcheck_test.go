@@ -6,15 +6,17 @@ import (
 	"strings"
 )
 
-// allowedTags are the tags this package writes. Telegram accepts more; a
-// message here using any other is a mistake.
+// codeLanguage is the one attribute this package writes: the language of a
+// code block directly inside a pre.
 var codeLanguage = regexp.MustCompile(`^class="language-(log|json|text)"$`)
 
+// allowedTags are the tags this package writes. Telegram accepts more; a
+// message here using any other is a mistake.
 var allowedTags = map[string]bool{"b": true, "i": true, "code": true, "pre": true}
 
 // parseTelegramHTML checks a message the way Telegram's HTML parser reads it
-// and returns its text: tags balanced and from allowedTags with no
-// attributes, a bare < or > nowhere, and & only in &lt; &gt; &amp; &quot; or
+// and returns its text: tags balanced and from allowedTags, with no
+// attribute but a pre's code language, a bare < or > nowhere, and & only in &lt; &gt; &amp; &quot; or
 // a numeric entity.
 func parseTelegramHTML(s string) (string, error) {
 	var out strings.Builder

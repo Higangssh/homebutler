@@ -17,8 +17,9 @@ import (
 // wrote; every value that came from anywhere else goes through esc, or one of
 // the helpers built on it, which escape the three characters Telegram's HTML
 // gives meaning to. Values are never put inside an attribute, so quotes need
-// no escaping, and the only tags written are the attribute-free b, i, code
-// and pre. The fake Bot API in the tests parses every message it is sent and
+// no escaping. The only tags written are b, i, code and pre, and the one
+// attribute is a code block's language, one of preAs's constants. The fake
+// Bot API in the tests parses every message it is sent and
 // fails the test on a tag outside that set or one left open.
 
 type htmlText string

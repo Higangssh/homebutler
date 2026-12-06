@@ -111,7 +111,8 @@ func humanDuration(d time.Duration) string {
 
 // proposalText is what a person approves. Everything in it was checked by
 // request to be shown whole and as typed, and is escaped here: the tool and
-// its arguments in a preformatted block, so nothing in a value can read as
+// each argument on a line of its own in monospace, a value JSON-quoted so a
+// line break in it stays inside its line, so nothing in a value can read as
 // part of the proposal around it.
 func (b *Bot) proposalText(p *approval) htmlText {
 	var h htmlBuilder
