@@ -36,8 +36,8 @@ func pushTitle(event Event) string {
 // about it when it did anything.
 func pushBody(event Event) string {
 	lines := []string{}
-	if event.Details != "" {
-		lines = append(lines, event.Details)
+	if d := chatDetails(event); d != "" {
+		lines = append(lines, d)
 	}
 	switch {
 	case event.Action != "":

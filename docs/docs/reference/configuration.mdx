@@ -179,7 +179,7 @@ Thresholds for the [`alerts`](/monitoring/alerts) command and the alert watcher.
 | `memory` | number | `85` | Memory percentage. |
 | `disk` | number | `90` | Disk percentage, applied to every mount. |
 | `ignore` | list of strings | none | Container names whose stopping and starting isn't reported. Use the name `docker ps` shows. |
-| `sustain` | duration | `1m` | How long CPU, memory or a disk has to stay at a new level, over a threshold or back under it, before the watcher reports it. `0s` reports every change at once. Not a duration is an error in `config validate`. |
+| `sustain` | duration | `1m` | How long CPU, memory or a disk has to stay at a new level, over a threshold or back under it, before the watcher reports it, judged over every sample in that time. `0s` reports every change at once. Not a duration is an error in `config validate`. |
 | `rules` | list | none | Self-healing rules, below. |
 
 A rule under `alerts.rules`:

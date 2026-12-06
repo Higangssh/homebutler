@@ -145,7 +145,7 @@ func CheckTargets(dir string, keep int) (RunResult, error) {
 			// no baseline for this container, so this check sets one.
 			prev = nil
 		}
-		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, ev.CurrStarted) {
+		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, prev, ev) {
 			recorded[name] = true
 			postLogs := captureLogsFunc(name, "100")
 			inc := Incident{
@@ -211,10 +211,16 @@ type WatchRemoveResult struct {
 	Removed   bool   `json:"removed"`
 }
 
-// askedFor reports whether a container's new start came from a restart
-// homebutler performed, which is not an incident.
-func askedFor(name, started string) bool {
-	at, err := time.Parse(time.RFC3339Nano, started)
+// askedFor reports whether a restart watch check found is one homebutler
+// performed, which is not an incident. Only a new start time inside that
+// restart qualifies: docker restart does not add to RestartCount, which
+// counts the restarts the daemon's policy made after a crash, so a count
+// that rose is a crash whatever the start time says.
+func askedFor(name string, prev *ContainerState, ev *RestartEvent) bool {
+	if prev == nil || ev.RestartCount > prev.RestartCount {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, ev.CurrStarted)
 	if err != nil {
 		return false
 	}

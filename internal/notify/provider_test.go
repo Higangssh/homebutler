@@ -1,6 +1,9 @@
 package notify
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -135,5 +138,26 @@ func TestThresholdTitlesInTelegram(t *testing.T) {
 	}
 	if pushTitle(Event{Name: "cpu", Status: "ok", Title: "CPU back to 10%"}) != "homebutler: CPU back to 10%" {
 		t.Error("push title")
+	}
+}
+
+// The webhook payload is a contract: a threshold event still carries its
+// reading in details, title or not. Chat apps show the title instead.
+func TestWebhookKeepsDetailsWithATitle(t *testing.T) {
+	var got WebhookPayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+	ev := Event{Source: "alerts", Name: "cpu", Status: "critical", Details: "CPU        91.0% (threshold: 90%)",
+		Title: "CPU at 91% (threshold 90%)", Time: time.Now()}
+	if err := sendWebhook(&WebhookConfig{URL: srv.URL}, ev); err != nil {
+		t.Fatal(err)
+	}
+	if got.Details != ev.Details || got.Name != "cpu" || got.Status != "critical" {
+		t.Errorf("payload %+v", got)
+	}
+	if text := buildTelegramText(ev); strings.Contains(text, "91.0%") {
+		t.Errorf("telegram repeats the padded line: %q", text)
 	}
 }

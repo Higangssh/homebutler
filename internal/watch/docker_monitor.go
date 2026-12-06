@@ -300,7 +300,7 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			// A restart or stop homebutler performed — from the chat, MCP,
 			// the dashboard or the command line — is not a crash: it is not
 			// recorded, sent or counted towards flapping.
-			if action, ok := deliberate.During(name, diedAt); ok {
+			if action, ok := deliberate.ClaimDeath(name, diedAt); ok {
 				delete(lastOOM, name)
 				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for a %s asked for through homebutler; not an incident\n", name, action)
 				continue

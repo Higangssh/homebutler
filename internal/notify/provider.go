@@ -118,7 +118,9 @@ func buildTelegramText(event Event) string {
 	} else {
 		lines = append(lines, fmt.Sprintf("%s <b>%s</b> %s", statusIcon(event.Status), esc(event.Name), esc(event.Status)))
 	}
-	if event.Details != "" {
+	// With a title, the detail is the terminal's line for the same thing,
+	// padded for columns: the title already says it.
+	if event.Details != "" && event.Title == "" {
 		lines = append(lines, esc(event.Details))
 	}
 	// Only what was done: an event that did nothing has no Action line,
@@ -197,7 +199,7 @@ func sendDiscord(cfg *DiscordConfig, event Event) error {
 		"embeds": []map[string]interface{}{
 			{
 				"title":       heading(event),
-				"description": event.Details,
+				"description": chatDetails(event),
 				"color":       color,
 				"fields":      discordFields(event),
 				"footer": map[string]string{
@@ -311,7 +313,7 @@ func slackText(event Event) string {
 	if event.Title != "" {
 		lines[0] = statusIcon(event.Status) + " *" + event.Title + "*"
 	}
-	if event.Details != "" {
+	if event.Details != "" && event.Title == "" {
 		lines = append(lines, event.Details)
 	}
 	if a := actionLine(event); a != "" {
@@ -332,4 +334,14 @@ func discordFields(event Event) []map[string]interface{} {
 		fields = append(fields, map[string]interface{}{"name": "Result", "value": event.Result, "inline": true})
 	}
 	return fields
+}
+
+// chatDetails is the detail a chat app shows under the heading: none when
+// the event has a title, which says the same thing without the terminal's
+// padding. The webhook payload keeps Details as it always was.
+func chatDetails(event Event) string {
+	if event.Title != "" {
+		return ""
+	}
+	return event.Details
 }

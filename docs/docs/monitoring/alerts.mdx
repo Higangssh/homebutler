@@ -61,7 +61,7 @@ homebutler alerts --watch --interval 1m
 
 `--watch` checks on every interval and prints a line only when a state changes. `--interval` takes a Go duration such as `30s` or `5m` and defaults to `30s`. An invalid value fails with `error: invalid interval "2x": time: unknown unit "x" in duration "2x"`. Press Ctrl+C to stop.
 
-The first check reports everything that is over a threshold, then each later change, including recovery, once the new level has held for `alerts.sustain`, one minute by default. A single sample over the threshold, from a build or a test run, and a single sample back under it, report nothing. Set `sustain: 0s` to report every change at once. The same watch reports containers: one that leaves `running` is `critical`, and when it returns, an `ok` line follows.
+The first check reports everything that is over a threshold, then each later change, including recovery, once the new level has held for `alerts.sustain`, one minute by default, judged over every sample in that time. Readings that stay at or above warning for the whole minute are reported at the lowest level they all reached, even when they flip between warning and critical. A single sample over the threshold, from a build or a test run, and a single sample back under it, report nothing, and so does a sawtooth that drops back under warning within every minute. Set `sustain: 0s` to report every change at once. The same watch reports containers: one that leaves `running` is `critical`, and when it returns, an `ok` line follows.
 
 ```text
 🔍 Watching local server (interval: 5s, Ctrl+C to stop)
@@ -70,7 +70,7 @@ The first check reports everything that is over a threshold, then each later cha
 [11:34:19] ✅ Container 'nightly' recovered (running)
 ```
 
-A container that stays stopped is reported once when it stops, not on every check. A restart or stop homebutler performed itself, from the chat, MCP, the dashboard or `homebutler docker restart`, is not reported, going down or coming back. If it is already stopped when the watcher starts, that is reported once too.
+A container that stays stopped is reported once when it stops, not on every check. A restart or stop homebutler performed itself, from the chat, MCP, the dashboard or `homebutler docker restart`, is not reported, going down or coming back, judged by when docker says the container stopped. A crash after it returned is. If it is already stopped when the watcher starts, that is reported once too.
 
 `homebutler watch start` runs these same checks, so a [watch](/monitoring/watch) service already covers thresholds and containers. It also runs the rules below, which `alerts --watch` doesn't read from `config.yaml`. `watch start` sends each event to your [notification channels](/monitoring/notifications). `alerts --watch` prints events to the terminal and sends none, including the events of rules loaded with `--alerts-config`.
 

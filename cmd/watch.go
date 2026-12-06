@@ -471,6 +471,7 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 			}
 
 			incCh := make(chan watch.Incident, 64)
+			lines := newStateLines()
 
 			// Generic command runner for systemd/pm2 (non-docker)
 			genericRunner := func(name string, args ...string) (string, error) {
@@ -626,15 +627,22 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 						continue
 					}
 					fmt.Println(alerts.FormatEvent(e))
-					if to := thresholdProviders(providers, e, dockerTargets, notifier); to != nil && !to.IsEmpty() {
+					if providers != nil && !providers.IsEmpty() {
 						// The terminal line above pads its columns; a chat
-						// app gets one readable title instead, and no detail
-						// line repeating it.
-						_ = alerts.NotifyAll(to, alerts.NotifyEvent{
+						// app shows the readable title instead. Details stays
+						// that line, as the webhook payload has always
+						// carried it.
+						event := alerts.NotifyEvent{
 							RuleName: e.Resource,
 							Status:   e.Severity,
+							Details:  e.Message,
 							Title:    e.Title(),
 							Time:     e.Time.Format(time.RFC3339),
+						}
+						lines.route(e, providers, dockerTargets, notifier, func(to *alerts.NotifyConfig) {
+							if to != nil && !to.IsEmpty() {
+								_ = alerts.NotifyAll(to, event)
+							}
 						})
 					}
 				case msg, ok := <-ruleCh:
@@ -1013,35 +1021,78 @@ func alertsLoadWarning(err error) string {
 	return msg
 }
 
-// thresholdProviders is where a threshold event is sent. Every channel, as
-// always, except one case: a container on the docker watch list going down
-// or coming back, while the chat sends that container's crashes to the
-// private chat notify.telegram.chat_id names. The chat's alert is then the
-// one message the crash gets on Telegram, and these two lines, "is
-// restarting" and "recovered (running)", go to the other channels only.
-// With the chat off, or a chat_id it does not cover, nothing changes.
-func thresholdProviders(providers *alerts.NotifyConfig, e alerts.Event, docker []watch.Target, n *watch.WatchNotifier) *alerts.NotifyConfig {
-	if providers == nil || providers.Telegram == nil {
-		return providers
-	}
-	if n == nil || n.Chat == nil || n.CoveredChat == 0 || !n.Settings.OnIncident {
-		return providers
-	}
-	name, ok := strings.CutPrefix(e.Resource, "container:")
-	if !ok {
-		return providers
-	}
-	watched := false
-	for _, t := range docker {
-		if t.EffectiveUnit() == name {
-			watched = true
-			break
-		}
-	}
-	if !watched {
-		return providers
+// stateLines decides where the watcher's container state lines go. Every
+// channel, as always, except when the chat has just alerted on the same
+// crash in the private chat notify.telegram.chat_id names: then Telegram
+// does not also get "web is restarting" (or exited), nor the "running again"
+// that follows it, so the crash is one message on the phone.
+//
+// The decision is made on what the chat actually did, not on how it is
+// configured. A state line can arrive before the incident it belongs to, so
+// the Telegram copy of a down line waits stateLineWait for the chat's alert
+// and is sent if none came: a crash inside the cooldown, a flapping target
+// watch.notify does not send, or a paused, dead or created container the
+// chat never covers all keep their line.
+type stateLines struct {
+	mu      sync.Mutex
+	wait    time.Duration
+	dropped map[string]bool
+}
+
+// stateLineWait is how long a down line's Telegram copy waits for the chat:
+// the docker monitor waits 5 seconds for post-crash logs before it records
+// an incident.
+const stateLineWait = 20 * time.Second
+
+func newStateLines() *stateLines {
+	return &stateLines{wait: stateLineWait, dropped: map[string]bool{}}
+}
+
+func (s *stateLines) route(e alerts.Event, providers *alerts.NotifyConfig, docker []watch.Target, n *watch.WatchNotifier, send func(*alerts.NotifyConfig)) {
+	name, isContainer := strings.CutPrefix(e.Resource, "container:")
+	if providers == nil || providers.Telegram == nil || !isContainer || n == nil || n.Chat == nil || n.CoveredChat == 0 || !watchedDocker(name, docker) {
+		send(providers)
+		return
 	}
 	rest := *providers
 	rest.Telegram = nil
-	return &rest
+	telegram := &alerts.NotifyConfig{Telegram: providers.Telegram}
+
+	if e.Severity == "ok" {
+		s.mu.Lock()
+		dropped := s.dropped[name]
+		delete(s.dropped, name)
+		s.mu.Unlock()
+		if dropped {
+			send(&rest)
+		} else {
+			send(providers)
+		}
+		return
+	}
+	_, state, _ := strings.Cut(e.Message, "' is ")
+	if state != "restarting" && state != "exited" {
+		send(providers)
+		return
+	}
+	send(&rest)
+	since := e.Time.Add(-time.Minute)
+	time.AfterFunc(s.wait, func() {
+		if n.ChatAlerted(name, since) {
+			s.mu.Lock()
+			s.dropped[name] = true
+			s.mu.Unlock()
+			return
+		}
+		send(telegram)
+	})
+}
+
+func watchedDocker(name string, docker []watch.Target) bool {
+	for _, t := range docker {
+		if t.EffectiveUnit() == name {
+			return true
+		}
+	}
+	return false
 }

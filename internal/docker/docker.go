@@ -306,8 +306,9 @@ func Restart(name string) (*ActionResult, error) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
 	// Recorded so the watcher does not report this restart as a crash.
-	defer deliberate.Begin("restart", name)()
+	done := deliberate.Begin("restart", name)
 	out, err := util.DockerCmd("restart", name)
+	done(err == nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to restart %s: %s", name, out)
 	}
@@ -318,8 +319,9 @@ func Stop(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
-	defer deliberate.Begin("stop", name)()
+	done := deliberate.Begin("stop", name)
 	out, err := util.DockerCmd("stop", name)
+	done(err == nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stop %s: %s", name, out)
 	}

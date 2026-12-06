@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/notify"
@@ -29,6 +30,23 @@ type WatchNotifier struct {
 	// Log receives a plain line handed back by the chat that could not be
 	// sent either, which nothing else would report. Nil is stderr.
 	Log io.Writer
+
+	mu sync.Mutex
+	// alerted is when the chat last took an alert for each target that
+	// covers CoveredChat.
+	alerted map[string]time.Time
+}
+
+// ChatAlerted reports whether the chat took an alert for the target, in
+// the chat CoveredChat names, at or after since.
+func (wn *WatchNotifier) ChatAlerted(target string, since time.Time) bool {
+	if wn == nil {
+		return false
+	}
+	wn.mu.Lock()
+	defer wn.mu.Unlock()
+	at, ok := wn.alerted[target]
+	return ok && !at.Before(since)
 }
 
 // ChatAlerter takes an incident for the chat. Alert reports whether it was
@@ -121,6 +139,12 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 		}
 	}
 	if wn.Chat.Alert(inc, status, wn.CoveredChat, undelivered) && wn.CoveredChat != 0 {
+		wn.mu.Lock()
+		if wn.alerted == nil {
+			wn.alerted = map[string]time.Time{}
+		}
+		wn.alerted[inc.Container] = time.Now()
+		wn.mu.Unlock()
 		var rest []notify.Channel
 		if wn.Dispatcher.Providers != nil {
 			for _, ch := range wn.Dispatcher.Providers.EnabledChannels() {

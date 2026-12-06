@@ -9,32 +9,32 @@ func TestPrevStateChanged(t *testing.T) {
 	p := newPrevState()
 
 	// First time "ok" should not trigger
-	if p.changed("cpu", "ok") {
+	if changed(p, "cpu", "ok") {
 		t.Error("first ok should not trigger")
 	}
 
 	// Still "ok" should not trigger
-	if p.changed("cpu", "ok") {
+	if changed(p, "cpu", "ok") {
 		t.Error("repeated ok should not trigger")
 	}
 
 	// Change to "warning" should trigger
-	if !p.changed("cpu", "warning") {
+	if !changed(p, "cpu", "warning") {
 		t.Error("ok -> warning should trigger")
 	}
 
 	// Stay "warning" should not trigger
-	if p.changed("cpu", "warning") {
+	if changed(p, "cpu", "warning") {
 		t.Error("repeated warning should not trigger")
 	}
 
 	// Change to "critical" should trigger
-	if !p.changed("cpu", "critical") {
+	if !changed(p, "cpu", "critical") {
 		t.Error("warning -> critical should trigger")
 	}
 
 	// Recover to "ok" should trigger
-	if !p.changed("cpu", "ok") {
+	if !changed(p, "cpu", "ok") {
 		t.Error("critical -> ok should trigger")
 	}
 }
@@ -72,17 +72,17 @@ func TestPrevStateMultipleResources(t *testing.T) {
 	p := newPrevState()
 
 	// Different resources are independent
-	p.changed("cpu", "ok")
-	p.changed("memory", "ok")
-	p.changed("disk:/", "ok")
+	changed(p, "cpu", "ok")
+	changed(p, "memory", "ok")
+	changed(p, "disk:/", "ok")
 
-	if !p.changed("cpu", "critical") {
+	if !changed(p, "cpu", "critical") {
 		t.Error("cpu change should trigger")
 	}
-	if p.changed("memory", "ok") {
+	if changed(p, "memory", "ok") {
 		t.Error("memory unchanged should not trigger")
 	}
-	if !p.changed("disk:/", "warning") {
+	if !changed(p, "disk:/", "warning") {
 		t.Error("disk change should trigger")
 	}
 }
@@ -225,4 +225,10 @@ func searchStr(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// changed is settled with no sustain: every change at once.
+func changed(p *prevState, resource, severity string) bool {
+	_, ok := p.settled(resource, severity, time.Now(), 0)
+	return ok
 }

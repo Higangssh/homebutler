@@ -70,3 +70,56 @@ func TestEventTitlesReadOnAPhone(t *testing.T) {
 		}
 	}
 }
+
+func runSamples(prev *prevState, ch chan Event, start time.Time, every time.Duration, n int, value func(i int) float64) {
+	for i := range n {
+		checkResource(prev, ch, start.Add(time.Duration(i)*every), "cpu", value(i), 90, "CPU", time.Minute)
+	}
+}
+
+// A resource that never drops below warning is reported, however it flips
+// between warning and critical, at the level it held throughout.
+func TestAFlippingBreachIsReportedAtTheLevelItHeld(t *testing.T) {
+	start := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	for name, values := range map[string][2]float64{
+		"89/91":  {89, 91},
+		"99/85":  {99, 85},
+		"91/100": {91, 100},
+	} {
+		prev, ch := newPrevState(), make(chan Event, 64)
+		runSamples(prev, ch, start, 10*time.Second, 24*60*6, func(i int) float64 { return values[i%2] })
+		got := drain(ch)
+		want := "warning cpu"
+		if values[0] >= 90 && values[1] >= 90 {
+			want = "critical cpu"
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%s for a day: %v, want [%s]", name, got, want)
+		}
+	}
+}
+
+// A critical that is over, while readings still flip between ok and
+// warning, comes down to warning; once all are ok, to ok.
+func TestAHeldCriticalComesDownThroughWhatHolds(t *testing.T) {
+	start := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	prev, ch := newPrevState(), make(chan Event, 64)
+	runSamples(prev, ch, start, 10*time.Second, 10, func(int) float64 { return 95 })
+	runSamples(prev, ch, start.Add(100*time.Second), 10*time.Second, 20, func(i int) float64 { return []float64{50, 85}[i%2] })
+	runSamples(prev, ch, start.Add(300*time.Second), 10*time.Second, 10, func(int) float64 { return 20 })
+	got := drain(ch)
+	if len(got) != 3 || got[0] != "critical cpu" || got[1] != "warning cpu" || got[2] != "ok cpu" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A true sawtooth that drops back to ok within every minute is not
+// reported: sustain trades it for not waking anyone over a build.
+func TestASawtoothThroughOKIsNotReported(t *testing.T) {
+	start := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	prev, ch := newPrevState(), make(chan Event, 64)
+	runSamples(prev, ch, start, 10*time.Second, 600, func(i int) float64 { return []float64{100, 50}[i%2] })
+	if got := drain(ch); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+}

@@ -516,56 +516,78 @@ func TestDockerMonitor_Watch_EffectiveUnit(t *testing.T) {
 	}
 }
 
-// A container homebutler restarted itself dies as part of the restart. That
-// death is not an incident; a later one is.
-func TestDockerMonitorSkipsARestartHomebutlerPerformed(t *testing.T) {
+// A container homebutler restarted itself dies once as part of the restart.
+// That death is not an incident; a second death inside the restart, and a
+// death seconds after it returned, are.
+func TestDockerMonitorSkipsOnlyTheRestartsOwnDeath(t *testing.T) {
 	dir := t.TempDir()
 	saved := deliberate.Dir
 	deliberate.Dir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { deliberate.Dir = saved })
 
-	deliberate.Begin("restart", "nginx")()
-	now := time.Now()
-	asked := fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"137"}},"timeNano":%d}`, now.UnixNano())
-	crash := fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"1"}},"timeNano":%d}`, now.Add(5*time.Minute).UnixNano())
+	began := time.Now()
+	done := deliberate.Begin("restart", "nginx")
+	time.Sleep(20 * time.Millisecond)
+	done(true)
+	ended := time.Now()
+
+	die := func(at time.Time, code int) string {
+		return fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"%d"}},"timeNano":%d}`, code, at.UnixNano())
+	}
 	dm := &DockerMonitor{
 		Run:          func(string, ...string) (string, error) { return "", nil },
 		PostLogDelay: time.Millisecond,
-		Events:       fakeEventStream(asked, crash),
+		Events: fakeEventStream(
+			die(began.Add(5*time.Millisecond), 143), // the restart's own
+			die(began.Add(10*time.Millisecond), 1),  // a second death inside it
+			die(ended.Add(3*time.Second), 2),        // after it returned
+		),
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	incCh := make(chan Incident, 10)
 	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
 
-	select {
-	case inc := <-incCh:
-		if inc.ExitCode == nil || *inc.ExitCode != 1 {
-			t.Fatalf("the incident is the restart homebutler performed: %+v", inc)
+	var codes []int
+	for len(codes) < 2 {
+		select {
+		case inc := <-incCh:
+			codes = append(codes, *inc.ExitCode)
+		case <-ctx.Done():
+			t.Fatalf("incidents %v; want the two deaths that were not the restart", codes)
 		}
-	case <-ctx.Done():
-		t.Fatal("the crash after the restart was not recorded")
+	}
+	if codes[0] != 1 || codes[1] != 2 {
+		t.Fatalf("incidents %v", codes)
 	}
 	select {
 	case inc := <-incCh:
-		t.Fatalf("a second incident: %+v", inc)
+		t.Fatalf("a third incident, the restart itself: %+v", inc)
 	case <-time.After(100 * time.Millisecond):
 	}
 }
 
 // watch check reads a new start time rather than a death: one inside a
-// restart homebutler performed is that restart.
+// restart homebutler performed is that restart, unless the restart count
+// rose too, which only the daemon's restart policy does after a crash.
 func TestWatchCheckKnowsARestartHomebutlerPerformed(t *testing.T) {
 	dir := t.TempDir()
 	saved := deliberate.Dir
 	deliberate.Dir = func() (string, error) { return dir, nil }
 	t.Cleanup(func() { deliberate.Dir = saved })
 
-	deliberate.Begin("restart", "nginx")()
-	if !askedFor("nginx", time.Now().UTC().Format(time.RFC3339Nano)) {
+	done := deliberate.Begin("restart", "nginx")
+	inside := time.Now().UTC().Format(time.RFC3339Nano)
+	done(true)
+	prev := &ContainerState{Container: "nginx", RestartCount: 0}
+	if !askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}) {
 		t.Error("a start inside the restart was not known")
 	}
-	if askedFor("nginx", time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)) || askedFor("nginx", "") {
+	if askedFor("nginx", prev, &RestartEvent{RestartCount: 4, CurrStarted: inside}) {
+		t.Error("crashes the restart policy counted were hidden by the restart")
+	}
+	later := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	if askedFor("nginx", prev, &RestartEvent{CurrStarted: later}) || askedFor("nginx", prev, &RestartEvent{}) {
 		t.Error("a start outside it was taken for it")
 	}
 }
