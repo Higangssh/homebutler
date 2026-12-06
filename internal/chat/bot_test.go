@@ -65,14 +65,14 @@ func TestReadCommandsAnswerWithoutAsking(t *testing.T) {
 		if m.Markup != nil {
 			t.Errorf("a read was proposed instead of answered: %q", m.Text)
 		}
-		if m.ParseMode != "" {
-			t.Errorf("sent with parse_mode %q; tool output would need escaping", m.ParseMode)
+		if m.ParseMode != "HTML" {
+			t.Errorf("sent with parse_mode %q", m.ParseMode)
 		}
 		if m.ChatID != aliceDM {
 			t.Errorf("answered in chat %d, asked in %d", m.ChatID, aliceDM)
 		}
 	}
-	if !strings.Contains(sent[0].Text, "Uptime") {
+	if !strings.Contains(sent[0].Text, "up 4d") {
 		t.Errorf("/status: %q", sent[0].Text)
 	}
 	if !strings.Contains(sent[1].Text, "Needs attention") || !strings.Contains(sent[1].Text, "vaultwarden") {
@@ -191,7 +191,7 @@ func TestApproveRunsTheProposedCallOnce(t *testing.T) {
 		t.Fatalf("want docker_restart nginx once, got %+v", runs)
 	}
 	edits := h.tg.editedMessages()
-	if len(edits) != 1 || edits[0].MessageID != prop.MessageID || !strings.Contains(edits[0].Text, "Approved by 1001 and ran") {
+	if len(edits) != 1 || edits[0].MessageID != prop.MessageID || !strings.Contains(edits[0].Text, "Approved by 1001.\n✅ Restarted nginx.") {
 		t.Fatalf("the proposal was not edited to show the outcome: %+v", edits)
 	}
 	if kb := edits[0].Markup; kb == nil || len(kb.InlineKeyboard) != 0 {

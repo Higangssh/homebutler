@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -83,18 +84,66 @@ func priorityFor(event Event) Priority {
 	return PriorityDefault
 }
 
-func buildTelegramText(event Event) string {
-	icon := "⚠️"
-	if event.Status == "triggered" {
-		icon = "🔴"
+// htmlEscaper escapes what Telegram's HTML parse mode gives meaning to. A
+// container name or a detail line holding <, > or & was markup, or a 400
+// from Telegram that lost the message.
+var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// statusIcon marks how an event stands: red for one that fired, green for
+// one that is over, amber for the rest.
+func statusIcon(status string) string {
+	switch status {
+	case "triggered", "critical":
+		return "🔴"
+	case "ok", "recovered", "resolved":
+		return "🟢"
 	}
-	return fmt.Sprintf(
-		"%s <b>%s</b> %s\n%s\n→ Action: %s\n→ Result: %s\n⏱️ %s",
-		icon, event.Name, event.Status,
-		event.Details,
-		event.Action, event.Result,
-		event.Time.Format("2006-01-02 15:04:05"),
-	)
+	return "⚠️"
+}
+
+// heading is the event's one-line title: Title when it has one, otherwise
+// its name and status.
+func heading(event Event) string {
+	if event.Title != "" {
+		return event.Title
+	}
+	return event.Name + " " + event.Status
+}
+
+func buildTelegramText(event Event) string {
+	esc := htmlEscaper.Replace
+	var lines []string
+	if event.Title != "" {
+		lines = append(lines, statusIcon(event.Status)+" <b>"+esc(event.Title)+"</b>")
+	} else {
+		lines = append(lines, fmt.Sprintf("%s <b>%s</b> %s", statusIcon(event.Status), esc(event.Name), esc(event.Status)))
+	}
+	if event.Details != "" {
+		lines = append(lines, esc(event.Details))
+	}
+	// Only what was done: an event that did nothing has no Action line,
+	// rather than an empty one.
+	if event.Action != "" {
+		lines = append(lines, "→ Action: "+esc(event.Action))
+	}
+	if event.Result != "" {
+		lines = append(lines, "→ Result: "+esc(event.Result))
+	}
+	lines = append(lines, "⏱️ "+event.Time.Format("2006-01-02 15:04:05"))
+	return strings.Join(lines, "\n")
+}
+
+// actionLine is "Action: x | Result: y" with whichever of the two is set,
+// or "" when neither is.
+func actionLine(event Event) string {
+	var parts []string
+	if event.Action != "" {
+		parts = append(parts, "Action: "+event.Action)
+	}
+	if event.Result != "" {
+		parts = append(parts, "Result: "+event.Result)
+	}
+	return strings.Join(parts, " | ")
 }
 
 func sendTelegram(cfg *TelegramConfig, event Event) error {
@@ -127,13 +176,7 @@ func sendSlack(cfg *SlackConfig, event Event) error {
 						"type": "section",
 						"text": map[string]string{
 							"type": "mrkdwn",
-							"text": fmt.Sprintf(
-								"*%s* %s\n%s\n> Action: %s | Result: %s\n_%s_",
-								event.Name, event.Status,
-								event.Details,
-								event.Action, event.Result,
-								event.Time.Format("2006-01-02 15:04:05"),
-							),
+							"text": slackText(event),
 						},
 					},
 				},
@@ -153,13 +196,10 @@ func sendDiscord(cfg *DiscordConfig, event Event) error {
 	payload := map[string]interface{}{
 		"embeds": []map[string]interface{}{
 			{
-				"title":       fmt.Sprintf("%s %s", event.Name, event.Status),
+				"title":       heading(event),
 				"description": event.Details,
 				"color":       color,
-				"fields": []map[string]interface{}{
-					{"name": "Action", "value": event.Action, "inline": true},
-					{"name": "Result", "value": event.Result, "inline": true},
-				},
+				"fields":      discordFields(event),
 				"footer": map[string]string{
 					"text": event.Time.Format("2006-01-02 15:04:05"),
 				},
@@ -264,4 +304,32 @@ func Test(cfg *ProviderConfig, event Event) []TestResult {
 		results = append(results, result)
 	}
 	return results
+}
+
+func slackText(event Event) string {
+	lines := []string{fmt.Sprintf("*%s* %s", event.Name, event.Status)}
+	if event.Title != "" {
+		lines[0] = statusIcon(event.Status) + " *" + event.Title + "*"
+	}
+	if event.Details != "" {
+		lines = append(lines, event.Details)
+	}
+	if a := actionLine(event); a != "" {
+		lines = append(lines, "> "+a)
+	}
+	lines = append(lines, "_"+event.Time.Format("2006-01-02 15:04:05")+"_")
+	return strings.Join(lines, "\n")
+}
+
+// discordFields are the Action and Result fields that have a value. Discord
+// refuses an embed field with an empty one.
+func discordFields(event Event) []map[string]interface{} {
+	fields := []map[string]interface{}{}
+	if event.Action != "" {
+		fields = append(fields, map[string]interface{}{"name": "Action", "value": event.Action, "inline": true})
+	}
+	if event.Result != "" {
+		fields = append(fields, map[string]interface{}{"name": "Result", "value": event.Result, "inline": true})
+	}
+	return fields
 }

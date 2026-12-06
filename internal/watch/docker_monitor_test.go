@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/deliberate"
 )
 
 func TestDockerEvent_ContainerName(t *testing.T) {
@@ -511,5 +513,59 @@ func TestDockerMonitor_Watch_EffectiveUnit(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("timed out")
+	}
+}
+
+// A container homebutler restarted itself dies as part of the restart. That
+// death is not an incident; a later one is.
+func TestDockerMonitorSkipsARestartHomebutlerPerformed(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	deliberate.Begin("restart", "nginx")()
+	now := time.Now()
+	asked := fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"137"}},"timeNano":%d}`, now.UnixNano())
+	crash := fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"1"}},"timeNano":%d}`, now.Add(5*time.Minute).UnixNano())
+	dm := &DockerMonitor{
+		Run:          func(string, ...string) (string, error) { return "", nil },
+		PostLogDelay: time.Millisecond,
+		Events:       fakeEventStream(asked, crash),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	incCh := make(chan Incident, 10)
+	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+
+	select {
+	case inc := <-incCh:
+		if inc.ExitCode == nil || *inc.ExitCode != 1 {
+			t.Fatalf("the incident is the restart homebutler performed: %+v", inc)
+		}
+	case <-ctx.Done():
+		t.Fatal("the crash after the restart was not recorded")
+	}
+	select {
+	case inc := <-incCh:
+		t.Fatalf("a second incident: %+v", inc)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// watch check reads a new start time rather than a death: one inside a
+// restart homebutler performed is that restart.
+func TestWatchCheckKnowsARestartHomebutlerPerformed(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	deliberate.Begin("restart", "nginx")()
+	if !askedFor("nginx", time.Now().UTC().Format(time.RFC3339Nano)) {
+		t.Error("a start inside the restart was not known")
+	}
+	if askedFor("nginx", time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)) || askedFor("nginx", "") {
+		t.Error("a start outside it was taken for it")
 	}
 }

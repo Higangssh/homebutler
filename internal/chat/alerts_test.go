@@ -88,11 +88,12 @@ func TestAlertCarriesWhatChangedAndTheNote(t *testing.T) {
 	}
 	text := alerts[0].Text
 	for _, want := range []string{
-		"nextcloud (docker) restarted, 2026-04-30 12:00 UTC",
-		"Crash: killed for running out of memory (oom, high confidence)",
+		"🔴 nextcloud crashed\ndocker · Thu 30 Apr 12:00 UTC",
+		"Why: killed for running out of memory (oom, high confidence)",
+		"Exit code: 137",
 		"image: nextcloud — nextcloud:28 → nextcloud:29",
 		"new: redis-cache — now running",
-		"Note: These are the changes between the report at 2026-04-30T06:00:00Z",
+		"These are the changes between the report at 2026-04-30T06:00:00Z",
 		"Any of them may have happened after the incident rather than before it.",
 	} {
 		if !strings.Contains(text, want) {
@@ -118,7 +119,7 @@ func TestAlertAboveTheCeilingOffersNoRestart(t *testing.T) {
 	if got := buttonTexts(alerts[0]); !slices.Equal(got, []string{"Logs", "Dismiss"}) {
 		t.Errorf("buttons %v at max_risk read", got)
 	}
-	if !strings.Contains(alerts[0].Text, "Restart is not offered: docker_restart is classed write, and chat.max_risk is read.") {
+	if !strings.Contains(alerts[0].Text, "No Restart button: docker_restart is classed write, and chat.max_risk is read.") {
 		t.Errorf("the alert does not say why there is no Restart:\n%s", alerts[0].Text)
 	}
 }
@@ -140,13 +141,13 @@ func TestRecoveryAndFlappingAlertsOfferNoRestart(t *testing.T) {
 	if got := buttonTexts(alerts[0]); !slices.Equal(got, []string{"Logs", "Dismiss"}) {
 		t.Errorf("flapping: buttons %v", got)
 	}
-	if !strings.Contains(alerts[0].Text, "nextcloud (docker) is flapping") || !strings.Contains(alerts[0].Text, "Flapping: warning, 4 restarts in the short window") {
+	if !strings.Contains(alerts[0].Text, "🔁 nextcloud is flapping") || !strings.Contains(alerts[0].Text, "Flapping: warning, 4 restarts in the short window") {
 		t.Errorf("flapping alert:\n%s", alerts[0].Text)
 	}
 	if got := buttonTexts(alerts[1]); !slices.Equal(got, []string{"Dismiss"}) {
 		t.Errorf("recovery: buttons %v", got)
 	}
-	if !strings.Contains(alerts[1].Text, "pve (proxmox) recovered") {
+	if !strings.Contains(alerts[1].Text, "🟢 pve recovered") {
 		t.Errorf("recovery alert:\n%s", alerts[1].Text)
 	}
 	// A recovery reads nothing: there is nothing to explain.
@@ -167,7 +168,7 @@ func TestAlertRestartOpensAFreshProposal(t *testing.T) {
 		t.Fatal("the Restart button ran the restart")
 	}
 	p, id := h.proposal()
-	if !strings.Contains(p.Text, "Proposed: docker_restart") || !strings.Contains(p.Text, `name = "nextcloud"`) ||
+	if !strings.Contains(p.Text, "Approve docker_restart?") || !strings.Contains(p.Text, `name = "nextcloud"`) ||
 		!strings.Contains(p.Text, "the Restart button on the alert for nextcloud") {
 		t.Fatalf("proposal:\n%s", p.Text)
 	}

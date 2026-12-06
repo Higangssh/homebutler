@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/system"
 )
@@ -19,6 +20,35 @@ type Event struct {
 	Resource string    `json:"resource"` // "cpu", "memory", "disk:/mount", "container:name"
 	Message  string    `json:"message"`
 	Current  float64   `json:"current,omitempty"`
+	// Label and Threshold name what was measured and the level it was
+	// held against, for a title a phone can read. Empty for a container.
+	Label     string  `json:"label,omitempty"`
+	Threshold float64 `json:"threshold,omitempty"`
+}
+
+// Title is the event as one line for a chat app or a push notification:
+// what it is about and where it stands, without the terminal's column
+// padding. "CPU at 91% (threshold 90%)", "CPU back to 10%", "web is
+// restarting".
+func (e Event) Title() string {
+	if name, ok := strings.CutPrefix(e.Resource, "container:"); ok {
+		if e.Severity == string(LevelOK) {
+			return name + " is running again"
+		}
+		_, state, found := strings.Cut(e.Message, "' is ")
+		if !found {
+			state = "down"
+		}
+		return name + " is " + state
+	}
+	label := e.Label
+	if label == "" {
+		label = e.Resource
+	}
+	if e.Severity == string(LevelOK) {
+		return fmt.Sprintf("%s back to %.0f%%", label, e.Current)
+	}
+	return fmt.Sprintf("%s at %.0f%% (threshold %.0f%%)", label, e.Current, e.Threshold)
 }
 
 // WatchConfig holds watcher parameters.
@@ -43,13 +73,52 @@ func DefaultWatchConfig() WatchConfig {
 type prevState struct {
 	resources  map[string]string // resource -> last severity
 	containers map[string]string // container name -> last status
+	// pending is a level a resource has moved to and not yet held for
+	// alerts.sustain, with when it was first seen.
+	pending map[string]pendingLevel
+	// asked holds containers whose last change down was a restart or stop
+	// homebutler performed, so their coming back is not reported either.
+	asked map[string]bool
 }
 
 func newPrevState() *prevState {
 	return &prevState{
 		resources:  make(map[string]string),
 		containers: make(map[string]string),
+		asked:      make(map[string]bool),
+		pending:    make(map[string]pendingLevel),
 	}
+}
+
+type pendingLevel struct {
+	severity string
+	since    time.Time
+}
+
+// settled reports whether a resource has moved to a new level and held it
+// for sustain, and records it as reported when it has. A level that comes
+// and goes inside sustain, such as one sample from a build, is never
+// reported, going up or coming back. Zero sustain is changed, as before.
+func (p *prevState) settled(resource, severity string, now time.Time, sustain time.Duration) bool {
+	reported, exists := p.resources[resource]
+	if (exists && reported == severity) || (!exists && severity == string(LevelOK)) {
+		delete(p.pending, resource)
+		p.resources[resource] = severity
+		return false
+	}
+	if sustain > 0 {
+		pd, ok := p.pending[resource]
+		if !ok || pd.severity != severity {
+			p.pending[resource] = pendingLevel{severity: severity, since: now}
+			return false
+		}
+		if now.Sub(pd.since) < sustain {
+			return false
+		}
+	}
+	delete(p.pending, resource)
+	p.resources[resource] = severity
+	return true
 }
 
 // changed returns true if the severity for a resource changed.
@@ -106,12 +175,13 @@ func checkAndEmit(cfg WatchConfig, prev *prevState, ch chan<- Event) {
 	// System resource checks
 	info, err := system.Status()
 	if err == nil {
-		checkResource(prev, ch, now, "cpu", info.CPU.UsagePercent, cfg.Alert.CPU, "CPU")
-		checkResource(prev, ch, now, "memory", info.Memory.Percent, cfg.Alert.Memory, "Memory")
+		sustain := cfg.Alert.SustainFor()
+		checkResource(prev, ch, now, "cpu", info.CPU.UsagePercent, cfg.Alert.CPU, "CPU", sustain)
+		checkResource(prev, ch, now, "memory", info.Memory.Percent, cfg.Alert.Memory, "Memory", sustain)
 		for _, d := range info.Disks {
 			res := fmt.Sprintf("disk:%s", d.Mount)
 			label := fmt.Sprintf("Disk %s", d.Mount)
-			checkResource(prev, ch, now, res, d.Percent, cfg.Alert.Disk, label)
+			checkResource(prev, ch, now, res, d.Percent, cfg.Alert.Disk, label, sustain)
 		}
 	}
 
@@ -121,10 +191,10 @@ func checkAndEmit(cfg WatchConfig, prev *prevState, ch chan<- Event) {
 	}
 }
 
-func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource string, current, threshold float64, label string) {
+func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource string, current, threshold float64, label string, sustain time.Duration) {
 	severity := statusFor(current, threshold)
 
-	if !prev.changed(resource, string(severity)) {
+	if !prev.settled(resource, string(severity), now, sustain) {
 		return
 	}
 
@@ -136,6 +206,7 @@ func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource str
 			Resource: resource,
 			Message:  fmt.Sprintf("%-10s %5.1f%% (threshold: %.0f%%)", label, current, threshold),
 			Current:  current,
+			Label:    label, Threshold: threshold,
 		}
 	case LevelCritical:
 		ch <- Event{
@@ -144,6 +215,7 @@ func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource str
 			Resource: resource,
 			Message:  fmt.Sprintf("%-10s %5.1f%% (threshold: %.0f%%)", label, current, threshold),
 			Current:  current,
+			Label:    label, Threshold: threshold,
 		}
 	case LevelOK:
 		ch <- Event{
@@ -152,6 +224,7 @@ func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource str
 			Resource: resource,
 			Message:  fmt.Sprintf("%-10s recovered (%.1f%%)", label, current),
 			Current:  current,
+			Label:    label, Threshold: threshold,
 		}
 	}
 }
@@ -370,6 +443,18 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 		}
 		seen[name] = true
 		if prev.containerChanged(name, status) {
+			// A restart or stop homebutler performed is not news: not the
+			// container going down, and not it coming back.
+			if status != "running" {
+				if _, ok := deliberate.During(name, now); ok {
+					prev.asked[name] = true
+					continue
+				}
+				delete(prev.asked, name)
+			} else if prev.asked[name] {
+				delete(prev.asked, name)
+				continue
+			}
 			if status != "running" {
 				ch <- Event{
 					Time:     now,

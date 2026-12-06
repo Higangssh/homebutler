@@ -430,6 +430,28 @@ type AlertConfig struct {
 	// going down nor their recovery (#338). Every other container is still
 	// watched, as before.
 	Ignore []string `yaml:"ignore,omitempty"`
+	// Sustain is how long CPU, memory or disk has to stay at a new level
+	// before it is reported, going up and coming back alike, so one sample
+	// from a build does not send a pair of messages. Empty is one minute;
+	// "0s" reports every change at once, as before 1.12.
+	Sustain string `yaml:"sustain,omitempty"`
+}
+
+// DefaultSustain is how long a threshold level has to hold before it is
+// reported, when alerts.sustain is not set.
+const DefaultSustain = time.Minute
+
+// SustainFor is alerts.sustain with its default applied. A value that does
+// not parse, which config validate reports, takes the default.
+func (a AlertConfig) SustainFor() time.Duration {
+	if strings.TrimSpace(a.Sustain) == "" {
+		return DefaultSustain
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(a.Sustain))
+	if err != nil || d < 0 {
+		return DefaultSustain
+	}
+	return d
 }
 
 // Source identifies which resolution rule produced the config path.

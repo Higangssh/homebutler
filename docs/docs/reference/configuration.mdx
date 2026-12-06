@@ -72,7 +72,7 @@ Sections
    ✓ servers     2 servers (local-box, nas)
    ✓ proxmox     1 endpoint (pve)
    ✓ wake        1 target
-   ✓ alerts      cpu 80% · memory 70% · disk 85% · ignoring 1 container(s): nightly-backup
+   ✓ alerts      cpu 80% · memory 70% · disk 85% · held 1m before alerting · ignoring 1 container(s): nightly-backup
    ✓ notify      ntfy
    ✓ watch       enabled=true · notify_on=incident · cooldown=10m
    ✓ backup      /home/you/backups
@@ -179,6 +179,7 @@ Thresholds for the [`alerts`](/monitoring/alerts) command and the alert watcher.
 | `memory` | number | `85` | Memory percentage. |
 | `disk` | number | `90` | Disk percentage, applied to every mount. |
 | `ignore` | list of strings | none | Container names whose stopping and starting isn't reported. Use the name `docker ps` shows. |
+| `sustain` | duration | `1m` | How long CPU, memory or a disk has to stay at a new level, over a threshold or back under it, before the watcher reports it. `0s` reports every change at once. Not a duration is an error in `config validate`. |
 | `rules` | list | none | Self-healing rules, below. |
 
 A rule under `alerts.rules`:

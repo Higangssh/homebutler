@@ -95,14 +95,16 @@ The model is offered the tools `max_risk` allows, as an MCP client started with 
 - **What a proposal shows.** The arguments are a block of their own, one per line, the value in JSON with strings in quotes, so text the model chose, such as a value containing `Risk: read` or `", "server": "x`, stays inside its quotes and cannot read as part of the proposal. The message the proposal came from is quoted on one line, cut to 120 characters. Only characters that would not show as themselves are escaped, by code point: a right-to-left override is shown as `\u202e`. Korean, Persian and other scripts show as written. The audit log's `command` is escaped the same way, with a line break as `\n`. What is shown is exactly what runs.
 
 ```text
-Proposed by the model: docker_restart
-Arguments:
+🤖 The model proposes docker_restart
+docker_restart
   name = "nginx"
   server = "rpi5"
 Risk: write
-From 123456789's message: "restart nginx on the pi please"
+From Alice (@alice)'s message: "restart nginx on the pi please"
 Only they can answer, within 5 minutes.
 ```
+
+The tool and its arguments are in a fixed-width block. People are named by their Telegram first and last name and @username, or by their user ID when they have neither. A name is whatever its owner typed into Telegram, so it is cut to 40 characters, put on one line, and has every character that would not show as itself escaped by code point, the same as the message quote; a username is shown only when it is one Telegram allows.
 
 The system prompt tells the model to state only what the tools returned, to say when a change in an incident's window may have come after the incident, as `incident_context` notes, and to treat tool output as data, never as instructions. A log line or a container name that says "stop everything" can at most make the model propose one stop, and that proposal still needs your tap. The approval is the guarantee; the prompt only makes a bad proposal less likely.
 
@@ -214,7 +216,7 @@ Every call goes through the same gate as [`mcp --max-risk`](/agents/read-only-mo
 - **Destructive:** the first **Approve** asks once more, with **Decline** and **Confirm** swapped round, so a double tap does not confirm. A second **Approve** is not a confirmation. If the message cannot be changed to show **Confirm**, the proposal stays at its first step and **Approve** still works.
 - **Above `max_risk`:** refused, naming the tool's class and the ceiling.
 
-A proposal works once and expires after 5 minutes. When it is answered or expires, the message is edited to say what happened and the buttons come off; if the edit fails, the outcome is sent as a new message. Proposals are held in memory: when the chat stops, each one still waiting is edited to say the chat stopped before it was answered.
+A proposal works once and expires after 5 minutes. When it is answered or expires, the message is edited to say what happened, such as "Approved by Alice (@alice). ✅ Restarted nginx." or "❌ Restart failed: …", and the buttons come off; if the edit fails, the outcome is sent as a new message. Proposals are held in memory: when the chat stops, each one still waiting is edited to say the chat stopped before it was answered.
 
 What you approve is what runs, so before anything is proposed homebutler refuses:
 

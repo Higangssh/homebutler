@@ -104,7 +104,7 @@ func TestAModelCanOnlyProposeAboveRead(t *testing.T) {
 			t.Fatalf("the model's write ran without approval: %+v", runs)
 		}
 		prop, id := h.proposal()
-		for _, want := range []string{"Proposed by the model: docker_restart", `name = "nginx"`, "Risk: write", "restart nginx please"} {
+		for _, want := range []string{"The model proposes docker_restart", `name = "nginx"`, "Risk: write", "restart nginx please"} {
 			if !strings.Contains(prop.Text, want) {
 				t.Errorf("proposal %q does not show %q", prop.Text, want)
 			}

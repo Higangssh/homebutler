@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -144,7 +145,7 @@ func CheckTargets(dir string, keep int) (RunResult, error) {
 			// no baseline for this container, so this check sets one.
 			prev = nil
 		}
-		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] {
+		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, ev.CurrStarted) {
 			recorded[name] = true
 			postLogs := captureLogsFunc(name, "100")
 			inc := Incident{
@@ -208,4 +209,15 @@ type WatchAddResult struct {
 type WatchRemoveResult struct {
 	Container string `json:"container"`
 	Removed   bool   `json:"removed"`
+}
+
+// askedFor reports whether a container's new start came from a restart
+// homebutler performed, which is not an incident.
+func askedFor(name, started string) bool {
+	at, err := time.Parse(time.RFC3339Nano, started)
+	if err != nil {
+		return false
+	}
+	_, ok := deliberate.During(name, at)
+	return ok
 }

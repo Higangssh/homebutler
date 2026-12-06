@@ -42,8 +42,9 @@ func TestBuildTelegramText(t *testing.T) {
 	if !strings.Contains(text, "2026-01-15 10:30:00") {
 		t.Error("should contain formatted time")
 	}
-	if !strings.Contains(text, "CPU > 90%") {
-		t.Error("should contain details")
+	// Escaped: under parse_mode HTML a bare > is refused.
+	if !strings.Contains(text, "CPU &gt; 90%") {
+		t.Error("should contain details, escaped")
 	}
 }
 
@@ -79,5 +80,60 @@ func TestIsEmpty(t *testing.T) {
 				t.Errorf("IsEmpty() = %v, want %v", got, tt.expect)
 			}
 		})
+	}
+}
+
+// An event that did nothing says nothing about what it did: no empty
+// Action or Result line on any channel.
+func TestEmptyActionAndResultAreLeftOut(t *testing.T) {
+	ev := Event{Name: "container:web", Status: "critical", Details: "Container 'web' is restarting",
+		Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if text := buildTelegramText(ev); strings.Contains(text, "Action") || strings.Contains(text, "Result") {
+		t.Errorf("telegram: %q", text)
+	}
+	if text := slackText(ev); strings.Contains(text, "Action") || strings.Contains(text, "Result") {
+		t.Errorf("slack: %q", text)
+	}
+	if f := discordFields(ev); len(f) != 0 {
+		t.Errorf("discord: %v", f)
+	}
+	if body := pushBody(ev); strings.Contains(body, "Action") || strings.Contains(body, "Result") {
+		t.Errorf("push: %q", body)
+	}
+
+	ev.Action, ev.Result = "restart", "success"
+	if text := buildTelegramText(ev); !strings.Contains(text, "→ Action: restart") || !strings.Contains(text, "→ Result: success") {
+		t.Errorf("telegram with an action: %q", text)
+	}
+	if text := slackText(ev); !strings.Contains(text, "> Action: restart | Result: success") {
+		t.Errorf("slack with an action: %q", text)
+	}
+	if f := discordFields(ev); len(f) != 2 {
+		t.Errorf("discord with an action: %v", f)
+	}
+}
+
+// A name or detail with markup in it reads as typed in Telegram.
+func TestTelegramTextEscapesWhatItIsGiven(t *testing.T) {
+	ev := Event{Name: "<b>web</b>", Status: "critical", Details: "a & b <i>", Time: time.Now()}
+	text := buildTelegramText(ev)
+	if !strings.Contains(text, "<b>&lt;b&gt;web&lt;/b&gt;</b>") || !strings.Contains(text, "a &amp; b &lt;i&gt;") {
+		t.Errorf("%q", text)
+	}
+}
+
+// A threshold event reads as its title, marked by how it stands: red when it
+// fired, green when it is over.
+func TestThresholdTitlesInTelegram(t *testing.T) {
+	fired := buildTelegramText(Event{Name: "cpu", Status: "critical", Title: "CPU at 91% (threshold 90%)", Time: time.Now()})
+	if !strings.HasPrefix(fired, "🔴 <b>CPU at 91% (threshold 90%)</b>\n") || strings.Contains(fired, "critical") {
+		t.Errorf("%q", fired)
+	}
+	back := buildTelegramText(Event{Name: "cpu", Status: "ok", Title: "CPU back to 10%", Time: time.Now()})
+	if !strings.HasPrefix(back, "🟢 <b>CPU back to 10%</b>\n") || strings.Contains(back, " ok") {
+		t.Errorf("%q", back)
+	}
+	if pushTitle(Event{Name: "cpu", Status: "ok", Title: "CPU back to 10%"}) != "homebutler: CPU back to 10%" {
+		t.Error("push title")
 	}
 }

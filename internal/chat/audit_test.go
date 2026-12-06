@@ -91,7 +91,7 @@ func TestTheAuditLogFailsClosed(t *testing.T) {
 		h.breakAudit()
 		h.deliver(message(alice, aliceDM, "/status"))
 		sent := h.tg.sentMessages()
-		if len(sent) != 1 || !strings.Contains(sent[0].Text, "Uptime") || !strings.Contains(sent[0].Text, "not written to the audit log") {
+		if len(sent) != 1 || !strings.Contains(sent[0].Text, "up 4d") || !strings.Contains(sent[0].Text, "not written to the audit log") {
 			t.Fatalf("got %+v", sent)
 		}
 	})

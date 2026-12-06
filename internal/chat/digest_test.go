@@ -38,7 +38,7 @@ func (h *harness) restarted() *Bot {
 func (h *harness) digests() []sentMessage {
 	var out []sentMessage
 	for _, m := range h.tg.sentMessages() {
-		if strings.HasPrefix(m.Text, "Digest for ") {
+		if strings.HasPrefix(m.Text, "📋 Daily digest") {
 			out = append(out, m)
 		}
 	}
@@ -105,7 +105,7 @@ func TestMissedDigestsAreNotReplayed(t *testing.T) {
 	if n := len(h2.digests()); n != 1 {
 		t.Fatalf("%d digests after five missed days; want one", n)
 	}
-	if !strings.Contains(h2.digests()[0].Text, "since Tue 1 Dec 08:30") {
+	if !strings.Contains(h2.digests()[0].Text, "since the last digest, Tue 1 Dec 08:30") {
 		t.Errorf("digest:\n%s", h2.digests()[0].Text)
 	}
 }
@@ -139,10 +139,10 @@ func TestDigestSaysWhatTheToolsSaid(t *testing.T) {
 	text := h.digests()[0].Text
 	for _, want := range []string{
 		"Needs attention",
-		"[warn] backup: Latest backup is older than expected",
+		"⚠️ Latest backup is older than expected",
 		"Changed since",
 		"Incidents",
-		"nextcloud restarted at Sun 03:10: killed for running out of memory",
+		"• nextcloud crashed at Sun 03:10: killed for running out of memory",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the digest does not say %q:\n%s", want, text)

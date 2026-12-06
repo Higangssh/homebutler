@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,7 +99,7 @@ func (j *alertJob) finish() {
 type alertMsg struct {
 	id        string
 	container string
-	text      string
+	text      htmlText
 	userID    int64
 	chatID    int64
 	messageID int64
@@ -265,12 +266,12 @@ func (b *Bot) sendAlert(ctx context.Context, j *alertJob) {
 	recovered := inc.Recovered || j.status == alertRecovered
 	docker := inc.Source == "" && (inc.Kind == "" || inc.Kind == watch.KindDocker)
 
-	var text string
+	var text htmlText
 	if recovered {
 		// Nothing to explain and nothing to do: a line, and Dismiss.
 		text = alertHeadline(inc, j.status)
 		if inc.Source == "proxmox" && inc.PostLogs != "" {
-			text += "\n" + inc.PostLogs
+			text += "\n" + esc(inc.PostLogs)
 		}
 	} else {
 		result, err := b.alertContext(ctx, inc)
@@ -286,10 +287,10 @@ func (b *Bot) sendAlert(ctx context.Context, j *alertJob) {
 	if offerRestart {
 		if v := b.vet("docker_restart", map[string]any{"name": inc.Container}, ""); v.refused != "" {
 			offerRestart = false
-			text += "\n\nRestart is not offered: " + v.refused
+			text += "\n\n" + italic("No Restart button: "+v.refused)
 		}
 	}
-	text = fitMessage(text)
+	text = fitHTML(text)
 
 	for _, user := range b.allowed {
 		if ctx.Err() != nil {
@@ -304,7 +305,7 @@ func (b *Bot) sendAlert(ctx context.Context, j *alertJob) {
 // deliverAlert sends one person their copy, with buttons of their own, and
 // reports whether it was sent. A 429 is waited out once, when Telegram asks
 // for no more than maxRetryAfter.
-func (b *Bot) deliverAlert(ctx context.Context, user int64, container, text string, restart, logs bool) bool {
+func (b *Bot) deliverAlert(ctx context.Context, user int64, container string, text htmlText, restart, logs bool) bool {
 	id, err := newApprovalID()
 	if err != nil {
 		b.logf("could not make an alert: %v", err)
@@ -329,7 +330,7 @@ func (b *Bot) deliverAlert(ctx context.Context, user int64, container, text stri
 	b.forgetAlerts()
 	b.alertsMu.Unlock()
 	_ = b.record(Entry{UserID: user, ChatID: chatID, Command: alertCommand(container), Decision: DecisionAllowed,
-		Approval: id, Result: firstLine(text)})
+		Approval: id, Result: firstLine(plainText(text))})
 	return true
 }
 
@@ -447,33 +448,35 @@ func (b *Bot) executeWithin(ctx context.Context, call mcp.Call, d time.Duration)
 	}
 }
 
-// alertHeadline is the first line of every alert: what happened to which
-// target, and when.
-func alertHeadline(inc watch.Incident, status string) string {
-	what := "restarted"
+// alertHeadline is the top of every alert: a mark and what happened to
+// which target in bold, and what kind of target and when beneath it.
+func alertHeadline(inc watch.Incident, status string) htmlText {
+	mark, what := "🔴", "crashed"
 	switch {
 	case inc.Recovered || status == alertRecovered:
-		what = "recovered"
+		mark, what = "🟢", "recovered"
 	case inc.Source == "proxmox":
 		what = "is not answering as it should"
 		if inc.ProxmoxState != "" {
 			what = "is " + strings.ReplaceAll(inc.ProxmoxState, "_", " ")
 		}
 	case status == alertFlapping:
-		what = "is flapping"
+		mark, what = "🔁", "is flapping"
 	}
-	kind := inc.Kind
-	if inc.Source != "" {
-		kind = inc.Source
+	var sub []string
+	if kind := inc.Kind; inc.Source != "" {
+		sub = append(sub, inc.Source)
+	} else if kind != "" {
+		sub = append(sub, kind)
 	}
-	if kind != "" {
-		kind = " (" + kind + ")"
-	}
-	at := ""
 	if !inc.DetectedAt.IsZero() {
-		at = ", " + inc.DetectedAt.Format("2006-01-02 15:04 MST")
+		sub = append(sub, inc.DetectedAt.Format("Mon 2 Jan 15:04 MST"))
 	}
-	return fmt.Sprintf("%s%s %s%s", inc.Container, kind, what, at)
+	h := htmlText(mark+" ") + bold(inc.Container+" "+what)
+	if len(sub) > 0 {
+		h += "\n" + italic(strings.Join(sub, " · "))
+	}
+	return h
 }
 
 // contextView is the part of incident_context an alert reads.
@@ -503,11 +506,11 @@ type contextView struct {
 // lines the watcher worked out, then what changed around it, worded by the
 // model when there is one and listed when there is not, and incident_context's
 // note, always, as it came.
-func (b *Bot) alertText(ctx context.Context, inc watch.Incident, status string, result any, ctxErr error) string {
-	var out strings.Builder
-	out.WriteString(alertHeadline(inc, status))
+func (b *Bot) alertText(ctx context.Context, inc watch.Incident, status string, result any, ctxErr error) htmlText {
+	var h htmlBuilder
+	h.line(alertHeadline(inc, status))
 	if inc.Source == "proxmox" && inc.PostLogs != "" {
-		out.WriteString("\n" + inc.PostLogs)
+		h.line(esc(inc.PostLogs))
 	}
 	var cv contextView
 	readable := ctxErr == nil && decode(result, &cv) == nil
@@ -525,87 +528,102 @@ func (b *Bot) alertText(ctx context.Context, inc watch.Incident, status string, 
 			inc.Flapping = cv.Incident.Flapping
 		}
 	}
+	facts := false
+	fact := func(name, value string) {
+		if !facts {
+			h.line()
+			facts = true
+		}
+		h.line(bold(name+":"), esc(" "+value))
+	}
 	if c := inc.CrashAnalysis; c != nil {
-		fmt.Fprintf(&out, "\nCrash: %s (%s, %s confidence)", c.Reason, c.Category, c.Confidence)
+		fact("Why", fmt.Sprintf("%s (%s, %s confidence)", c.Reason, c.Category, c.Confidence))
 	}
 	if e := inc.ExitCode; e != nil {
-		fmt.Fprintf(&out, "\nExit code %d", *e)
+		v := strconv.Itoa(*e)
 		if inc.OOMKilled {
-			out.WriteString(", killed for running out of memory")
+			v += ", killed for running out of memory"
 		}
+		fact("Exit code", v)
 	}
 	if f := inc.Flapping; f != nil && f.IsFlapping {
-		fmt.Fprintf(&out, "\nFlapping: %s, %d restarts in the %s window", f.Level, f.Count, f.Window)
+		fact("Flapping", fmt.Sprintf("%s, %d restarts in the %s window", f.Level, f.Count, f.Window))
 	}
+
+	h.line()
+	h.line(bold("What changed around it"))
 	if !readable {
 		why := "its answer could not be read"
 		if ctxErr != nil {
 			why = ctxErr.Error()
 		}
-		fmt.Fprintf(&out, "\n\nWhat changed around it is not known: incident_context failed: %s", why)
-		return out.String()
+		h.line(esc("Not known: incident_context failed: " + why))
+		return h.String()
 	}
-
-	summary := ""
-	if b.llm != nil {
-		worded, err := b.word(ctx, b.wordWithin, alertPrompt, "incident_context returned:\n"+b.forModel(result, maxToolResult),
-			alertCommand(inc.Container))
-		if err != nil {
-			summary = changesText(cv) + "\n\n(The model did not word this: " + err.Error() + ".)"
+	if cv.Compared {
+		if b.llm != nil {
+			worded, err := b.word(ctx, b.wordWithin, alertPrompt, "incident_context returned:\n"+b.forModel(result, maxToolResult),
+				alertCommand(inc.Container))
+			if err != nil {
+				h.line(changesText(cv))
+				h.line(italic("(The model did not word this: " + err.Error() + ".)"))
+			} else {
+				// Model text is data: escaped whole, so it can only ever read
+				// as words.
+				h.line(esc(worded))
+			}
 		} else {
-			summary = worded
+			h.line(changesText(cv))
 		}
-	} else {
-		summary = changesText(cv)
 	}
-	if summary != "" {
-		out.WriteString("\n\n" + summary)
-	}
+	// The note says what was compared and what it does not show, and when
+	// nothing was compared it says why: it is the one line about that.
 	if cv.Note != "" {
-		out.WriteString("\n\nNote: " + cv.Note)
+		if cv.Compared {
+			h.line()
+		}
+		h.line(italic(cv.Note))
 	}
 	for _, w := range cv.Warnings {
-		out.WriteString("\nWarning: " + w)
+		h.line(italic("Warning: " + w))
 	}
-	return out.String()
+	return h.String()
 }
 
-// changesText lists what incident_context compared, as it said it.
-func changesText(cv contextView) string {
-	if !cv.Compared {
-		return "Nothing was compared around it."
-	}
-	var b strings.Builder
+// changesText lists what incident_context compared, as it said it. It is
+// only called when something was compared.
+func changesText(cv contextView) htmlText {
+	var h htmlBuilder
 	to := cv.After
 	if cv.AfterIsCurrent {
 		to = "now"
 	}
-	fmt.Fprintf(&b, "What changed between %s and %s:", cv.Before, to)
+	h.line(italic("between " + cv.Before + " and " + to))
 	list := func(title string, lines []struct {
 		Text string `json:"text"`
 	}) {
 		if len(lines) == 0 {
 			return
 		}
-		b.WriteString("\n" + title)
+		h.line(esc(title))
 		for i, l := range lines {
 			if i == alertChanges {
-				fmt.Fprintf(&b, "\n- and %d more", len(lines)-alertChanges)
+				h.line(bullet(esc(fmt.Sprintf("and %d more", len(lines)-alertChanges))))
 				break
 			}
-			b.WriteString("\n- " + l.Text)
+			h.line(bullet(esc(l.Text)))
 		}
 	}
 	if len(cv.AboutTarget) == 0 && len(cv.OtherChanges) == 0 {
-		b.WriteString("\n- Nothing notable.")
-		return b.String()
+		h.line(bullet(esc("Nothing notable.")))
+		return h.String()
 	}
 	list("To it:", cv.AboutTarget)
 	list("Elsewhere:", cv.OtherChanges)
 	if cv.Unattributed != "" {
-		b.WriteString("\n" + cv.Unattributed)
+		h.line(italic(cv.Unattributed))
 	}
-	return b.String()
+	return h.String()
 }
 
 const alertPrompt = `You are homebutler's chat on Telegram. A watched service on the operator's home server just had an incident, and you are wording a short summary of what homebutler's incident_context tool found, to be read on a phone.
@@ -699,7 +717,7 @@ func (b *Bot) handleAlertButton(ctx context.Context, q *tgCallbackQuery, action,
 		b.alertsMu.Lock()
 		a.dismissed = true
 		b.alertsMu.Unlock()
-		if err := b.api.editMessageText(ctx, chatID, messageID, fitMessage(snapshot.text+"\n\nDismissed."), nil); err != nil {
+		if err := b.api.editMessageText(ctx, chatID, messageID, snapshot.text+"\n\n"+italic("Dismissed."), nil); err != nil {
 			b.logf("could not update the alert: %v", err)
 		}
 		b.answer(ctx, q.ID, "Dismissed.")
@@ -711,7 +729,7 @@ func (b *Bot) handleAlertButton(ctx context.Context, q *tgCallbackQuery, action,
 			return
 		}
 		b.answer(ctx, q.ID, "")
-		m := &tgMessage{From: &tgUser{ID: user}, Chat: tgChat{ID: chatID, Type: chatPrivate}}
+		m := &tgMessage{From: &q.From, Chat: tgChat{ID: chatID, Type: chatPrivate}}
 		b.request(ctx, m, "Logs button on the alert for "+snapshot.container, "docker_logs",
 			map[string]any{"name": snapshot.container, "lines": alertLogLines}, renderLogs)
 	case actionAlertRestart:
@@ -726,7 +744,7 @@ func (b *Bot) handleAlertButton(ctx context.Context, q *tgCallbackQuery, action,
 		// A fresh proposal, through the same gate and approval as
 		// /restart: max_risk is checked again now, and nothing runs until
 		// the person who tapped approves it.
-		m := &tgMessage{From: &tgUser{ID: user}, Chat: tgChat{ID: chatID, Type: chatPrivate}}
+		m := &tgMessage{From: &q.From, Chat: tgChat{ID: chatID, Type: chatPrivate}}
 		command := "the Restart button on the alert for " + snapshot.container
 		call := Entry{UserID: user, ChatID: chatID, Command: command, Tool: "docker_restart"}
 		v := b.vet("docker_restart", map[string]any{"name": snapshot.container}, command)
@@ -767,17 +785,38 @@ func humanAge(d time.Duration) string {
 	return humanDuration(d)
 }
 
-// renderLogs is docker_logs as lines, the newest last.
-func renderLogs(result any) string {
+// renderLogs is docker_logs as lines in a preformatted block, the newest
+// last. A log longer than a message keeps its end, which holds the last
+// thing the process said.
+func renderLogs(result any) htmlText {
 	var v struct {
 		Container string `json:"container"`
 		Logs      string `json:"logs"`
 	}
 	if err := decode(result, &v); err != nil || v.Logs == "" {
 		if s, ok := result.(string); ok {
-			return s
+			return pre(s)
 		}
-		return jsonText(result)
+		return renderJSON(result)
 	}
-	return fmt.Sprintf("Last lines from %s:\n%s", v.Container, strings.TrimRight(v.Logs, "\n"))
+	logs := strings.TrimRight(v.Logs, "\n")
+	title := "📜 " + bold("Last lines from "+v.Container)
+	cut := false
+	for visibleLen(esc(logs)) > logsRoom {
+		_, rest, ok := strings.Cut(logs, "\n")
+		if !ok {
+			r := []rune(logs)
+			logs = string(r[len(r)-logsRoom/2:])
+			cut = true
+			break
+		}
+		logs, cut = rest, true
+	}
+	if cut {
+		title += "\n" + italic("earlier lines left out to fit one message")
+	}
+	return title + "\n" + pre(logs)
 }
+
+// logsRoom is what a log may take of one message, leaving the title room.
+const logsRoom = telegramMaxText - 200

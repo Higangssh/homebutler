@@ -626,11 +626,14 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 						continue
 					}
 					fmt.Println(alerts.FormatEvent(e))
-					if providers != nil && !providers.IsEmpty() {
-						_ = alerts.NotifyAll(providers, alerts.NotifyEvent{
+					if to := thresholdProviders(providers, e, dockerTargets, notifier); to != nil && !to.IsEmpty() {
+						// The terminal line above pads its columns; a chat
+						// app gets one readable title instead, and no detail
+						// line repeating it.
+						_ = alerts.NotifyAll(to, alerts.NotifyEvent{
 							RuleName: e.Resource,
 							Status:   e.Severity,
-							Details:  e.Message,
+							Title:    e.Title(),
 							Time:     e.Time.Format(time.RFC3339),
 						})
 					}
@@ -1008,4 +1011,37 @@ func alertsLoadWarning(err error) string {
 		msg += fmt.Sprintf(" (notification channels in %s are skipped too)", fileErr.path)
 	}
 	return msg
+}
+
+// thresholdProviders is where a threshold event is sent. Every channel, as
+// always, except one case: a container on the docker watch list going down
+// or coming back, while the chat sends that container's crashes to the
+// private chat notify.telegram.chat_id names. The chat's alert is then the
+// one message the crash gets on Telegram, and these two lines, "is
+// restarting" and "recovered (running)", go to the other channels only.
+// With the chat off, or a chat_id it does not cover, nothing changes.
+func thresholdProviders(providers *alerts.NotifyConfig, e alerts.Event, docker []watch.Target, n *watch.WatchNotifier) *alerts.NotifyConfig {
+	if providers == nil || providers.Telegram == nil {
+		return providers
+	}
+	if n == nil || n.Chat == nil || n.CoveredChat == 0 || !n.Settings.OnIncident {
+		return providers
+	}
+	name, ok := strings.CutPrefix(e.Resource, "container:")
+	if !ok {
+		return providers
+	}
+	watched := false
+	for _, t := range docker {
+		if t.EffectiveUnit() == name {
+			watched = true
+			break
+		}
+	}
+	if !watched {
+		return providers
+	}
+	rest := *providers
+	rest.Telegram = nil
+	return &rest
 }

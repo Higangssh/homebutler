@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -304,6 +305,8 @@ func Restart(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
+	// Recorded so the watcher does not report this restart as a crash.
+	defer deliberate.Begin("restart", name)()
 	out, err := util.DockerCmd("restart", name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to restart %s: %s", name, out)
@@ -315,6 +318,7 @@ func Stop(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
+	defer deliberate.Begin("stop", name)()
 	out, err := util.DockerCmd("stop", name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stop %s: %s", name, out)

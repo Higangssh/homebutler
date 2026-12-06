@@ -4,58 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
-// Messages go out with no parse_mode. Tool output is full of names somebody
-// else chose — a container called <b>, a log line with an underscore — and
-// under HTML or MarkdownV2 each of those is either markup or a 400 from
-// Telegram for an entity that does not close. Plain text has nothing to
-// escape, so there is nothing to get wrong.
-
-// telegramMaxText is the Bot API's limit on a message's text. Telegram counts
-// it in UTF-16 code units, so an emoji outside the basic plane is two.
+// telegramMaxText is the Bot API's limit on a message's text, counted after
+// the markup is parsed. Telegram counts it in UTF-16 code units, so an emoji
+// outside the basic plane is two.
 const telegramMaxText = 4096
 
 const truncatedNote = "\n… (cut to fit Telegram's message limit)"
 
-// fitMessage cuts text to what one Telegram message holds, on a character
-// boundary, and says it was cut.
-func fitMessage(text string) string {
-	if utf16Len(text) <= telegramMaxText {
-		return text
-	}
-	room := telegramMaxText - utf16Len(truncatedNote)
-	var b strings.Builder
-	used := 0
-	for _, r := range text {
-		n := utf16.RuneLen(r)
-		if n < 0 {
-			n = 1
-		}
-		if used+n > room {
-			break
-		}
-		used += n
-		b.WriteRune(r)
-	}
-	return b.String() + truncatedNote
-}
-
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if l := utf16.RuneLen(r); l > 0 {
-			n += l
-		} else {
-			n++
-		}
-	}
-	return n
-}
+func utf16Len(s string) int { return visibleLen(esc(s)) }
 
 // clip shortens s to max runes with an ellipsis, for the audit log and the
 // one-line results in an edited proposal.
@@ -89,6 +50,12 @@ func jsonText(result any) string {
 	return string(b)
 }
 
+// renderJSON is jsonText as a message: preformatted, escaped.
+func renderJSON(result any) htmlText { return pre(jsonText(result)) }
+
+// bullet is one item of a list.
+func bullet(item htmlText) htmlText { return "• " + item }
+
 type statusView struct {
 	Hostname string `json:"hostname"`
 	OS       string `json:"os"`
@@ -111,20 +78,21 @@ type statusView struct {
 	} `json:"disks"`
 }
 
-func renderStatus(result any) string {
+func renderStatus(result any) htmlText {
 	var s statusView
 	if err := decode(result, &s); err != nil {
-		return jsonText(result)
+		return renderJSON(result)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%s/%s)\n", s.Hostname, s.OS, s.Arch)
-	fmt.Fprintf(&b, "Uptime: %s\n", s.Uptime)
-	fmt.Fprintf(&b, "CPU: %.1f%% of %d cores\n", s.CPU.Usage, s.CPU.Cores)
-	fmt.Fprintf(&b, "Memory: %.1f / %.1f GB (%.0f%%)\n", s.Memory.Used, s.Memory.Total, s.Memory.Percent)
+	var h htmlBuilder
+	h.line("🖥 ", bold(s.Hostname))
+	h.line(italic(fmt.Sprintf("%s/%s · up %s", s.OS, s.Arch, s.Uptime)))
+	h.line()
+	h.line(bold("CPU"), esc(fmt.Sprintf("  %.1f%% of %d cores", s.CPU.Usage, s.CPU.Cores)))
+	h.line(bold("Memory"), esc(fmt.Sprintf("  %.1f / %.1f GB (%.0f%%)", s.Memory.Used, s.Memory.Total, s.Memory.Percent)))
 	for _, d := range s.Disks {
-		fmt.Fprintf(&b, "Disk %s: %.0f / %.0f GB (%.0f%%)\n", d.Mount, d.Used, d.Total, d.Percent)
+		h.line(bold("Disk "+d.Mount), esc(fmt.Sprintf("  %.0f / %.0f GB (%.0f%%)", d.Used, d.Total, d.Percent)))
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return h.String()
 }
 
 type reportView struct {
@@ -152,67 +120,82 @@ func (r reportView) since() string {
 	return " since " + r.ComparedTo
 }
 
-func renderReport(result any) string {
-	var r reportView
-	if err := decode(result, &r); err != nil {
-		return jsonText(result)
+// section writes a bold heading and its items, with a blank line before.
+func section(h *htmlBuilder, title htmlText, items []string) {
+	h.line()
+	h.line(title)
+	for _, it := range items {
+		h.line(bullet(esc(it)))
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Report: %s\n%s\n", r.ServerName, r.Timestamp)
-	if r.IsBaseline {
-		b.WriteString("\nNo earlier snapshot to compare with, and the chat does not save one. Run homebutler report on the server, or let its cron do it, and the next report compares against that.\n")
-	}
-	if len(r.NeedsAttention) > 0 {
-		b.WriteString("\nNeeds attention\n")
-		for _, f := range r.NeedsAttention {
-			fmt.Fprintf(&b, "- %s\n", f.Text)
-		}
-	}
-	b.WriteString("\nChanged" + r.since() + "\n")
-	writeChanges(&b, r)
-	if len(r.Status) > 0 {
-		b.WriteString("\nNow\n")
-		for _, s := range r.Status {
-			fmt.Fprintf(&b, "- %s\n", s)
-		}
-	}
-	if len(r.SuggestedActions) > 0 {
-		b.WriteString("\nSuggested\n")
-		for _, a := range r.SuggestedActions {
-			fmt.Fprintf(&b, "- %s\n", a.Text)
-		}
-	}
-	for _, w := range r.Warnings {
-		fmt.Fprintf(&b, "\nWarning: %s\n", w)
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
-func writeChanges(b *strings.Builder, r reportView) {
+func renderReport(result any) htmlText {
+	var r reportView
+	if err := decode(result, &r); err != nil {
+		return renderJSON(result)
+	}
+	var h htmlBuilder
+	h.line("📋 ", bold("Report: "+r.ServerName))
+	h.line(italic(r.Timestamp))
+	if r.IsBaseline {
+		h.line()
+		h.text("No earlier snapshot to compare with, and the chat does not save one. Run homebutler report on the server, or let its cron do it, and the next report compares against that.")
+		h.line()
+	}
+	if len(r.NeedsAttention) > 0 {
+		var items []string
+		for _, f := range r.NeedsAttention {
+			items = append(items, f.Text)
+		}
+		section(&h, "⚠️ "+bold("Needs attention"), items)
+	}
+	if !r.IsBaseline {
+		section(&h, bold("Changed"+r.since()), changeItems(r))
+	}
+	if len(r.Status) > 0 {
+		section(&h, bold("Now"), r.Status)
+	}
+	if len(r.SuggestedActions) > 0 {
+		var items []string
+		for _, a := range r.SuggestedActions {
+			items = append(items, a.Text)
+		}
+		section(&h, bold("Suggested"), items)
+	}
+	for _, w := range r.Warnings {
+		h.line()
+		h.line(italic("Warning: " + w))
+	}
+	return h.String()
+}
+
+func changeItems(r reportView) []string {
 	if len(r.NotableChanges) == 0 {
-		b.WriteString("- Nothing notable.\n")
-		return
+		return []string{"Nothing notable."}
 	}
+	var out []string
 	for _, c := range r.NotableChanges {
-		fmt.Fprintf(b, "- %s\n", c.Text)
+		out = append(out, c.Text)
 	}
+	return out
 }
 
 // renderChanges is the part of a report that only report has: what moved
 // since the last snapshot.
-func renderChanges(result any) string {
+func renderChanges(result any) htmlText {
 	var r reportView
 	if err := decode(result, &r); err != nil {
-		return jsonText(result)
+		return renderJSON(result)
 	}
-	var b strings.Builder
 	if r.IsBaseline {
-		b.WriteString("There is no earlier snapshot to compare with yet, so nothing can be said to have changed. Run homebutler report on the server once, and changes are counted from there.")
-		return b.String()
+		return esc("There is no earlier snapshot to compare with yet, so nothing can be said to have changed. Run homebutler report on the server once, and changes are counted from there.")
 	}
-	fmt.Fprintf(&b, "Changed on %s%s\n", r.ServerName, r.since())
-	writeChanges(&b, r)
-	return strings.TrimRight(b.String(), "\n")
+	var h htmlBuilder
+	h.line("🔄 ", bold("Changed on "+r.ServerName+r.since()))
+	for _, it := range changeItems(r) {
+		h.line(bullet(esc(it)))
+	}
+	return h.String()
 }
 
 type doctorView struct {
@@ -234,31 +217,45 @@ type doctorView struct {
 	} `json:"findings"`
 }
 
-func renderDoctor(result any) string {
+func severityMark(sev string) string {
+	switch sev {
+	case "fail":
+		return "🔴"
+	case "warn":
+		return "⚠️"
+	case "info":
+		return "ℹ️"
+	}
+	return "•"
+}
+
+func renderDoctor(result any) htmlText {
 	var d doctorView
 	if err := decode(result, &d); err != nil {
-		return jsonText(result)
+		return renderJSON(result)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Doctor: %s — %s\npass %d · warn %d · fail %d · info %d\n",
-		d.ServerName, strings.ToUpper(d.Status), d.Summary.Pass, d.Summary.Warn, d.Summary.Fail, d.Summary.Info)
+	var h htmlBuilder
+	h.line("🩺 ", bold("Doctor: "+d.ServerName+" — "+strings.ToUpper(d.Status)))
+	h.line(italic(fmt.Sprintf("pass %d · warn %d · fail %d · info %d", d.Summary.Pass, d.Summary.Warn, d.Summary.Fail, d.Summary.Info)))
 	for _, f := range d.Findings {
 		if f.Severity == "pass" {
 			continue
 		}
-		fmt.Fprintf(&b, "\n[%s] %s: %s\n", f.Severity, f.Category, f.Title)
+		h.line()
+		h.line(htmlText(severityMark(f.Severity)+" "), bold(f.Title), esc(" ("+f.Category+")"))
 		if f.Detail != "" {
-			fmt.Fprintf(&b, "  %s\n", f.Detail)
+			h.line(esc(f.Detail))
 		}
 		if f.Action != "" {
-			fmt.Fprintf(&b, "  → %s\n", f.Action)
+			h.line(esc("→ " + f.Action))
 		}
 		if f.Command != "" {
-			fmt.Fprintf(&b, "  $ %s\n", f.Command)
+			h.line(code(f.Command))
 		}
 	}
 	if d.Summary.Warn+d.Summary.Fail+d.Summary.Info == 0 {
-		b.WriteString("\nNothing needs attention.\n")
+		h.line()
+		h.line(esc("Nothing needs attention."))
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return h.String()
 }

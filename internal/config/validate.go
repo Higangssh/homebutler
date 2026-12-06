@@ -434,6 +434,11 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 
 	case "alerts":
 		s := fmt.Sprintf("cpu %g%% · memory %g%% · disk %g%%", cfg.Alerts.CPU, cfg.Alerts.Memory, cfg.Alerts.Disk)
+		if d := cfg.Alerts.SustainFor(); d > 0 {
+			s += " · held " + strings.TrimSuffix(strings.TrimSuffix(d.String(), "0s"), "0m") + " before alerting"
+		} else {
+			s += " · alerting on every change"
+		}
 		if n := len(cfg.Alerts.Ignore); n > 0 {
 			s += fmt.Sprintf(" · ignoring %d container(s): %s", n, strings.Join(cfg.Alerts.Ignore, ", "))
 		}
@@ -766,6 +771,12 @@ func (r *ValidationResult) checkAlerts(cfg *Config) {
 		case t.value == 0:
 			r.add(SeverityWarning, field, "Threshold is 0, which alerts on every check.",
 				"Omit the key to use the default instead.")
+		}
+	}
+	if v := strings.TrimSpace(cfg.Alerts.Sustain); v != "" {
+		if d, err := time.ParseDuration(v); err != nil || d < 0 {
+			r.add(SeverityError, "alerts.sustain", fmt.Sprintf("%q is not a duration.", cfg.Alerts.Sustain),
+				`Use a duration such as "1m" or "90s"; "0s" reports every change at once.`)
 		}
 	}
 	for i, name := range cfg.Alerts.Ignore {

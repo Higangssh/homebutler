@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -296,6 +297,14 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 				continue
 			}
 			diedAt := ev.at()
+			// A restart or stop homebutler performed — from the chat, MCP,
+			// the dashboard or the command line — is not a crash: it is not
+			// recorded, sent or counted towards flapping.
+			if action, ok := deliberate.During(name, diedAt); ok {
+				delete(lastOOM, name)
+				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for a %s asked for through homebutler; not an incident\n", name, action)
+				continue
+			}
 
 			// Docker's oom event is the evidence the OOM killer was involved.
 			// Inspect is only a second source: a restart policy that brings
