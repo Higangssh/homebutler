@@ -1,7 +1,10 @@
 package watch
 
 import (
+	"bytes"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,5 +161,25 @@ func TestNotifyIncidentTheChatCouldNotDeliverGoesOutPlain(t *testing.T) {
 	chat.undelivered()
 	if len(sent) != 2 || !slices.Equal(sent[1], []notify.Channel{notify.ChannelTelegram}) {
 		t.Fatalf("sent through %v; want ntfy, then Telegram alone", sent)
+	}
+}
+
+// A plain line handed back that fails too is said, not dropped.
+func TestNotifyIncidentHandedBackThatFailsIsLogged(t *testing.T) {
+	var sent [][]notify.Channel
+	chat := &fakeAlerter{take: true}
+	wn := chatNotifier(chat, true, &sent)
+	var log bytes.Buffer
+	wn.Log = &log
+	now := time.Now()
+	if err := wn.NotifyIncident(baseIncident("nginx", now), FlappingResult{}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	wn.Dispatcher.SetSendFunc(func(*notify.ProviderConfig, notify.Event) []error {
+		return []error{errors.New("telegram: 502 Bad Gateway")}
+	})
+	chat.undelivered()
+	if !strings.Contains(log.String(), "the plain Telegram line failed too: telegram: 502 Bad Gateway") {
+		t.Errorf("log: %q", log.String())
 	}
 }

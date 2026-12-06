@@ -160,9 +160,12 @@ type Bot struct {
 	alertQ        chan *alertJob
 	alertTTL      time.Duration
 	contextWithin time.Duration
-	wordWithin    time.Duration
-	alertsMu      sync.Mutex
-	alerts        map[string]*alertMsg
+	// abandoned counts incident_context calls given up on and still
+	// running.
+	abandoned  atomic.Int32
+	wordWithin time.Duration
+	alertsMu   sync.Mutex
+	alerts     map[string]*alertMsg
 
 	// digest is nil when no digest is configured.
 	digest     *DigestOptions

@@ -67,13 +67,13 @@ func TestDigestStateFIFODoesNotHang(t *testing.T) {
 // then: it is said in the log, and today's digest goes out.
 func TestDigestStateInTheFutureIsIgnoredAndSaid(t *testing.T) {
 	h := digestHarness(t, 8, 30)
-	if err := h.bot.saveSlot(time.Date(2099, 1, 1, 8, 30, 0, 0, time.UTC)); err != nil {
+	if err := h.bot.saveSlot(time.Date(2099, 1, 1, 8, 30, 0, 0, time.UTC), nil); err != nil {
 		t.Fatal(err)
 	}
 	if !h.bot.digestTick(t.Context()) || len(h.digests()) != 1 {
 		t.Fatal("a slot in the future silenced the digest")
 	}
-	if !strings.Contains(h.log.String(), "which has not come yet; ignoring it") {
+	if !strings.Contains(h.log.String(), "which has not come yet; it does not stop the digests before it") {
 		t.Errorf("log: %s", h.log.String())
 	}
 	if h.bot.digestTick(t.Context()) {

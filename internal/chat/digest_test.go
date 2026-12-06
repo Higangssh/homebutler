@@ -96,7 +96,7 @@ func TestMissedDigestsAreNotReplayed(t *testing.T) {
 
 	h2 := digestHarness(t, 8, 30)
 	// Last sent five days ago.
-	if err := h2.bot.saveSlot(time.Date(2026, 12, 1, 8, 30, 0, 0, time.UTC)); err != nil {
+	if err := h2.bot.saveSlot(time.Date(2026, 12, 1, 8, 30, 0, 0, time.UTC), nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 5 {

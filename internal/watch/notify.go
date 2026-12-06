@@ -2,6 +2,8 @@ package watch
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -24,6 +26,9 @@ type WatchNotifier struct {
 	// the chat did not take it, or took it and could not deliver it to that
 	// chat, the Telegram line goes out as it always has.
 	CoveredChat int64
+	// Log receives a plain line handed back by the chat that could not be
+	// sent either, which nothing else would report. Nil is stderr.
+	Log io.Writer
 }
 
 // ChatAlerter takes an incident for the chat. Alert reports whether it was
@@ -104,7 +109,16 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 	if wn.CoveredChat != 0 {
 		plain := event
 		plain.Channels = []notify.Channel{notify.ChannelTelegram}
-		undelivered = func() { _ = wn.Dispatcher.SendImmediate(plain) }
+		undelivered = func() {
+			for _, err := range wn.Dispatcher.SendImmediate(plain) {
+				out := wn.Log
+				if out == nil {
+					out = os.Stderr
+				}
+				_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s, and the plain Telegram line failed too: %v\n",
+					inc.Container, err)
+			}
+		}
 	}
 	if wn.Chat.Alert(inc, status, wn.CoveredChat, undelivered) && wn.CoveredChat != 0 {
 		var rest []notify.Channel

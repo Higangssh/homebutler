@@ -49,6 +49,13 @@ const (
 	// alertWordWithin bounds the model wording an alert. An alert is for
 	// now: past it the alert goes out with the list instead.
 	alertWordWithin = 20 * time.Second
+	// fallbackWait bounds how long stopping waits for the plain lines of
+	// alerts the chat did not deliver: inside watch start's own budget.
+	fallbackWait = 8 * time.Second
+	// maxAbandoned is how many incident_context calls that did not answer
+	// in time may still be running. Past it no new one is started, so a
+	// docker that hangs does not collect a goroutine per incident.
+	maxAbandoned = 8
 	// maxRetryAfter is the longest Telegram's retry_after is waited out
 	// before an alert is handed back to the plain notification.
 	maxRetryAfter = 30 * time.Second
@@ -129,13 +136,22 @@ func (b *Bot) Alert(inc watch.Incident, status string, covered int64, undelivere
 	}
 }
 
-// alertLoop sends what Alert took until ctx ends, up to alertWorkers at a
-// time. When it ends, every job still waiting or in flight is finished, so
-// one the chat did not deliver goes out as the plain line before Run
-// returns.
+// alertLoop sends what Alert took until ctx ends, up to alertWorkers
+// targets at a time. Alerts about one target are sent in the order they
+// were taken, so a slow "restarted" cannot land after the "recovered" that
+// followed it; different targets do not wait for each other.
+//
+// When ctx ends, every job in flight, waiting behind its target or still in
+// the queue is finished, so one the chat did not deliver goes out as the
+// plain line before Run returns.
 func (b *Bot) alertLoop(ctx context.Context) {
 	var running sync.WaitGroup
 	slots := make(chan struct{}, alertWorkers)
+	var mu sync.Mutex
+	// waiting holds, for each target being sent, the jobs taken for it
+	// since. A target present with an empty list is being sent.
+	waiting := map[string][]*alertJob{}
+
 	defer func() {
 		running.Wait()
 		// Nothing more is taken once alive is false, under the same lock
@@ -143,34 +159,104 @@ func (b *Bot) alertLoop(ctx context.Context) {
 		b.alertMu.Lock()
 		b.alive.Store(false)
 		b.alertMu.Unlock()
+		var left []*alertJob
 		for {
 			select {
 			case j := <-b.alertQ:
-				j.finish()
+				left = append(left, j)
+				continue
 			default:
+			}
+			break
+		}
+		b.finishAll(left)
+	}()
+
+	chain := func(key string, j *alertJob) {
+		defer running.Done()
+		defer func() { <-slots }()
+		for j != nil {
+			if ctx.Err() != nil {
+				// Stopping: hand this one and the rest for the target back
+				// at once rather than one after another.
+				mu.Lock()
+				rest := append([]*alertJob{j}, waiting[key]...)
+				delete(waiting, key)
+				mu.Unlock()
+				b.finishAll(rest)
 				return
 			}
+			b.safely("sending an alert", func() { b.sendAlert(ctx, j) })
+			b.safely("handing an alert back", j.finish)
+			mu.Lock()
+			if q := waiting[key]; len(q) > 0 {
+				j, waiting[key] = q[0], q[1:]
+			} else {
+				delete(waiting, key)
+				j = nil
+			}
+			mu.Unlock()
 		}
-	}()
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case j := <-b.alertQ:
+			key := alertKey(j.inc)
+			mu.Lock()
+			if q, busy := waiting[key]; busy {
+				waiting[key] = append(q, j)
+				mu.Unlock()
+				continue
+			}
+			waiting[key] = nil
+			mu.Unlock()
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():
-				j.finish()
+				// Nothing was added behind it: only this loop adds.
+				mu.Lock()
+				delete(waiting, key)
+				mu.Unlock()
+				b.finishAll([]*alertJob{j})
 				return
 			}
 			running.Add(1)
-			go func() {
-				defer running.Done()
-				defer func() { <-slots }()
-				defer j.finish()
-				b.safely("sending an alert", func() { b.sendAlert(ctx, j) })
-			}()
+			go chain(key, j)
 		}
+	}
+}
+
+// alertKey is the target an alert is about, which is what its order is kept
+// within.
+func alertKey(inc watch.Incident) string { return inc.Source + "/" + inc.Container }
+
+// finishAll hands jobs back side by side, and waits for them at most
+// fallbackWait: watch start gives the chat only so long to stop, and each
+// plain line is a request of its own.
+func (b *Bot) finishAll(jobs []*alertJob) {
+	if len(jobs) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.safely("handing an alert back", j.finish)
+		}()
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(fallbackWait):
+		b.logf("still sending %d plain line(s) for alerts the chat did not deliver after %s; stopping anyway", len(jobs), fallbackWait)
 	}
 }
 
@@ -187,7 +273,7 @@ func (b *Bot) sendAlert(ctx context.Context, j *alertJob) {
 			text += "\n" + inc.PostLogs
 		}
 	} else {
-		result, err := b.alertContext(inc)
+		result, err := b.alertContext(ctx, inc)
 		text = b.alertText(ctx, inc, j.status, result, err)
 	}
 
@@ -285,7 +371,7 @@ func (b *Bot) forgetAlerts() {
 
 // alertContext runs incident_context for the incident through the same gate
 // and execution every other call takes, without logs whatever the model.
-func (b *Bot) alertContext(inc watch.Incident) (any, error) {
+func (b *Bot) alertContext(ctx context.Context, inc watch.Incident) (any, error) {
 	args := map[string]any{"id": inc.ID}
 	if inc.ID == "" {
 		args = map[string]any{"container": inc.Container}
@@ -299,7 +385,7 @@ func (b *Bot) alertContext(inc watch.Incident) (any, error) {
 		return nil, errors.New(v.logged)
 	}
 	entry.Decision = DecisionAllowed
-	result, err := b.executeWithin(v.call, b.contextWithin)
+	result, err := b.executeWithin(ctx, v.call, b.contextWithin)
 	if err != nil {
 		entry.Error = mcp.ErrorText(err)
 		_ = b.record(entry)
@@ -309,17 +395,30 @@ func (b *Bot) alertContext(inc watch.Incident) (any, error) {
 	return result, nil
 }
 
-// executeWithin runs a call and gives up waiting after d. Execute takes no
-// context, so a tool that hangs, such as a docker that does not answer, is
-// left running in its goroutine until it returns; what is bounded is how
-// long the alert waits for it.
-func (b *Bot) executeWithin(call mcp.Call, d time.Duration) (any, error) {
+// executeWithin runs a call and gives up waiting after d, or when ctx
+// ends. Execute takes no context, so a tool that hangs, such as a docker
+// that does not answer, is left running in its goroutine until it returns;
+// what is bounded is how long the alert waits for it. While maxAbandoned
+// such calls are still running, no new one is started.
+func (b *Bot) executeWithin(ctx context.Context, call mcp.Call, d time.Duration) (any, error) {
+	if n := b.abandoned.Load(); n >= maxAbandoned {
+		return nil, fmt.Errorf("%s was not started: %d earlier calls have not answered yet", call.Tool, n)
+	}
 	type answer struct {
 		result any
 		err    error
 	}
 	done := make(chan answer, 1)
+	// state is 0 while running, 1 once answered, 2 once given up on. Only
+	// one of the two sides moves it from 0, so a call is counted as
+	// abandoned, and uncounted when it returns, exactly once.
+	var state atomic.Int32
 	go func() {
+		defer func() {
+			if !state.CompareAndSwap(0, 1) {
+				b.abandoned.Add(-1)
+			}
+		}()
 		defer func() {
 			if r := recover(); r != nil {
 				done <- answer{err: fmt.Errorf("%s stopped with an internal error: %v", call.Tool, r)}
@@ -330,11 +429,21 @@ func (b *Bot) executeWithin(call mcp.Call, d time.Duration) (any, error) {
 	}()
 	timer := time.NewTimer(d)
 	defer timer.Stop()
+	giveUp := func(err error) (any, error) {
+		if state.CompareAndSwap(0, 2) {
+			b.abandoned.Add(1)
+			return nil, err
+		}
+		a := <-done
+		return a.result, a.err
+	}
 	select {
 	case a := <-done:
 		return a.result, a.err
 	case <-timer.C:
-		return nil, fmt.Errorf("%s did not answer within %s", call.Tool, d)
+		return giveUp(fmt.Errorf("%s did not answer within %s", call.Tool, d))
+	case <-ctx.Done():
+		return giveUp(fmt.Errorf("%s was still running when the chat stopped", call.Tool))
 	}
 }
 

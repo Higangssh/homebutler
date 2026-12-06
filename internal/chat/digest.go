@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -53,7 +55,14 @@ type digestState struct {
 	Slot string `json:"slot"`
 	// SentAt is when it was sent, for a person reading the file.
 	SentAt string `json:"sent_at"`
+	// Sent is every slot recently sent, Slot among them, newest first. A
+	// slot in it is never sent again, whatever the clock does.
+	Sent []string `json:"sent,omitempty"`
 }
+
+// digestKept is how many sent slots the state remembers: two weeks of
+// days, far past the hour a digest may be late.
+const digestKept = 14
 
 // slotFor is the latest scheduled time at or before now, in now's location.
 func (d DigestOptions) slotFor(now time.Time) time.Time {
@@ -64,7 +73,7 @@ func (d DigestOptions) slotFor(now time.Time) time.Time {
 	return s
 }
 
-// lastSlot reads the slot last sent. A missing file is no digest yet. A file
+// sentSlots reads the slots sent. A missing file is no digest yet. A file
 // that cannot be read is an error, and no digest is sent while it lasts:
 // one that cannot say what was sent cannot keep a restart from sending it
 // again.
@@ -72,48 +81,64 @@ func (d DigestOptions) slotFor(now time.Time) time.Time {
 // It is opened the way the audit log is: not through a symbolic link, not
 // blocking on a FIFO, and only as a regular file of a sensible size, so a
 // planted link cannot make it read another file and a pipe cannot hang it.
-func (b *Bot) lastSlot() (time.Time, error) {
+func (b *Bot) sentSlots() ([]time.Time, error) {
 	f, err := openNoFollow(b.digestPath, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return time.Time{}, nil
+		return nil, nil
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%s %w", b.digestPath, symlinkError(err))
+		return nil, fmt.Errorf("%s %w", b.digestPath, symlinkError(err))
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return time.Time{}, fmt.Errorf("%s is not a regular file", b.digestPath)
+		return nil, fmt.Errorf("%s is not a regular file", b.digestPath)
 	}
 	if info.Size() > digestStateMax {
-		return time.Time{}, fmt.Errorf("%s is %d bytes, too large to be a digest state file", b.digestPath, info.Size())
+		return nil, fmt.Errorf("%s is %d bytes, too large to be a digest state file", b.digestPath, info.Size())
 	}
 	data, err := io.ReadAll(io.LimitReader(f, digestStateMax))
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
 	var st digestState
 	if err := json.Unmarshal(data, &st); err != nil {
-		return time.Time{}, fmt.Errorf("%s is not a digest state file: %w", b.digestPath, err)
+		return nil, fmt.Errorf("%s is not a digest state file: %w", b.digestPath, err)
 	}
-	t, err := time.Parse(time.RFC3339, st.Slot)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("%s: slot %q: %w", b.digestPath, st.Slot, err)
+	var out []time.Time
+	for _, raw := range append([]string{st.Slot}, st.Sent...) {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, fmt.Errorf("%s: slot %q: %w", b.digestPath, raw, err)
+		}
+		out = append(out, t)
 	}
-	return t, nil
+	return out, nil
 }
 
-// saveSlot records a slot as sent: written to a temporary file 0600 beside
-// it and renamed over it, so a crash leaves the old state or the new one.
-func (b *Bot) saveSlot(slot time.Time) error {
+// saveSlot records a slot as sent beside the ones already sent: written to
+// a temporary file 0600 beside it and renamed over it, so a crash leaves the
+// old state or the new one.
+func (b *Bot) saveSlot(slot time.Time, sent []time.Time) error {
 	dir := filepath.Dir(b.digestPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(digestState{Slot: slot.Format(time.RFC3339), SentAt: b.now().Format(time.RFC3339)})
+	all := append([]time.Time{slot}, sent...)
+	sort.Slice(all, func(i, j int) bool { return all[i].After(all[j]) })
+	st := digestState{Slot: slot.Format(time.RFC3339), SentAt: b.now().Format(time.RFC3339)}
+	for _, t := range all {
+		if len(st.Sent) == digestKept {
+			break
+		}
+		if f := t.Format(time.RFC3339); !slices.Contains(st.Sent, f) {
+			st.Sent = append(st.Sent, f)
+		}
+	}
+	data, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
@@ -165,25 +190,33 @@ func (b *Bot) digestTick(ctx context.Context) bool {
 	if now.Sub(slot) > digestLate {
 		return false
 	}
-	last, err := b.lastSlot()
+	sent, err := b.sentSlots()
 	if err != nil {
 		b.logOnce("digest-state", "no digest is sent until the digest state can be read: %v", err)
 		return false
 	}
-	if last.After(now) {
-		// Only a slot already passed is ever recorded. One still to come
-		// would silence every digest until then, so it is not trusted: a
-		// clock that went back, or a file that was not written here.
-		b.logOnce("digest-future:"+last.String(), "%s records a digest at %s, which has not come yet; ignoring it",
-			b.digestPath, last.Format(time.RFC3339))
-		last = time.Time{}
-	}
-	if !last.Before(slot) {
-		return false
+	// A slot is sent once: not when it is recorded, and not when a later
+	// slot that has already come is, as after at was moved later in the
+	// day. A recorded slot still to come blocks nothing: only a passed slot
+	// is ever recorded, so it is a clock that went back or a file not
+	// written here, and trusting it would silence every digest until then.
+	var last time.Time
+	for _, t := range sent {
+		switch {
+		case t.Equal(slot):
+			return false
+		case t.After(now):
+			b.logOnce("digest-future:"+t.String(), "%s records a digest at %s, which has not come yet; it does not stop the digests before it",
+				b.digestPath, t.Format(time.RFC3339))
+		case t.After(slot):
+			return false
+		case t.After(last):
+			last = t
+		}
 	}
 	// Recorded first: a digest that may not have gone out is better than
 	// one that goes out on every restart.
-	if err := b.saveSlot(slot); err != nil {
+	if err := b.saveSlot(slot, sent); err != nil {
 		b.logOnce("digest-save", "no digest is sent until its state can be saved: %v", err)
 		return false
 	}
