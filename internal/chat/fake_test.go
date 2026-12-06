@@ -67,9 +67,12 @@ type queued struct {
 }
 
 type sentMessage struct {
-	ChatID    int64          `json:"chat_id"`
-	MessageID int64          `json:"message_id"`
-	Text      string         `json:"text"`
+	ChatID    int64 `json:"chat_id"`
+	MessageID int64 `json:"message_id"`
+	// Text is the message as it reads on the phone, its markup parsed;
+	// HTML is what was sent.
+	Text      string         `json:"-"`
+	HTML      string         `json:"text"`
 	ParseMode string         `json:"parse_mode"`
 	Markup    *tgKeyboard    `json:"reply_markup"`
 	Preview   map[string]any `json:"link_preview_options"`
@@ -102,6 +105,7 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 	case "sendMessage":
 		var m sentMessage
 		_ = json.Unmarshal(body, &m)
+		m.Text = f.parse(m)
 		f.mu.Lock()
 		if f.failSends > 0 {
 			f.failSends--
@@ -123,6 +127,7 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 	case "editMessageText":
 		var m sentMessage
 		_ = json.Unmarshal(body, &m)
+		m.Text = f.parse(m)
 		f.mu.Lock()
 		fail := f.failEdits
 		if !fail {
@@ -520,4 +525,25 @@ func (h *harness) proposal() (sentMessage, string) {
 	}
 	h.t.Fatal("no proposal was sent")
 	return sentMessage{}, ""
+}
+
+// parse is what Telegram does with a message under parse_mode HTML, as
+// strictly as this package needs: only the tags it writes, without
+// attributes, every one closed in order, only the entities Telegram reads,
+// and no more than 4096 characters once parsed. Anything else fails the
+// test, as Telegram would refuse the message. It returns the text as it
+// reads.
+func (f *fakeTelegram) parse(m sentMessage) string {
+	if m.ParseMode != "HTML" {
+		f.t.Errorf("a message was sent with parse_mode %q, not HTML: %q", m.ParseMode, m.HTML)
+		return m.HTML
+	}
+	text, err := parseTelegramHTML(m.HTML)
+	if err != nil {
+		f.t.Errorf("Telegram would refuse this message: %v\n%s", err, m.HTML)
+	}
+	if n := utf16Len(text); n > telegramMaxText {
+		f.t.Errorf("a message is %d characters once parsed, over Telegram's %d", n, telegramMaxText)
+	}
+	return text
 }

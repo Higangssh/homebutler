@@ -471,6 +471,7 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 			}
 
 			incCh := make(chan watch.Incident, 64)
+			lines := newStateLines()
 
 			// Generic command runner for systemd/pm2 (non-docker)
 			genericRunner := func(name string, args ...string) (string, error) {
@@ -627,11 +628,21 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 					}
 					fmt.Println(alerts.FormatEvent(e))
 					if providers != nil && !providers.IsEmpty() {
-						_ = alerts.NotifyAll(providers, alerts.NotifyEvent{
+						// The terminal line above pads its columns; a chat
+						// app shows the readable title instead. Details stays
+						// that line, as the webhook payload has always
+						// carried it.
+						event := alerts.NotifyEvent{
 							RuleName: e.Resource,
 							Status:   e.Severity,
 							Details:  e.Message,
+							Title:    e.Title(),
 							Time:     e.Time.Format(time.RFC3339),
+						}
+						lines.route(e, providers, dockerTargets, notifier, func(to *alerts.NotifyConfig) {
+							if to != nil && !to.IsEmpty() {
+								_ = alerts.NotifyAll(to, event)
+							}
 						})
 					}
 				case msg, ok := <-ruleCh:
@@ -1008,4 +1019,62 @@ func alertsLoadWarning(err error) string {
 		msg += fmt.Sprintf(" (notification channels in %s are skipped too)", fileErr.path)
 	}
 	return msg
+}
+
+// stateLines decides where the watcher's container state lines go. Every
+// channel, as always, with one exception, decided without timers: when the
+// chat covers notify.telegram.chat_id and the container is on the docker
+// watch list, Telegram does not get "web is restarting" or the "web is
+// running again" that ends it. A container restarting itself is a crash the
+// incident path reports, under watch.notify's notify_on and cooldown, which
+// is what the user set for hearing about those. Every state that means it
+// stays down or is stuck, exited, dead, paused, created, still goes to
+// Telegram, even when the chat has said so too: a container that is down for
+// good is never left silent.
+type stateLines struct {
+	mu sync.Mutex
+	// last is each watched container's last state line, so a "running
+	// again" goes where the line it ends went.
+	last map[string]string
+}
+
+func newStateLines() *stateLines {
+	return &stateLines{last: map[string]string{}}
+}
+
+func (s *stateLines) route(e alerts.Event, providers *alerts.NotifyConfig, docker []watch.Target, n *watch.WatchNotifier, send func(*alerts.NotifyConfig)) {
+	name, isContainer := strings.CutPrefix(e.Resource, "container:")
+	if providers == nil || providers.Telegram == nil || !isContainer || n == nil || n.Chat == nil || n.CoveredChat == 0 || !watchedDocker(name, docker) {
+		send(providers)
+		return
+	}
+	rest := *providers
+	rest.Telegram = nil
+
+	s.mu.Lock()
+	var restarting bool
+	if e.Severity == "ok" {
+		restarting = s.last[name] == "restarting"
+		delete(s.last, name)
+	} else {
+		_, state, _ := strings.Cut(e.Message, "' is ")
+		s.last[name] = state
+		restarting = state == "restarting"
+	}
+	s.mu.Unlock()
+
+	if restarting {
+		send(&rest)
+		return
+	}
+	send(providers)
+}
+
+func watchedDocker(name string, docker []watch.Target) bool {
+	for _, t := range docker {
+		if t.EffectiveUnit() == name {
+			return true
+		}
+	}
+	return false
 }

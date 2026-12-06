@@ -231,11 +231,27 @@ alerts:
   cpu: 80
   memory: 70
   disk: 85
+  sustain: 1m       # how long a level has to hold before it is reported; 0s reports every change
 ```
+
+A threshold is reported once CPU, memory or a disk has stayed at the new
+level for `sustain`, one minute by default, judged over every sample in that
+time, and so is its recovery. Readings that stay at or above warning for the
+whole minute are reported at the lowest level they all reached, even when they
+flip between warning and critical. One sample over the threshold from a build,
+or one under it, sends nothing, and neither does a sawtooth that drops back
+under warning within every minute. With an `--interval` longer than `sustain`,
+it takes two samples. `0s` reports every change at once.
 
 ### Containers stopping and starting
 
-`watch start` and `alerts --watch` also tell you when a container stops and when it comes back. They report the change, not the state. A container that stays stopped is reported once, when it stops, and once more if it is already stopped when the watcher starts. It is not reported again on every check. Each later stop and start is a new change, and each is reported.
+`watch start` and `alerts --watch` also tell you when a container stops and when it comes back. They report the change, not the state. A container that stays stopped is reported once, when it stops, and once more if it is already stopped when the watcher starts. It is not reported again on every check. Each later stop and start is a new change, and each is reported. What a restart
+or stop homebutler itself performed did, from the chat, MCP, the dashboard,
+`homebutler docker restart` or an alert rule, is not: the death of the run that
+was going when it began, and the start it set, are not an incident, an alert or
+a flapping restart. The death of the run a restart started, however soon, a
+death after restarting a container that was already down, and one during a
+restart that failed, are.
 
 A container you stop on purpose, such as one a cron job stops every night, therefore notifies you every time it does. List it under `ignore`, and neither its stopping nor its recovery is reported:
 

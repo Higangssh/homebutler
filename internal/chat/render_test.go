@@ -5,42 +5,76 @@ import (
 	"testing"
 )
 
-func TestFitMessageKeepsToTelegramsLimit(t *testing.T) {
-	cases := map[string]string{
-		"ascii":       strings.Repeat("a", 10000),
-		"two units":   strings.Repeat("🐳", 3000), // each is a surrogate pair
-		"mixed":       strings.Repeat("é🐳x", 2000),
-		"exact limit": strings.Repeat("b", telegramMaxText),
+func TestFitHTMLKeepsToTelegramsLimit(t *testing.T) {
+	cases := map[string]htmlText{
+		"ascii":        esc(strings.Repeat("a", 10000)),
+		"two units":    esc(strings.Repeat("🐳", 3000)), // each is a surrogate pair
+		"mixed":        esc(strings.Repeat("é🐳x", 2000)),
+		"exact limit":  esc(strings.Repeat("b", telegramMaxText)),
+		"entities":     esc(strings.Repeat("a&<b>", 3000)),
+		"open tags":    "<b>" + bold("title") + "</b>\n" + pre(strings.Repeat("log line & <tag>\n", 600)),
+		"nested":       "<b><i>" + esc(strings.Repeat("x", 5000)) + "</i></b>",
+		"entity limit": esc(strings.Repeat("&", telegramMaxText)),
+		"entity off 1": esc("x" + strings.Repeat("&", telegramMaxText)),
+		"entity off 2": esc("xy" + strings.Repeat("&", telegramMaxText)),
+		"entity off 3": esc("xyz" + strings.Repeat("<", telegramMaxText)),
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
-			out := fitMessage(in)
-			if n := utf16Len(out); n > telegramMaxText {
-				t.Fatalf("%d UTF-16 units, limit %d", n, telegramMaxText)
+			out := fitHTML(in)
+			text, err := parseTelegramHTML(string(out))
+			if err != nil {
+				t.Fatalf("the cut broke the markup: %v", err)
 			}
-			if utf16Len(in) <= telegramMaxText {
+			if n := utf16Len(text); n > telegramMaxText {
+				t.Fatalf("%d UTF-16 units once parsed, limit %d", n, telegramMaxText)
+			}
+			if visibleLen(in) <= telegramMaxText {
 				if out != in {
 					t.Fatal("a message that fits was changed")
 				}
 				return
 			}
-			if !strings.HasSuffix(out, truncatedNote) {
+			if !strings.HasSuffix(text, truncatedNote) {
 				t.Fatal("a cut message does not say it was cut")
 			}
-			if !strings.HasPrefix(in, strings.TrimSuffix(out, truncatedNote)) {
+			whole, _ := parseTelegramHTML(string(in))
+			if !strings.HasPrefix(whole, strings.TrimSuffix(text, truncatedNote)) {
 				t.Fatal("cut somewhere other than the end, or mid-character")
 			}
 		})
 	}
 }
 
-// Messages go out without a parse mode, so markup in a container name or a
-// log line is shown as typed rather than read as markup.
-func TestRenderedOutputIsSentAsTyped(t *testing.T) {
+// Markup in anything that is not this package's own reads as typed: a
+// container name, a command, a model's words, a log line.
+func TestUntrustedTextReadsAsTyped(t *testing.T) {
+	for _, in := range []string{
+		"<b>x</b>",
+		`<a href="https://evil.example">tap</a>`,
+		"Tom & Jerry",
+		"<b>unclosed",
+		"</pre></b> after",
+		"&amp; already escaped",
+		"<script>alert(1)</script>",
+	} {
+		for _, markup := range []htmlText{esc(in), bold(in), italic(in), code(in), pre(in)} {
+			text, err := parseTelegramHTML(string(markup))
+			if err != nil {
+				t.Fatalf("%q: %v", markup, err)
+			}
+			if text != in {
+				t.Errorf("%q reads as %q", in, text)
+			}
+		}
+	}
+}
+
+func TestCommandWithMarkupIsRefusedAsTyped(t *testing.T) {
 	h := newHarness(t, "destructive")
 	h.deliver(message(alice, aliceDM, "/restart <b>x</b>"))
 	sent := h.tg.sentMessages()
-	if len(sent) != 1 || sent[0].ParseMode != "" || !strings.Contains(sent[0].Text, "<b>x</b>") {
+	if len(sent) != 1 || sent[0].ParseMode != "HTML" || !strings.Contains(sent[0].Text, "<b>x</b>") {
 		t.Fatalf("got %+v", sent)
 	}
 }

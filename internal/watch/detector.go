@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -18,6 +19,9 @@ type InspectResult struct {
 	RestartCount int    `json:"restart_count"`
 	StartedAt    string `json:"started_at"`
 	Running      bool   `json:"running"`
+	// Status is docker's word for the state: running, restarting, exited
+	// and the rest. Running is true while a policy restart is backing off.
+	Status string `json:"status,omitempty"`
 }
 
 type RestartEvent struct {
@@ -29,7 +33,7 @@ type RestartEvent struct {
 
 func InspectContainer(name string) (*InspectResult, error) {
 	out, err := util.DockerCmd("inspect",
-		"--format", `{"restart_count":{{.RestartCount}},"started_at":"{{.State.StartedAt}}","running":{{.State.Running}}}`,
+		"--format", `{"restart_count":{{.RestartCount}},"started_at":"{{.State.StartedAt}}","running":{{.State.Running}},"status":"{{.State.Status}}"}`,
 		name)
 	if err != nil {
 		return nil, fmt.Errorf("docker inspect %s: %w", name, err)
@@ -144,7 +148,7 @@ func CheckTargets(dir string, keep int) (RunResult, error) {
 			// no baseline for this container, so this check sets one.
 			prev = nil
 		}
-		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] {
+		if ev := DetectRestart(prev, curr); ev != nil && !recorded[name] && !askedFor(name, prev, ev, curr.Status) {
 			recorded[name] = true
 			postLogs := captureLogsFunc(name, "100")
 			inc := Incident{
@@ -208,4 +212,29 @@ type WatchAddResult struct {
 type WatchRemoveResult struct {
 	Container string `json:"container"`
 	Removed   bool   `json:"removed"`
+}
+
+// askedFor reports whether a restart watch check found is one homebutler
+// performed, which is not an incident: the container's status is running, on
+// a run that started inside that restart, and its restart count is 0. Docker
+// counts from 0 again after a restart someone asked for, so a count above 0
+// is the policy restarting it after a crash since then.
+//
+// And the run it replaced has to be the one this check saw last: a crash
+// before the restart, which the policy restarted or which left it down,
+// changed the run first, and is reported.
+func askedFor(name string, prev *ContainerState, ev *RestartEvent, status string) bool {
+	if prev == nil || status != "running" || ev.RestartCount != 0 {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, ev.CurrStarted)
+	if err != nil {
+		return false
+	}
+	prevRun, err := time.Parse(time.RFC3339Nano, prev.StartedAt)
+	if err != nil {
+		return false
+	}
+	_, ok := deliberate.Started(name, prevRun, at)
+	return ok
 }

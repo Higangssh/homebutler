@@ -21,8 +21,10 @@ const DefaultAPIURL = "https://api.telegram.org"
 // The Bot API types, cut down to the fields this package reads.
 
 type tgUser struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username,omitempty"`
+	ID        int64  `json:"id"`
+	Username  string `json:"username,omitempty"`
+	FirstName string `json:"first_name,omitempty"`
+	LastName  string `json:"last_name,omitempty"`
 }
 
 // chatPrivate is the only chat type the chat answers in. In a group, every
@@ -235,8 +237,10 @@ func (c *client) getMe(ctx context.Context) (string, error) {
 // read it, and when.
 var noPreview = map[string]bool{"is_disabled": true}
 
-func (c *client) sendMessage(ctx context.Context, chatID int64, text string, kb *tgKeyboard) (int64, error) {
-	params := map[string]any{"chat_id": chatID, "text": text, "link_preview_options": noPreview}
+// sendMessage sends markup this package wrote, cut to fit. parse_mode is
+// HTML on every message and edit; see html.go for why that is safe.
+func (c *client) sendMessage(ctx context.Context, chatID int64, text htmlText, kb *tgKeyboard) (int64, error) {
+	params := map[string]any{"chat_id": chatID, "text": string(fitHTML(text)), "parse_mode": "HTML", "link_preview_options": noPreview}
 	if kb != nil {
 		params["reply_markup"] = kb
 	}
@@ -250,8 +254,8 @@ func (c *client) sendMessage(ctx context.Context, chatID int64, text string, kb 
 // editMessageText replaces a message's text. A nil keyboard removes the
 // buttons, which is what an answered proposal needs: a button left on a
 // message that can no longer do anything invites a press that will be refused.
-func (c *client) editMessageText(ctx context.Context, chatID, messageID int64, text string, kb *tgKeyboard) error {
-	params := map[string]any{"chat_id": chatID, "message_id": messageID, "text": text, "link_preview_options": noPreview}
+func (c *client) editMessageText(ctx context.Context, chatID, messageID int64, text htmlText, kb *tgKeyboard) error {
+	params := map[string]any{"chat_id": chatID, "message_id": messageID, "text": string(fitHTML(text)), "parse_mode": "HTML", "link_preview_options": noPreview}
 	if kb != nil {
 		params["reply_markup"] = kb
 	} else {

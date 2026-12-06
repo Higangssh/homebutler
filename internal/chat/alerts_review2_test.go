@@ -58,10 +58,10 @@ func TestAlertsForOneTargetKeepTheirOrder(t *testing.T) {
 	for _, m := range h.alertMessages() {
 		order = append(order, firstLine(m.Text))
 	}
-	if !strings.HasPrefix(order[0], "pve (proxmox) recovered") {
+	if !strings.HasPrefix(order[0], "🟢 pve recovered") {
 		t.Errorf("the other target waited behind the slow one: %q", order)
 	}
-	if !strings.Contains(order[1], "nextcloud (docker) restarted") || !strings.Contains(order[2], "nextcloud (docker) recovered") {
+	if !strings.Contains(order[1], "nextcloud crashed") || !strings.Contains(order[2], "nextcloud recovered") {
 		t.Errorf("one target's alerts out of order: %q", order)
 	}
 }

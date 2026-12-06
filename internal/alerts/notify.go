@@ -20,6 +20,8 @@ type NotifyEvent struct {
 	Action   string `json:"action"`
 	Result   string `json:"result"`
 	Time     string `json:"time"`
+	// Title is the event in one readable line, for the channels' heading.
+	Title string `json:"title,omitempty"`
 }
 
 // NotifyAll sends the event to all configured providers.
@@ -72,5 +74,6 @@ func toEvent(event NotifyEvent) notify.Event {
 		Action:  event.Action,
 		Result:  event.Result,
 		Time:    t,
+		Title:   event.Title,
 	}
 }

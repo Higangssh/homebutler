@@ -678,8 +678,14 @@ func (b *Bot) note(key string, e Entry) {
 	}
 }
 
+// reply sends plain text, escaped: anything a model, a tool or a person
+// wrote reads as written.
 func (b *Bot) reply(ctx context.Context, chatID int64, text string) {
-	if _, err := b.api.sendMessage(ctx, chatID, fitMessage(text), nil); err != nil {
+	b.replyHTML(ctx, chatID, esc(text))
+}
+
+func (b *Bot) replyHTML(ctx context.Context, chatID int64, text htmlText) {
+	if _, err := b.api.sendMessage(ctx, chatID, text, nil); err != nil {
 		b.logf("could not answer: %v", err)
 	}
 }
@@ -766,7 +772,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 				"Anything else is answered by %s %s, which calls these same tools. It can propose a change for you to approve, and cannot run one itself.",
 				b.model.Provider, b.model.Model)
 		}
-		b.reply(ctx, chatID, help+fmt.Sprintf("\n\nchat.max_risk is %s: anything classed above it is refused.", b.maxRisk))
+		b.replyHTML(ctx, chatID, renderHelp(help+fmt.Sprintf("\n\nchat.max_risk is %s: anything classed above it is refused.", b.maxRisk)))
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionAllowed})
 	case "/new":
 		if b.llm == nil {
@@ -990,7 +996,7 @@ func (b *Bot) vet(tool string, args map[string]any, command string) verdict {
 
 // request runs a read and proposes anything above one. Every path through it
 // writes one audit entry, and nothing above read gets past a failed one.
-func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, args map[string]any, render func(any) string) {
+func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, args map[string]any, render func(any) htmlText) {
 	user, chatID := m.From.ID, m.Chat.ID
 	entry := Entry{UserID: user, ChatID: chatID, Command: command, Tool: tool}
 	v := b.vet(tool, args, command)
@@ -1009,28 +1015,46 @@ func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, a
 	}
 
 	entry.Decision = DecisionAllowed
-	var out string
+	var out htmlText
 	result, err := b.tools.Execute(call)
 	if err != nil {
 		text := mcp.ErrorText(err)
-		out = fmt.Sprintf("%s failed: %s", command, text)
+		out = "❌ " + bold(command+" failed") + "\n" + esc(text)
 		entry.Error = text
 	} else {
 		if render == nil {
-			render = jsonText
+			render = renderJSON
 		}
 		out = render(result)
-		entry.Result = firstLine(out)
+		entry.Result = firstLine(plainText(out))
 	}
 	// A read has already happened; it is answered, and the answer says the
 	// record of it is missing.
 	if err := b.record(entry); err != nil {
-		out += "\n\nThis was not written to the audit log: " + err.Error()
+		out += "\n\n" + italic("This was not written to the audit log: "+err.Error())
 	}
-	b.reply(ctx, chatID, out)
+	b.replyHTML(ctx, chatID, out)
 }
 
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 	return line
+}
+
+// renderHelp sets the help as a phone reads it: its first line bold, each
+// command in code with what it does beside it.
+func renderHelp(text string) htmlText {
+	var h htmlBuilder
+	for i, line := range strings.Split(text, "\n") {
+		cmd, what, isCmd := strings.Cut(line, " — ")
+		switch {
+		case i == 0:
+			h.line(bold(line))
+		case isCmd && strings.HasPrefix(cmd, "/"):
+			h.line(code(cmd), esc(" — "+what))
+		default:
+			h.line(esc(line))
+		}
+	}
+	return h.String()
 }

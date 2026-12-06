@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -300,11 +301,40 @@ func ActionStatuses() []ActionStatus {
 	return []ActionStatus{ActionOK}
 }
 
+// runningSince is when a container's running run started, for the record
+// of an action on it: the run the action is meant to end. Zero when its
+// status is anything but running — stopped, paused, or restarting in a
+// policy's backoff, which .State.Running still calls running — or when it
+// cannot be read, so no death is excused by guess.
+func runningSince(name string) time.Time {
+	out, err := util.DockerCmd("inspect", "-f", "{{.State.Status}}|{{.State.StartedAt}}", name)
+	if err != nil {
+		return time.Time{}
+	}
+	return runningFrom(out)
+}
+
+// runningFrom reads "status|startedAt" as runningSince wants it.
+func runningFrom(out string) time.Time {
+	status, started, _ := strings.Cut(strings.TrimSpace(out), "|")
+	if status != "running" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, started)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
 func Restart(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
+	// Recorded so the watcher does not report this restart as a crash.
+	done := deliberate.Begin("restart", name, runningSince(name))
 	out, err := util.DockerCmd("restart", name)
+	done(err == nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to restart %s: %s", name, out)
 	}
@@ -315,7 +345,9 @@ func Stop(name string) (*ActionResult, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid container name: %s", name)
 	}
+	done := deliberate.Begin("stop", name, runningSince(name))
 	out, err := util.DockerCmd("stop", name)
+	done(err == nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stop %s: %s", name, out)
 	}

@@ -44,6 +44,8 @@ type approval struct {
 	via      string
 	provider string
 	model    string
+	// asker is who asked, as displayName shows them.
+	asker string
 }
 
 // stamp marks an entry about this approval with where it came from.
@@ -108,15 +110,81 @@ func humanDuration(d time.Duration) string {
 }
 
 // proposalText is what a person approves. Everything in it was checked by
-// request to be shown whole and as typed.
-func (b *Bot) proposalText(p *approval) string {
-	args := showArgs(p.call.Args)
+// request to be shown whole and as typed, and is escaped here: the tool and
+// its arguments in a preformatted block, so nothing in a value can read as
+// part of the proposal around it.
+func (b *Bot) proposalText(p *approval) htmlText {
+	var h htmlBuilder
 	if p.via == viaModel {
-		return fmt.Sprintf("Proposed by the model: %s\nArguments:\n%s\nRisk: %s\nFrom %d's message: %s\nOnly they can answer, within %s.",
-			p.call.Tool, args, p.call.Risk, p.userID, quoteForProposal(p.command), humanDuration(b.ttl))
+		h.line("🤖 ", bold("The model proposes "+p.call.Tool))
+	} else {
+		h.line("🛠 ", bold("Approve "+p.call.Tool+"?"))
 	}
-	return fmt.Sprintf("Proposed: %s\nArguments:\n%s\nRisk: %s\nAsked by %d with %s. Only they can answer, within %s.",
-		p.call.Tool, args, p.call.Risk, p.userID, p.command, humanDuration(b.ttl))
+	h.line(pre(p.call.Tool + "\n" + showArgs(p.call.Args)))
+	h.line(esc("Risk: "), bold(string(p.call.Risk)))
+	who := p.asker
+	if who == "" {
+		who = strconv.FormatInt(p.userID, 10)
+	}
+	if p.via == viaModel {
+		h.line(esc("From "), bold(who), esc("'s message: "+quoteForProposal(p.command)))
+	} else if strings.HasPrefix(p.command, "/") {
+		h.line(esc("Asked by "), bold(who), esc(" with "), code(p.command))
+	} else {
+		h.line(esc("Asked by "), bold(who), esc(" with "+p.command+"."))
+	}
+	h.line(italic("Only they can answer, within " + humanDuration(b.ttl) + "."))
+	return h.String()
+}
+
+// displayName is a person as a message shows them: first and last name and
+// @username from Telegram, or their user ID when there is neither. A name is
+// whatever the person typed into Telegram, so it is put on one line, cut to
+// 40 characters and has every character that would not show as itself
+// escaped by code point, the same rule the audit log follows; a username is
+// shown only when it is the plain name Telegram allows.
+func displayName(u *tgUser) string {
+	if u == nil {
+		return ""
+	}
+	name := readable(clip(strings.Join(strings.Fields(u.FirstName+" "+u.LastName), " "), 40))
+	user := ""
+	if u.Username != "" && plainName(u.Username) && len(u.Username) <= 32 {
+		user = "@" + u.Username
+	}
+	switch {
+	case name != "" && user != "":
+		return name + " (" + user + ")"
+	case name != "":
+		return name
+	case user != "":
+		return user
+	}
+	return strconv.FormatInt(u.ID, 10)
+}
+
+// outcomeText is what an approved call came to, in a sentence where the
+// tool's result has one.
+func outcomeText(tool string, result any, err error) htmlText {
+	verb := map[string][2]string{
+		"docker_restart": {"Restarted", "Restart"},
+		"docker_stop":    {"Stopped", "Stop"},
+	}[tool]
+	if err != nil {
+		what := tool
+		if verb[1] != "" {
+			what = verb[1]
+		}
+		return "❌ " + bold(what+" failed:") + " " + esc(mcp.ErrorText(err))
+	}
+	var r struct {
+		Container string `json:"container"`
+		Status    string `json:"status"`
+	}
+	if verb[0] != "" && decode(result, &r) == nil && r.Container != "" {
+		return "✅ " + esc(verb[0]+" ") + bold(r.Container) + "."
+	}
+	return "✅ " + esc("It ran and returned:") + "\n" + renderJSON(result)
 }
 
 // showArgs is the arguments as a block of their own: one argument a line,
@@ -183,13 +251,14 @@ func (b *Bot) propose(ctx context.Context, m *tgMessage, command string, call mc
 	if via == viaModel {
 		p.via, p.provider, p.model = viaModel, b.model.Provider, b.model.Model
 	}
+	p.asker = displayName(m.From)
 
 	entry.Decision, entry.Approval = DecisionProposed, id
 	if err := b.record(p.stamp(entry)); err != nil {
 		b.reply(ctx, p.chatID, "Not proposed: "+auditDown+". ("+err.Error()+")")
 		return "", false
 	}
-	msgID, err := b.api.sendMessage(ctx, p.chatID, fitMessage(b.proposalText(p)), stageOneKeyboard(id))
+	msgID, err := b.api.sendMessage(ctx, p.chatID, b.proposalText(p), stageOneKeyboard(id))
 	if err != nil {
 		b.logf("could not send a proposal: %v", err)
 		entry.Decision, entry.Error = DecisionRefused, "the proposal could not be sent"
@@ -210,8 +279,8 @@ func (b *Bot) answer(ctx context.Context, id, text string) {
 	}
 }
 
-func (b *Bot) edit(ctx context.Context, p *approval, text string, kb *tgKeyboard) error {
-	err := b.api.editMessageText(ctx, p.chatID, p.messageID, fitMessage(text), kb)
+func (b *Bot) edit(ctx context.Context, p *approval, text htmlText, kb *tgKeyboard) error {
+	err := b.api.editMessageText(ctx, p.chatID, p.messageID, text, kb)
 	if err != nil {
 		b.logf("could not update the proposal: %v", err)
 	}
@@ -220,9 +289,9 @@ func (b *Bot) edit(ctx context.Context, p *approval, text string, kb *tgKeyboard
 
 // settle edits a proposal to its outcome, and sends the outcome as a new
 // message when the edit fails, so it is never only in the audit log.
-func (b *Bot) settle(ctx context.Context, p *approval, text string) {
+func (b *Bot) settle(ctx context.Context, p *approval, text htmlText) {
 	if err := b.edit(ctx, p, text, nil); err != nil {
-		b.reply(ctx, p.chatID, text)
+		b.replyHTML(ctx, p.chatID, text)
 	}
 }
 
@@ -290,7 +359,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 	switch action {
 	case actionDecline:
 		p.state = DecisionDeclined
-		b.settle(ctx, p, b.proposalText(p)+fmt.Sprintf("\n\nDeclined by %d. Nothing was run.", user))
+		b.settle(ctx, p, b.proposalText(p)+"\n\n🚫 "+esc("Declined by ")+bold(displayName(&q.From))+esc(". Nothing was run."))
 		b.answer(ctx, q.ID, "Declined.")
 		entry.Decision = DecisionDeclined
 		_ = b.record(entry)
@@ -335,23 +404,22 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 		// cannot see the proposal. Its buttons would stay on, answering
 		// "already approved" to a call nobody knows the outcome of.
 		if r := recover(); r != nil {
-			b.settle(ctx, p, b.proposalText(p)+fmt.Sprintf(
-				"\n\nApproved by %d, and it stopped with an internal error. It may have partly run; check before trying again.", user))
+			b.settle(ctx, p, b.proposalText(p)+"\n\n❌ "+esc("Approved by ")+bold(displayName(&q.From))+
+				esc(", and it stopped with an internal error. It may have partly run; check before trying again."))
 			panic(r)
 		}
 	}()
 	result, err := b.tools.Execute(p.call)
 	if err != nil {
 		text := mcp.ErrorText(err)
-		b.settle(ctx, p, b.proposalText(p)+fmt.Sprintf("\n\nApproved by %d, and it failed: %s", user, text))
+		b.settle(ctx, p, b.proposalText(p)+"\n\n"+esc("Approved by ")+bold(displayName(&q.From))+esc(".")+"\n"+outcomeText(p.call.Tool, nil, err))
 		entry.Error = text
 		_ = b.record(entry)
 		b.noteOutcome(p, "was approved by the user and failed: "+text, nil)
 		return
 	}
-	out := jsonText(result)
-	b.settle(ctx, p, b.proposalText(p)+fmt.Sprintf("\n\nApproved by %d and ran.\n%s", user, out))
-	entry.Result = strings.Join(strings.Fields(out), " ")
+	b.settle(ctx, p, b.proposalText(p)+"\n\n"+esc("Approved by ")+bold(displayName(&q.From))+esc(".")+"\n"+outcomeText(p.call.Tool, result, nil))
+	entry.Result = strings.Join(strings.Fields(jsonText(result)), " ")
 	_ = b.record(entry)
 	b.noteOutcome(p, "was approved by the user and ran", result)
 }
@@ -368,7 +436,7 @@ func (b *Bot) firstConfirmation(ctx context.Context, q *tgCallbackQuery, p *appr
 		b.reply(ctx, p.chatID, "Not run: "+auditDown+". The proposal is still waiting. ("+err.Error()+")")
 		return
 	}
-	if err := b.edit(ctx, p, b.proposalText(p)+"\n\nApproved once. This is destructive: press Confirm to run it.",
+	if err := b.edit(ctx, p, b.proposalText(p)+"\n\n⚠️ "+bold("Approved once.")+esc(" This is destructive: press Confirm to run it."),
 		stageTwoKeyboard(p.id, p.call.Tool)); err != nil {
 		b.answer(ctx, q.ID, "Could not show the confirmation, so nothing changed. Press Approve again.")
 		entry.Decision, entry.Error = DecisionRefused, "the confirmation could not be shown"
@@ -382,7 +450,7 @@ func (b *Bot) firstConfirmation(ctx context.Context, q *tgCallbackQuery, p *appr
 // expire ends a waiting approval. The caller holds the lock.
 func (b *Bot) expire(ctx context.Context, p *approval, outcome, why string) {
 	p.state = DecisionExpired
-	_ = b.edit(ctx, p, b.proposalText(p)+"\n\n"+outcome, nil)
+	_ = b.edit(ctx, p, b.proposalText(p)+"\n\n⌛ "+esc(outcome), nil)
 	_ = b.record(p.stamp(Entry{UserID: p.userID, ChatID: p.chatID, Command: p.command, Tool: p.call.Tool,
 		Args: argsJSON(p.call.Args), Risk: string(p.call.Risk), Decision: DecisionExpired, Approval: p.id, Error: why}))
 	b.noteOutcome(p, "expired without an answer and did not run", nil)

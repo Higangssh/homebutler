@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/system"
+	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // Event represents a single alert event fired by the watcher.
@@ -19,6 +21,35 @@ type Event struct {
 	Resource string    `json:"resource"` // "cpu", "memory", "disk:/mount", "container:name"
 	Message  string    `json:"message"`
 	Current  float64   `json:"current,omitempty"`
+	// Label and Threshold name what was measured and the level it was
+	// held against, for a title a phone can read. Empty for a container.
+	Label     string  `json:"label,omitempty"`
+	Threshold float64 `json:"threshold,omitempty"`
+}
+
+// Title is the event as one line for a chat app or a push notification:
+// what it is about and where it stands, without the terminal's column
+// padding. "CPU at 91% (threshold 90%)", "CPU back to 10%", "web is
+// restarting".
+func (e Event) Title() string {
+	if name, ok := strings.CutPrefix(e.Resource, "container:"); ok {
+		if e.Severity == string(LevelOK) {
+			return name + " is running again"
+		}
+		_, state, found := strings.Cut(e.Message, "' is ")
+		if !found {
+			state = "down"
+		}
+		return name + " is " + state
+	}
+	label := e.Label
+	if label == "" {
+		label = e.Resource
+	}
+	if e.Severity == string(LevelOK) {
+		return fmt.Sprintf("%s back to %.0f%%", label, e.Current)
+	}
+	return fmt.Sprintf("%s at %.0f%% (threshold %.0f%%)", label, e.Current, e.Threshold)
 }
 
 // WatchConfig holds watcher parameters.
@@ -43,23 +74,102 @@ func DefaultWatchConfig() WatchConfig {
 type prevState struct {
 	resources  map[string]string // resource -> last severity
 	containers map[string]string // container name -> last status
+	// history is each resource's recent samples, for alerts.sustain.
+	history map[string][]sample
+	// asked holds containers whose last change down was a restart or stop
+	// homebutler performed, so their coming back is not reported either.
+	// The time is the death that was excused, as docker recorded it.
+	asked map[string]time.Time
 }
 
 func newPrevState() *prevState {
 	return &prevState{
 		resources:  make(map[string]string),
 		containers: make(map[string]string),
+		asked:      make(map[string]time.Time),
+		history:    make(map[string][]sample),
 	}
 }
 
-// changed returns true if the severity for a resource changed.
-func (p *prevState) changed(resource, severity string) bool {
-	prev, exists := p.resources[resource]
-	p.resources[resource] = severity
+type sample struct {
+	at    time.Time
+	level int
+	value float64
+}
+
+// levelRank orders the levels, so a stretch of samples can be read as the
+// level it never fell below and the level it never rose above.
+var levelRank = map[string]int{string(LevelOK): 0, string(LevelWarning): 1, string(LevelCritical): 2}
+var rankLevel = []string{string(LevelOK), string(LevelWarning), string(LevelCritical)}
+
+// settled reports a resource's level once it has held for sustain, and
+// records it as reported. Held means every sample over the last sustain:
+// a resource reported ok whose readings stayed at or above warning for the
+// whole time is reported at the lowest level they all reached, even when
+// they flipped between warning and critical; one reported critical whose
+// readings stayed below critical is reported at the highest level they all
+// stayed under. A level that comes and goes inside sustain, such as one
+// sample from a build, is not reported, going up or coming back; nor is a
+// sawtooth that drops back to ok within every sustain. Zero sustain reports
+// every change at once, as before.
+//
+// The reading it returns is the latest one at the level reported, so the
+// message never says a reading that belongs to another level.
+func (p *prevState) settled(resource, severity string, value float64, now time.Time, sustain time.Duration) (string, float64, bool) {
+	reported, exists := p.resources[resource]
 	if !exists {
-		return severity != "ok"
+		reported = string(LevelOK)
 	}
-	return prev != severity
+	if sustain <= 0 {
+		p.resources[resource] = severity
+		if severity == reported {
+			return "", 0, false
+		}
+		return severity, value, true
+	}
+
+	h := append(p.history[resource], sample{at: now, level: levelRank[severity], value: value})
+	// Keep what covers the last sustain: everything after the cutoff, and
+	// the last sample at or before it, which stood for the time up to the
+	// next one.
+	cutoff := now.Add(-sustain)
+	first := 0
+	for first+1 < len(h) && !h[first+1].at.After(cutoff) {
+		first++
+	}
+	h = h[first:]
+	p.history[resource] = h
+	if h[0].at.After(cutoff) {
+		// Not watched for sustain yet.
+		return "", 0, false
+	}
+	lowest, highest := h[0].level, h[0].level
+	for _, x := range h[1:] {
+		lowest, highest = min(lowest, x.level), max(highest, x.level)
+	}
+	current := levelRank[reported]
+	next := current
+	switch {
+	case lowest > current:
+		next = lowest
+	case highest < current:
+		next = highest
+	}
+	if next == current {
+		if !exists {
+			p.resources[resource] = reported
+		}
+		return "", 0, false
+	}
+	p.resources[resource] = rankLevel[next]
+	reading := value
+	for i := len(h) - 1; i >= 0; i-- {
+		if h[i].level == next {
+			reading = h[i].value
+			break
+		}
+	}
+	return rankLevel[next], reading, true
 }
 
 // containerChanged returns true if a container's status changed.
@@ -106,12 +216,13 @@ func checkAndEmit(cfg WatchConfig, prev *prevState, ch chan<- Event) {
 	// System resource checks
 	info, err := system.Status()
 	if err == nil {
-		checkResource(prev, ch, now, "cpu", info.CPU.UsagePercent, cfg.Alert.CPU, "CPU")
-		checkResource(prev, ch, now, "memory", info.Memory.Percent, cfg.Alert.Memory, "Memory")
+		sustain := cfg.Alert.SustainFor()
+		checkResource(prev, ch, now, "cpu", info.CPU.UsagePercent, cfg.Alert.CPU, "CPU", sustain)
+		checkResource(prev, ch, now, "memory", info.Memory.Percent, cfg.Alert.Memory, "Memory", sustain)
 		for _, d := range info.Disks {
 			res := fmt.Sprintf("disk:%s", d.Mount)
 			label := fmt.Sprintf("Disk %s", d.Mount)
-			checkResource(prev, ch, now, res, d.Percent, cfg.Alert.Disk, label)
+			checkResource(prev, ch, now, res, d.Percent, cfg.Alert.Disk, label, sustain)
 		}
 	}
 
@@ -121,12 +232,13 @@ func checkAndEmit(cfg WatchConfig, prev *prevState, ch chan<- Event) {
 	}
 }
 
-func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource string, current, threshold float64, label string) {
-	severity := statusFor(current, threshold)
-
-	if !prev.changed(resource, string(severity)) {
+func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource string, current, threshold float64, label string, sustain time.Duration) {
+	level, reading, report := prev.settled(resource, string(statusFor(current, threshold)), current, now, sustain)
+	if !report {
 		return
 	}
+	current = reading
+	severity := Level(level)
 
 	switch severity {
 	case LevelWarning:
@@ -136,6 +248,7 @@ func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource str
 			Resource: resource,
 			Message:  fmt.Sprintf("%-10s %5.1f%% (threshold: %.0f%%)", label, current, threshold),
 			Current:  current,
+			Label:    label, Threshold: threshold,
 		}
 	case LevelCritical:
 		ch <- Event{
@@ -144,6 +257,7 @@ func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource str
 			Resource: resource,
 			Message:  fmt.Sprintf("%-10s %5.1f%% (threshold: %.0f%%)", label, current, threshold),
 			Current:  current,
+			Label:    label, Threshold: threshold,
 		}
 	case LevelOK:
 		ch <- Event{
@@ -152,6 +266,7 @@ func checkResource(prev *prevState, ch chan<- Event, now time.Time, resource str
 			Resource: resource,
 			Message:  fmt.Sprintf("%-10s recovered (%.1f%%)", label, current),
 			Current:  current,
+			Label:    label, Threshold: threshold,
 		}
 	}
 }
@@ -362,6 +477,14 @@ func actionDescription(rule Rule) string {
 func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.Container, now time.Time, ch chan<- Event) {
 	// Track which containers still exist to prune stale entries
 	seen := make(map[string]bool, len(containers))
+	down := func(name, status string) {
+		ch <- Event{
+			Time:     now,
+			Severity: "critical",
+			Resource: fmt.Sprintf("container:%s", name),
+			Message:  fmt.Sprintf("Container '%s' is %s", name, status),
+		}
+	}
 	for _, c := range containers {
 		status := strings.ToLower(c.State)
 		name := c.Name
@@ -369,28 +492,82 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 			continue
 		}
 		seen[name] = true
-		if prev.containerChanged(name, status) {
-			if status != "running" {
-				ch <- Event{
-					Time:     now,
-					Severity: "critical",
-					Resource: fmt.Sprintf("container:%s", name),
-					Message:  fmt.Sprintf("Container '%s' is %s", name, status),
+		changed := prev.containerChanged(name, status)
+
+		// A restart or stop homebutler performed is not news: not the
+		// container going down, and not it coming back. It is judged by
+		// the run that ended, as docker records it, rather than when this
+		// poll happened to look: a run that started before the action and
+		// ended inside it is the action's; a run the restart started, which
+		// is down now, died after it.
+		if status != "running" {
+			if excused, ok := prev.asked[name]; ok && !changed {
+				// Still down since a death that was excused. One that
+				// came after it is a new death.
+				if started, f, ok := lastRun(name); ok && f.After(excused.Add(time.Second)) {
+					if _, deliberateToo := deliberate.Stopped(name, started, f); !deliberateToo {
+						delete(prev.asked, name)
+						down(name, status)
+					} else {
+						prev.asked[name] = f
+					}
 				}
-			} else {
-				ch <- Event{
-					Time:     now,
-					Severity: "ok",
-					Resource: fmt.Sprintf("container:%s", name),
-					Message:  fmt.Sprintf("Container '%s' recovered (running)", name),
+				continue
+			}
+			if !changed {
+				continue
+			}
+			if started, f, ok := lastRun(name); ok {
+				if _, ok := deliberate.Stopped(name, started, f); ok {
+					prev.asked[name] = f
+					continue
 				}
 			}
+			delete(prev.asked, name)
+			down(name, status)
+			continue
+		}
+		if !changed {
+			continue
+		}
+		if _, ok := prev.asked[name]; ok {
+			delete(prev.asked, name)
+			continue
+		}
+		ch <- Event{
+			Time:     now,
+			Severity: "ok",
+			Resource: fmt.Sprintf("container:%s", name),
+			Message:  fmt.Sprintf("Container '%s' recovered (running)", name),
 		}
 	}
 	// Prune containers that no longer exist
 	for name := range prev.containers {
 		if !seen[name] {
 			delete(prev.containers, name)
+			delete(prev.asked, name)
 		}
 	}
+}
+
+// lastRun is when a container's last run started and finished, from docker
+// inspect. A test replaces it.
+var lastRun = func(name string) (started, finished time.Time, ok bool) {
+	if !docker.ValidName(name) {
+		return time.Time{}, time.Time{}, false
+	}
+	out, err := util.DockerCmd("inspect", "-f", "{{.State.StartedAt}}|{{.State.FinishedAt}}", name)
+	if err != nil {
+		return time.Time{}, time.Time{}, false
+	}
+	a, b, found := strings.Cut(strings.TrimSpace(out), "|")
+	if !found {
+		return time.Time{}, time.Time{}, false
+	}
+	started, err1 := time.Parse(time.RFC3339Nano, a)
+	finished, err2 := time.Parse(time.RFC3339Nano, b)
+	if err1 != nil || err2 != nil || finished.Year() < 2000 {
+		return time.Time{}, time.Time{}, false
+	}
+	return started, finished, true
 }

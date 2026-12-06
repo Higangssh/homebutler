@@ -174,3 +174,21 @@ func TestChatModelKeyIsASecret(t *testing.T) {
 		t.Errorf("the key was serialized: %s", b)
 	}
 }
+
+func TestValidateChecksAlertsSustain(t *testing.T) {
+	for value, bad := range map[string]bool{`"90s"`: false, `"0s"`: false, `"a minute"`: true, `"-1m"`: true} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("alerts:\n  sustain: "+value+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, f := range Validate(path).Findings {
+			if f.Field == "alerts.sustain" && f.Severity == SeverityError {
+				found = true
+			}
+		}
+		if found != bad {
+			t.Errorf("sustain %s: error %v, want %v", value, found, bad)
+		}
+	}
+}

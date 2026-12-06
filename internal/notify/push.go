@@ -19,6 +19,9 @@ import (
 // pushTitle is the one line a phone shows before it is unlocked, so it names
 // what happened and to what, and nothing else.
 func pushTitle(event Event) string {
+	if event.Title != "" {
+		return "homebutler: " + event.Title
+	}
 	name := event.Name
 	if name == "" {
 		name = event.Source
@@ -33,15 +36,18 @@ func pushTitle(event Event) string {
 // about it when it did anything.
 func pushBody(event Event) string {
 	lines := []string{}
-	if event.Details != "" {
-		lines = append(lines, event.Details)
+	if d := chatDetails(event); d != "" {
+		lines = append(lines, d)
 	}
-	if event.Action != "" {
+	switch {
+	case event.Action != "":
 		action := "Action: " + event.Action
 		if event.Result != "" {
 			action += " (" + event.Result + ")"
 		}
 		lines = append(lines, action)
+	case event.Result != "":
+		lines = append(lines, "Result: "+event.Result)
 	}
 	if !event.Time.IsZero() {
 		lines = append(lines, event.Time.Format("2006-01-02 15:04:05"))

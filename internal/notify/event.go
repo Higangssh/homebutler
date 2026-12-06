@@ -13,4 +13,8 @@ type Event struct {
 	Time        time.Time `json:"time"`
 	Channels    []Channel `json:"channels,omitempty"`
 	Fingerprint string    `json:"fingerprint,omitempty"`
+	// Title, when set, is the event in one readable line, such as "CPU at
+	// 91% (threshold 90%)", and stands in for "name status" in every
+	// channel's heading.
+	Title string `json:"title,omitempty"`
 }

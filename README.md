@@ -235,7 +235,7 @@ built-in defaults rather than failing.
 Sections
    ✓ servers     2 servers (homelab, nas)
    · notify      not set
-   ✓ alerts      cpu 95% · memory 85% · disk 90%
+   ✓ alerts      cpu 95% · memory 85% · disk 90% · held 1m before alerting
 
 Findings
    ⚠️ Line 5: field notifiy not found in the homebutler config

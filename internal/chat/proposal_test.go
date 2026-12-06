@@ -93,10 +93,11 @@ func TestTheLargestProposalFitsWhole(t *testing.T) {
 		command: strings.Repeat("\U0001F433", maxCommandRunes),
 		userID:  9223372036854775807,
 	}
-	text := h.bot.proposalText(p)
-	if fitMessage(text) != text {
-		t.Fatalf("the largest proposal was cut (%d UTF-16 units)", utf16Len(text))
+	markup := h.bot.proposalText(p)
+	if fitHTML(markup) != markup {
+		t.Fatalf("the largest proposal was cut (%d UTF-16 units)", visibleLen(markup))
 	}
+	text := plainText(markup)
 	if !strings.Contains(text, "Risk: destructive") || !strings.Contains(text, "Only they can answer") {
 		t.Error("a line is missing")
 	}
@@ -140,7 +141,7 @@ func TestAnOutcomeIsSentWhenItCannotBeEditedIn(t *testing.T) {
 	h.tg.failEdits = true
 	h.deliver(press(alice, aliceDM, prop.MessageID, "approve:"+id))
 	sent := h.tg.sentMessages()
-	if last := sent[len(sent)-1]; !strings.Contains(last.Text, "Approved by 1001 and ran") {
+	if last := sent[len(sent)-1]; !strings.Contains(last.Text, "Approved by 1001.\n✅ Restarted nginx.") {
 		t.Errorf("the outcome was not sent: %q", last.Text)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -215,6 +216,7 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			cmd := exec.CommandContext(ctx, "docker", "events",
 				"--filter", "event=die",
 				"--filter", "event=oom",
+				"--filter", "event=kill",
 				"--format", "{{json .}}")
 			stdout, err := cmd.StdoutPipe()
 			if err != nil {
@@ -278,6 +280,8 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 
 	// The last oom event per container, kept until the die it explains.
 	lastOOM := map[string]time.Time{}
+	// The last kill per container, kept until the die after it.
+	lastKill := map[string]time.Time{}
 
 	for {
 		select {
@@ -295,8 +299,14 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 				lastOOM[name] = ev.at()
 				continue
 			}
+			// A kill is docker signalling the container, which a restart
+			// or a stop does to the run it ends. It is kept for the death
+			// it may explain, and is not an incident itself.
+			if ev.action() == "kill" {
+				lastKill[name] = ev.at()
+				continue
+			}
 			diedAt := ev.at()
-
 			// Docker's oom event is the evidence the OOM killer was involved.
 			// Inspect is only a second source: a restart policy that brings
 			// the container straight back writes a new State, and with it
@@ -316,11 +326,25 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			// this one, so it is left out rather than written in the wrong
 			// field.
 			prevStarted := ""
+			var dyingStart time.Time
 			if st, ok := inspectState(run, name); ok {
 				oomKilled = oomKilled || st.OOMKilled
 				if !st.StartedAt.After(diedAt) {
 					prevStarted = StartTime(st.StartedAt)
+					dyingStart = st.StartedAt
 				}
+			}
+
+			// A restart or stop homebutler performed — from the chat, MCP,
+			// the dashboard, the command line or an alert rule — ends the
+			// run that was going, and that one death is not a crash: it is
+			// not recorded, sent or counted towards flapping. The death of
+			// a run the restart started is.
+			killedAt := lastKill[name]
+			delete(lastKill, name)
+			if action, ok := deliberate.ClaimDeath(name, diedAt, dyingStart, killedAt); ok {
+				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for a %s asked for through homebutler; not an incident\n", name, action)
+				continue
 			}
 
 			now := time.Now()
