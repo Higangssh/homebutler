@@ -39,7 +39,7 @@ To run it on a configured remote server, add `--server` and the name from your c
 homebutler status --server remote1
 ```
 
-With a server whose SSH key is not authorized, the command stops with the connection error:
+With a server whose SSH key file doesn't exist, the command stops with the error:
 
 ```text
 error: [remote1] failed to load SSH key (/home/you/nokey): open /home/you/nokey: no such file or directory

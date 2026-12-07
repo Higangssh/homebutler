@@ -72,7 +72,7 @@ Or create `.mcp.json` yourself:
 }
 ```
 
-For an installed binary, run `claude mcp add --scope project homebutler -- homebutler mcp`. Without `--scope`, the entry is local to you and the current project.
+For an installed binary, run `claude mcp add --scope project homebutler -- homebutler mcp`. Without `--scope`, the entry is local to you and the current project. To offer only the read tools, add `--max-risk read` at the end of either command, or to the end of `args` in `.mcp.json`: `["-y", "homebutler@latest", "--max-risk", "read"]` for `npx`, or `["mcp", "--max-risk", "read"]` with `"command": "homebutler"`. See [Read-only mode](/agents/read-only-mode).
 
 </TabItem>
 <TabItem value="claude-desktop" label="Claude Desktop">
@@ -172,7 +172,7 @@ printf '%s\n' \
 The first response names the server, and the second lists the tools:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"homebutler","version":"1.9.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"homebutler","version":"1.12.0"}}}
 ```
 
 <Check title="The server works when">The third response holds the machine's CPU, memory and disk figures as a JSON string in `result.content[0].text`.</Check>
@@ -230,7 +230,7 @@ homebutler implements the MCP revisions `2026-07-28`, `2025-11-25`, `2025-06-18`
 | `initialize` with `2025-11-25`, `2025-06-18`, `2025-03-26` or `2024-11-05` | The same version |
 | `initialize` with `2026-07-28` | `2025-11-25` |
 | `initialize` with an unknown `protocolVersion` | `2025-11-25`, the newest legacy revision |
-| `server/discover`, or any request with the version in `_meta` | The modern revision, with `resultType` on each result |
+| `server/discover`, or any request whose `_meta` carries the version and the client's capabilities | The modern revision, with `resultType` on each result |
 | `initialize` with modern `_meta` | Error `-32601`, `method not found: initialize` |
 | `ping` | An empty result. With modern `_meta`, error `-32601`. |
 | `_meta` with a version that isn't `2026-07-28` | Error `-32022`, `Unsupported protocol version`, with `data.supported` listing `2026-07-28` |

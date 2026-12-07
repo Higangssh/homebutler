@@ -22,6 +22,33 @@ error: [edge] ⚠️  SSH HOST KEY CHANGED (192.168.1.20:22)
 
 The server presents a different host key from the one saved in `~/.ssh/known_hosts`. If you reinstalled the server or regenerated its keys, run `homebutler trust edge --reset`, compare the fingerprint it prints with the server's, and answer `y`. If you changed nothing, don't connect.
 
+### `pins this host only with DSA (ssh-dss)`
+
+```text
+error: [edge] ~/.ssh/known_hosts pins this host only with DSA (ssh-dss): a DSA key, a certificate involving one, or a DSA certificate authority, which homebutler can no longer check (192.168.1.20:22)
+  DSA is no longer supported, so the key the server presents now cannot be compared with what was recorded.
+  → Check the fingerprint it shows against the server's own (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there), then: homebutler trust edge --reset
+```
+
+From 1.11.0, homebutler can't read DSA keys. A server that `~/.ssh/known_hosts` pins only with DSA is refused, and never trusted on first use. Run `homebutler trust edge --reset`, compare the fingerprint it prints with the one `ssh-keygen -lf` prints on the server, and answer `y`. The key the server presents is added for that host. A plain DSA line for the host is removed; a DSA `@cert-authority` line or a wildcard line is kept, and the new key is added beside it. A DSA line for another host blocks nothing.
+
+To keep the DSA pin in force, homebutler reads a temporary copy of `known_hosts`. Where none can be written, every server fails until you make `$TMPDIR` writable or remove the DSA lines:
+
+```text
+error: failed to read known_hosts: /home/you/.ssh/known_hosts has a DSA (ssh-dss) line, and homebutler can only keep the host it pins from being trusted anew by reading a copy, which could not be written: open /tmp/homebutler-known_hosts-2747593601: permission denied
+  → Make $TMPDIR writable, or remove the DSA lines from /home/you/.ssh/known_hosts
+```
+
+### `principal "<host>" not in the set of valid principals`
+
+```text
+error: [edge] SSH connection failed (192.168.1.20:22): ssh: handshake failed: ssh: principal "192.168.1.20" not in the set of valid principals for given certificate: []
+  → Check: server online? correct host/port? firewall rules?
+  → Config: /home/you/.config/homebutler/config.yaml
+```
+
+`known_hosts` trusts the server through a `@cert-authority` line, and the server's host certificate lists no principals. From 1.11.0 such a certificate is no longer valid for every host. Reissue it with the address homebutler connects to as a principal, such as `ssh-keygen -s ca -I edge-host -h -n 192.168.1.20,edge-host /etc/ssh/ssh_host_ed25519_key.pub`, and restart `sshd`.
+
 ### `this host is not in ~/.ssh/known_hosts, and this server signs in with a password`
 
 ```text
@@ -71,21 +98,21 @@ error: [dead] SSH connection failed (192.168.1.30:22): dial tcp 192.168.1.30:22:
 
 Nothing answers at that address and port. Check `host` and `port` in the config and that the SSH daemon is running. A host that doesn't answer at all reports `connection timed out` after 10 seconds.
 
-### `sh: homebutler: not found`
+### `homebutler: not found`
 
 ```text
 error: [edge] remote command failed: Process exited with status 127
-  → Output: sh: homebutler: not found
+  → Output: sh: line 0: homebutler: not found
   → Check if homebutler is installed on the remote server: homebutler deploy edge
 ```
 
-The SSH connection works, but the server has no `homebutler` on its `PATH`. Install it with `homebutler deploy --server edge`, or set `bin:` on the server entry to the binary's path. The `deploy edge` in the hint is missing the `--server` flag; the command to run is the one above.
+The SSH connection works, but the server has no `homebutler` on its `PATH`. The `Output` line is the message of the server's shell, so its wording depends on that shell. Install it with `homebutler deploy --server edge`, or set `bin:` on the server entry to the binary's path. The `deploy edge` in the hint is missing the `--server` flag; the command to run is the one above.
 
 ### `the homebutler on <server> is <version>, and does not have <command>`
 
 ```text
 error: [edge] the homebutler on edge is 0.17.0, and does not have `report`
-  → This one is 1.9.0. Bring them level: homebutler upgrade
+  → This one is 1.12.0. Bring them level: homebutler upgrade
 ```
 
 The server runs an older binary that predates the command. Run `homebutler upgrade`. See [Upgrading](/running/upgrading).

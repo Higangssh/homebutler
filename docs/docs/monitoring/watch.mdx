@@ -30,7 +30,7 @@ homebutler watch list
 homebutler watch remove cron.service
 ```
 
-`watch add` without `--kind` asks you to pick a kind, and fails when standard input isn't a terminal, so scripts pass `--kind docker`, `--kind systemd` or `--kind pm2`. Run `watch add` with no name to list the running containers. A name uses letters, digits, `-`, `_` and `.`, up to 128 characters, and can't start with `-`. `--unit` sets the real container, unit or app name when the list should show another one. These are real replies:
+`watch add` without `--kind` asks you to pick a kind, and fails when standard input isn't a terminal, so scripts pass `--kind docker`, `--kind systemd` or `--kind pm2`. Run `watch add` with no name to list the running containers. A name uses letters, digits, `-`, `_` and `.`, up to 128 characters, and can't start with `-`. `--unit` sets the real container, unit or app name when the list should show another one. `watch start` watches the unit. For a Docker target, `watch check` inspects the unit too and its incidents are recorded under the unit's name; a systemd or PM2 target's incidents are recorded under the listed name. These are real replies:
 
 ```text
 Added docker "app" to watch list.
@@ -46,6 +46,14 @@ NAME                      KIND       ADDED                  RESTARTS   LAST CHEC
 app               docker     2026-10-25 11:25:16    0          2026-10-25 11:25:59
 cron.service              systemd    2026-10-25 11:25:16    -          -
 ```
+
+A restart or stop that homebutler performs itself, through `homebutler docker restart`, MCP, the dashboard, the chat or an alert rule, is not a crash. homebutler notes each action in `~/.homebutler/watch/deliberate/`, and the monitors skip the death and start it caused. `watch start` prints a line instead of recording an incident:
+
+```text
+[docker-monitor] web stopped for a restart asked for through homebutler; not an incident
+```
+
+A restart by `docker restart` or anything else outside homebutler is still recorded.
 
 ## Check once
 
@@ -70,7 +78,7 @@ Checked 1 docker target(s).
 
 ## Monitor continuously
 
-`watch start` runs in the foreground until you press Ctrl+C. It starts a monitor for each kind on the list, then checks thresholds and rules on every interval. On Ctrl+C or `SIGTERM` it exits once its monitors have stopped. A monitor that hasn't stopped after 10 seconds is left behind with a warning, and a second signal exits straight away.
+`watch start` runs in the foreground until you press Ctrl+C. It starts a monitor for each kind on the list, then checks thresholds and rules on every interval. The threshold check also reports a container state change for every container on the machine, not only those on the list, and sends it to your notification channels: on its first check, each container that is already stopped is reported once, such as `Container 'old-app' is exited`. On Ctrl+C or `SIGTERM` it exits once its monitors have stopped. A monitor that hasn't stopped after 10 seconds is left behind with a warning, and a second signal exits straight away.
 
 ```bash
 homebutler watch start --interval 30s

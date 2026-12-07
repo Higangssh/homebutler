@@ -202,7 +202,7 @@ Lists the processes running inside a container, read from the host. It runs no c
 | `processes` | array of objects | One entry per process. |
 | `processes.pid` | string | Process ID on the host, as a string. |
 | `processes.user` | string | User that owns the process. |
-| `processes.command` | string | The kernel's process name (`ps` `comm`), at most 15 characters, so a Node.js process shows `MainThread`. It is the same name the [`processes`](/mcp/system#processes) tool reports. Nothing from the command line. A server older than 1.4.0 reached with `server` is reduced to the first word of each line. |
+| `processes.command` | string | The kernel's process name (`ps` `comm`), at most 15 characters, so a Node.js process shows `node-MainThread`. It is the same name the [`processes`](/mcp/system#processes) tool reports. Nothing from the command line. A server older than 1.4.0 reached with `server` is reduced to the first word of each line. |
 | `skipped` | integer, optional | Number of output rows that could not be parsed. Left out when all rows were read. |
 
 <Accordion title="Examples">

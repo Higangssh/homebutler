@@ -37,7 +37,7 @@ homebutler install [command]
 | --- | --- | --- | --- |
 | `--dry-run` | boolean | `false` | Print the Compose file and the command that would run, and change nothing. |
 | `--media` | string | - | Host folder to mount as the media library. Used by `jellyfin`; the mount is read-only. |
-| `--port` | string | - | Host port for the app. Each app has its own default container port, shown in the dry run. |
+| `--port` | string | - | Host port for the app. Each app has its own default host port, shown in the dry run. |
 
 Preview an install on a custom port. Nothing is installed.
 
@@ -157,6 +157,8 @@ homebutler install status <app> [flags]
 | Argument | Description |
 | --- | --- |
 | `app` | App name. |
+
+The state is `running` when every service in the app's compose file is running, and `stopped` when none is up. Otherwise it names the services that are not running, such as `🔴 it-tools: worker exited` or `worker missing`. The command prints to stderr and has no `--json` form.
 
 For an app that is not installed, the command is an error.
 

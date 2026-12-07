@@ -56,10 +56,25 @@ Set `HOMEBUTLER_TOKEN` in the environment or in a `.env` file next to the compos
 | Mount | Holds | Why this way |
 | --- | --- | --- |
 | `/config` | `config.yaml` with your `servers:` | Read-write, because the dashboard's **Config** tab saves to it. |
-| `/root/.homebutler` | [Report](/changes/report) snapshots and [watch](/monitoring/watch) incidents | Put it on a volume. Without one, every restart makes the next report a new baseline. |
+| `/root/.homebutler` | [Report](/changes/report) snapshots and [watch](/monitoring/watch) incidents | Put it on a volume. Without one, recreating the container, as an upgrade does, makes the next report a new baseline. A plain restart keeps it. |
 | `/root/.ssh` | The private key and `known_hosts` | Read-only, so nothing in the container adds to your trusted hosts. |
 
 A `config.yaml` that contains a password or a token must be mode `0600`, or homebutler refuses to load it.
+
+### Write the config for the container
+
+The hub reads `/config/config.yaml` and reaches each server over SSH. Paths and addresses in it are seen from inside the container:
+
+```yaml
+servers:
+  - name: edge
+    host: 192.168.1.20
+    user: root
+    key: ~/.ssh/id_ed25519
+```
+
+- **Key paths:** inside the container `~` is `/root`, so `key: ~/.ssh/id_ed25519` reads the key from the mounted `/root/.ssh`. A path that only exists on the host isn't found.
+- **Addresses:** `127.0.0.1` is the container itself. Give each server an address the container can reach, such as its LAN address. To reach a server that listens only on the Docker host's loopback, start the hub with `--network host` instead of `-p 8080:8080`, on Linux.
 
 ## Use a token
 

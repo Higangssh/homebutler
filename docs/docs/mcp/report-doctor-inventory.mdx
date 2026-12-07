@@ -593,7 +593,7 @@ For a config with a misspelled `notifiy:` key and a remote server with no `host`
       {
         "name": "alerts",
         "present": true,
-        "summary": "cpu 1% · memory 1% · disk 90%"
+        "summary": "cpu 1% · memory 1% · disk 90% · held 1m before alerting"
       },
       {
         "name": "notify",
@@ -619,6 +619,21 @@ For a config with a misspelled `notifiy:` key and a remote server with no `host`
         "name": "web",
         "present": false,
         "summary": "no token · dashboard is read-only"
+      },
+      {
+        "name": "chat",
+        "present": false,
+        "summary": "not set"
+      },
+      {
+        "name": "certificates",
+        "present": false,
+        "summary": "not set"
+      },
+      {
+        "name": "doctor",
+        "present": false,
+        "summary": "image update check on · answers reused for 6h0m0s (defaults)"
       }
     ],
     "findings": [
