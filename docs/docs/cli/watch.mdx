@@ -42,7 +42,7 @@ homebutler watch add [name] [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--kind` | string | `docker` | What the name refers to: `docker`, `systemd`, or `pm2`. Without `--kind`, a name makes the command ask you to pick the type, which fails when input is not a terminal. |
-| `--unit` | string | - | The real container, systemd unit or PM2 app name, when you list the target under another name. `watch start` and `watch check` watch the unit, and record its incidents under the unit. |
+| `--unit` | string | - | The real container, systemd unit or PM2 app name, when you list the target under another name. `watch start` watches the unit. A Docker target's incidents are recorded under the unit, and `watch check` inspects it; a systemd or PM2 target's incidents are recorded under the listed name. |
 
 <Note title="Names are not checked when you add them">
 

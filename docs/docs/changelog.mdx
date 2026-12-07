@@ -11,10 +11,10 @@ What changed in each release, newest first. The [full changelog](https://github.
 
 December 7, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
 
-- **[Chat from Telegram](/monitoring/chat).** `homebutler chat`, or `chat.enabled` inside `watch start`, answers `/status`, `/report`, `/changes` and `/doctor` for the users in `chat.allowed_users`. Anything above `chat.max_risk` (`read` by default) runs only after the person who asked approves it. An optional `chat.model` answers questions in plain words, and `chat.digest.at` sends a daily digest. Inside `watch start`, a crash arrives as one chat message with what changed around it and a **Restart** button.
+- **[Chat from Telegram](/monitoring/chat).** `homebutler chat`, or `chat.enabled` inside `watch start`, answers `/status`, `/report`, `/changes` and `/doctor` for the users in `chat.allowed_users`. Anything above `read` runs only after the person who asked approves it, and nothing above `chat.max_risk` (`read` by default) runs at all. An optional `chat.model` answers questions in plain words, and `chat.digest.at` sends a daily digest. Inside `watch start`, a crash arrives as one chat message with what changed around it and a **Restart** button.
 - **A CPU, memory or disk threshold is reported only once its new level has held for [`alerts.sustain`](/reference/configuration#alerts)**, one minute by default, and so is its recovery. Set `alerts.sustain: 0s` to keep the old behavior.
 - **A restart or stop homebutler performed is no longer a crash.** A restart through the chat, MCP, the dashboard, `homebutler docker restart` or an alert rule is not recorded as an incident, a notification or a flapping restart, by `watch start`, `watch check` or `alerts --watch`. Each action is noted in `~/.homebutler/watch/deliberate/`.
-- **Plain Telegram, Slack and Discord notifications read differently**: a threshold event has a title such as `🔴 CPU at 91% (threshold 90%)`, and empty Action and Result lines are left out. The webhook payload is unchanged.
+- **Plain Telegram, Slack, Discord, ntfy and Gotify notifications read differently**: a threshold event has a title such as `🔴 CPU at 91% (threshold 90%)`, and empty Action and Result lines are left out. The webhook payload is unchanged.
 
 ## 1.11.0
 

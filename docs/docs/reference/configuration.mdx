@@ -110,7 +110,7 @@ Findings
 
 ## File permissions
 
-A config file that holds a secret must not be readable by group or others. When it is, every command except [`doctor`](/changes/doctor), `config validate` and `version` refuses to start, and `config validate` reports an error:
+A config file that holds a secret must not be readable by group or others. When it is, every command that reads the config refuses to start, except [`doctor`](/changes/doctor) and `config validate`, and `config validate` reports an error:
 
 ```text
 error: config error: config file /home/you/cfg/perm.yaml contains plaintext secrets but permissions are too open (0644); run: chmod 600 /home/you/cfg/perm.yaml

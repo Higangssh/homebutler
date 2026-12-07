@@ -72,7 +72,7 @@ Or create `.mcp.json` yourself:
 }
 ```
 
-For an installed binary, run `claude mcp add --scope project homebutler -- homebutler mcp`. Without `--scope`, the entry is local to you and the current project. To offer only the read tools, add `--max-risk read` at the end of either command, or to `args` in `.mcp.json`, such as `["mcp", "--max-risk", "read"]`. See [Read-only mode](/agents/read-only-mode).
+For an installed binary, run `claude mcp add --scope project homebutler -- homebutler mcp`. Without `--scope`, the entry is local to you and the current project. To offer only the read tools, add `--max-risk read` at the end of either command, or to the end of `args` in `.mcp.json`: `["-y", "homebutler@latest", "--max-risk", "read"]` for `npx`, or `["mcp", "--max-risk", "read"]` with `"command": "homebutler"`. See [Read-only mode](/agents/read-only-mode).
 
 </TabItem>
 <TabItem value="claude-desktop" label="Claude Desktop">

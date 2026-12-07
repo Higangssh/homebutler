@@ -30,7 +30,7 @@ error: [edge] ~/.ssh/known_hosts pins this host only with DSA (ssh-dss): a DSA k
   → Check the fingerprint it shows against the server's own (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there), then: homebutler trust edge --reset
 ```
 
-From 1.11.0, homebutler can't read DSA keys. A server that `~/.ssh/known_hosts` pins only with DSA is refused, and never trusted on first use. Run `homebutler trust edge --reset`, compare the fingerprint it prints with the one `ssh-keygen -lf` prints on the server, and answer `y`. The DSA line is replaced with the key the server presents. A DSA line for another host blocks nothing.
+From 1.11.0, homebutler can't read DSA keys. A server that `~/.ssh/known_hosts` pins only with DSA is refused, and never trusted on first use. Run `homebutler trust edge --reset`, compare the fingerprint it prints with the one `ssh-keygen -lf` prints on the server, and answer `y`. The key the server presents is added for that host. A plain DSA line for the host is removed; a DSA `@cert-authority` line or a wildcard line is kept, and the new key is added beside it. A DSA line for another host blocks nothing.
 
 To keep the DSA pin in force, homebutler reads a temporary copy of `known_hosts`. Where none can be written, every server fails until you make `$TMPDIR` writable or remove the DSA lines:
 
@@ -47,7 +47,7 @@ error: [edge] SSH connection failed (192.168.1.20:22): ssh: handshake failed: ss
   → Config: /home/you/.config/homebutler/config.yaml
 ```
 
-`known_hosts` trusts the server through a `@cert-authority` line, and the server's host certificate lists no principals. From 1.11.0 such a certificate is no longer valid for every host. Reissue it with the address homebutler connects to as a principal, such as `ssh-keygen -s ca -h -n 192.168.1.20,edge-host /etc/ssh/ssh_host_ed25519_key.pub`, and restart `sshd`.
+`known_hosts` trusts the server through a `@cert-authority` line, and the server's host certificate lists no principals. From 1.11.0 such a certificate is no longer valid for every host. Reissue it with the address homebutler connects to as a principal, such as `ssh-keygen -s ca -I edge-host -h -n 192.168.1.20,edge-host /etc/ssh/ssh_host_ed25519_key.pub`, and restart `sshd`.
 
 ### `this host is not in ~/.ssh/known_hosts, and this server signs in with a password`
 

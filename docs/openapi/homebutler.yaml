@@ -6,7 +6,7 @@ info:
     name: MIT
     url: https://opensource.org/licenses/MIT
   description: |
-    The HTTP API behind the homebutler web dashboard. `homebutler serve` starts it, and the dashboard calls these same routes, except `/api/docker/stats` and the backup routes, so anything the dashboard shows or does you can read or run from a script.
+    The HTTP API behind the homebutler web dashboard. `homebutler serve` starts it, and the dashboard calls these same routes, except `/api/docker/stats`, `/api/capabilities`, `GET /api/proxmox/guests` and the backup routes, so anything the dashboard shows or does you can read or run from a script.
 
     Reads answer without a token when the server starts without one. Routes that change something exist only when the server starts with a token. Without a token those routes are not registered at all and answer `404`, not `401`.
 
