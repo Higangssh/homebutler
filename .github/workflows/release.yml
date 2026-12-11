@@ -86,7 +86,9 @@ jobs:
           jq --arg v "$TAG" '.version = $v | .packages[0].version = $v' \
             server.json > "$RUNNER_TEMP/registry/server.json"
 
-          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" \
+          # Pinned: the registry's "latest" release has been published with no
+          # binaries attached, which failed the v1.12.1 release here.
+          curl -fL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.24/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" \
             | tar xz -C "$RUNNER_TEMP/registry" mcp-publisher
 
           cd "$RUNNER_TEMP/registry"
