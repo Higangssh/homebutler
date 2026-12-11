@@ -54,7 +54,7 @@ func TestAModelAnswersWithWhatAReadReturned(t *testing.T) {
 				t.Errorf("path %s", path)
 			}
 			// The thinking block went back as it came.
-			if !strings.Contains(fm.raw(1), "sig-abc") {
+			if !strings.Contains(fm.raw(1), `"signature":"sig-`) {
 				t.Errorf("the assistant's content was not sent back unchanged: %s", fm.raw(1))
 			}
 		default:

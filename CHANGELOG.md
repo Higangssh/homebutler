@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 🐛 Fixes
+
+- With an `anthropic` model, the message after one whose answer read a long tool result failed with `anthropic answered 400 (invalid_request_error)`, and so did every message after it until `/new` or 15 idle minutes. The model's thinking signs everything the conversation held before it, and the chat remembers a tool result shorter than the model read it, so the signature no longer matched. An earlier answer is now remembered without its thinking, which the API accepts; its words and tool calls are kept as they came. A model API that refuses a request with a 400 now says to send `/new` (#444)
+
 ## [1.12.0](https://github.com/Higangssh/homebutler/compare/v1.11.0...v1.12.0) - 2026-12-07
 
 **What homebutler finds reached you as one bare line, and doing anything about it meant opening a laptop; now a crash arrives in Telegram with what changed around it and a restart one tap away, the server answers questions in plain words, and nothing above `read` runs without your approval.**

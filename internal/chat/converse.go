@@ -343,7 +343,8 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 	b.memory.fit(conv, room)
 	msgs := append(b.memory.history(conv), asked)
 	// kept is the turn as it is remembered: the same messages, with each
-	// tool result cut shorter than the model read it this time.
+	// tool result cut shorter than the model read it this time, and each
+	// answer as its provider keeps it once the turn is done.
 	kept := []json.RawMessage{asked}
 	entry := Entry{UserID: user, ChatID: chatID, Command: text, Via: viaModel, Provider: b.model.Provider, Model: b.model.Model}
 
@@ -363,7 +364,7 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 		}
 		t.tokens += reply.tokens
 		msgs = append(msgs, reply.message)
-		kept = append(kept, reply.message)
+		kept = append(kept, b.llm.remembered(reply.message))
 		if reply.refused {
 			b.endTurn(ctx, entry, "The model declined to answer that.", "the model refused", t)
 			return
@@ -434,8 +435,13 @@ func (b *Bot) modelFailed(ctx context.Context, entry Entry, err error, t *turn) 
 	switch {
 	case errors.As(err, &me):
 		b.logf("model: %v", me)
-		if me.Status == http.StatusUnauthorized || me.Status == http.StatusForbidden {
+		switch me.Status {
+		case http.StatusUnauthorized, http.StatusForbidden:
 			brief += ". Check chat.model.api_key"
+		case http.StatusBadRequest:
+			// The request was refused as written, and the next one
+			// resends the same conversation.
+			brief += ". Send /new to start again without the earlier conversation"
 		}
 	case errors.Is(err, context.DeadlineExceeded):
 		brief = fmt.Sprintf("the answer took longer than %s", b.turnTimeout)
