@@ -270,3 +270,37 @@ func TestLocalTrueOnAPublicAddressIsWarnedAbout(t *testing.T) {
 		t.Errorf("a local address was warned about: %s", quiet.log.String())
 	}
 }
+
+// A thinking block is bound to everything the conversation held before it,
+// and a tool result is remembered shorter than the model read it. The
+// message after one that read a long result is still answered, and the
+// earlier exchange still reaches the model.
+func TestTheMessageAfterALongResultIsAnswered(t *testing.T) {
+	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
+		call("system_status", map[string]any{}),
+		say("first answer"),
+		say("second answer"))
+	h.tools.answers = map[string]any{"system_status": map[string]any{"detail": strings.Repeat("abcdefgh ", 300)}}
+
+	h.deliver(message(alice, aliceDM, "how is it?"))
+	h.deliver(message(alice, aliceDM, "and now?"))
+
+	if got := h.lastText(); got != "second answer" {
+		t.Fatalf("the second message was answered %q", got)
+	}
+	second := fm.raw(-1)
+	if !strings.Contains(second, "first answer") || !strings.Contains(second, "cut for the conversation history") {
+		t.Errorf("the second message did not carry the first exchange as remembered: %s", second)
+	}
+}
+
+// A request the model API refuses as written is refused again with the
+// same conversation, so the person is told how to start a new one.
+func TestARefusedRequestSaysToStartAgain(t *testing.T) {
+	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
+		step{status: http.StatusBadRequest, errBody: `{"type":"error","error":{"type":"invalid_request_error","message":"x"}}`})
+	h.deliver(message(alice, aliceDM, "hello"))
+	if got := h.lastText(); !strings.Contains(got, "answered 400") || !strings.Contains(got, "Send /new") {
+		t.Errorf("answer %q", got)
+	}
+}

@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -83,6 +85,19 @@ func (f *fakeModel) serve(w http.ResponseWriter, r *http.Request) {
 	f.sizes = append(f.sizes, len(body))
 	sizeTokens := f.sizeTokens
 	n := len(f.requests)
+	if f.kind == ProviderAnthropic {
+		if bad := unboundThinking(req); bad != "" {
+			// Refused before the script moves on, as the API refuses it
+			// before the model reads anything.
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]any{
+				"type":    "invalid_request_error",
+				"message": bad + ": Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
+			}})
+			return
+		}
+	}
 	var s step
 	switch {
 	case len(f.script) > 0:
@@ -118,7 +133,7 @@ func (f *fakeModel) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if f.kind == ProviderAnthropic {
-		_ = json.NewEncoder(w).Encode(f.anthropicAnswer(s))
+		_ = json.NewEncoder(w).Encode(f.anthropicAnswer(s, thinkingSignature(req["messages"], []any{})))
 	} else {
 		_ = json.NewEncoder(w).Encode(f.openAIAnswer(s))
 	}
@@ -131,10 +146,45 @@ func (f *fakeModel) id() string {
 	return fmt.Sprintf("call_%d", f.nextID)
 }
 
-func (f *fakeModel) anthropicAnswer(s step) map[string]any {
-	// A thinking block first, as current Claude models send one, which has
-	// to come back unchanged on the next request.
-	content := []any{map[string]any{"type": "thinking", "thinking": "", "signature": "sig-abc"}}
+// thinkingSignature is what the fake signs a thinking block with: a hash of
+// every message before it and of the blocks before it in its own message.
+// The API binds a block's signature to the conversation it was made in the
+// same way, and refuses it when anything before it has changed.
+func thinkingSignature(before any, blocks []any) string {
+	a, _ := json.Marshal(before)
+	b, _ := json.Marshal(blocks)
+	sum := sha256.Sum256(append(append(a, 0), b...))
+	return "sig-" + hex.EncodeToString(sum[:8])
+}
+
+// unboundThinking names the first thinking block in a request whose
+// signature does not match what came before it, or is "" when they all do.
+func unboundThinking(req map[string]any) string {
+	msgs, _ := req["messages"].([]any)
+	for i, m := range msgs {
+		msg, _ := m.(map[string]any)
+		if msg["role"] != "assistant" {
+			continue
+		}
+		content, _ := msg["content"].([]any)
+		for j, c := range content {
+			block, _ := c.(map[string]any)
+			if block["type"] != "thinking" {
+				continue
+			}
+			if block["signature"] != thinkingSignature(msgs[:i], content[:j]) {
+				return fmt.Sprintf("messages.%d.content.%d", i, j)
+			}
+		}
+	}
+	return ""
+}
+
+func (f *fakeModel) anthropicAnswer(s step, signature string) map[string]any {
+	// A thinking block first, as current Claude models send one, signed
+	// for the conversation it answered: it has to come back unchanged on
+	// the next request, and only after exactly what came before it.
+	content := []any{map[string]any{"type": "thinking", "thinking": "", "signature": signature}}
 	if s.text != "" {
 		content = append(content, map[string]any{"type": "text", "text": s.text})
 	}

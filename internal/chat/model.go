@@ -91,6 +91,9 @@ type provider interface {
 	complete(ctx context.Context, system string, tools []capability.Definition, msgs []json.RawMessage, allowTools bool) (modelReply, error)
 	userText(text string) json.RawMessage
 	results(outcomes []toolOutcome) []json.RawMessage
+	// remembered is an answer as the conversation keeps it for the
+	// messages after, once the message it answered is done.
+	remembered(answer json.RawMessage) json.RawMessage
 }
 
 func newProvider(o ModelOptions) (provider, error) {
@@ -357,6 +360,35 @@ func (p *anthropicProvider) results(outcomes []toolOutcome) []json.RawMessage {
 	return []json.RawMessage{msg}
 }
 
+// remembered leaves out the thinking blocks. Each one's signature is bound
+// to everything the conversation held before it, and what is kept is not
+// that: tool results are remembered shorter than the model read them, and
+// the oldest exchanges are forgotten to fit the budget. A block sent back
+// after either is refused with a 400, on every message until /new. The API
+// takes an earlier answer without its thinking, and the answer itself, its
+// words and its calls, is kept as it came.
+func (p *anthropicProvider) remembered(answer json.RawMessage) json.RawMessage {
+	var msg map[string]json.RawMessage
+	var content []json.RawMessage
+	if json.Unmarshal(answer, &msg) != nil || json.Unmarshal(msg["content"], &content) != nil {
+		return answer
+	}
+	kept := make([]json.RawMessage, 0, len(content))
+	for _, raw := range content {
+		var b anthropicBlock
+		if json.Unmarshal(raw, &b) == nil && (b.Type == "thinking" || b.Type == "redacted_thinking") {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	if len(kept) == len(content) {
+		return answer
+	}
+	msg["content"], _ = json.Marshal(kept)
+	out, _ := json.Marshal(msg)
+	return out
+}
+
 // OpenAI's chat completions API, which Ollama, llama.cpp and vLLM also speak.
 
 type openAIProvider struct {
@@ -478,6 +510,10 @@ func (p *openAIProvider) userText(text string) json.RawMessage {
 	b, _ := json.Marshal(map[string]string{"role": "user", "content": text})
 	return b
 }
+
+// remembered is the answer unchanged: it was rebuilt from the fields the
+// API takes back, and nothing in it is bound to what came before.
+func (p *openAIProvider) remembered(answer json.RawMessage) json.RawMessage { return answer }
 
 func (p *openAIProvider) results(outcomes []toolOutcome) []json.RawMessage {
 	out := make([]json.RawMessage, 0, len(outcomes))
