@@ -78,6 +78,25 @@ func TestFriendlyStatus(t *testing.T) {
 		{"exited-days", "Exited (137) 2 days ago", "exited", "Stopped · 2d ago"},
 		{"exited-minutes", "Exited (1) 30 minutes ago", "exited", "Stopped · 30m ago"},
 		{"unknown-state", "Paused", "paused", "Paused"},
+
+		// Docker writes these with go-units HumanDuration, which has three
+		// phrases that are not a number and a unit.
+		{"running-less-than-a-second", "Up Less than a second", "running", "Running · 0s"},
+		{"running-about-a-minute", "Up About a minute", "running", "Running · 1m"},
+		{"running-about-an-hour", "Up About an hour", "running", "Running · 1h"},
+		{"running-years", "Up 2 years", "running", "Running · 2y"},
+		{"exited-less-than-a-second", "Exited (0) Less than a second ago", "exited", "Stopped · 0s ago"},
+		{"exited-about-a-minute", "Exited (137) About a minute ago", "exited", "Stopped · 1m ago"},
+		{"exited-about-an-hour", "Exited (1) About an hour ago", "exited", "Stopped · 1h ago"},
+
+		// A healthcheck adds its result after the duration.
+		{"running-healthy", "Up 5 minutes (healthy)", "running", "Running · 5m (healthy)"},
+		{"running-unhealthy", "Up About an hour (unhealthy)", "running", "Running · 1h (unhealthy)"},
+		{"running-health-starting", "Up Less than a second (health: starting)", "running", "Running · 0s (health: starting)"},
+
+		// Something this does not recognise is shown as docker wrote it
+		// rather than with its spaces squeezed out.
+		{"running-unrecognised", "Up for a while", "running", "Running · for a while"},
 	}
 
 	for _, tt := range tests {
@@ -107,6 +126,10 @@ func TestShortenDuration(t *testing.T) {
 		{"1 week", "1w"},
 		{"3 months", "3mo"},
 		{"1 month", "1mo"},
+		{"2 years", "2y"},
+		{"Less than a second", "0s"},
+		{"About a minute", "1m"},
+		{"About an hour", "1h"},
 		{"", ""},
 	}
 
