@@ -782,11 +782,16 @@ var exitedRe = regexp.MustCompile(`(?i)exited\s*\(\d+\)\s*(.+)\s*ago`)
 // friendlyStatus converts raw docker status to user-friendly format.
 // "Exited (0) 6 hours ago" → "Stopped · 6h ago"
 // "Up 4 days" → "Running · 4d"
+// "Up 5 minutes (healthy)" → "Running · 5m (healthy)"
 func friendlyStatus(raw, state string) string {
 	if state == "running" {
 		s := strings.TrimPrefix(raw, "Up ")
-		s = shortenDuration(s)
-		return "Running · " + s
+		// A healthcheck result follows the duration; keep it as docker wrote it.
+		suffix := ""
+		if i := strings.Index(s, " ("); i >= 0 && strings.HasSuffix(s, ")") {
+			s, suffix = s[:i], s[i:]
+		}
+		return "Running · " + shortenDuration(s) + suffix
 	}
 	if m := exitedRe.FindStringSubmatch(raw); len(m) > 1 {
 		return "Stopped · " + shortenDuration(strings.TrimSpace(m[1])) + " ago"
@@ -794,21 +799,36 @@ func friendlyStatus(raw, state string) string {
 	return raw
 }
 
-// shortenDuration shortens "4 days" → "4d", "6 hours" → "6h", "30 minutes" → "30m".
+// durationRe matches the "N unit(s)" form of go-units HumanDuration, which is
+// what docker writes after "Up " and before " ago".
+var durationRe = regexp.MustCompile(`^(\d+) (second|minute|hour|day|week|month|year)s?$`)
+
+var durationUnits = map[string]string{
+	"second": "s",
+	"minute": "m",
+	"hour":   "h",
+	"day":    "d",
+	"week":   "w",
+	"month":  "mo",
+	"year":   "y",
+}
+
+// shortenDuration shortens "4 days" → "4d", "6 hours" → "6h", "30 minutes" → "30m",
+// and HumanDuration's three phrases, "Less than a second", "About a minute" and
+// "About an hour", to "0s", "1m" and "1h". Anything else comes back unchanged:
+// shown as docker wrote it is better than with its spaces squeezed out.
 func shortenDuration(s string) string {
-	s = strings.ReplaceAll(s, " seconds", "s")
-	s = strings.ReplaceAll(s, " second", "s")
-	s = strings.ReplaceAll(s, " minutes", "m")
-	s = strings.ReplaceAll(s, " minute", "m")
-	s = strings.ReplaceAll(s, " hours", "h")
-	s = strings.ReplaceAll(s, " hour", "h")
-	s = strings.ReplaceAll(s, " days", "d")
-	s = strings.ReplaceAll(s, " day", "d")
-	s = strings.ReplaceAll(s, " weeks", "w")
-	s = strings.ReplaceAll(s, " week", "w")
-	s = strings.ReplaceAll(s, " months", "mo")
-	s = strings.ReplaceAll(s, " month", "mo")
-	s = strings.ReplaceAll(s, " ", "")
+	switch s {
+	case "Less than a second":
+		return "0s"
+	case "About a minute":
+		return "1m"
+	case "About an hour":
+		return "1h"
+	}
+	if m := durationRe.FindStringSubmatch(s); m != nil {
+		return m[1] + durationUnits[m[2]]
+	}
 	return s
 }
 
