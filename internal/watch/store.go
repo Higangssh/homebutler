@@ -419,6 +419,12 @@ type IncidentRef struct {
 // container-YYYYMMDD-HHMMSS form homebutler used to write. A name that fits
 // neither is unparseable; callers skip those so PruneIncidents never deletes
 // a file it does not understand.
+//
+// The timestamp is wall-clock time in the machine's zone with no offset
+// written down, so it is read back in time.Local. Reading it as UTC put every
+// incident off by the zone offset: hours in the future east of UTC, so old
+// crashes stayed in the acute flapping window, and hours in the past west of
+// it, so a restart loop never reached that window at all.
 func parseIncidentRef(name string) (IncidentRef, bool) {
 	id := strings.TrimSuffix(name, ".json")
 	if id == name {
@@ -429,7 +435,7 @@ func parseIncidentRef(name string) (IncidentRef, bool) {
 	// Current: container-20060102-150405.000-xxxxxx
 	if len(parts) >= 4 {
 		tsStr := parts[len(parts)-3] + "-" + parts[len(parts)-2]
-		if detected, err := time.Parse("20060102-150405.000", tsStr); err == nil {
+		if detected, err := time.ParseInLocation("20060102-150405.000", tsStr, time.Local); err == nil {
 			container := strings.Join(parts[:len(parts)-3], "-")
 			if container != "" {
 				return IncidentRef{ID: id, Container: container, DetectedAt: detected}, true
@@ -440,7 +446,7 @@ func parseIncidentRef(name string) (IncidentRef, bool) {
 	// Older: container-20060102-150405 (no milliseconds, no suffix)
 	if len(parts) >= 3 {
 		tsStr := parts[len(parts)-2] + "-" + parts[len(parts)-1]
-		if detected, err := time.Parse("20060102-150405", tsStr); err == nil {
+		if detected, err := time.ParseInLocation("20060102-150405", tsStr, time.Local); err == nil {
 			container := strings.Join(parts[:len(parts)-2], "-")
 			if container != "" {
 				return IncidentRef{ID: id, Container: container, DetectedAt: detected}, true
@@ -514,8 +520,11 @@ func LoadIncident(dir string, id string) (*Incident, error) {
 	return &inc, nil
 }
 
+// GenerateIncidentID names an incident container-timestamp-suffix. The
+// timestamp is local wall-clock time whatever zone t carries, because that is
+// how every ID already on disk was written and how parseIncidentRef reads it.
 func GenerateIncidentID(container string, t time.Time) string {
-	ts := t.Format("20060102-150405.000")
+	ts := t.In(time.Local).Format("20060102-150405.000")
 	// Add a short random suffix to avoid collisions
 	b := make([]byte, 3)
 	_, _ = rand.Read(b)

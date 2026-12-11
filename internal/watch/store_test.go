@@ -356,7 +356,7 @@ func TestListIncidents_CorruptJSON(t *testing.T) {
 }
 
 func TestGenerateIncidentID(t *testing.T) {
-	ts := time.Date(2025, 6, 15, 10, 30, 45, 0, time.UTC)
+	ts := time.Date(2025, 6, 15, 10, 30, 45, 0, time.Local)
 	id := GenerateIncidentID("nginx", ts)
 	// Format: nginx-20250615-103045.000-<6hex>
 	if len(id) < len("nginx-20250615-103045.000-") {
