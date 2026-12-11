@@ -786,8 +786,7 @@ var exitedRe = regexp.MustCompile(`(?i)exited\s*\(\d+\)\s*(.+)\s*ago`)
 func friendlyStatus(raw, state string) string {
 	if state == "running" {
 		s := strings.TrimPrefix(raw, "Up ")
-		// A healthcheck result or "(Paused)" follows the duration; keep it as
-		// docker wrote it.
+		// A healthcheck result follows the duration; keep it as docker wrote it.
 		suffix := ""
 		if i := strings.Index(s, " ("); i >= 0 && strings.HasSuffix(s, ")") {
 			s, suffix = s[:i], s[i:]
