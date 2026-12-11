@@ -2,6 +2,7 @@ package backup
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -78,7 +79,11 @@ func ParseByteSize(s string) (int64, error) {
 		if val < 0 {
 			return 0, fmt.Errorf("invalid size %q: negative", s)
 		}
-		return int64(val * float64(u.mult)), nil
+		bytes := val * float64(u.mult)
+		if math.IsNaN(bytes) || bytes >= 1<<63 {
+			return 0, fmt.Errorf("invalid size %q: out of range", s)
+		}
+		return int64(bytes), nil
 	}
 
 	val, err := strconv.ParseInt(upper, 10, 64)
