@@ -78,6 +78,9 @@ type IncidentHistory struct {
 	Flapping FlappingConfig
 	// Now is for tests. Nil uses time.Now.
 	Now func() time.Time
+	// local is the zone incident IDs are read in, for tests. Nil uses
+	// time.Local.
+	local *time.Location
 }
 
 // IsFlapping reports whether target has restarted often enough recently to
@@ -91,7 +94,11 @@ func (h IncidentHistory) IsFlapping(target string) bool {
 	// Refs, not incidents: the rules engine asks this before every remediation,
 	// and reading captured logs to count restarts is work the filename already
 	// answers.
-	refs, err := ListIncidentRefs(h.Dir)
+	local := h.local
+	if local == nil {
+		local = time.Local
+	}
+	refs, err := listIncidentRefsIn(h.Dir, local)
 	if err != nil || len(refs) == 0 {
 		return false
 	}

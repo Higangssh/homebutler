@@ -425,7 +425,17 @@ type IncidentRef struct {
 // incident off by the zone offset: hours in the future east of UTC, so old
 // crashes stayed in the acute flapping window, and hours in the past west of
 // it, so a restart loop never reached that window at all.
+//
+// The ID carries no zone, so a process reading it under a different TZ than
+// the one that wrote it, or after the system zone changed, reads it shifted by
+// the difference; the hour a DST change repeats reads as its first occurrence.
 func parseIncidentRef(name string) (IncidentRef, bool) {
+	return parseIncidentRefIn(name, time.Local)
+}
+
+// parseIncidentRefIn is parseIncidentRef for a machine in local. Tests pass
+// the zone rather than set time.Local, which other goroutines read.
+func parseIncidentRefIn(name string, local *time.Location) (IncidentRef, bool) {
 	id := strings.TrimSuffix(name, ".json")
 	if id == name {
 		return IncidentRef{}, false
@@ -435,7 +445,7 @@ func parseIncidentRef(name string) (IncidentRef, bool) {
 	// Current: container-20060102-150405.000-xxxxxx
 	if len(parts) >= 4 {
 		tsStr := parts[len(parts)-3] + "-" + parts[len(parts)-2]
-		if detected, err := time.ParseInLocation("20060102-150405.000", tsStr, time.Local); err == nil {
+		if detected, err := time.ParseInLocation("20060102-150405.000", tsStr, local); err == nil {
 			container := strings.Join(parts[:len(parts)-3], "-")
 			if container != "" {
 				return IncidentRef{ID: id, Container: container, DetectedAt: detected}, true
@@ -446,7 +456,7 @@ func parseIncidentRef(name string) (IncidentRef, bool) {
 	// Older: container-20060102-150405 (no milliseconds, no suffix)
 	if len(parts) >= 3 {
 		tsStr := parts[len(parts)-2] + "-" + parts[len(parts)-1]
-		if detected, err := time.ParseInLocation("20060102-150405", tsStr, time.Local); err == nil {
+		if detected, err := time.ParseInLocation("20060102-150405", tsStr, local); err == nil {
 			container := strings.Join(parts[:len(parts)-2], "-")
 			if container != "" {
 				return IncidentRef{ID: id, Container: container, DetectedAt: detected}, true
@@ -471,6 +481,11 @@ func CountIncidents(dir string) (int, error) {
 // ListIncidentRefs returns one ref per parseable incident file, newest first,
 // without opening any of them.
 func ListIncidentRefs(dir string) ([]IncidentRef, error) {
+	return listIncidentRefsIn(dir, time.Local)
+}
+
+// listIncidentRefsIn is ListIncidentRefs for a machine in local.
+func listIncidentRefsIn(dir string, local *time.Location) ([]IncidentRef, error) {
 	entries, err := os.ReadDir(incidentsDir(dir))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -483,7 +498,7 @@ func ListIncidentRefs(dir string) ([]IncidentRef, error) {
 		if e.IsDir() {
 			continue
 		}
-		if ref, ok := parseIncidentRef(e.Name()); ok {
+		if ref, ok := parseIncidentRefIn(e.Name(), local); ok {
 			refs = append(refs, ref)
 		}
 	}
@@ -524,7 +539,12 @@ func LoadIncident(dir string, id string) (*Incident, error) {
 // timestamp is local wall-clock time whatever zone t carries, because that is
 // how every ID already on disk was written and how parseIncidentRef reads it.
 func GenerateIncidentID(container string, t time.Time) string {
-	ts := t.In(time.Local).Format("20060102-150405.000")
+	return generateIncidentIDIn(container, t, time.Local)
+}
+
+// generateIncidentIDIn is GenerateIncidentID for a machine in local.
+func generateIncidentIDIn(container string, t time.Time, local *time.Location) string {
+	ts := t.In(local).Format("20060102-150405.000")
 	// Add a short random suffix to avoid collisions
 	b := make([]byte, 3)
 	_, _ = rand.Read(b)
