@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### 🐛 Fixes
+
+- `backup.retention.max_bytes` accepted `NaNGB`, `InfGB` and sizes of 8 EiB or more, which passed `config validate` and then turned into no limit at all. They are now refused as out of range, like a negative size (#448)
+
 ## [1.12.1](https://github.com/Higangssh/homebutler/compare/v1.12.0...v1.12.1) - 2026-12-12
 
 **With a Claude model, the chat answered the first question and then failed every one after it, and outside UTC a restart loop was judged by a clock off by the time zone.**
