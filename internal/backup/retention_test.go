@@ -65,7 +65,7 @@ func TestParseByteSize(t *testing.T) {
 			t.Errorf("ParseByteSize(%q) = %d, want %d", in, got, want)
 		}
 	}
-	for _, bad := range []string{"twenty", "20 gigs", "-5GB", "GB"} {
+	for _, bad := range []string{"twenty", "20 gigs", "-5GB", "GB", "NaNGB", "InfGB", "8388608TiB"} {
 		if _, err := ParseByteSize(bad); err == nil {
 			t.Errorf("ParseByteSize(%q) accepted a value it cannot mean", bad)
 		}
