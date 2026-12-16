@@ -129,6 +129,8 @@ func RunDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 		result.Error = fmt.Sprintf("service %q not found in backup", appName)
 		return result, nil
 	}
+	// The hint on a failed drill passes this to backup --service.
+	result.App = svc.Name
 
 	// Stage 3: Isolate — temp network + random port
 	iso, err := createIsolation(appName)
@@ -308,6 +310,9 @@ func findServiceInManifest(m *Manifest, appName string) *ServiceInfo {
 		if svc.Name == appName {
 			return &m.Services[i]
 		}
+	}
+	if appName == "pi-hole" {
+		return findServiceInManifest(m, "pihole")
 	}
 	return nil
 }

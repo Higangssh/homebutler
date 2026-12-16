@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -346,6 +347,52 @@ func TestRunDrillServiceNotFoundInBackup(t *testing.T) {
 		t.Fatal("expected result")
 	} else if !strings.Contains(result.Error, `service "uptime-kuma" not found in backup`) {
 		t.Fatalf("unexpected error: %s", result.Error)
+	}
+}
+
+// The archive holds the compose service name, which is not always the app's
+// own: pi-hole's is pihole. Checked by removing the pihole health check, and by
+// removing the lookup in findServiceInManifest.
+func TestDrillFindsEveryInstalledApp(t *testing.T) {
+	// A docker that always fails: the drill has to get that far, not further.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	for name, app := range install.Registry {
+		if _, ok := HealthChecks[name]; !ok {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			service := app.ContainerName()
+			if !strings.Contains(app.ComposeFile, "\n  "+service+":\n") {
+				t.Fatalf("no service %q in the compose file", service)
+			}
+			archive := createDrillArchive(t, []ServiceInfo{{Name: service, Image: "example/app:1"}})
+
+			for _, arg := range []string{name, service} {
+				result, err := RunDrill(arg, DrillOptions{Archive: archive})
+				if err != nil {
+					t.Fatalf("RunDrill(%q) error = %v", arg, err)
+				}
+				if !strings.HasPrefix(result.Error, "isolation failed") {
+					t.Errorf("RunDrill(%q) stopped at %q, want it to reach docker", arg, result.Error)
+				}
+				if result.App != service {
+					t.Errorf("RunDrill(%q).App = %q, want %q", arg, result.App, service)
+				}
+			}
+
+			report, err := RunDrillAll(DrillOptions{Archive: archive})
+			if err != nil {
+				t.Fatalf("RunDrillAll() error = %v", err)
+			}
+			if report.Total != 1 {
+				t.Errorf("RunDrillAll() drilled %d apps, want 1", report.Total)
+			}
+		})
 	}
 }
 
