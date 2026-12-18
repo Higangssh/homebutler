@@ -83,7 +83,7 @@ homebutler backup drill [service] [flags]
 
 The drill extracts the archive, starts the app's image with the restored volumes on a temporary network and a free host port, and requests the app's health path. It removes the container, network, and files afterwards.
 
-The drill supports the apps that have a built-in health check: `nginx-proxy-manager`, `vaultwarden`, `uptime-kuma`, `pi-hole`, `gitea`, `jellyfin`, `plex`, `portainer`, `homepage`, and `adguard-home`. The service name must match the Compose service name in the archive.
+The drill supports the apps that have a built-in health check: `nginx-proxy-manager`, `vaultwarden`, `uptime-kuma`, `pi-hole`, `gitea`, `jellyfin`, `plex`, `portainer`, `homepage`, and `adguard-home`. The service name must match the Compose service name in the archive, except that `pi-hole` also finds its Compose service, `pihole`.
 
 The command exits `1` when the app does not come back, so a scheduled job sees the failure.
 

@@ -124,11 +124,15 @@ func RunDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 		return result, nil
 	}
 
+	// The hint on a failed drill passes App to backup --service, which
+	// knows the compose service name, found or not.
 	svc := findServiceInManifest(manifest, appName)
 	if svc == nil {
+		result.App = composeService(appName)
 		result.Error = fmt.Sprintf("service %q not found in backup", appName)
 		return result, nil
 	}
+	result.App = svc.Name
 
 	// Stage 3: Isolate — temp network + random port
 	iso, err := createIsolation(appName)
@@ -309,7 +313,19 @@ func findServiceInManifest(m *Manifest, appName string) *ServiceInfo {
 			return &m.Services[i]
 		}
 	}
+	if service := composeService(appName); service != appName {
+		return findServiceInManifest(m, service)
+	}
 	return nil
+}
+
+// composeService is the compose service an app is backed up under: its own
+// name, except pi-hole's, which is pihole.
+func composeService(appName string) string {
+	if appName == "pi-hole" {
+		return "pihole"
+	}
+	return appName
 }
 
 // --- Isolation ---

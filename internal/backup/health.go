@@ -47,6 +47,14 @@ var HealthChecks = map[string]HealthCheck{
 		BootTimeout:   DefaultBootTimeout,
 		HealthTimeout: DefaultHealthTimeout,
 	},
+	// The service name in pi-hole's compose file, so the name in a backup.
+	"pihole": {
+		Path:          "/admin",
+		ExpectCodes:   []int{200, 301},
+		ContainerPort: "80",
+		BootTimeout:   DefaultBootTimeout,
+		HealthTimeout: DefaultHealthTimeout,
+	},
 	"gitea": {
 		Path:          "/",
 		ExpectCodes:   []int{200},
