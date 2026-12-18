@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Fixes
 
 - `backup.retention.max_bytes` accepted `NaNGB`, `InfGB` and sizes of 8 EiB or more, which passed `config validate` and then turned into no limit at all. They are now refused as out of range, like a negative size (#448)
-- `backup drill` could not find a Pi-hole that `homebutler install` had set up, and `backup drill --all` left it out without a word. The app is `pi-hole` and its compose service is `pihole`, which is the name a backup holds. Both names now work, and the result names the service
+- `backup drill` could not find a Pi-hole that `homebutler install` had set up, and `backup drill --all` left it out without a word. The app is `pi-hole` and its compose service is `pihole`, which is the name a backup holds. Both names now work, and the result names the service (#449)
 
 ## [1.12.1](https://github.com/Higangssh/homebutler/compare/v1.12.0...v1.12.1) - 2026-12-12
 

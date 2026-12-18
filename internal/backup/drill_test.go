@@ -350,6 +350,18 @@ func TestRunDrillServiceNotFoundInBackup(t *testing.T) {
 	}
 }
 
+// A drill that finds nothing still hints the name backup --service knows.
+func TestRunDrillNotFoundHintsTheComposeService(t *testing.T) {
+	archive := createDrillArchive(t, []ServiceInfo{{Name: "gitea", Image: "gitea/gitea:1"}})
+	result, err := RunDrill("pi-hole", DrillOptions{Archive: archive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.App != "pihole" {
+		t.Errorf("App = %q, want pihole", result.App)
+	}
+}
+
 // The archive holds the compose service name, which is not always the app's
 // own: pi-hole's is pihole. Checked by removing the pihole health check, and by
 // removing the lookup in findServiceInManifest.

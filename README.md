@@ -510,7 +510,7 @@ Full walkthrough, including what a passing drill does *not* prove: [docs/backup.
 
 **Zero risk** — runs in a completely isolated environment. Your running services are never touched.
 
-Supports health checks for: `nginx-proxy-manager`, `vaultwarden`, `uptime-kuma`, `pi-hole`, `gitea`, `jellyfin`, `plex`, `portainer`, `homepage`, `adguard-home`.
+Supports health checks for: `nginx-proxy-manager`, `vaultwarden`, `uptime-kuma`, `pi-hole` (or `pihole`, its Compose service), `gitea`, `jellyfin`, `plex`, `portainer`, `homepage`, `adguard-home`.
 
 ## App Install
 
