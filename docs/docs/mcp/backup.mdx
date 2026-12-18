@@ -212,7 +212,7 @@ Verifies a backup by booting an app from the archive in an isolated Docker envir
 | Argument | Type | Description |
 | --- | --- | --- |
 | `all` | boolean | `true` drills every service in the archive that has a health check defined. The response then has a different shape, listed below the table. Default: `false`. |
-| `app` | string | Name of the Compose service in the archive to drill. Required unless `all` is `true`. It must be one of `nginx-proxy-manager`, `vaultwarden`, `uptime-kuma`, `pi-hole`, `gitea`, `jellyfin`, `plex`, `portainer`, `homepage` or `adguard-home`. Another name returns `no health check defined for "<name>"`. |
+| `app` | string | Name of the Compose service in the archive to drill. Required unless `all` is `true`. It must be one of `nginx-proxy-manager`, `vaultwarden`, `uptime-kuma`, `pi-hole`, `pihole` (Pi-hole's Compose service), `gitea`, `jellyfin`, `plex`, `portainer`, `homepage` or `adguard-home`. Another name returns `no health check defined for "<name>"`. |
 | `archive` | string | Path of the archive to drill. Defaults to the newest archive in the backup directory. |
 | `server` | string | Server from your config to run on. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
 
