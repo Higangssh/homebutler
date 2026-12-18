@@ -85,6 +85,19 @@ func TestCaptureLogsWithRunner_Error(t *testing.T) {
 }
 
 // fakeEventStream creates an EventStreamer that writes the given lines then closes.
+// watchNginx runs watchOnce on nginx until ctx ends, and makes the test wait
+// for it to return before its cleanups run: a monitor still reading
+// deliberate.Dir as a cleanup puts the old one back is a race.
+func watchNginx(t *testing.T, ctx context.Context, dm *DockerMonitor, incCh chan Incident) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh)
+	}()
+	t.Cleanup(func() { <-done })
+}
+
 func fakeEventStream(lines ...string) EventStreamer {
 	return func(ctx context.Context) (io.ReadCloser, func(), error) {
 		data := strings.Join(lines, "\n") + "\n"
@@ -554,7 +567,7 @@ func TestDockerMonitorSkipsOnlyTheRestartsOwnDeath(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	incCh := make(chan Incident, 10)
-	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	watchNginx(t, ctx, dm, incCh)
 
 	var codes []int
 	for len(codes) < 2 {
@@ -636,7 +649,7 @@ func TestDockerMonitorReportsADeathAfterRestartingAStoppedContainer(t *testing.T
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	incCh := make(chan Incident, 1)
-	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	watchNginx(t, ctx, dm, incCh)
 	select {
 	case <-incCh:
 	case <-ctx.Done():
@@ -685,7 +698,7 @@ func TestDockerMonitorRestartJustAfterACrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	incCh := make(chan Incident, 10)
-	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	watchNginx(t, ctx, dm, incCh)
 	var codes []int
 	for len(codes) < 2 {
 		select {
@@ -726,7 +739,7 @@ func TestDockerMonitorRestartDuringBackoff(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	incCh := make(chan Incident, 1)
-	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	watchNginx(t, ctx, dm, incCh)
 	select {
 	case <-incCh:
 	case <-ctx.Done():
@@ -766,7 +779,7 @@ func TestDockerMonitorDeathWithoutAKillIsACrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	incCh := make(chan Incident, 4)
-	go func() { _ = dm.watchOnce(ctx, []Target{{Container: "nginx", Kind: "docker"}}, incCh) }()
+	watchNginx(t, ctx, dm, incCh)
 	select {
 	case inc := <-incCh:
 		if *inc.ExitCode != 7 {
