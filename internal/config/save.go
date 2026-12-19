@@ -325,7 +325,7 @@ func Save(path string, rev Revision, patch Patch) error {
 	if err != nil {
 		return err
 	}
-	if current != nil && bytes.Equal(edited, current) {
+	if bytes.Equal(edited, current) {
 		// Nothing changed, so nothing is written: not a byte, not the file's
 		// permissions, not its modification time.
 		return nil
@@ -391,6 +391,17 @@ type edit struct {
 	// config means something different by `[]` than by leaving the key out.
 	list   []string
 	isList bool
+	// text is the string a value or list is meant to read back as, when it
+	// is one. The check on the result compares against this rather than
+	// against what the written text happens to decode to, so a value written
+	// bare that YAML reads as a number or a date is caught, not agreed with.
+	text     *string
+	listText []string
+}
+
+// textEdit writes s at path as a string.
+func textEdit(path []step, s string) edit {
+	return edit{path: path, value: quoteIfNeeded(s), text: &s}
 }
 
 // listEdit writes a list of plain strings at path.
@@ -399,7 +410,7 @@ func listEdit(path []step, items []string) edit {
 	for i, item := range items {
 		quoted[i] = quoteIfNeeded(item)
 	}
-	return edit{path: path, list: quoted, isList: true}
+	return edit{path: path, list: quoted, isList: true, listText: items}
 }
 
 // render is the edit as new lines under a mapping whose keys sit at col.
@@ -453,12 +464,12 @@ func collectEdits(patch Patch) ([]edit, []removal) {
 		for _, f := range fields {
 			if f.Secret {
 				if value, write := channel.Secrets[f.Name].resolve(); write {
-					edits = append(edits, edit{path: []step{mapKey("notify"), mapKey(name), mapKey(f.Name)}, value: quoteIfNeeded(value)})
+					edits = append(edits, textEdit([]step{mapKey("notify"), mapKey(name), mapKey(f.Name)}, value))
 				}
 				continue
 			}
 			if value, ok := channel.Values[f.Name]; ok {
-				edits = append(edits, edit{path: []step{mapKey("notify"), mapKey(name), mapKey(f.Name)}, value: quoteIfNeeded(value)})
+				edits = append(edits, textEdit([]step{mapKey("notify"), mapKey(name), mapKey(f.Name)}, value))
 			}
 		}
 	}
@@ -482,10 +493,7 @@ func collectEdits(patch Patch) ([]edit, []removal) {
 			if kv.value == "" && kv.key != "name" {
 				continue
 			}
-			edits = append(edits, edit{
-				path:  []step{mapKey("wake"), seqItem(target.Name), mapKey(kv.key)},
-				value: quoteIfNeeded(kv.value),
-			})
+			edits = append(edits, textEdit([]step{mapKey("wake"), seqItem(target.Name), mapKey(kv.key)}, kv.value))
 		}
 	}
 
@@ -503,23 +511,26 @@ func collectEdits(patch Patch) ([]edit, []removal) {
 		item := func(key, value string) edit {
 			return edit{path: []step{mapKey("servers"), seqItem(server.Name), mapKey(key)}, value: value}
 		}
+		textItem := func(key, s string) edit {
+			return textEdit([]step{mapKey("servers"), seqItem(server.Name), mapKey(key)}, s)
+		}
 		if server.Rename != "" {
-			edits = append(edits, item("name", quoteIfNeeded(server.Rename)))
+			edits = append(edits, textItem("name", server.Rename))
 		}
 		if server.Host != nil {
-			edits = append(edits, item("host", quoteIfNeeded(*server.Host)))
+			edits = append(edits, textItem("host", *server.Host))
 		}
 		if server.Port != nil {
 			edits = append(edits, item("port", strconv.Itoa(*server.Port)))
 		}
 		if server.User != nil {
-			edits = append(edits, item("user", quoteIfNeeded(*server.User)))
+			edits = append(edits, textItem("user", *server.User))
 		}
 		if server.AuthMode != nil {
-			edits = append(edits, item("auth", quoteIfNeeded(*server.AuthMode)))
+			edits = append(edits, textItem("auth", *server.AuthMode))
 		}
 		if value, write := server.Password.resolve(); write {
-			edits = append(edits, item("password", quoteIfNeeded(value)))
+			edits = append(edits, textItem("password", value))
 		}
 	}
 
@@ -532,26 +543,29 @@ func collectEdits(patch Patch) ([]edit, []removal) {
 		item := func(key, value string) edit {
 			return edit{path: []step{mapKey("proxmox"), seqItem(endpoint.Name), mapKey(key)}, value: value}
 		}
+		textItem := func(key, s string) edit {
+			return textEdit([]step{mapKey("proxmox"), seqItem(endpoint.Name), mapKey(key)}, s)
+		}
 		if endpoint.Rename != "" {
-			edits = append(edits, item("name", quoteIfNeeded(endpoint.Rename)))
+			edits = append(edits, textItem("name", endpoint.Rename))
 		}
 		if endpoint.Host != nil {
-			edits = append(edits, item("host", quoteIfNeeded(*endpoint.Host)))
+			edits = append(edits, textItem("host", *endpoint.Host))
 		}
 		if endpoint.Port != nil {
 			edits = append(edits, item("port", strconv.Itoa(*endpoint.Port)))
 		}
 		if endpoint.TokenID != nil {
-			edits = append(edits, item("token_id", quoteIfNeeded(*endpoint.TokenID)))
+			edits = append(edits, textItem("token_id", *endpoint.TokenID))
 		}
 		if value, write := endpoint.Token.resolve(); write {
-			edits = append(edits, item("token", quoteIfNeeded(value)))
+			edits = append(edits, textItem("token", value))
 		}
 		if endpoint.ActionTokenID != nil {
-			edits = append(edits, item("action_token_id", quoteIfNeeded(*endpoint.ActionTokenID)))
+			edits = append(edits, textItem("action_token_id", *endpoint.ActionTokenID))
 		}
 		if value, write := endpoint.ActionToken.resolve(); write {
-			edits = append(edits, item("action_token", quoteIfNeeded(value)))
+			edits = append(edits, textItem("action_token", value))
 		}
 	}
 
@@ -588,11 +602,15 @@ func quoteIfNeeded(value string) string {
 		strings.HasPrefix(value, "-") || strings.HasPrefix(value, "!") {
 		return strconv.Quote(value)
 	}
-	if _, err := strconv.ParseFloat(value, 64); err == nil {
+	// Anything else is quoted unless YAML reads it bare as exactly this
+	// string. Listing the shapes that are not — floats, booleans — missed
+	// 0x1F, 010, 2024-01-01 and the rest: a wake target named 0x1F was
+	// written as a number, and every save of it after that failed.
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(value), &doc) != nil || len(doc.Content) != 1 {
 		return strconv.Quote(value)
 	}
-	switch strings.ToLower(value) {
-	case "true", "false", "null", "yes", "no", "on", "off", "~":
+	if n := doc.Content[0]; n.Kind != yaml.ScalarNode || n.Tag != "!!str" || n.Value != value || n.Style != 0 {
 		return strconv.Quote(value)
 	}
 	return value
@@ -630,6 +648,12 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 	// touch byte for byte as they were; new lines take the file's usual one.
 	crlf := mostlyCRLF(current)
 	finalNewline := bytes.HasSuffix(current, []byte("\n"))
+	if !finalNewline && crlf && len(lines) > 0 {
+		// The last line of a CRLF file with no final newline has no ending
+		// of its own. Given one now, a line added after it does not leave a
+		// bare LF there; the file's last line loses it again on the way out.
+		lines[len(lines)-1] += "\r"
+	}
 	root := rootMapping(&doc)
 	if root != nil && root.Style == yaml.FlowStyle {
 		return nil, ErrFlowStyle
@@ -637,9 +661,33 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 
 	indent := indentOf(current)
 
+	// `servers: []` holds nothing a line edit could disturb, so it is opened
+	// up to `servers:` and the edit made against that. Every other one-line
+	// collection is still refused, because rewriting it loses what it holds.
+	if opened, ok := openEmptyFlow(root, lines, edits); ok {
+		return applyEdits([]byte(joinLines(opened, current)), edits, removals)
+	}
+
+	// 2: a list item is found by the text of its name. A name that YAML
+	// reads as something other than that text — 010, 0x1F, true — is
+	// refused here, with what to do about it, rather than failing later.
+	for _, r := range removals {
+		if err := checkItemNames(root, r.path); err != nil {
+			return nil, err
+		}
+	}
+	for _, e := range edits {
+		if err := checkItemNames(root, e.path); err != nil {
+			return nil, err
+		}
+	}
+
 	// Deletions and insertions both move the lines below them, so everything
 	// is collected first and applied from the bottom up.
 	var changes []change
+	// touched is whether this pass changed any line. A pass that did not
+	// returns the file exactly as it came, final newline and all.
+	touched := false
 
 	for _, r := range removals {
 		node, parent, flow := resolve(root, r.path)
@@ -685,6 +733,9 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 			// changed nothing show up as a diff, and lose the comments on it.
 			continue
 		}
+		if node == nil {
+			parent, _, _ = resolve(root, e.path[:len(e.path)-1])
+		}
 		if node != nil && node.Anchor != "" {
 			return nil, fmt.Errorf("%s carries a YAML anchor (&%s), so other keys in the file may share its value; change it in the config file", pathString(e.path), node.Anchor)
 		}
@@ -708,6 +759,13 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 			changes = append(changes, change{at: node.Line - 1, drop: last - node.Line + 2, lines: []string{line}})
 			continue
 		}
+		if inheritsAlready(parent, node, e) {
+			// Sent back as the value a `<<` merge already gives it: writing
+			// it out would add a line that says nothing new.
+			applied = applied[:len(applied)-1]
+			continue
+		}
+		touched = true
 		if node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!null" && node.Value == "" {
 			// `cpu:` with nothing after it, or only a comment. The value
 			// has no position of its own to write at; writing at the one the
@@ -770,6 +828,12 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 	}
 
 	changes = mergeInsertions(changes)
+	if len(changes) > 0 {
+		touched = true
+	}
+	if !touched && len(deferred) == 0 {
+		return current, nil
+	}
 
 	// Bottom up, and at the same line an insertion before a deletion: lines
 	// are inserted after `at`, which leaves `at` where it was, while deleting
@@ -810,6 +874,9 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		}
 	}
 
+	if !finalNewline && crlf && len(lines) > 0 {
+		lines[len(lines)-1] = strings.TrimSuffix(lines[len(lines)-1], "\r")
+	}
 	text := strings.Join(lines, "\n")
 	if finalNewline || len(current) == 0 {
 		text += "\n"
@@ -895,6 +962,10 @@ func blockScalarEnd(node, parent *yaml.Node, path []step, lines []string) int {
 // holdsAlready reports whether the node already reads as the value an edit
 // would write.
 func holdsAlready(node *yaml.Node, e edit) bool {
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		// `disk: *thr` sent back as what thr is: the alias stays.
+		node = node.Alias
+	}
 	if e.isList {
 		if node.Kind != yaml.SequenceNode || len(node.Content) != len(e.list) {
 			return false
@@ -1033,6 +1104,12 @@ func applyInMemory(doc any, edits []edit, removals []removal) (any, error) {
 		switch {
 		case e.isList && len(e.list) == 0:
 			delete(t.m, t.key)
+		case e.isList && e.listText != nil:
+			items := make([]any, len(e.listText))
+			for j, item := range e.listText {
+				items[j] = item
+			}
+			t.m[t.key] = items
 		case e.isList:
 			items := make([]any, len(e.list))
 			for j, item := range e.list {
@@ -1041,6 +1118,8 @@ func applyInMemory(doc any, edits []edit, removals []removal) (any, error) {
 				}
 			}
 			t.m[t.key] = items
+		case e.text != nil:
+			t.m[t.key] = *e.text
 		default:
 			var v any
 			if err := yaml.Unmarshal([]byte(e.value), &v); err != nil {
@@ -1085,11 +1164,7 @@ func walk(m map[string]any, path []step, create bool) (map[string]any, error) {
 				if !create {
 					return nil, nil
 				}
-				var name any
-				if err := yaml.Unmarshal([]byte(quoteIfNeeded(path[i+1].name)), &name); err != nil {
-					return nil, err
-				}
-				item = map[string]any{"name": name}
+				item = map[string]any{"name": path[i+1].name}
 				m[s.key] = append(list, item)
 			}
 			m = item
@@ -1232,6 +1307,94 @@ func fillEmptyValue(line string, key *yaml.Node, value string) string {
 		return line[:at] + " " + value + trimmed
 	}
 	return line[:at] + " " + value + " " + trimmed
+}
+
+// inheritsAlready reports whether a key that is not written in the mapping
+// already has the edit's value through a `<<` merge key.
+func inheritsAlready(parent, node *yaml.Node, e edit) bool {
+	if node != nil || parent == nil || parent.Kind != yaml.MappingNode || !hasMappingKey(parent, "<<") {
+		return false
+	}
+	var merged map[string]yaml.Node
+	if parent.Decode(&merged) != nil {
+		return false
+	}
+	v, ok := merged[e.path[len(e.path)-1].key]
+	return ok && holdsAlready(&v, e)
+}
+
+// checkItemNames refuses a path through a list item whose name YAML does not
+// read as the text it is addressed by.
+func checkItemNames(root *yaml.Node, path []step) error {
+	current := root
+	for i, s := range path {
+		if current == nil {
+			return nil
+		}
+		if s.isItem() {
+			if current.Kind != yaml.SequenceNode {
+				return nil
+			}
+			var found *yaml.Node
+			for _, item := range current.Content {
+				if n := lookup(item, "name"); n != nil && n.Value == s.name {
+					found = item
+					if n.Tag != "!!str" {
+						return fmt.Errorf("%s: the name %s is written in the config file without quotes, so it reads as a %s rather than as text. Put it in quotes there (name: %q) and save again",
+							pathString(path[:i+1]), n.Value, strings.TrimPrefix(n.Tag, "!!"), n.Value)
+					}
+				}
+			}
+			current = found
+			continue
+		}
+		current = lookup(current, s.key)
+	}
+	return nil
+}
+
+// openEmptyFlow rewrites the first empty one-line list or mapping an edit
+// has to write into (`servers: []`, `notify: {}`) as the bare key, which
+// means the same, so the edit can add lines under it.
+func openEmptyFlow(root *yaml.Node, lines []string, edits []edit) ([]string, bool) {
+	for _, e := range edits {
+		current := root
+		for i := 0; i < len(e.path) && current != nil; i++ {
+			s := e.path[i]
+			var next *yaml.Node
+			switch {
+			case s.isItem() && current.Kind == yaml.SequenceNode:
+				next = itemNamed(current, s.name)
+			case !s.isItem() && current.Kind == yaml.MappingNode:
+				next = lookup(current, s.key)
+			}
+			if next == nil {
+				break
+			}
+			if next.Style == yaml.FlowStyle && len(next.Content) == 0 && i < len(e.path)-1 {
+				line := lines[next.Line-1]
+				open := next.Column - 1
+				close := strings.IndexAny(line[open:], "]}")
+				if open >= len(line) || close < 0 {
+					return nil, false
+				}
+				opened := append([]string{}, lines...)
+				opened[next.Line-1] = strings.TrimRight(line[:open], " ") + line[open+close+1:]
+				return opened, true
+			}
+			current = next
+		}
+	}
+	return nil, false
+}
+
+// joinLines puts split lines back together the way the file had them.
+func joinLines(lines []string, current []byte) string {
+	text := strings.Join(lines, "\n")
+	if bytes.HasSuffix(current, []byte("\n")) {
+		text += "\n"
+	}
+	return text
 }
 
 // change is one move on the file's lines, made after every position has been
@@ -1523,7 +1686,17 @@ func sectionEnd(node *yaml.Node, lines []string) int {
 	}
 	for i := last + 1; i < len(lines); i++ {
 		t := strings.TrimSpace(lines[i])
-		if t == "" || strings.HasPrefix(t, "#") {
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "#") {
+			// A comment indented as part of the node is part of it, so what
+			// is added goes below it: `# password: old` left at the end of
+			// a server read as the new server's. One further out is left
+			// where it is.
+			if indentWidth(lines[i]) >= inner {
+				last = i
+			}
 			continue
 		}
 		if indentWidth(lines[i]) < inner {

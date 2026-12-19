@@ -135,6 +135,57 @@ func TestSaveHandlesTheShapesPeopleWrite(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:  "a name that YAML reads as a number",
+			file:  "wake:\n  - name: nas\n    mac: AA:BB:CC:DD:EE:FF\n",
+			patch: Patch{Wake: []WakePatch{{Name: "0x1F", MAC: "11:22:33:44:55:66"}}},
+			check: func(t *testing.T, cfg *Config, got string) {
+				if cfg.FindWakeTarget("0x1F") == nil || !strings.Contains(got, `- name: "0x1F"`) {
+					t.Fatalf("got:\n%s", got)
+				}
+			},
+		},
+		{
+			name:  "values YAML reads as something else",
+			file:  "servers:\n  - name: nas\n    host: 192.168.0.4\n",
+			patch: Patch{Servers: []ServerPatch{{Name: "nas", User: strPtr("010"), Password: SetSecret("2024-01-01")}}},
+			check: func(t *testing.T, cfg *Config, _ string) {
+				if s := cfg.FindServer("nas"); s.User != "010" || s.Password != "2024-01-01" {
+					t.Fatalf("read back %+v", s)
+				}
+			},
+		},
+		{
+			name:  "a CRLF file with no final newline",
+			file:  "alerts:\r\n  cpu: 90",
+			patch: Patch{Alerts: &AlertsPatch{Disk: f64(80)}},
+			check: func(t *testing.T, _ *Config, got string) {
+				if got != "alerts:\r\n  cpu: 90\r\n  disk: 80" {
+					t.Fatalf("got %q", got)
+				}
+			},
+		},
+		{
+			name:  "an empty one-line list",
+			file:  "servers: []   # none yet\nalerts:\n  cpu: 90\n",
+			patch: Patch{Servers: []ServerPatch{{Name: "nas", Host: strPtr("192.168.0.4")}}},
+			check: func(t *testing.T, cfg *Config, _ string) {
+				if len(cfg.Servers) != 1 || cfg.Servers[0].Host != "192.168.0.4" || cfg.Alerts.CPU != 90 {
+					t.Fatalf("read back %+v", cfg.Servers)
+				}
+			},
+		},
+		{
+			name:  "a comment at the end of the last item",
+			file:  "servers:\n  - name: nas\n    host: 192.168.0.4\n    # password: old\n",
+			patch: Patch{Servers: []ServerPatch{{Name: "new", Host: strPtr("203.0.113.9")}}},
+			check: func(t *testing.T, _ *Config, got string) {
+				want := "servers:\n  - name: nas\n    host: 192.168.0.4\n    # password: old\n  - name: new\n    host: 203.0.113.9\n"
+				if got != want {
+					t.Fatalf("got:\n%s", got)
+				}
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeSaveFixture(t, tc.file)
@@ -299,4 +350,44 @@ func randomServers(r *rand.Rand) (string, []string) {
 		b.WriteString("alerts:\n  cpu: 90\n")
 	}
 	return b.String(), names
+}
+
+// An item whose name YAML reads as a number cannot be found by its text. The
+// save says what to change in the file rather than failing as misplaced.
+func TestSaveAsksForANumericNameToBeQuoted(t *testing.T) {
+	const file = "servers:\n  - name: 010\n    host: 192.168.0.4\n"
+	path := writeSaveFixture(t, file)
+	rev, _ := ReadRevision(path)
+	err := Save(path, rev, Patch{Servers: []ServerPatch{{Name: "010", Remove: true}}})
+	if err == nil || !strings.Contains(err.Error(), "quotes") || errors.Is(err, ErrMisplaced) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// None of these changes anything, and none of them writes the file.
+func TestSavesThatChangeNothingWriteNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		patch      Patch
+	}{
+		{"removing a channel from an empty file", "", Patch{Notify: map[string]*NotifyPatch{"gotify": {Remove: true}}}},
+		{"a value through an alias", "alerts:\n  cpu: &thr 90\n  disk: *thr\n", Patch{Alerts: &AlertsPatch{Disk: f64(90)}}},
+		{"a value through a merge key", "base: &base\n  host: 192.168.0.4\nservers:\n  - <<: *base\n    name: nas\n", Patch{Servers: []ServerPatch{{Name: "nas", Host: strPtr("192.168.0.4")}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSaveFixture(t, tc.file)
+			old := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+			saveOne(t, path, tc.patch)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, path); got != tc.file || !info.ModTime().Equal(old) {
+				t.Fatalf("the file was written:\n%q", got)
+			}
+		})
+	}
 }
