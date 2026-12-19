@@ -4,12 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### ⚠️ Behavior changes
+
+- **`on_incident` and `on_flapping` now take effect when `notify_on` is not set.** A config with `on_incident: true` and no `notify_on`, under `watch.notify` or as the flat `watch.on_incident`, was read as `notify_on: flapping`, so it sent nothing for a single crash. It now sends every incident, and repeated restarts as flapping too unless the file also sets `on_flapping: false`. A config with `on_flapping: false` and no `notify_on` now sends nothing, where it used to send flapping alerts, and `config validate` warns about it. A config that sets `notify_on`, or none of the three, behaves as before (#453)
+
 ### ✨ Features
 
 - With an `anthropic` model, the chat caches what it sends again. Every request of a turn sent the system prompt and every tool definition, about 8k tokens before the question, and a question that called a tool took two or three such requests. Those and the conversation so far are now cached for five minutes: a later request in the same turn, or a question asked within five minutes of the last, reads them at a tenth of the price or less. Writing the cache costs a quarter more than sending those tokens plainly, so a lone question with no tool call and nothing after it within five minutes costs slightly more than before. Cached tokens count toward a message's token limit as they did when they were sent uncached (#452)
 
 ### 🐛 Fixes
 
+- `watch.notify.on_incident: true` without `notify_on` sent no alert for a single container crash; only `notify_on: all` did. The default `notify_on: flapping` was applied before the file was read and outranked the booleans the file set. `config validate` and `doctor` now report the mode that was derived, and `config validate` warns when `on_incident` or `on_flapping` contradicts a `notify_on` set beside it, which is the one that decides, and when watch notifications are enabled but the booleans leave nothing to send (#453)
 - With an `anthropic` model, an API that answered 529 overloaded dropped the message, and an alert went out without its wording. A 529, 500 or 503, or a 429 that says when to come back, is now asked again up to twice, after `retry-after` or a second, then two. A retry that would not leave the turn, or the alert's 20 seconds of wording, five seconds to answer in is not made, and a 400 is never retried (#452)
 - After an answer cut at the model's length limit before it said anything, the next message failed with `anthropic answered 400` and so did every message after it until `/new`: the empty answer was remembered, and the API refuses an empty message. An answer with no words is no longer remembered (#452)
 - Every 400 from an `anthropic` model said to send `/new`, though only a 400 about the conversation is helped by it: a thinking block whose signature no longer matches, or a conversation too long for the model. The advice is now given only for those (#452)

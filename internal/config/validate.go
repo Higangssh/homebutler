@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/backup"
+	"github.com/Higangssh/homebutler/internal/watch"
 	"gopkg.in/yaml.v3"
 )
 
@@ -140,7 +141,7 @@ func Validate(explicit string) *ValidationResult {
 	_ = yaml.Unmarshal(data, &rawTop)
 
 	r.checkUnknownKeys(data)
-	r.checkWatchKeys(rawTop)
+	r.checkWatchKeys(rawTop, cfg)
 	r.checkDoctorKeys(rawTop)
 	r.checkAlertRules(rawTop)
 	r.Sections = describeSections(rawTop, cfg)
@@ -319,7 +320,7 @@ var (
 // decodes its own node without inheriting the parent decoder's KnownFields
 // setting. Unknown keys under watch: would therefore pass unreported, which
 // is the failure this whole command exists to prevent.
-func (r *ValidationResult) checkWatchKeys(rawTop map[string]yaml.Node) {
+func (r *ValidationResult) checkWatchKeys(rawTop map[string]yaml.Node, cfg *Config) {
 	node, ok := rawTop["watch"]
 	if !ok || node.Kind != yaml.MappingNode {
 		return
@@ -347,6 +348,57 @@ func (r *ValidationResult) checkWatchKeys(rawTop map[string]yaml.Node) {
 		r.add(SeverityWarning, "watch",
 			fmt.Sprintf("Both watch.notify and the flat form (%s) are set.", strings.Join(flat, ", ")),
 			"The watch.notify block wins and the flat keys are ignored. Keep one form.")
+	}
+
+	r.checkNotifyBooleans(&node, cfg.Watch.Notify)
+}
+
+// checkNotifyBooleans warns when on_incident or on_flapping disagrees with a
+// notify_on set beside it. notify_on wins, so the boolean has no effect, and
+// it reads as though it does. Without a notify_on, it warns when the booleans
+// leave notifications enabled with nothing to send. A written notify_on: off
+// is a choice and is left alone.
+func (r *ValidationResult) checkNotifyBooleans(watchNode *yaml.Node, effective watch.NotifySettings) {
+	notifyNode, prefix := watchNode, "watch."
+	for i := 0; i+1 < len(watchNode.Content); i += 2 {
+		if watchNode.Content[i].Value == "notify" {
+			notifyNode, prefix = watchNode.Content[i+1], "watch.notify."
+		}
+	}
+	var set struct {
+		NotifyOn   *string `yaml:"notify_on"`
+		OnIncident *bool   `yaml:"on_incident"`
+		OnFlapping *bool   `yaml:"on_flapping"`
+	}
+	if notifyNode.Decode(&set) != nil {
+		return
+	}
+	if set.NotifyOn == nil {
+		if effective.Enabled && effective.NotifyOn == "off" {
+			r.add(SeverityWarning, prefix+"on_flapping",
+				"Watch notifications are enabled, but on_incident and on_flapping are both false, so nothing is sent.",
+				"Set notify_on to all, incident or flapping, or set enabled: false.")
+		}
+		return
+	}
+	implied := watch.NotifySettings{NotifyOn: *set.NotifyOn}
+	implied.Normalize()
+	if implied.NotifyOn != *set.NotifyOn {
+		return // an unknown notify_on is reported by checkWatch
+	}
+	for _, b := range []struct {
+		key     string
+		set     *bool
+		implied bool
+	}{
+		{"on_incident", set.OnIncident, implied.OnIncident},
+		{"on_flapping", set.OnFlapping, implied.OnFlapping},
+	} {
+		if b.set != nil && *b.set != b.implied {
+			r.add(SeverityWarning, prefix+b.key,
+				fmt.Sprintf("%s: %t has no effect; notify_on: %s decides what is sent.", b.key, *b.set, *set.NotifyOn),
+				"Remove "+b.key+", or change notify_on to the mode you want.")
+		}
 	}
 }
 

@@ -184,33 +184,53 @@ type watchRuntimeYAML struct {
 func (w *WatchRuntimeConfig) UnmarshalYAML(node *yaml.Node) error {
 	// Seeded with the current value so that defaults applied before decoding
 	// survive keys the file does not mention.
-	raw := watchRuntimeYAML{Notify: w.Notify, Flapping: w.Flapping, Retention: w.Retention}
+	//
+	// notify_on is the exception. The default mode is also carried by the
+	// default booleans, and a seeded notify_on would outrank an on_incident or
+	// on_flapping the file sets: `on_incident: true` on its own read as
+	// notify_on "flapping", and a single crash was never sent. Left empty, the
+	// file's notify_on wins when it has one, and otherwise the mode is derived
+	// from the booleans, defaults included.
+	seed := w.Notify
+	seed.NotifyOn = ""
+	raw := watchRuntimeYAML{Notify: seed, Flapping: w.Flapping, Retention: w.Retention}
 	if err := node.Decode(&raw); err != nil {
 		return err
 	}
-	w.Notify = raw.Notify
 	w.Flapping = raw.Flapping
 	w.Retention = raw.Retention
 
-	if hasMappingKey(node, "notify") {
-		return nil
+	w.Notify = raw.Notify
+	if !hasMappingKey(node, "notify") {
+		applyFlatNotify(&w.Notify, &raw)
 	}
-	if raw.Enabled != nil {
-		w.Notify.Enabled = *raw.Enabled
-	}
-	if raw.NotifyOn != nil {
-		w.Notify.NotifyOn = *raw.NotifyOn
-	}
-	if raw.OnIncident != nil {
-		w.Notify.OnIncident = *raw.OnIncident
-	}
-	if raw.OnFlapping != nil {
-		w.Notify.OnFlapping = *raw.OnFlapping
-	}
-	if raw.Cooldown != nil {
-		w.Notify.Cooldown = *raw.Cooldown
+
+	// Derived here and not only in Load, so that config validate reads the
+	// mode watch will act on. An explicit notify_on is kept as written,
+	// unknown values included, for validate to report.
+	if w.Notify.NotifyOn == "" {
+		w.Notify.Normalize()
 	}
 	return nil
+}
+
+// applyFlatNotify copies the flat watch.* keys the file sets onto n.
+func applyFlatNotify(n *watch.NotifySettings, raw *watchRuntimeYAML) {
+	if raw.Enabled != nil {
+		n.Enabled = *raw.Enabled
+	}
+	if raw.NotifyOn != nil {
+		n.NotifyOn = *raw.NotifyOn
+	}
+	if raw.OnIncident != nil {
+		n.OnIncident = *raw.OnIncident
+	}
+	if raw.OnFlapping != nil {
+		n.OnFlapping = *raw.OnFlapping
+	}
+	if raw.Cooldown != nil {
+		n.Cooldown = *raw.Cooldown
+	}
 }
 
 // hasMappingKey reports whether a YAML mapping contains the given key.

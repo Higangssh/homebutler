@@ -309,3 +309,27 @@ func TestEmptyWatchListSaysNothingAboutNotifications(t *testing.T) {
 		t.Errorf("an empty watch list produced %+v", got)
 	}
 }
+
+// A config that sets only on_incident gets every incident sent, and doctor
+// has to say so. It used to report the default "flapping" while watch
+// dropped single crashes.
+func TestDoctorReportsNotifyOnDerivedFromOnIncident(t *testing.T) {
+	dir := watchDirWith(t, watch.Target{Container: "nginx", AddedAt: time.Now()})
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("watch:\n  notify:\n    enabled: true\n    on_incident: true\n"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	cfg.Notify = cfgWithChannel().Notify
+
+	r := &Result{}
+	checkWatchNotifications(r, cfg, dir)
+
+	got := findingsFor(r, "notifications")
+	if len(got) != 1 || !strings.Contains(got[0].Detail, "notify_on: all") {
+		t.Fatalf("doctor did not report the mode on_incident chose: %+v", got)
+	}
+}
