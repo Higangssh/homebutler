@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
@@ -321,8 +322,11 @@ func (s *Server) demoConfig(w http.ResponseWriter, r *http.Request) {
 		},
 		"proxmox": []map[string]any{
 			{"name": "pve", "host": "192.168.1.100", "port": 8006, "token_id": "root@pam!homebutler",
-				"token_set": true, "action_token_id": "", "action_token_set": false},
+				"token_set": true, "action_token_id": "", "action_token_set": false,
+				"fingerprint": "", "ca_file": "", "insecure": false, "timeout": ""},
 		},
+		"backup":      demoBackupSettings(),
+		"doctor":      demoDoctorSettings(),
 		"alerts":      map[string]any{"cpu": 90, "memory": 85, "disk": 90, "ignore": []string{"nightly-backup"}, "sustain": ""},
 		"alert_rules": demoAlertRules(),
 		"watch": watchSettings{
@@ -400,6 +404,11 @@ func (s *Server) demoSaveProxmox(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Revision != demoRevision {
 		writeError(w, http.StatusConflict, "the config file changed on disk since this page loaded it; reload before saving")
+		return
+	}
+	// The trust rule needs no file, so the demo holds to it too.
+	if trust := proxmoxTrustChanges(&config.Config{}, req.Endpoints); len(trust) > 0 && !req.Confirm {
+		writeError(w, http.StatusBadRequest, strings.Join(trust, "; ")+". Send confirm=true to say that is what you meant")
 		return
 	}
 	writeJSON(w, saveResponse{Saved: true, Revision: demoRevision, RestartNeeded: []string{"watch"}})

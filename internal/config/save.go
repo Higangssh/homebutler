@@ -148,7 +148,15 @@ type ProxmoxPatch struct {
 	Token         *Secret
 	ActionTokenID *string
 	ActionToken   *Secret
-	Remove        bool
+	// The TLS fields. An empty string removes the key, and Insecure false
+	// removes insecure. ca_file is a path on this machine, like the *_file
+	// keys above, but it names a certificate to trust rather than a secret
+	// to read, and it is checked to exist before it is written.
+	Fingerprint *string
+	CAFile      *string
+	Insecure    *bool
+	Timeout     *string
+	Remove      bool
 }
 
 type Patch struct {
@@ -163,6 +171,10 @@ type Patch struct {
 	Servers []ServerPatch
 	Proxmox []ProxmoxPatch
 	Chat    *ChatPatch
+	Backup  *BackupPatch
+	Doctor  *DoctorPatch
+	// Certificates replaces the list whole; an empty list removes it.
+	Certificates *[]string
 }
 
 // IsEmpty reports whether the patch would change nothing.
@@ -174,6 +186,9 @@ func (p Patch) IsEmpty() bool {
 		return false
 	}
 	if !p.Chat.isEmpty() {
+		return false
+	}
+	if !p.Backup.isEmpty() || !p.Doctor.isEmpty() || p.Certificates != nil {
 		return false
 	}
 	return len(p.Notify) == 0 && len(p.Rules) == 0 && len(p.Wake) == 0 && len(p.Servers) == 0 && len(p.Proxmox) == 0
@@ -276,6 +291,24 @@ func (p Patch) Validate() error {
 		}
 		if endpoint.Port != nil && (*endpoint.Port < 1 || *endpoint.Port > 65535) {
 			return fmt.Errorf("%d is not a port", *endpoint.Port)
+		}
+		if err := validateProxmoxTLS(endpoint); err != nil {
+			return err
+		}
+	}
+	if p.Backup != nil {
+		if err := p.Backup.validate(); err != nil {
+			return err
+		}
+	}
+	if p.Doctor != nil {
+		if err := p.Doctor.validate(); err != nil {
+			return err
+		}
+	}
+	if p.Certificates != nil {
+		if err := validateCertificates(*p.Certificates); err != nil {
+			return err
 		}
 	}
 	if p.Chat != nil {
@@ -382,6 +415,11 @@ func Save(path string, rev Revision, patch Patch) error {
 	}
 	if p := patch.Chat; p != nil {
 		if err := checkChatDestination(current, p); err != nil {
+			return err
+		}
+	}
+	if p := patch.Backup; p != nil {
+		if err := checkBackupTarget(current, p); err != nil {
 			return err
 		}
 	}
@@ -648,6 +686,8 @@ func collectEdits(patch Patch) ([]edit, []removal) {
 		if value, write := endpoint.ActionToken.resolve(); write {
 			edits = append(edits, textItem("action_token", value))
 		}
+		more, gone := proxmoxTLSEdits(endpoint, item)
+		edits, removals = append(edits, more...), append(removals, gone...)
 	}
 
 	return edits, removals
@@ -718,6 +758,8 @@ func applyPatch(current []byte, patch Patch) ([]byte, error) {
 		more, gone := chatEdits(patch.Chat)
 		edits, removals = append(edits, more...), append(removals, gone...)
 	}
+	more, gone := miscEdits(patch)
+	edits, removals = append(edits, more...), append(removals, gone...)
 	out, err := applyEdits(current, edits, removals)
 	if err != nil || len(patch.Rules) == 0 {
 		return out, err

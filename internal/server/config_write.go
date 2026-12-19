@@ -400,6 +400,9 @@ type serverInput struct {
 type proxmoxRequest struct {
 	Revision  string                 `json:"revision"`
 	Endpoints []proxmoxEndpointInput `json:"endpoints"`
+	// Confirm is needed when the save makes an endpoint trust a certificate
+	// it did not trust before. Only a JSON true counts, as for the tiers.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 type proxmoxEndpointInput struct {
@@ -411,6 +414,10 @@ type proxmoxEndpointInput struct {
 	Token         *secretInput `json:"token,omitempty"`
 	ActionTokenID *string      `json:"action_token_id,omitempty"`
 	ActionToken   *secretInput `json:"action_token,omitempty"`
+	Fingerprint   *string      `json:"fingerprint,omitempty"`
+	CAFile        *string      `json:"ca_file,omitempty"`
+	Insecure      *bool        `json:"insecure,omitempty"`
+	Timeout       *string      `json:"timeout,omitempty"`
 	Remove        bool         `json:"remove,omitempty"`
 }
 
@@ -511,6 +518,29 @@ func (s *Server) handleSaveProxmox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	patch := req.patch()
+	if err := patch.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Judged against the file on disk, not serve's copy of it, which can be
+	// older than the file the page was built from.
+	trust, ok := s.confirmAgainstDisk(w, req.Revision, req.Confirm, func(onDisk *config.Config) []string {
+		return proxmoxTrustChanges(onDisk, req.Endpoints)
+	})
+	if !ok {
+		return
+	}
+
+	if !s.applySave(w, req.Revision, patch, []string{"watch"}, trust...) {
+		return
+	}
+	for _, line := range trust {
+		log.Printf("config: proxmox %s", line)
+	}
+}
+
+func (req proxmoxRequest) patch() config.Patch {
 	patch := config.Patch{Proxmox: make([]config.ProxmoxPatch, 0, len(req.Endpoints))}
 	for _, in := range req.Endpoints {
 		patch.Proxmox = append(patch.Proxmox, config.ProxmoxPatch{
@@ -522,9 +552,12 @@ func (s *Server) handleSaveProxmox(w http.ResponseWriter, r *http.Request) {
 			Token:         in.Token.secret(),
 			ActionTokenID: in.ActionTokenID,
 			ActionToken:   in.ActionToken.secret(),
+			Fingerprint:   in.Fingerprint,
+			CAFile:        in.CAFile,
+			Insecure:      in.Insecure,
+			Timeout:       in.Timeout,
 			Remove:        in.Remove,
 		})
 	}
-
-	s.applySave(w, req.Revision, patch, []string{"watch"})
+	return patch
 }
