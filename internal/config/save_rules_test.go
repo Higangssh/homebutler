@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -249,7 +251,7 @@ servers: []
 	path := writeSaveFixture(t, file)
 	saveOne(t, path, Patch{Alerts: &AlertsPatch{Ignore: ruleList("nightly", "batch"), Sustain: ruleStr("90s")}})
 	got := readFile(t, path)
-	want := "alerts:\n  cpu: 90\n  ignore:\n    - nightly\n    - batch\n  sustain: 90s\nservers: []\n"
+	want := "alerts:\n  cpu: 90\n  ignore: [nightly, batch]   # stopped by cron\n  sustain: 90s\nservers: []\n"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -302,5 +304,48 @@ func TestAlertRuleLocksNamesExecAndSharedRules(t *testing.T) {
 	}
 	if !locks["prune"].Exec || locks["disk-full"].Locked() || locks["container-down"].Locked() {
 		t.Fatalf("locks: %+v", locks)
+	}
+}
+
+// watch reads ~/.homebutler/alerts.yaml only while the config file has no
+// rule and no channel. A save that removed the last of both woke that file's
+// rules, exec ones included, and one that added the first put them to sleep.
+func TestSaveWillNotSwitchToOrFromTheLegacyRulesFile(t *testing.T) {
+	legacy := filepath.Join(os.Getenv("HOME"), ".homebutler", "alerts.yaml")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("rules:\n  - name: wipe\n    metric: disk\n    threshold: 90\n    action: exec\n    exec: /usr/local/bin/wipe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(legacy) })
+
+	const lastRule = "alerts:\n  cpu: 90\n  rules:\n    - name: a\n      metric: cpu\n      threshold: 90\n      action: notify\n"
+	path := writeSaveFixture(t, lastRule)
+	if err := saveErr(t, path, Patch{Rules: []AlertRulePatch{{Name: "a", Remove: true}}}); !errors.Is(err, ErrLegacyRules) {
+		t.Fatalf("removing the last rule: got %v", err)
+	}
+
+	path = writeSaveFixture(t, handWritten)
+	err := saveErr(t, path, Patch{Notify: map[string]*NotifyPatch{"gotify": {Values: map[string]string{"url": "https://g.example.com"}, Secrets: map[string]*Secret{"token": SetSecret("x")}}}})
+	if !errors.Is(err, ErrLegacyRules) {
+		t.Fatalf("adding the first channel: got %v", err)
+	}
+	if readFile(t, path) != handWritten {
+		t.Fatal("the file changed")
+	}
+
+	// A save that leaves the source where it was is not affected.
+	path = writeSaveFixture(t, lastRule)
+	saveOne(t, path, Patch{Rules: []AlertRulePatch{{Name: "a", Threshold: ruleNum(80)}}})
+}
+
+func TestRuleWatchNamesAreHeldToWatchAdd(t *testing.T) {
+	for _, name := range []string{"-H", "--help", "/tmp/ecosystem.json", "a b", "getty@tty1"} {
+		path := writeSaveFixture(t, rulesFile)
+		err := saveErr(t, path, Patch{Rules: []AlertRulePatch{{Name: "container-down", Watch: ruleList("nginx", name)}}})
+		if err == nil || !strings.Contains(err.Error(), "alerts.rules[container-down].watch[1]") {
+			t.Errorf("%q: got %v", name, err)
+		}
 	}
 }

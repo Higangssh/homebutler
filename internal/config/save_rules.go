@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -96,8 +98,12 @@ func (p AlertRulePatch) validate() error {
 	}
 	if p.Watch != nil {
 		for i, name := range *p.Watch {
-			if strings.TrimSpace(name) == "" {
-				return fmt.Errorf("%s.watch[%d]: an empty name watches nothing", field, i)
+			// The same rule watch add holds a target to. A restart rule hands
+			// these names to docker, systemctl or pm2 as an argument, and one
+			// starting with - would be read as an option, one with a / as a
+			// file — pm2 restart takes an ecosystem file.
+			if !watch.ValidName(name) {
+				return fmt.Errorf("%s.watch[%d]: %q is not a name homebutler can watch; use letters, digits, -, _ and ., not starting with -", field, i, name)
 			}
 		}
 	}
@@ -301,6 +307,58 @@ func checkExecRulesUnchanged(before, after []byte) error {
 	}
 	if !reflect.DeepEqual(old, now) {
 		return fmt.Errorf("alerts.rules: %w", ErrExecRule)
+	}
+	return nil
+}
+
+// ErrLegacyRules is a save that would change which file watch reads its rules
+// from.
+//
+// watch reads ~/.homebutler/alerts.yaml only while the config file has
+// neither alerts.rules nor a notification channel. A save that removes the
+// last of both wakes that file's rules — exec rules among them — at the next
+// watch start, and a save that adds the first one puts every rule in it to
+// sleep. Either is a change to what runs on the machine that the person
+// saving could not see from the form.
+var ErrLegacyRules = errors.New("this save would change which file watch reads its alert rules from")
+
+// LegacyRulesPath is the file watch falls back to, as cmd/alerts.go finds it.
+func LegacyRulesPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".homebutler", "alerts.yaml")
+}
+
+// RulesFromConfig reports whether watch takes its rules from the config file
+// rather than from LegacyRulesPath: the same test cmd/alerts.go makes.
+func RulesFromConfig(data []byte) bool {
+	var top struct {
+		Alerts struct {
+			Rules []yaml.Node `yaml:"rules"`
+		} `yaml:"alerts"`
+	}
+	_ = yaml.Unmarshal(data, &top)
+	var cfg Config
+	_ = yaml.Unmarshal(data, &cfg)
+	return len(top.Alerts.Rules) > 0 || !cfg.Notify.IsEmpty()
+}
+
+func checkLegacyRulesUnaffected(before, after []byte) error {
+	legacy := LegacyRulesPath()
+	if legacy == "" {
+		return nil
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		return nil
+	}
+	was, now := RulesFromConfig(before), RulesFromConfig(after)
+	switch {
+	case was && !now:
+		return fmt.Errorf("%w: with no rule and no notification channel left in the config file, watch would run the rules in %s instead. Delete that file, or keep a rule or a channel here", ErrLegacyRules, legacy)
+	case !was && now:
+		return fmt.Errorf("%w: watch runs the rules in %s while the config file has no rule and no notification channel, and this save adds one, so those rules would stop running. Move them into alerts.rules in the config file first", ErrLegacyRules, legacy)
 	}
 	return nil
 }

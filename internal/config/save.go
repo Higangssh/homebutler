@@ -379,6 +379,9 @@ func Save(path string, rev Revision, patch Patch) error {
 	if err := checkExecRulesUnchanged(current, edited); err != nil {
 		return err
 	}
+	if err := checkLegacyRulesUnaffected(current, edited); err != nil {
+		return err
+	}
 	if bytes.Equal(edited, current) {
 		// Nothing changed, so nothing is written: not a byte, not the file's
 		// permissions, not its modification time.
