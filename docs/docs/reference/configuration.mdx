@@ -50,7 +50,7 @@ homebutler still reads these, so an older setup keeps working:
 
 | Old form | Current form | Behavior |
 | --- | --- | --- |
-| `~/.homebutler/alerts.yaml` | `notify:` and `alerts.rules` in `config.yaml` | Read only when `config.yaml` has neither `alerts.rules` nor a `notify` provider. Each use prints `warning: ~/.homebutler/alerts.yaml is deprecated, move rules/notify into config.yaml`. |
+| `~/.homebutler/alerts.yaml` | `notify:` and `alerts.rules` in `config.yaml` | Read only when `config.yaml` has neither `alerts.rules` nor a `notify` provider. Each use prints `warning: ~/.homebutler/alerts.yaml is deprecated, move rules/notify into config.yaml`. While it exists, the dashboard refuses a save that would add the first or remove the last rule or channel in `config.yaml`, because that would start or stop the file's rules. |
 | `~/.homebutler/watch/config.json` | `watch:` in `config.yaml` | A value in `config.yaml` wins. |
 | `backup_dir: <path>` | `backup.dir` | Both are read. `backup.dir` wins. |
 | `watch.enabled`, `watch.notify_on`, `watch.on_incident`, `watch.on_flapping`, `watch.cooldown` | The same keys under `watch.notify` | Both are read. If `watch.notify` is present, the flat keys are ignored. Saving watch notifications from the dashboard moves the flat keys that are in effect into `watch.notify` and removes the rest. |

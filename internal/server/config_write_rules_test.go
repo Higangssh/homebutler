@@ -232,3 +232,15 @@ func TestDemoRulesSaveRefusesTheExecRule(t *testing.T) {
 		t.Fatalf("got %d: %s", ok.Code, ok.Body)
 	}
 }
+
+// With a token configured, every /api/ path needs it, GET /api/config
+// included: the rules, and anything else in the config, are not served to a
+// request that does not carry it.
+func TestRulesAreNotServedWithoutTheToken(t *testing.T) {
+	srv, _ := rulesServer(t, rulesConfigFile, "test-token")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/config", nil))
+	if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "disk-full") {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+}

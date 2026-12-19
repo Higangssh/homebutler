@@ -2340,7 +2340,7 @@ paths:
         - Config
       operationId: saveNotify
       summary: Save notification channels
-      description: 'Sets or removes notification channels in the config file. Protection: token. Each key of `channels` is a channel name from `notify` in [Get config](/reference/api/config/get-config). Send a secret as `{"value": "..."}` to set it or `{"clear": true}` to remove it. A secret you leave out stays as it is. An empty value clears it.'
+      description: 'Sets or removes notification channels in the config file. Protection: token. While `~/.homebutler/alerts.yaml` exists, a save that adds the first channel to a config with no `alerts.rules`, or removes the last channel from one with no rules, is refused with `400`: `watch` reads that file''s rules only while the config has neither, so the save would silently start or stop them. Each key of `channels` is a channel name from `notify` in [Get config](/reference/api/config/get-config). Send a secret as `{"value": "..."}` to set it or `{"clear": true}` to remove it. A secret you leave out stays as it is. An empty value clears it.'
       x-protection: token
       security:
         - bearerAuth: []
@@ -4839,7 +4839,7 @@ components:
             $ref: '#/components/schemas/AlertRule'
     AlertRule:
       type: object
-      description: One rule. A rule that runs a command is returned `locked` and without its command, because this response is readable without a token.
+      description: One rule. A rule that runs a command is returned `locked` and without its command, because a dashboard started without a token serves this response to anyone who reaches it.
       properties:
         name:
           type: string

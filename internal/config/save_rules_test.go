@@ -349,3 +349,35 @@ func TestRuleWatchNamesAreHeldToWatchAdd(t *testing.T) {
 		}
 	}
 }
+
+// Each layer of the exec rule is tested on its own here, not only through
+// Save, where the check on the result would catch what a layer above it
+// missed and hide that it had.
+
+func TestPatchValidationRefusesExecAsExec(t *testing.T) {
+	err := Patch{Rules: []AlertRulePatch{{Name: "x", Action: ruleStr("exec")}}}.Validate()
+	if !errors.Is(err, ErrExecRule) {
+		t.Fatalf("got %v, want ErrExecRule", err)
+	}
+}
+
+func TestAnExecKeyLocksARuleWhateverItsAction(t *testing.T) {
+	locks, err := AlertRuleLocks([]byte("alerts:\n  rules:\n    - name: set\n      metric: cpu\n      action: notify\n      exec: /usr/local/bin/x\n    - name: empty\n      metric: cpu\n      action: notify\n      exec: \"\"\n    - name: plain\n      metric: cpu\n      action: notify\n    - <<: {exec: /usr/local/bin/y}\n      name: merged\n      metric: cpu\n      action: notify\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// merged gets its exec through a merge key, which only decoding sees.
+	if !locks["set"].Exec || !locks["empty"].Exec || !locks["merged"].Exec || locks["plain"].Locked() {
+		t.Fatalf("locks: %+v", locks)
+	}
+}
+
+func TestRenamingOntoAnotherRuleIsRefusedByTheLockCheck(t *testing.T) {
+	err := checkRuleLocks([]byte(rulesFile), []AlertRulePatch{{Name: "disk-full", Rename: "container-down"}})
+	if err == nil || !strings.Contains(err.Error(), `already a rule called "container-down"`) {
+		t.Fatalf("got %v", err)
+	}
+	if err := checkRuleLocks([]byte(rulesFile), []AlertRulePatch{{Name: "disk-full", Rename: "disk-full-2"}}); err != nil {
+		t.Fatalf("a free name: %v", err)
+	}
+}

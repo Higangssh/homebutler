@@ -16,8 +16,9 @@ import (
 // alertRule is one alerts.rules entry as the dashboard shows it.
 //
 // A rule that runs a command comes back locked and without its command.
-// GET /api/config answers without a token, and a command line is where a
-// curl with a token in it ends up; the dashboard needs to know the rule is
+// A dashboard started without a token serves GET /api/config to anyone who
+// can reach it, and a command line is where a curl with a token in it ends
+// up; the dashboard needs to know the rule is
 // there and why it cannot touch it, not what it runs.
 type alertRule struct {
 	Name       string   `json:"name"`
