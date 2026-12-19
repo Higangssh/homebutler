@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -661,9 +662,13 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 
 	for _, e := range edits {
 		node, parent, flow := resolve(root, e.path)
+		if node != nil && holdsAlready(node, e) {
+			// A value sent back as it was is not written: requoting it, or
+			// turning a one-line list into a block, would make a save that
+			// changed nothing show up as a diff, and lose the comments on it.
+			continue
+		}
 		if e.isList && node != nil {
-			// The list is replaced whole, so one written on a single line can
-			// be rewritten as well as any other: nothing inside it is kept.
 			changes = append(changes, replaceList(e, node, parent, lines, indent))
 			continue
 		}
@@ -672,6 +677,15 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		}
 		if e.isList && len(e.list) == 0 {
 			continue // already absent
+		}
+		if node != nil && node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+			// `key: |` holds its value on the lines below. Writing over the
+			// indicator alone left those lines behind, where they were read
+			// as part of the file's next key or broke it.
+			last := blockScalarEnd(node, parent, e.path, lines)
+			line := replaceValue(lines[node.Line-1], node.Column, e.value)
+			changes = append(changes, change{at: node.Line - 1, drop: last - node.Line + 2, lines: []string{line}})
+			continue
 		}
 		if node != nil {
 			lines[node.Line-1] = replaceValue(lines[node.Line-1], node.Column, e.value)
@@ -726,6 +740,8 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		}
 	}
 
+	changes = mergeInsertions(changes)
+
 	// Bottom up, and at the same line an insertion before a deletion: lines
 	// are inserted after `at`, which leaves `at` where it was, while deleting
 	// it first would move the insertion down onto whatever follows — the next
@@ -755,10 +771,199 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 
 	ending := lineEnding(current)
 	out := []byte(strings.Join(lines, ending) + ending)
+	if err := verifyEdits(out, edits, deferred, removals); err != nil {
+		return nil, err
+	}
 	if len(deferred) > 0 {
 		return applyEdits(out, deferred, nil)
 	}
 	return out, nil
+}
+
+// mergeInsertions joins every insertion after one line into a single change,
+// with the lines of the innermost block first.
+//
+// Several blocks can end on the same line: the last key of watch.notify is
+// also the last line of watch. A key for watch.notify and a new
+// watch.flapping block are then both inserted after it, and applied one at a
+// time the second landed above the first — notify_on and cooldown were
+// written under flapping:, and the save reported success. Lines after a
+// nested block have to close it from the inside out, so the deeper an
+// insertion is indented, the earlier it goes; two at the same depth keep the
+// order they were made in.
+func mergeInsertions(changes []change) []change {
+	var out []change
+	byLine := map[int]int{} // line -> index in out of its merged insertion
+	var groups [][]change
+	for _, c := range changes {
+		if c.drop > 0 || c.at < 0 {
+			out = append(out, c)
+			continue
+		}
+		i, ok := byLine[c.at]
+		if !ok {
+			i = len(groups)
+			byLine[c.at] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], c)
+	}
+	for _, g := range groups {
+		sort.SliceStable(g, func(i, j int) bool {
+			return firstIndent(g[i].lines) > firstIndent(g[j].lines)
+		})
+		merged := change{at: g[0].at}
+		for _, c := range g {
+			merged.lines = append(merged.lines, c.lines...)
+		}
+		out = append(out, merged)
+	}
+	return out
+}
+
+func firstIndent(lines []string) int {
+	if len(lines) == 0 {
+		return 0
+	}
+	return indentWidth(lines[0])
+}
+
+// blockScalarEnd is the last line of a `|` or `>` value: the lines after its
+// indicator that are indented past its key, or blank between them.
+func blockScalarEnd(node, parent *yaml.Node, path []step, lines []string) int {
+	keyCol := indentWidth(lines[node.Line-1])
+	if k := keyNodeOf(parent, path[len(path)-1].key); k != nil {
+		keyCol = k.Column - 1
+	}
+	last := node.Line - 1
+	for i := node.Line; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		if indentWidth(lines[i]) <= keyCol {
+			break
+		}
+		last = i
+	}
+	return last
+}
+
+// holdsAlready reports whether the node already reads as the value an edit
+// would write.
+func holdsAlready(node *yaml.Node, e edit) bool {
+	if e.isList {
+		if node.Kind != yaml.SequenceNode || len(node.Content) != len(e.list) {
+			return false
+		}
+		for i, item := range e.list {
+			if !sameScalar(node.Content[i], item) {
+				return false
+			}
+		}
+		return len(e.list) > 0
+	}
+	return node.Kind == yaml.ScalarNode && sameScalar(node, e.value)
+}
+
+// sameScalar compares a node with a value as the writer would put it in the
+// file, by what each decodes to: 'a b' and "a b" are the same value.
+func sameScalar(node *yaml.Node, written string) bool {
+	if node.Kind != yaml.ScalarNode {
+		return false
+	}
+	var have, want any
+	if node.Decode(&have) != nil || yaml.Unmarshal([]byte(written), &want) != nil {
+		return false
+	}
+	return reflect.DeepEqual(asNumber(have), asNumber(want))
+}
+
+// asNumber makes 90 and 90.0 the same value, as they are to every reader of
+// the file.
+func asNumber(v any) any {
+	switch n := v.(type) {
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case uint64:
+		return float64(n)
+	}
+	return v
+}
+
+// ErrMisplaced is a save whose result does not say what the patch asked for.
+// It is a bug in the writer when it happens, and the file is left alone.
+var ErrMisplaced = errors.New("the edited file did not read back as the change asked for, so nothing was saved")
+
+// verifyEdits reads the edited file back and checks every edit landed where
+// it was aimed: each path holds its value, and each removed path is gone.
+//
+// The writer edits text at positions it worked out from a parse, and every
+// bug it has had put a correct line in the wrong place — under the next
+// block, or one level out — where it still parsed, so validation passed and
+// the save reported success. Reading the result back by path is what turns
+// that from unlikely into impossible. Deferred edits are checked by the pass
+// that writes them.
+func verifyEdits(out []byte, edits, deferred []edit, removals []removal) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		return fmt.Errorf("%w: %v", ErrMisplaced, err)
+	}
+	root := rootMapping(&doc)
+
+	// A rename moves the item: later paths name it by its new name.
+	renames := map[string]string{}
+	for _, e := range edits {
+		n := len(e.path)
+		if n >= 2 && e.path[n-1].key == "name" && e.path[n-2].isItem() && !e.isList {
+			var name string
+			if yaml.Unmarshal([]byte(e.value), &name) == nil {
+				renames[pathString(e.path[:n-1])] = name
+			}
+		}
+	}
+	follow := func(path []step) []step {
+		out := make([]step, len(path))
+		copy(out, path)
+		for i := range out {
+			if !out[i].isItem() {
+				continue
+			}
+			if name, ok := renames[pathString(path[:i+1])]; ok {
+				out[i] = seqItem(name)
+			}
+		}
+		return out
+	}
+
+	isDeferred := map[string]bool{}
+	for _, e := range deferred {
+		isDeferred[pathString(e.path)] = true
+	}
+	for _, e := range edits {
+		if isDeferred[pathString(e.path)] {
+			continue
+		}
+		path := follow(e.path)
+		node, _, _ := resolve(root, path)
+		switch {
+		case e.isList && len(e.list) == 0:
+			if node != nil {
+				return fmt.Errorf("%w: %s is still there", ErrMisplaced, pathString(path))
+			}
+		case node == nil:
+			return fmt.Errorf("%w: %s is missing", ErrMisplaced, pathString(path))
+		case !holdsAlready(node, e):
+			return fmt.Errorf("%w: %s does not hold what was written", ErrMisplaced, pathString(path))
+		}
+	}
+	for _, r := range removals {
+		if node, _, _ := resolve(root, follow(r.path)); node != nil {
+			return fmt.Errorf("%w: %s is still there", ErrMisplaced, pathString(r.path))
+		}
+	}
+	return nil
 }
 
 // change is one move on the file's lines, made after every position has been
@@ -782,6 +987,15 @@ func replaceList(e edit, node, parent *yaml.Node, lines []string, indent int) ch
 	}
 
 	head := lines[keyLine]
+	if node.Kind == yaml.SequenceNode && node.Style == yaml.FlowStyle && end == keyLine {
+		// Written on one line, it stays on one line, with whatever comment
+		// follows it.
+		open := node.Column - 1
+		if close := strings.Index(head[open:], "]"); close >= 0 {
+			line := head[:open] + "[" + strings.Join(e.list, ", ") + "]" + head[open+close+1:]
+			return change{at: keyLine, drop: 1, lines: []string{line}}
+		}
+	}
 	col := indentWidth(head) + indent
 	if k := keyNodeOf(parent, key); k != nil {
 		col = k.Column - 1 + indent
