@@ -14,7 +14,8 @@ import (
 func TestAnOutcomeSurvivesAFailedTurn(t *testing.T) {
 	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false,
 		call("docker_restart", map[string]any{"name": "nginx"}), say("Proposed."),
-		step{status: http.StatusInternalServerError, errBody: `{"error":{"type":"api_error"}}`},
+		step{status: http.StatusInternalServerError, errBody: `{"error":{"type":"api_error"}}`,
+			header: map[string]string{"x-should-retry": "false"}},
 		say("It ran."),
 		say("Anything else?"))
 

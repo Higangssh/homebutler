@@ -378,8 +378,9 @@ func TestAlertWordedByAHostedModelGetsNoLogs(t *testing.T) {
 
 // A model that fails leaves the structured alert, saying so.
 func TestAlertFallsBackWhenTheModelFails(t *testing.T) {
-	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false,
-		step{status: 529, errBody: `{"type":"error","error":{"type":"overloaded_error","message":"x"}}`})
+	fastRetries(t)
+	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false)
+	fm.then = func(int) step { return overloaded }
 	h.sendAlert(demoIncident(), alertRestart)
 	text := h.alertMessages()[0].Text
 	if !strings.Contains(text, "image: nextcloud — nextcloud:28 → nextcloud:29") || !strings.Contains(text, "The model did not word this") {

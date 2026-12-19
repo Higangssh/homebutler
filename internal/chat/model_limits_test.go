@@ -294,13 +294,26 @@ func TestTheMessageAfterALongResultIsAnswered(t *testing.T) {
 	}
 }
 
-// A request the model API refuses as written is refused again with the
-// same conversation, so the person is told how to start a new one.
+// A request the model API refuses for something in the conversation is
+// refused again with the same conversation, so the person is told how to
+// start a new one.
 func TestARefusedRequestSaysToStartAgain(t *testing.T) {
 	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
-		step{status: http.StatusBadRequest, errBody: `{"type":"error","error":{"type":"invalid_request_error","message":"x"}}`})
+		step{status: http.StatusBadRequest, errBody: `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block. The block is bound to a different conversation."}}`})
 	h.deliver(message(alice, aliceDM, "hello"))
 	if got := h.lastText(); !strings.Contains(got, "answered 400") || !strings.Contains(got, "Send /new") {
+		t.Errorf("answer %q", got)
+	}
+}
+
+// A 400 about anything but the conversation, such as a model that does not
+// take a setting, is not helped by forgetting the conversation, and the
+// answer does not say it would be.
+func TestARefusedRequestNotAboutHistoryDoesNotSayToStartAgain(t *testing.T) {
+	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
+		step{status: http.StatusBadRequest, errBody: `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 8192 > 4096, which is the maximum allowed number of output tokens for test-model"}}`})
+	h.deliver(message(alice, aliceDM, "hello"))
+	if got := h.lastText(); !strings.Contains(got, "answered 400") || strings.Contains(got, "/new") {
 		t.Errorf("answer %q", got)
 	}
 }
