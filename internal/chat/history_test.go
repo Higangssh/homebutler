@@ -29,7 +29,7 @@ func TestTheModelIsToldToCallAgainRatherThanRetract(t *testing.T) {
 		system, _ := json.Marshal(fm.request(-1)[field])
 		for _, want := range []string{
 			"Tool results from earlier messages are kept shortened",
-			"Your earlier answers were written from the full results and stand.",
+			"Your earlier answers were written from the full results, so a shortened result is no reason to doubt them.",
 			"call the tool again instead of saying an earlier answer was not confirmed",
 		} {
 			if !strings.Contains(string(system), want) {
