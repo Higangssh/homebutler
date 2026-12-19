@@ -125,13 +125,13 @@
   {:else}
     {#if overview.targets.length > 0 && !overview.service.installed}
       <!-- The same state doctor warns about, in the same words: a list with
-           entries and nothing installed to poll it records no incidents and
-           sends no notifications. -->
+           entries and no service installed is checked only while a watch
+           started by hand keeps running. -->
       <div class="card wide banner">
         <span class="icon-tile warn"><Icon /></span>
         <div class="grow">
           <strong>{overview.targets.length} target(s) on the watch list and no service installed to check them</strong>
-          <span class="say">Nothing is polling them, so a restart records no incident and sends no notification.</span>
+          <span class="say">Without one, they are checked only while a watch started by hand (homebutler watch start) keeps running, and that stops at logout or reboot.</span>
           <code class="command">homebutler watch install</code>
         </div>
         <span class="pill warn">Not installed</span>

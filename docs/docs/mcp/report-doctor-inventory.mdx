@@ -284,7 +284,7 @@ The response, shortened to three of the twelve findings (the others are not part
       "severity": "warn",
       "category": "watch",
       "title": "1 target(s) on the watch list and no service installed to check them",
-      "detail": "Nothing is polling them, so a restart records no incident and sends no notification. This checks whether a service is installed, not whether it is running.",
+      "detail": "Without one, they are checked only while a watch started by hand (homebutler watch start) keeps running, and that stops at logout or reboot. This checks whether a service is installed, not whether a watch is running now.",
       "action": "Install the watch service so monitoring survives logout and reboot.",
       "command": "homebutler watch install",
       "runner": "cli"

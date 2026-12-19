@@ -884,8 +884,8 @@ func checkWatching(r *Result, dir string, installedFn func() (bool, string)) {
 
 	r.add(SeverityWarn, "watch",
 		fmt.Sprintf("%d target(s) on the watch list and no service installed to check them", len(targets)),
-		"Nothing is polling them, so a restart records no incident and sends no notification. "+
-			"This checks whether a service is installed, not whether it is running.",
+		"Without one, they are checked only while a watch started by hand (homebutler watch start) keeps running, "+
+			"and that stops at logout or reboot. This checks whether a service is installed, not whether a watch is running now.",
 		"Install the watch service so monitoring survives logout and reboot.",
 		"homebutler watch install")
 }
