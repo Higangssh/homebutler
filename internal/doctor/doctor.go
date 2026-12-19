@@ -884,8 +884,8 @@ func checkWatching(r *Result, dir string, installedFn func() (bool, string)) {
 
 	r.add(SeverityWarn, "watch",
 		fmt.Sprintf("%d target(s) on the watch list and no service installed to check them", len(targets)),
-		"Nothing is polling them, so a restart records no incident and sends no notification. "+
-			"This checks whether a service is installed, not whether it is running.",
+		"This checks only for homebutler's own user service (a systemd user unit or a launchd agent). "+
+			"A watch run any other way, by hand, under tmux, as a system unit or in a container, is not seen here, and may not come back after a reboot.",
 		"Install the watch service so monitoring survives logout and reboot.",
 		"homebutler watch install")
 }

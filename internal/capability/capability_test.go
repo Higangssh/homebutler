@@ -265,3 +265,18 @@ func TestEveryPathParameterSaysWhereItComesFrom(t *testing.T) {
 		}
 	}
 }
+
+// alerts_history holds alert rules that fired, nothing else. Its description
+// said an empty list meant nothing was recording, and two models asked about
+// a server with a watch running answered that the watcher was off.
+func TestAlertsHistorySaysWhatAnEmptyListMeans(t *testing.T) {
+	c, ok := For("alerts_history")
+	if !ok {
+		t.Fatal("alerts_history is not in the registry")
+	}
+	d := c.Tool.Description
+	if strings.Contains(d, "nothing was recording") || !strings.Contains(d, "watch_history") || !strings.Contains(d, "no rule fired") ||
+		!strings.Contains(d, "container rule finding a container down") || strings.Contains(d, "alerts.rules") {
+		t.Errorf("alerts_history: %q", d)
+	}
+}

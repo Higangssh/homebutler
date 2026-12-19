@@ -857,7 +857,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Absent: AbsentNoViewYet},
 		Tool: Definition{
 			Name:        "alerts_history",
-			Description: "Show recorded alert and remediation history. Entries are only written while a watcher is running, so an empty list means nothing was recording rather than nothing went wrong",
+			Description: "Show the alert rules that fired and the action each one took, including a container rule finding a container down. An entry is written only when a configured rule triggers; restarts and crashes the watcher records as incidents are in watch_history. An empty list means no rule fired or none is configured, and says nothing about whether a watcher is running",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{
