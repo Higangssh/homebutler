@@ -192,7 +192,7 @@ func watchEdits(current []byte, p *WatchPatch) ([]edit, []removal, error) {
 		}
 		edits = append(edits, edit{path: key("notify", "notify_on"), value: *notifyOn})
 		if cooldown != nil {
-			edits = append(edits, edit{path: key("notify", "cooldown"), value: quoteIfNeeded(*cooldown)})
+			edits = append(edits, textEdit(key("notify", "cooldown"), *cooldown))
 		}
 
 		if hasWatch {
@@ -208,13 +208,13 @@ func watchEdits(current []byte, p *WatchPatch) ([]edit, []removal, error) {
 	}
 
 	if p.ShortWindow != nil {
-		edits = append(edits, edit{path: key("flapping", "short_window"), value: quoteIfNeeded(*p.ShortWindow)})
+		edits = append(edits, textEdit(key("flapping", "short_window"), *p.ShortWindow))
 	}
 	if p.ShortThreshold != nil {
 		edits = append(edits, edit{path: key("flapping", "short_threshold"), value: strconv.Itoa(*p.ShortThreshold)})
 	}
 	if p.LongWindow != nil {
-		edits = append(edits, edit{path: key("flapping", "long_window"), value: quoteIfNeeded(*p.LongWindow)})
+		edits = append(edits, textEdit(key("flapping", "long_window"), *p.LongWindow))
 	}
 	if p.LongThreshold != nil {
 		edits = append(edits, edit{path: key("flapping", "long_threshold"), value: strconv.Itoa(*p.LongThreshold)})
