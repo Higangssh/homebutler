@@ -651,6 +651,13 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 	// Sections created by this patch, so two keys for the same new channel do
 	// not each write the block.
 	created := map[string]bool{}
+	// opened is the first missing key of every block this pass writes, and
+	// deferred the edits that need one of those keys but a different block
+	// under it: chat.enabled and chat.digest.at in a file with no chat would
+	// each write `chat:`. They are applied in another pass, against the file
+	// this one leaves, where the key they share is there to write under.
+	opened := map[string]bool{}
+	var deferred []edit
 
 	for _, e := range edits {
 		node, parent, flow := resolve(root, e.path)
@@ -694,9 +701,15 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		if created[joined] {
 			continue
 		}
+		anchor, depth := deepestExisting(root, parentPath)
+		first := pathString(parentPath[:depth+1])
+		if opened[first] {
+			deferred = append(deferred, e)
+			continue
+		}
+		opened[first] = true
 		created[joined] = true
 
-		anchor, depth := deepestExisting(root, parentPath)
 		switch {
 		case anchor == nil:
 			// None of it is there: the whole path goes at the end of the file.
@@ -741,7 +754,11 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 	}
 
 	ending := lineEnding(current)
-	return []byte(strings.Join(lines, ending) + ending), nil
+	out := []byte(strings.Join(lines, ending) + ending)
+	if len(deferred) > 0 {
+		return applyEdits(out, deferred, nil)
+	}
+	return out, nil
 }
 
 // change is one move on the file's lines, made after every position has been
@@ -1050,15 +1067,49 @@ func replaceValue(line string, col int, value string) string {
 		return line
 	}
 	prefix, rest := line[:col-1], line[col-1:]
+	return prefix + value + rest[scalarEnd(rest):]
+}
 
+// scalarEnd is where the value at the start of rest stops, so whatever follows
+// it on the line — a comment, trailing spaces — is kept.
+//
+// A quoted value ends at its closing quote, not at the first space: cutting
+// "my topic" at the space left `topic"` behind, and the next save of a value
+// the dashboard had itself written quoted was refused as unparseable. A plain
+// value can hold spaces too; it ends where a comment starts.
+func scalarEnd(rest string) int {
+	switch {
+	case strings.HasPrefix(rest, `"`):
+		for i := 1; i < len(rest); i++ {
+			switch rest[i] {
+			case '\\':
+				i++
+			case '"':
+				return i + 1
+			}
+		}
+		return len(rest)
+	case strings.HasPrefix(rest, "'"):
+		for i := 1; i < len(rest); i++ {
+			if rest[i] != '\'' {
+				continue
+			}
+			if i+1 < len(rest) && rest[i+1] == '\'' {
+				i++ // '' is a quote inside the value
+				continue
+			}
+			return i + 1
+		}
+		return len(rest)
+	}
 	end := len(rest)
-	for i, r := range rest {
-		if r == ' ' || r == '\t' || r == '#' || r == '\r' {
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '\r' || (rest[i] == '#' && i > 0 && (rest[i-1] == ' ' || rest[i-1] == '\t')) {
 			end = i
 			break
 		}
 	}
-	return prefix + value + rest[end:]
+	return len(strings.TrimRight(rest[:end], " \t"))
 }
 
 func lookup(mapping *yaml.Node, key string) *yaml.Node {
