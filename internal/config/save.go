@@ -325,6 +325,11 @@ func Save(path string, rev Revision, patch Patch) error {
 	if err != nil {
 		return err
 	}
+	if current != nil && bytes.Equal(edited, current) {
+		// Nothing changed, so nothing is written: not a byte, not the file's
+		// permissions, not its modification time.
+		return nil
+	}
 
 	return writeAtomic(path, edited)
 }
@@ -621,6 +626,10 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 	}
 
 	lines := splitLines(current)
+	// Each line keeps its own ending, so a save leaves the lines it did not
+	// touch byte for byte as they were; new lines take the file's usual one.
+	crlf := mostlyCRLF(current)
+	finalNewline := bytes.HasSuffix(current, []byte("\n"))
 	root := rootMapping(&doc)
 	if root != nil && root.Style == yaml.FlowStyle {
 		return nil, ErrFlowStyle
@@ -645,6 +654,11 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		first := node.Line - 1
 		if last := r.path[len(r.path)-1]; !last.isItem() {
 			first = keyLineOf(parent, last.key)
+		} else if first > 0 && strings.TrimSpace(lines[first-1]) == "-" {
+			// `-` on a line of its own, with the item's keys below it.
+			// Starting at the first key left the dash behind, and the list
+			// gained an empty item where the removed one had been.
+			first--
 		}
 		changes = append(changes, change{at: first, drop: sectionEnd(node, lines) - first + 1})
 	}
@@ -659,6 +673,9 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 	// this one leaves, where the key they share is there to write under.
 	opened := map[string]bool{}
 	var deferred []edit
+	// applied is every edit this pass writes, which is what the result is
+	// checked against.
+	var applied []edit
 
 	for _, e := range edits {
 		node, parent, flow := resolve(root, e.path)
@@ -668,6 +685,10 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 			// changed nothing show up as a diff, and lose the comments on it.
 			continue
 		}
+		if node != nil && node.Anchor != "" {
+			return nil, fmt.Errorf("%s carries a YAML anchor (&%s), so other keys in the file may share its value; change it in the config file", pathString(e.path), node.Anchor)
+		}
+		applied = append(applied, e)
 		if e.isList && node != nil {
 			changes = append(changes, replaceList(e, node, parent, lines, indent))
 			continue
@@ -685,6 +706,13 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 			last := blockScalarEnd(node, parent, e.path, lines)
 			line := replaceValue(lines[node.Line-1], node.Column, e.value)
 			changes = append(changes, change{at: node.Line - 1, drop: last - node.Line + 2, lines: []string{line}})
+			continue
+		}
+		if node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!null" && node.Value == "" {
+			// `cpu:` with nothing after it, or only a comment. The value
+			// has no position of its own to write at; writing at the one the
+			// parser gives produced `cpu:50`.
+			lines[node.Line-1] = fillEmptyValue(lines[node.Line-1], keyNodeOf(parent, e.path[len(e.path)-1].key), e.value)
 			continue
 		}
 		if node != nil {
@@ -719,6 +747,7 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		first := pathString(parentPath[:depth+1])
 		if opened[first] {
 			deferred = append(deferred, e)
+			applied = applied[:len(applied)-1]
 			continue
 		}
 		opened[first] = true
@@ -753,6 +782,14 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		return changes[i].drop == 0 && changes[j].drop > 0
 	})
 
+	for i := range changes {
+		for j, l := range changes[i].lines {
+			if crlf && !strings.HasSuffix(l, "\r") {
+				changes[i].lines[j] = l + "\r"
+			}
+		}
+	}
+
 	for _, c := range changes {
 		switch {
 		case c.drop > 0:
@@ -761,7 +798,11 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 			lines = append(append(lines[:c.at], c.lines...), rest...)
 		case c.at < 0:
 			if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) != "" {
-				lines = append(lines, "")
+				blank := ""
+				if crlf {
+					blank = "\r"
+				}
+				lines = append(lines, blank)
 			}
 			lines = append(lines, c.lines...)
 		default:
@@ -769,9 +810,12 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		}
 	}
 
-	ending := lineEnding(current)
-	out := []byte(strings.Join(lines, ending) + ending)
-	if err := verifyEdits(out, edits, deferred, removals); err != nil {
+	text := strings.Join(lines, "\n")
+	if finalNewline || len(current) == 0 {
+		text += "\n"
+	}
+	out := []byte(text)
+	if err := verifyEdits(current, out, applied, removals); err != nil {
 		return nil, err
 	}
 	if len(deferred) > 0 {
@@ -875,6 +919,12 @@ func sameScalar(node *yaml.Node, written string) bool {
 	if node.Decode(&have) != nil || yaml.Unmarshal([]byte(written), &want) != nil {
 		return false
 	}
+	// A string field holding text that would parse as something else: the
+	// dashboard sends chat_id back as "-100123", and the file has it bare.
+	// Read into the string it is, it is the same value.
+	if text, ok := want.(string); ok && node.Tag != "!!str" && node.Value == text && node.Tag != "!!null" {
+		return true
+	}
 	return reflect.DeepEqual(asNumber(have), asNumber(want))
 }
 
@@ -896,74 +946,292 @@ func asNumber(v any) any {
 // It is a bug in the writer when it happens, and the file is left alone.
 var ErrMisplaced = errors.New("the edited file did not read back as the change asked for, so nothing was saved")
 
-// verifyEdits reads the edited file back and checks every edit landed where
-// it was aimed: each path holds its value, and each removed path is gone.
+// verifyEdits reads the edited file back and requires it to be exactly the
+// file it was made from with the edits applied: every path in the document,
+// not only the ones the edits name.
 //
 // The writer edits text at positions it worked out from a parse, and every
 // bug it has had put a correct line in the wrong place — under the next
-// block, or one level out — where it still parsed, so validation passed and
-// the save reported success. Reading the result back by path is what turns
-// that from unlikely into impossible. Deferred edits are checked by the pass
-// that writes them.
-func verifyEdits(out []byte, edits, deferred []edit, removals []removal) error {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(out, &doc); err != nil {
+// block, one level out, or under a new item that then took the keys below it
+// — where it still parsed, so validation passed and the save reported
+// success. Checking only the paths that were written misses the last kind: a
+// password that moves to another server is not a path the patch named. So
+// the file as it was is decoded, the edits are applied to that in memory,
+// and the result has to match the edited file decoded, whole.
+func verifyEdits(before, out []byte, edits []edit, removals []removal) error {
+	var was, now any
+	if err := yaml.Unmarshal(before, &was); err != nil {
 		return fmt.Errorf("%w: %v", ErrMisplaced, err)
 	}
-	root := rootMapping(&doc)
+	if err := yaml.Unmarshal(out, &now); err != nil {
+		return fmt.Errorf("%w: %v", ErrMisplaced, err)
+	}
+	want, err := applyInMemory(was, edits, removals)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrMisplaced, err)
+	}
+	if where := firstDifference("", normalizeDecoded(want), normalizeDecoded(now)); where != "" {
+		return fmt.Errorf("%w: %s is not what the change left it as", ErrMisplaced, where)
+	}
+	return nil
+}
 
-	// A rename moves the item: later paths name it by its new name.
-	renames := map[string]string{}
-	for _, e := range edits {
-		n := len(e.path)
-		if n >= 2 && e.path[n-1].key == "name" && e.path[n-2].isItem() && !e.isList {
-			var name string
-			if yaml.Unmarshal([]byte(e.value), &name) == nil {
-				renames[pathString(e.path[:n-1])] = name
-			}
-		}
+// target is where one edit or removal lands in the decoded document.
+type target struct {
+	m     map[string]any // the mapping holding the key
+	key   string
+	item  map[string]any // for a removed list item: the item itself
+	owner map[string]any // and the mapping holding its list
+	list  string
+}
+
+// applyInMemory applies edits to a decoded document the way the writer means
+// to apply them to the text. Every target is found against the document as
+// it was before anything is changed, as the writer finds them, so a rename
+// does not move the item out from under the edits that follow it.
+func applyInMemory(doc any, edits []edit, removals []removal) (any, error) {
+	root, ok := doc.(map[string]any)
+	if doc == nil {
+		root, ok = map[string]any{}, true
 	}
-	follow := func(path []step) []step {
-		out := make([]step, len(path))
-		copy(out, path)
-		for i := range out {
-			if !out[i].isItem() {
-				continue
-			}
-			if name, ok := renames[pathString(path[:i+1])]; ok {
-				out[i] = seqItem(name)
-			}
-		}
-		return out
+	if !ok {
+		return nil, errors.New("the document is not a mapping")
 	}
 
-	isDeferred := map[string]bool{}
-	for _, e := range deferred {
-		isDeferred[pathString(e.path)] = true
+	edited := make([]target, len(edits))
+	for i, e := range edits {
+		m, err := walk(root, e.path[:len(e.path)-1], true)
+		if err != nil {
+			return nil, err
+		}
+		edited[i] = target{m: m, key: e.path[len(e.path)-1].key}
 	}
-	for _, e := range edits {
-		if isDeferred[pathString(e.path)] {
+	var removed []target
+	for _, r := range removals {
+		last := r.path[len(r.path)-1]
+		if !last.isItem() {
+			m, err := walk(root, r.path[:len(r.path)-1], false)
+			if err != nil || m == nil {
+				continue // not there to remove
+			}
+			removed = append(removed, target{m: m, key: last.key})
 			continue
 		}
-		path := follow(e.path)
-		node, _, _ := resolve(root, path)
-		switch {
-		case e.isList && len(e.list) == 0:
-			if node != nil {
-				return fmt.Errorf("%w: %s is still there", ErrMisplaced, pathString(path))
-			}
-		case node == nil:
-			return fmt.Errorf("%w: %s is missing", ErrMisplaced, pathString(path))
-		case !holdsAlready(node, e):
-			return fmt.Errorf("%w: %s does not hold what was written", ErrMisplaced, pathString(path))
+		owner, err := walk(root, r.path[:len(r.path)-2], false)
+		if err != nil || owner == nil {
+			continue
+		}
+		key := r.path[len(r.path)-2].key
+		list, _ := owner[key].([]any)
+		if item := findItem(list, last.name); item != nil {
+			removed = append(removed, target{item: item, owner: owner, list: key})
 		}
 	}
-	for _, r := range removals {
-		if node, _, _ := resolve(root, follow(r.path)); node != nil {
-			return fmt.Errorf("%w: %s is still there", ErrMisplaced, pathString(r.path))
+
+	for i, e := range edits {
+		t := edited[i]
+		switch {
+		case e.isList && len(e.list) == 0:
+			delete(t.m, t.key)
+		case e.isList:
+			items := make([]any, len(e.list))
+			for j, item := range e.list {
+				if err := yaml.Unmarshal([]byte(item), &items[j]); err != nil {
+					return nil, err
+				}
+			}
+			t.m[t.key] = items
+		default:
+			var v any
+			if err := yaml.Unmarshal([]byte(e.value), &v); err != nil {
+				return nil, err
+			}
+			t.m[t.key] = v
+		}
+	}
+	for _, t := range removed {
+		if t.item == nil {
+			delete(t.m, t.key)
+			continue
+		}
+		list, _ := t.owner[t.list].([]any)
+		kept := list[:0:0]
+		for _, x := range list {
+			if m, ok := x.(map[string]any); ok && sameMap(m, t.item) {
+				continue
+			}
+			kept = append(kept, x)
+		}
+		t.owner[t.list] = kept
+	}
+	return root, nil
+}
+
+// walk follows a path of keys and named items, creating what is missing when
+// create is set, as the writer does for a key or an item it adds.
+func walk(m map[string]any, path []step, create bool) (map[string]any, error) {
+	for i := 0; i < len(path); i++ {
+		s := path[i]
+		if s.isItem() {
+			return nil, errors.New("a path cannot start with a list item")
+		}
+		if i+1 < len(path) && path[i+1].isItem() {
+			list, isList := m[s.key].([]any)
+			if !isList && m[s.key] != nil {
+				return nil, fmt.Errorf("%s is not a list", s.key)
+			}
+			item := findItem(list, path[i+1].name)
+			if item == nil {
+				if !create {
+					return nil, nil
+				}
+				var name any
+				if err := yaml.Unmarshal([]byte(quoteIfNeeded(path[i+1].name)), &name); err != nil {
+					return nil, err
+				}
+				item = map[string]any{"name": name}
+				m[s.key] = append(list, item)
+			}
+			m = item
+			i++
+			continue
+		}
+		next, isMap := m[s.key].(map[string]any)
+		if !isMap {
+			if m[s.key] != nil || !create {
+				if !create {
+					return nil, nil
+				}
+				return nil, fmt.Errorf("%s is not a mapping", s.key)
+			}
+			next = map[string]any{}
+			m[s.key] = next
+		}
+		m = next
+	}
+	return m, nil
+}
+
+func findItem(list []any, name string) map[string]any {
+	for _, x := range list {
+		if m, ok := x.(map[string]any); ok && fmt.Sprint(m["name"]) == name {
+			return m
 		}
 	}
 	return nil
+}
+
+// sameMap is identity, not equality: two items can hold the same keys.
+func sameMap(a, b map[string]any) bool {
+	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
+}
+
+// normalizeDecoded makes every number a float64, so 90 and 90.0 compare
+// equal, and an empty list or mapping the same as a key with nothing after
+// it: removing the last wake target leaves `wake:`, which every reader takes
+// as no targets.
+func normalizeDecoded(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		if len(x) == 0 {
+			return nil
+		}
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = normalizeDecoded(val)
+		}
+		return out
+	case []any:
+		if len(x) == 0 {
+			return nil
+		}
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = normalizeDecoded(val)
+		}
+		return out
+	case nil:
+		return nil
+	}
+	return asNumber(v)
+}
+
+// firstDifference names the first path where two decoded documents differ,
+// or nothing when they do not.
+func firstDifference(at string, a, b any) string {
+	join := func(k string) string {
+		if at == "" {
+			return k
+		}
+		return at + "." + k
+	}
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok {
+			return orRoot(at)
+		}
+		keys := map[string]bool{}
+		for k := range x {
+			keys[k] = true
+		}
+		for k := range y {
+			keys[k] = true
+		}
+		sorted := make([]string, 0, len(keys))
+		for k := range keys {
+			sorted = append(sorted, k)
+		}
+		sort.Strings(sorted)
+		for _, k := range sorted {
+			if d := firstDifference(join(k), x[k], y[k]); d != "" {
+				return d
+			}
+		}
+		return ""
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return orRoot(at)
+		}
+		for i := range x {
+			if d := firstDifference(fmt.Sprintf("%s[%d]", at, i), x[i], y[i]); d != "" {
+				return d
+			}
+		}
+		return ""
+	}
+	if !reflect.DeepEqual(a, b) {
+		return orRoot(at)
+	}
+	return ""
+}
+
+func orRoot(at string) string {
+	if at == "" {
+		return "the file"
+	}
+	return at
+}
+
+// fillEmptyValue writes a value after a key that has none, keeping a comment
+// that follows it.
+func fillEmptyValue(line string, key *yaml.Node, value string) string {
+	from := 0
+	if key != nil && key.Column-1 < len(line) {
+		from = key.Column - 1
+	}
+	colon := strings.Index(line[from:], ":")
+	if colon < 0 {
+		return line
+	}
+	at := from + colon + 1
+	rest := line[at:]
+	trimmed := strings.TrimLeft(rest, " \t")
+	if trimmed == "" || trimmed == "\r" {
+		return line[:at] + " " + value + trimmed
+	}
+	return line[:at] + " " + value + " " + trimmed
 }
 
 // change is one move on the file's lines, made after every position has been
@@ -1174,14 +1442,13 @@ func keyLineOf(mapping *yaml.Node, key string) int {
 	return 0
 }
 
-// lineEnding is the one the file already uses. A config edited on Windows and
-// copied to a Pi carries CRLF, and mixing the two in one file is the kind of
-// thing that shows up as an unexplained diff much later.
-func lineEnding(current []byte) string {
-	if bytes.Contains(current, []byte("\r\n")) {
-		return "\r\n"
-	}
-	return "\n"
+// mostlyCRLF reports whether most of the file's lines end in CRLF, which is
+// the ending new lines are given. A config edited on Windows and copied to a
+// Pi carries CRLF; one CRLF line in an LF file is not a reason to rewrite the
+// rest.
+func mostlyCRLF(current []byte) bool {
+	crlf := bytes.Count(current, []byte("\r\n"))
+	return crlf > 0 && crlf*2 >= bytes.Count(current, []byte("\n"))
 }
 
 // siblingIndent is the column the section's own keys sit at, so an added key
@@ -1198,8 +1465,16 @@ func containerIndent(node *yaml.Node, lines []string, fallback int) int {
 	}
 	first := node.Content[0]
 	if node.Kind == yaml.SequenceNode {
-		if line := first.Line - 1; line >= 0 && line < len(lines) {
-			return indentWidth(lines[line])
+		// The dash is usually on the item's first line, and sometimes on a
+		// line of its own above it.
+		for i := first.Line - 1; i >= 0 && i < len(lines); i-- {
+			t := strings.TrimSpace(lines[i])
+			if strings.HasPrefix(t, "-") {
+				return indentWidth(lines[i])
+			}
+			if i != first.Line-1 && t != "" && !strings.HasPrefix(t, "#") {
+				break
+			}
 		}
 		return fallback
 	}
@@ -1209,22 +1484,16 @@ func containerIndent(node *yaml.Node, lines []string, fallback int) int {
 	return fallback
 }
 
-// splitLines returns the file's lines with their endings removed, so that
-// every line is handled the same way whether it came from a CRLF file or not
-// and the ending is applied once, on the way out. Keeping the carriage returns
-// on the lines meant the last line had none — it had been part of the final
-// terminator — and inserting after it produced a file with both kinds.
+// splitLines returns the file's lines split at LF, each keeping a carriage
+// return it had, so a line the save does not touch is written back exactly.
+// Only the final LF is taken off; whether there was one is put back on the
+// way out.
 func splitLines(data []byte) []string {
 	text := strings.TrimSuffix(string(data), "\n")
-	text = strings.TrimSuffix(text, "\r")
 	if text == "" {
 		return nil
 	}
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSuffix(lines[i], "\r")
-	}
-	return lines
+	return strings.Split(text, "\n")
 }
 
 func rootMapping(doc *yaml.Node) *yaml.Node {
@@ -1237,32 +1506,41 @@ func rootMapping(doc *yaml.Node) *yaml.Node {
 // sectionEnd is the last line the mapping occupies, so a new key lands inside
 // it rather than after whatever follows.
 func sectionEnd(node *yaml.Node, lines []string) int {
-	last := node.Line - 1
-	if node.Kind == yaml.SequenceNode {
-		for _, item := range node.Content {
-			if line := item.Line - 1; line > last {
-				last = line
-			}
-		}
-	} else {
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			if line := node.Content[i+1].Line - 1; line > last {
-				last = line
-			}
-		}
-	}
+	// Every line any part of the node starts on, at any depth. Counting only
+	// the lines of its own items or values stopped at a blank line or a
+	// comment inside the last of them, and what was added went in there: a
+	// new server took the password of the one above it.
+	last := lastLine(node)
 
-	// Only lines indented at least as far as this node's own children belong
-	// to it. Extending over anything that merely began with a space swallowed
-	// the key below: removing one notification channel deleted every channel
-	// written after it, and the file was rewritten without them.
+	// Then the lines that continue it — a value carried onto further lines,
+	// a block scalar. They are indented at least as far as the node's own
+	// keys, or past the dash for a list: a zero-indent list's dashes are at
+	// the same column as the section after it. Blank lines and comments do
+	// not end it by themselves; the next line with content decides.
 	inner := containerIndent(node, lines, node.Column-1)
-	for last+1 < len(lines) {
-		next := lines[last+1]
-		if strings.TrimSpace(next) == "" || indentWidth(next) < inner {
+	if node.Kind == yaml.SequenceNode {
+		inner++
+	}
+	for i := last + 1; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if indentWidth(lines[i]) < inner {
 			break
 		}
-		last++
+		last = i
+	}
+	return last
+}
+
+// lastLine is the last line any node inside n starts on.
+func lastLine(n *yaml.Node) int {
+	last := n.Line - 1
+	for _, c := range n.Content {
+		if l := lastLine(c); l > last {
+			last = l
+		}
 	}
 	return last
 }
@@ -1412,7 +1690,17 @@ func writeAtomic(path string, data []byte) error {
 		return fmt.Errorf("refusing to save: %s", firstError(result))
 	}
 
-	return os.Rename(tmpName, target)
+	if err := os.Rename(tmpName, target); err != nil {
+		return err
+	}
+	// The rename is itself a write to the directory, and until that reaches
+	// the disk a power cut can bring back the old file. Not every system
+	// can sync a directory, so a failure here is not the save's failure.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 // firstError names what is wrong rather than counting, so #154 has something

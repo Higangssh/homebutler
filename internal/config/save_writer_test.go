@@ -60,17 +60,26 @@ func TestInsertionsAfterOneLineCloseTheInnerBlockFirst(t *testing.T) {
 // Whatever the writer gets wrong, a value that does not read back where it
 // was aimed is refused rather than saved.
 func TestAMisplacedEditIsRefused(t *testing.T) {
+	before := []byte("watch:\n  notify:\n    enabled: true\n")
 	out := []byte("watch:\n  notify:\n    enabled: true\n  flapping:\n    cooldown: 5m\n")
-	err := verifyEdits(out, []edit{{path: path("watch", "notify", "cooldown"), value: "5m"}}, nil, nil)
+	err := verifyEdits(before, out, []edit{{path: path("watch", "notify", "cooldown"), value: "5m"}}, nil)
 	if !errors.Is(err, ErrMisplaced) {
 		t.Fatalf("got %v", err)
 	}
-	err = verifyEdits(out, nil, nil, []removal{{path: path("watch", "flapping")}})
+	err = verifyEdits(out, out, nil, []removal{{path: path("watch", "flapping")}})
 	if !errors.Is(err, ErrMisplaced) {
 		t.Fatalf("a removal that did not happen: got %v", err)
 	}
-	if err := verifyEdits(out, []edit{{path: path("watch", "flapping", "cooldown"), value: "5m"}}, nil, nil); err != nil {
+	if err := verifyEdits(before, out, []edit{{path: path("watch", "flapping", "cooldown"), value: "5m"}}, nil); err != nil {
 		t.Fatalf("a correct edit: %v", err)
+	}
+	// A key nobody edited that moves is caught too: the whole document is
+	// compared, not only the paths the edits name.
+	before = []byte("servers:\n  - name: nas\n    password: p\n")
+	out = []byte("servers:\n  - name: nas\n  - name: new\n    password: p\n")
+	err = verifyEdits(before, out, []edit{{path: []step{mapKey("servers"), seqItem("new"), mapKey("name")}, value: "new"}}, nil)
+	if !errors.Is(err, ErrMisplaced) {
+		t.Fatalf("a moved password: got %v", err)
 	}
 }
 
