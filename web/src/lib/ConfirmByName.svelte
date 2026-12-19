@@ -8,7 +8,24 @@
   // input that carries *which one*, and the server refuses anything else:
   // install_purge answers `send confirm_name="uptime-kuma"` and a wrong name
   // is a 400.
-  let { name = '', what = '', busy = false, error = '', onconfirm, oncancel } = $props();
+  //
+  // The wording defaults to removing an app. A caller asking about a
+  // different loss — a restore replaces data rather than deleting it — names
+  // it, so the dialog never says "remove" about something it will not remove.
+  let {
+    name = '',
+    what = '',
+    busy = false,
+    error = '',
+    label = '',
+    title = '',
+    final = 'Nothing here brings it back.',
+    confirmLabel = '',
+    busyLabel = 'Removing…',
+    keepLabel = 'Keep it',
+    onconfirm,
+    oncancel,
+  } = $props();
 
   let typed = $state('');
   const matches = $derived(typed === name);
@@ -21,11 +38,11 @@
 
 <!-- The dialog role is on the frame, not the form: a form is not an
      interactive element and cannot carry one. -->
-<Sheet label="Permanently remove {name}" {busy} {oncancel}>
+<Sheet label={label || `Permanently remove ${name}`} {busy} {oncancel}>
   <form onsubmit={submit}>
-    <h3 class="dialog-title">Remove {name} for good?</h3>
+    <h3 class="dialog-title">{title || `Remove ${name} for good?`}</h3>
     <p class="dialog-body">{what}</p>
-    <p class="dialog-body final">Nothing here brings it back.</p>
+    <p class="dialog-body final">{final}</p>
     <label class="label typed" for="confirm-{name}">Type <strong>{name}</strong> to confirm</label>
     <!-- svelte-ignore a11y_autofocus -->
     <input
@@ -43,9 +60,9 @@
       <p class="dialog-error" role="alert">{error}</p>
     {/if}
     <div class="dialog-actions">
-      <button type="button" class="btn" onclick={oncancel} disabled={busy}>Keep it</button>
+      <button type="button" class="btn" onclick={oncancel} disabled={busy}>{keepLabel}</button>
       <button type="submit" class="btn danger solid" disabled={!matches || busy}>
-        {busy ? 'Removing…' : `Remove ${name} and its data`}
+        {busy ? busyLabel : confirmLabel || `Remove ${name} and its data`}
       </button>
     </div>
   </form>

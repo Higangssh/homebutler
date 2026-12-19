@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
+	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/capability"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/docker"
@@ -68,6 +69,11 @@ type Server struct {
 	proxmoxCache map[string]proxmoxSnapshot
 	serverMu     sync.RWMutex
 	serverCache  map[string]serverSnapshot
+
+	// The demo's backup folder, held in memory so an archive created from the
+	// dashboard is in the list that follows. See demo_backup.go.
+	demoBackupMu sync.Mutex
+	demoBackups  []backup.ListEntry
 }
 
 type proxmoxSnapshot struct {
