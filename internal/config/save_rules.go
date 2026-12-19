@@ -245,7 +245,7 @@ func ruleEdits(rules []AlertRulePatch, existing map[string]RuleLock) ([]edit, []
 			case r.Action == nil:
 				return nil, nil, fmt.Errorf("%s.action: a new rule needs an action", field)
 			}
-			edits = append(edits, edit{path: []step{mapKey("alerts"), mapKey("rules"), seqItem(r.Name), mapKey("name")}, value: quoteIfNeeded(r.Name)})
+			edits = append(edits, textEdit([]step{mapKey("alerts"), mapKey("rules"), seqItem(r.Name), mapKey("name")}, r.Name))
 		}
 		at := func(key string) []step {
 			return []step{mapKey("alerts"), mapKey("rules"), seqItem(r.Name), mapKey(key)}
@@ -260,15 +260,15 @@ func ruleEdits(rules []AlertRulePatch, existing map[string]RuleLock) ([]edit, []
 			case *value == "":
 				removals = append(removals, removal{path: at(key)})
 			default:
-				edits = append(edits, edit{path: at(key), value: quoteIfNeeded(*value)})
+				edits = append(edits, textEdit(at(key), *value))
 			}
 		}
 
 		if r.Rename != "" && r.Rename != r.Name {
-			edits = append(edits, edit{path: at("name"), value: quoteIfNeeded(r.Rename)})
+			edits = append(edits, textEdit(at("name"), r.Rename))
 		}
 		if r.Metric != nil {
-			edits = append(edits, edit{path: at("metric"), value: quoteIfNeeded(*r.Metric)})
+			edits = append(edits, textEdit(at("metric"), *r.Metric))
 		}
 		if r.Threshold != nil {
 			edits = append(edits, edit{path: at("threshold"), value: formatNumber(*r.Threshold)})
@@ -279,7 +279,7 @@ func ruleEdits(rules []AlertRulePatch, existing map[string]RuleLock) ([]edit, []
 		}
 		optional("kind", r.Kind)
 		if r.Action != nil {
-			edits = append(edits, edit{path: at("action"), value: quoteIfNeeded(*r.Action)})
+			edits = append(edits, textEdit(at("action"), *r.Action))
 		}
 		optional("notify", r.Notify)
 		optional("cooldown", r.Cooldown)
