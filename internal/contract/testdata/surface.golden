@@ -141,6 +141,7 @@ POST /api/watch/targets protection=token
 POST /api/watch/targets/{name}/remove protection=token
 PUT /api/config/alert-rules protection=token
 PUT /api/config/alerts protection=token
+PUT /api/config/chat protection=token
 PUT /api/config/notify protection=token
 PUT /api/config/proxmox protection=token
 PUT /api/config/servers protection=token

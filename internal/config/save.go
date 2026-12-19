@@ -162,6 +162,7 @@ type Patch struct {
 	Wake    []WakePatch
 	Servers []ServerPatch
 	Proxmox []ProxmoxPatch
+	Chat    *ChatPatch
 }
 
 // IsEmpty reports whether the patch would change nothing.
@@ -170,6 +171,9 @@ func (p Patch) IsEmpty() bool {
 		return false
 	}
 	if !p.Watch.isEmpty() {
+		return false
+	}
+	if !p.Chat.isEmpty() {
 		return false
 	}
 	return len(p.Notify) == 0 && len(p.Rules) == 0 && len(p.Wake) == 0 && len(p.Servers) == 0 && len(p.Proxmox) == 0
@@ -274,6 +278,11 @@ func (p Patch) Validate() error {
 			return fmt.Errorf("%d is not a port", *endpoint.Port)
 		}
 	}
+	if p.Chat != nil {
+		if err := p.Chat.validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -368,6 +377,11 @@ func Save(path string, rev Revision, patch Patch) error {
 
 	if len(patch.Rules) > 0 {
 		if err := checkRuleLocks(current, patch.Rules); err != nil {
+			return err
+		}
+	}
+	if p := patch.Chat; p != nil {
+		if err := checkChatDestination(current, p); err != nil {
 			return err
 		}
 	}
@@ -698,6 +712,10 @@ func applyPatch(current []byte, patch Patch) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		edits, removals = append(edits, more...), append(removals, gone...)
+	}
+	if !patch.Chat.isEmpty() {
+		more, gone := chatEdits(patch.Chat)
 		edits, removals = append(edits, more...), append(removals, gone...)
 	}
 	out, err := applyEdits(current, edits, removals)

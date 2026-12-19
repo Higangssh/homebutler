@@ -334,6 +334,7 @@ func (s *Server) demoConfig(w http.ResponseWriter, r *http.Request) {
 			{"name": "gaming-pc", "mac": "AA:BB:CC:DD:EE:FF", "broadcast": "192.168.1.255"},
 		},
 		"notify": s.notifySettings(demoNotifyConfig()),
+		"chat":   demoChatSettings(),
 		// Demo mode is started with a token by the end-to-end run, so the
 		// editing surface is the one being exercised.
 		"editable":          editable,

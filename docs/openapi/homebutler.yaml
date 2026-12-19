@@ -2616,6 +2616,75 @@ paths:
           $ref: '#/components/responses/StaleRevision'
         '413':
           $ref: '#/components/responses/TooLarge'
+  /api/config/chat:
+    put:
+      tags:
+        - Config
+      operationId: saveChat
+      summary: Save chat settings
+      description: 'Changes the Telegram chat in the config file: `enabled`, `allowed_users`, `audit_log`, the `model` block and the `digest` block. Protection: token. A field you leave out stays as it is. `max_risk` is not writable: a request that carries it, with any value, is refused, and it is changed in the config file only. Send `api_key` as `{"value": "..."}` or `{"clear": true}`; it is never returned. Changing `provider` or `base_url`, or a `local` that changes whether the model is sent container logs, or adding a user to `allowed_users`, needs `confirm: true` as a JSON boolean, the same confirmation a guest shutdown needs; it is judged against the config file as it is on disk, and the answer''s `notices` says what was confirmed. Removing a user or the model needs none. Changing `provider` or `base_url` while a key is saved is also refused, confirmed or not, unless the key is sent again or cleared, so a key is not carried to an address it was not given to. `audit_log` has to be a `.jsonl` file inside `~/.homebutler`. `model.local` takes `true`, `false`, or `null` to judge by the address. `{"remove": true}` on `model` or `digest` deletes that block. A key the endpoint doesn''t know is refused. The chat runs inside `watch start` and as `homebutler chat`, so `restart_needed` names both.'
+      x-protection: token
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+            example:
+              revision: de00b31a091f1c29664eba416271abe6acc33d96ed0dcf954cec6f9c0fd7cc9a
+              confirm: true
+              allowed_users:
+                - 123456789
+              model:
+                provider: openai-compatible
+                model: llama3.1:8b
+                base_url: http://127.0.0.1:11434/v1
+              digest:
+                at: '08:00'
+      responses:
+        '200':
+          description: The settings were saved. `notices` names any Telegram user who can now use the chat, and says when `local` lets container logs go to an address that is not on this network.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveResponse'
+              example:
+                saved: true
+                revision: e1f870168b857bb64a55869ef60c659e39e636a94198af3b51e47f63cbacadf2
+                restart_needed:
+                  - watch
+                  - chat
+                notices:
+                  - 'chat.allowed_users: Telegram user 123456789 can then use the chat, up to max_risk read'
+        '400':
+          description: The body could not be read or has a key this endpoint doesn't take, `max_risk` was sent, the `revision` is missing, or a value is one `config validate` refuses. The message starts with the key it is about.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                confirm:
+                  summary: needs confirm
+                  value:
+                    error: 'chat.allowed_users: Telegram user 123456789 can then use the chat, up to max_risk read. Send confirm=true to say that is what you meant'
+                max-risk:
+                  summary: max_risk
+                  value:
+                    error: 'chat.max_risk: the highest risk the chat may run is changed in the config file only, not from the dashboard'
+                key-moved:
+                  summary: key moved
+                  value:
+                    error: 'chat.model: the saved api_key would be sent to a different provider or address. Send the api_key again with the change, or clear it'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotRegistered'
+        '409':
+          $ref: '#/components/responses/StaleRevision'
+        '413':
+          $ref: '#/components/responses/TooLarge'
   /api/capabilities:
     get:
       tags:
@@ -4687,12 +4756,132 @@ components:
         editable:
           type: boolean
           description: '`true` when the server has a token, which is what enables the save routes.'
+        chat:
+          $ref: '#/components/schemas/ConfigChat'
         transport_warning:
           type: string
           description: A warning when the token travels over plain HTTP on a public address. Empty otherwise.
         revision:
           type: string
           description: Send this back with a save. Present only when `editable` is `true`, and an empty string when the config file doesn't exist yet. It is valid until the file changes or the server restarts.
+    ConfigChat:
+      type: object
+      description: The Telegram chat. The API key is never returned.
+      properties:
+        enabled:
+          type: boolean
+        allowed_users:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: Telegram user IDs that may use the chat.
+        max_risk:
+          type: string
+          enum: [read, write, destructive]
+          description: The highest class of tool the chat offers, with the default applied. Read-only here.
+        max_risk_editable:
+          type: boolean
+          description: Always `false`. `max_risk` is changed in the config file only.
+        audit_log:
+          type: string
+          description: '`audit_log` as written; empty for the default.'
+        audit_log_path:
+          type: string
+          description: Where entries are written.
+        model:
+          type: object
+          nullable: true
+          properties:
+            provider:
+              type: string
+              enum: [anthropic, openai, openai-compatible]
+            model:
+              type: string
+            api_key_set:
+              type: boolean
+              description: Whether a key is saved. Never the key.
+            base_url:
+              type: string
+            local:
+              type: boolean
+              nullable: true
+              description: As written. `null` means judged from the address.
+            is_local:
+              type: boolean
+              description: Whether the model may be sent container logs.
+        digest:
+          type: object
+          nullable: true
+          properties:
+            at:
+              type: string
+              description: HH:MM, local time.
+        problems:
+          type: array
+          items:
+            type: object
+            properties:
+              severity:
+                type: string
+                enum: [error, warning]
+              field:
+                type: string
+              message:
+                type: string
+              hint:
+                type: string
+          description: What keeps the chat from starting, as `config validate` reports it.
+    ChatRequest:
+      type: object
+      required:
+        - revision
+      properties:
+        revision:
+          type: string
+          description: The `revision` from [Get config](/reference/api/config/get-config).
+        enabled:
+          type: boolean
+        allowed_users:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: Replaces the list. IDs are positive.
+        audit_log:
+          type: string
+          description: A `.jsonl` file inside `~/.homebutler`, written `~/.homebutler/...` or as the absolute path. Empty goes back to the default.
+        model:
+          type: object
+          properties:
+            provider:
+              type: string
+              enum: [anthropic, openai, openai-compatible]
+            model:
+              type: string
+            api_key:
+              $ref: '#/components/schemas/SecretInput'
+            base_url:
+              type: string
+              description: Empty removes it.
+            local:
+              type: boolean
+              nullable: true
+              description: '`null` removes it, so the address decides.'
+            remove:
+              type: boolean
+              description: '`true` deletes the model block, key included.'
+        confirm:
+          type: boolean
+          description: '`true` when the save adds a user, changes `provider` or `base_url`, or changes whether the model is treated as local.'
+        digest:
+          type: object
+          properties:
+            at:
+              type: string
+            remove:
+              type: boolean
+              description: '`true` deletes the digest block, and no digest is sent.'
     SecretInput:
       type: object
       properties:
