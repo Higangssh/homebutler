@@ -380,6 +380,34 @@ func pathString(path []step) string {
 type edit struct {
 	path  []step
 	value string
+	// list is set instead of value for a key that holds a list of strings,
+	// each already quoted. An empty list removes the key: nothing in this
+	// config means something different by `[]` than by leaving the key out.
+	list   []string
+	isList bool
+}
+
+// listEdit writes a list of plain strings at path.
+func listEdit(path []step, items []string) edit {
+	quoted := make([]string, len(items))
+	for i, item := range items {
+		quoted[i] = quoteIfNeeded(item)
+	}
+	return edit{path: path, list: quoted, isList: true}
+}
+
+// render is the edit as new lines under a mapping whose keys sit at col.
+func (e edit) render(col, indent int) []string {
+	pad := strings.Repeat(" ", col)
+	key := e.path[len(e.path)-1].key
+	if !e.isList {
+		return []string{pad + key + ": " + e.value}
+	}
+	out := []string{pad + key + ":"}
+	for _, item := range e.list {
+		out = append(out, pad+strings.Repeat(" ", indent)+"- "+item)
+	}
+	return out
 }
 
 // removal is a whole mapping — a notification channel, a wake target — to
@@ -536,11 +564,22 @@ func sortedKeys(m map[string]*NotifyPatch) []string {
 // quoteIfNeeded writes a value YAML will read back as the same string. A token
 // is the case that matters: one starting with a digit and containing a colon
 // parses as something other than a string if it is left bare.
+//
+// A value that is not one printable line is always quoted. Left bare, a line
+// break in a value from the dashboard would end the line the writer put it on
+// and start another, which is a way to write a key nobody asked for; inside
+// quotes it is an escape, and the value reads back as what was sent. A
+// leading - or ! is quoted too: bare, the first starts a list and the second
+// a YAML tag.
 func quoteIfNeeded(value string) string {
 	if value == "" {
 		return `""`
 	}
 	if strings.ContainsAny(value, ":#{}[],&*?|>'\"%@`") || strings.TrimSpace(value) != value {
+		return strconv.Quote(value)
+	}
+	if strings.IndexFunc(value, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 ||
+		strings.HasPrefix(value, "-") || strings.HasPrefix(value, "!") {
 		return strconv.Quote(value)
 	}
 	if _, err := strconv.ParseFloat(value, 64); err == nil {
@@ -590,11 +629,6 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 
 	// Deletions and insertions both move the lines below them, so everything
 	// is collected first and applied from the bottom up.
-	type change struct {
-		at    int      // 0-based line to act on or insert after; -1 appends
-		drop  int      // lines to remove at `at`
-		lines []string // lines to insert after `at`
-	}
 	var changes []change
 
 	for _, r := range removals {
@@ -619,9 +653,18 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 	created := map[string]bool{}
 
 	for _, e := range edits {
-		node, _, flow := resolve(root, e.path)
+		node, parent, flow := resolve(root, e.path)
+		if e.isList && node != nil {
+			// The list is replaced whole, so one written on a single line can
+			// be rewritten as well as any other: nothing inside it is kept.
+			changes = append(changes, replaceList(e, node, parent, lines, indent))
+			continue
+		}
 		if flow {
 			return nil, fmt.Errorf("%w: %s", ErrFlowStyle, pathString(e.path))
+		}
+		if e.isList && len(e.list) == 0 {
+			continue // already absent
 		}
 		if node != nil {
 			lines[node.Line-1] = replaceValue(lines[node.Line-1], node.Column, e.value)
@@ -629,8 +672,8 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		}
 
 		parentPath := e.path[:len(e.path)-1]
-		key := e.path[len(e.path)-1]
-		parent, _, parentFlow := resolve(root, parentPath)
+		var parentFlow bool
+		parent, _, parentFlow = resolve(root, parentPath)
 		if parentFlow {
 			return nil, fmt.Errorf("%w: %s", ErrFlowStyle, pathString(parentPath))
 		}
@@ -638,7 +681,7 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		if parent != nil && parent.Kind == yaml.MappingNode {
 			at := sectionEnd(parent, lines)
 			col := containerIndent(parent, lines, len(parentPath)*indent)
-			changes = append(changes, change{at: at, lines: []string{strings.Repeat(" ", col) + key.key + ": " + e.value}})
+			changes = append(changes, change{at: at, lines: e.render(col, indent)})
 			continue
 		}
 
@@ -670,12 +713,23 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 		}
 	}
 
-	sort.SliceStable(changes, func(i, j int) bool { return changes[i].at > changes[j].at })
+	// Bottom up, and at the same line an insertion before a deletion: lines
+	// are inserted after `at`, which leaves `at` where it was, while deleting
+	// it first would move the insertion down onto whatever follows — the next
+	// section, when the deleted key was the last one in its own.
+	sort.SliceStable(changes, func(i, j int) bool {
+		if changes[i].at != changes[j].at {
+			return changes[i].at > changes[j].at
+		}
+		return changes[i].drop == 0 && changes[j].drop > 0
+	})
 
 	for _, c := range changes {
 		switch {
 		case c.drop > 0:
-			lines = append(lines[:c.at], lines[c.at+c.drop:]...)
+			// A deletion, or a replacement when it carries lines of its own.
+			rest := append([]string{}, lines[c.at+c.drop:]...)
+			lines = append(append(lines[:c.at], c.lines...), rest...)
 		case c.at < 0:
 			if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) != "" {
 				lines = append(lines, "")
@@ -688,6 +742,89 @@ func applyEdits(current []byte, edits []edit, removals []removal) ([]byte, error
 
 	ending := lineEnding(current)
 	return []byte(strings.Join(lines, ending) + ending), nil
+}
+
+// change is one move on the file's lines, made after every position has been
+// worked out against the file as it was.
+type change struct {
+	at    int      // 0-based line to act on or insert after; -1 appends
+	drop  int      // lines to remove at `at`; lines then replace them
+	lines []string // lines to insert after `at`, or in place of those dropped
+}
+
+// replaceList rewrites a key that holds a list, from its key line to the end
+// of its value. A list written as a block keeps its key line, comment
+// included, and the column its dashes were at; one written on the key line,
+// or a key with nothing after it, becomes a block under the key.
+func replaceList(e edit, node, parent *yaml.Node, lines []string, indent int) change {
+	key := e.path[len(e.path)-1].key
+	keyLine := keyLineOf(parent, key)
+	end := valueEnd(node, keyLine, lines)
+	if len(e.list) == 0 {
+		return change{at: keyLine, drop: end - keyLine + 1}
+	}
+
+	head := lines[keyLine]
+	col := indentWidth(head) + indent
+	if k := keyNodeOf(parent, key); k != nil {
+		col = k.Column - 1 + indent
+	}
+	block := node.Kind == yaml.SequenceNode && node.Style != yaml.FlowStyle && len(node.Content) > 0
+	switch {
+	case block:
+		col = indentWidth(lines[node.Content[0].Line-1])
+	case node.Line-1 == keyLine && node.Column-1 <= len(head):
+		head = strings.TrimRight(head[:node.Column-1], " ")
+	}
+
+	out := []string{head}
+	for _, item := range e.list {
+		out = append(out, strings.Repeat(" ", col)+"- "+item)
+	}
+	return change{at: keyLine, drop: end - keyLine + 1, lines: out}
+}
+
+// valueEnd is the last line a key's value occupies.
+func valueEnd(node *yaml.Node, keyLine int, lines []string) int {
+	last := keyLine
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Line-1 > last {
+			last = n.Line - 1
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(node)
+
+	switch {
+	case node.Kind == yaml.SequenceNode && node.Style == yaml.FlowStyle:
+		// The closing bracket can sit on a line of its own.
+		for !strings.Contains(lines[last], "]") && last+1 < len(lines) {
+			last++
+		}
+	case node.Kind == yaml.SequenceNode && len(node.Content) > 0:
+		// An item that runs onto further lines is indented past its dash.
+		dash := indentWidth(lines[node.Content[0].Line-1])
+		for last+1 < len(lines) {
+			next := lines[last+1]
+			if strings.TrimSpace(next) == "" || indentWidth(next) <= dash {
+				break
+			}
+			last++
+		}
+	}
+	return last
+}
+
+func keyNodeOf(mapping *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i]
+		}
+	}
+	return nil
 }
 
 // newBlock writes the part of a path that is not in the file yet, with every
@@ -722,7 +859,10 @@ func newBlock(full, missing []step, all []edit, indent, base int) []string {
 		if key.key == "name" {
 			continue // already on the dash line
 		}
-		block = append(block, strings.Repeat(" ", col)+key.key+": "+other.value)
+		if other.isList && len(other.list) == 0 {
+			continue
+		}
+		block = append(block, other.render(col, indent)...)
 	}
 	return block
 }
