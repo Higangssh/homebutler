@@ -527,7 +527,7 @@ func (p *anthropicProvider) results(outcomes []toolOutcome) []json.RawMessage {
 
 // remembered leaves out the thinking blocks. Each one's signature is bound
 // to everything the conversation held before it, and what is kept is not
-// that: tool results are remembered shorter than the model read them, and
+// that: a long tool result is remembered shorter than the model read it, and
 // the oldest exchanges are forgotten to fit the budget. A block sent back
 // after either is refused with a 400, on every message until /new. The API
 // takes an earlier answer without its thinking, and the answer itself, its
