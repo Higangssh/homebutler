@@ -1440,6 +1440,44 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: 'archive not found: /home/you/backups/none.tar.gz'
+  /api/backup/drills/latest:
+    get:
+      tags:
+        - Backups
+      operationId: getLatestBackupDrill
+      summary: Get latest backup drill
+      description: Returns the most recent drill on record, whatever ran it. `homebutler backup drill`, the MCP tool and [Run backup drill](/reference/api/backups/run-backup-drill) each leave a record beside the archives, one per app, and `doctor` reads the same records. `latest` is `null` when nothing has been drilled.
+      x-protection: none
+      responses:
+        '200':
+          description: The latest drill, or `null`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - latest
+                properties:
+                  latest:
+                    oneOf:
+                      - $ref: '#/components/schemas/DrillRecord'
+                      - type: 'null'
+              example:
+                latest:
+                  app: gitea
+                  archive: /home/you/backups/backup_2026-10-25_115840.971.tar.gz
+                  passed: true
+                  at: '2026-10-25T12:03:10Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          description: The drill records could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'could not read the drill records: <message>'
   /api/install:
     get:
       tags:
@@ -3898,6 +3936,26 @@ components:
         created_at:
           type: string
           description: When the archive was written, RFC 3339.
+    DrillRecord:
+      type: object
+      required:
+        - app
+        - archive
+        - passed
+        - at
+      properties:
+        app:
+          type: string
+          description: The app that was drilled.
+        archive:
+          type: string
+          description: The archive it was drilled from.
+        passed:
+          type: boolean
+          description: Whether the app came back and answered its health check.
+        at:
+          type: string
+          description: When the drill ran, RFC 3339 in UTC.
     DrillRequest:
       type: object
       properties:

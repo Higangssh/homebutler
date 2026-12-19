@@ -31,7 +31,8 @@ var demoBackupServices = []string{"vaultwarden", "gitea", "uptime-kuma", "grafan
 var demoDrillApps = []string{"vaultwarden", "gitea", "uptime-kuma"}
 
 func demoArchive(at time.Time, size string) backup.ListEntry {
-	name := "backup_" + at.UTC().Format("2006-01-02_150405.000") + ".tar.gz"
+	// Local time, as backup.Run names a real one.
+	name := "backup_" + at.Format("2006-01-02_150405.000") + ".tar.gz"
 	return backup.ListEntry{
 		Name:      name,
 		Path:      demoBackupDir + "/" + name,
@@ -45,11 +46,19 @@ func demoArchive(at time.Time, size string) backup.ListEntry {
 func (s *Server) demoBackupFolder() []backup.ListEntry {
 	s.demoBackupMu.Lock()
 	defer s.demoBackupMu.Unlock()
+	last := time.Now().Add(-3 * time.Hour).Truncate(time.Minute)
 	if s.demoBackups == nil {
-		last := time.Now().Add(-3 * time.Hour).Truncate(time.Minute)
 		sizes := []string{"1.8 GB", "1.8 GB", "1.7 GB", "1.7 GB", "1.7 GB", "1.6 GB"}
 		for i, size := range sizes {
 			s.demoBackups = append(s.demoBackups, demoArchive(last.Add(-time.Duration(i)*24*time.Hour), size))
+		}
+	}
+	if s.demoLatestDrill == nil {
+		// A drill run from the CLI the day before, on the archive before the
+		// newest, so the tab has something to say before anyone presses Run.
+		s.demoLatestDrill = &backup.DrillRecord{
+			App: "gitea", Archive: s.demoBackups[1].Path, Passed: true,
+			At: last.Add(-24 * time.Hour).Add(40 * time.Minute).UTC().Format(time.RFC3339),
 		}
 	}
 	out := make([]backup.ListEntry, len(s.demoBackups))
@@ -120,6 +129,23 @@ func demoDrillResult(app string, archive backup.ListEntry, port int) backup.Dril
 	}
 }
 
+func (s *Server) demoBackupLatestDrill(w http.ResponseWriter, r *http.Request) {
+	s.demoBackupFolder()
+	s.demoBackupMu.Lock()
+	rec := *s.demoLatestDrill
+	s.demoBackupMu.Unlock()
+	writeJSON(w, latestDrillResponse{Latest: &rec})
+}
+
+// demoRecordDrill leaves the record a real drill leaves, last app last.
+func (s *Server) demoRecordDrill(results ...backup.DrillResult) {
+	s.demoBackupMu.Lock()
+	defer s.demoBackupMu.Unlock()
+	for _, res := range results {
+		s.demoLatestDrill = &backup.DrillRecord{App: res.App, Archive: res.Archive, Passed: res.Passed, At: res.DrilledAt}
+	}
+}
+
 func (s *Server) demoBackupDrill(w http.ResponseWriter, r *http.Request) {
 	archive, err := s.demoFindArchive(bodyString(r, "archive"))
 	if err != nil {
@@ -131,7 +157,9 @@ func (s *Server) demoBackupDrill(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("no health check defined for %q", app))
 			return
 		}
-		writeJSON(w, demoDrillResult(app, archive, 60405))
+		result := demoDrillResult(app, archive, 60405)
+		s.demoRecordDrill(result)
+		writeJSON(w, result)
 		return
 	}
 	report := backup.DrillReport{}
@@ -140,6 +168,7 @@ func (s *Server) demoBackupDrill(w http.ResponseWriter, r *http.Request) {
 	}
 	report.Total = len(report.Results)
 	report.Passed = report.Total
+	s.demoRecordDrill(report.Results...)
 	writeJSON(w, report)
 }
 

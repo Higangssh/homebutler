@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import BackupCard from './BackupCard.svelte';
-import { createBackup, drillBackup, getBackups, getConfig, restoreBackup } from './api.js';
+import BackupCard, { forgetLastDrill } from './BackupCard.svelte';
+import { createBackup, drillBackup, getBackups, getConfig, getLatestDrill, restoreBackup } from './api.js';
 
 vi.mock('./api.js', () => ({
   getBackups: vi.fn(),
   getConfig: vi.fn(),
+  getLatestDrill: vi.fn(),
   createBackup: vi.fn(),
   drillBackup: vi.fn(),
   restoreBackup: vi.fn(),
@@ -27,7 +28,8 @@ const two = [
 
 const settings = { backup: { dir: '', path: '/home/you/backups', retention: { max_archives: 14, max_bytes: '20GB' } } };
 
-async function show(props = {}, list = two, cfg = settings) {
+async function show(props = {}, list = two, cfg = settings, latest = null) {
+  getLatestDrill.mockResolvedValue({ latest });
   getBackups.mockResolvedValue(list);
   getConfig.mockResolvedValue(cfg);
   render(BackupCard, props);
@@ -35,7 +37,10 @@ async function show(props = {}, list = two, cfg = settings) {
   await new Promise(r => setTimeout(r, 0));
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  forgetLastDrill();
+});
 afterEach(cleanup);
 
 describe('the backup card', () => {
@@ -43,7 +48,7 @@ describe('the backup card', () => {
     await show({ canAct: true });
     expect(screen.getByText(/2 archives/).textContent).toContain('/home/you/backups');
 
-    const names = screen.getAllByText(/^backup_.*\.tar\.gz$/).map(n => n.textContent);
+    const names = [...document.querySelectorAll('.fname')].map(n => n.getAttribute('title'));
     expect(names).toEqual(['backup_2026-12-20_030000.000.tar.gz', 'backup_2026-12-18_030000.000.tar.gz']);
 
     // 3.5 GB of 20 GB is nearer its limit than 2 of 14, so it is the figure.
@@ -71,6 +76,7 @@ describe('the backup card', () => {
   });
 
   it('says what went wrong when the folder cannot be read', async () => {
+    getLatestDrill.mockResolvedValue({ latest: null });
     getBackups.mockRejectedValue(new Error('failed to read backup directory: permission denied'));
     getConfig.mockResolvedValue(settings);
     render(BackupCard, { canAct: true });
@@ -90,7 +96,7 @@ describe('the backup card', () => {
     await screen.getByRole('button', { name: 'Create backup' }).click();
     await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain('docker compose ls failed'));
     expect(screen.getByRole('alert').textContent).toContain('Check that Docker is running');
-    expect(screen.getAllByText(/^backup_.*\.tar\.gz$/)).toHaveLength(2);
+    expect(document.querySelectorAll('.fname')).toHaveLength(2);
   });
 
   it('a drill that fails names the app and why', async () => {
@@ -125,5 +131,33 @@ describe('the backup card', () => {
 
     await vi.waitFor(() => expect(restoreBackup).toHaveBeenCalledWith(two[1].path));
     await vi.waitFor(() => expect(screen.getByText(/Restored 1 volume for gitea/)).toBeTruthy());
+  });
+
+  // The drill a person ran from the CLI or an agent counts: the tile reads the
+  // record every drill leaves, not only one pressed on this page.
+  it('shows the last drill on record, whatever ran it', async () => {
+    const old = two[0];
+    await show({ canAct: true }, two, settings, { app: 'gitea', archive: old.path, passed: false, at: hoursAgo(30) });
+    const tile = screen.getByText('Last drill').parentElement;
+    expect(tile.textContent).toContain('30h ago');
+    expect(within(tile).getByText('Failed')).toBeTruthy();
+    expect(tile.textContent).toContain('gitea from');
+    // Drilled before the newest archive was taken, which doctor warns about.
+    expect(tile.textContent).toContain('older than the newest archive');
+  });
+
+  it('says a drill has never run when there is no record', async () => {
+    await show({ canAct: true });
+    const tile = screen.getByText('Last drill').parentElement;
+    expect(within(tile).getByText('Never')).toBeTruthy();
+  });
+
+  // The field used to hold the name as its placeholder, so it looked filled in.
+  it('the restore field starts empty and does not show the answer', async () => {
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: `Restore ${two[1].name}` }).click();
+    const box = within(screen.getByRole('alertdialog')).getByRole('textbox');
+    expect(box.value).toBe('');
+    expect(box.getAttribute('placeholder')).toBeNull();
   });
 });

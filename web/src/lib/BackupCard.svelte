@@ -1,9 +1,13 @@
 <script module>
-  // The last drill run from this page, kept across tab switches. Nothing on
-  // the server answers "when was the last drill" over HTTP yet — the records
-  // are on disk for doctor — so this is the only one the card can speak for,
-  // and it says so when there is none.
+  // The last drill run from this page, kept across tab switches. It says more
+  // than the record on the server — every app and what was checked — so it
+  // stands in for that record until the page is reloaded.
   let remembered = null;
+
+  // Tests start each card from a page that has run nothing.
+  export function forgetLastDrill() {
+    remembered = null;
+  }
 </script>
 
 <script>
@@ -11,7 +15,7 @@
   import Icon from './Icon.svelte';
   import ConfirmByName from './ConfirmByName.svelte';
   import ReadOnlyHint from './ReadOnlyHint.svelte';
-  import { getBackups, getConfig, createBackup, drillBackup, restoreBackup } from './api.js';
+  import { getBackups, getConfig, getLatestDrill, createBackup, drillBackup, restoreBackup } from './api.js';
 
   let { canAct = false } = $props();
 
@@ -25,13 +29,22 @@
   let actionError = $state(null);
   let created = $state(null);
   let drill = $state(remembered);
+  // The newest drill record, from the CLI, an agent or this page.
+  let record = $state(null);
   let restoring = $state(null);
   let restored = $state(null);
 
   async function load() {
-    const [list, cfg] = await Promise.all([getBackups(), getConfig().catch(() => null)]);
+    const [list, cfg, last] = await Promise.all([
+      getBackups(),
+      getConfig().catch(() => null),
+      // A server from before the route answers 404; the tile then says
+      // nothing is on record rather than the card failing.
+      getLatestDrill().catch(() => null),
+    ]);
     archives = [...(list ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     settings = cfg?.backup ?? null;
+    record = last?.latest ?? null;
   }
 
   onMount(async () => {
@@ -79,6 +92,7 @@
     const results = answer.results ?? [answer];
     drill = { at: Date.now(), results, passed: results.filter((r) => r.passed).length };
     remembered = drill;
+    record = (await getLatestDrill().catch(() => null))?.latest ?? record;
   }
 
   async function restore(archive) {
@@ -135,6 +149,31 @@
     return new Date(value).toLocaleString();
   }
 
+  // An archive is told apart from the next by when it was taken, so that is
+  // its label; the file name is what a restore asks to be typed back.
+  function stamp(value) {
+    const at = new Date(value);
+    const opts = { month: 'short', day: 'numeric' };
+    if (at.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+    const day = at.toLocaleDateString('en-US', opts);
+    const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return `${day}, ${time}`;
+  }
+
+  // The file name in two pieces, so a narrow row can elide the middle and
+  // keep the end — the time and .tar.gz — rather than cut either. The split
+  // is at the last underscore, so the time is never itself cut.
+  function cut(name) {
+    const at = name.lastIndexOf('_');
+    return at > 0 ? at : 0;
+  }
+  function headOf(name) {
+    return name.slice(0, cut(name));
+  }
+  function tailOf(name) {
+    return name.slice(cut(name));
+  }
+
   function plural(n, one, many = `${one}s`) {
     return `${n} ${n === 1 ? one : many}`;
   }
@@ -150,6 +189,21 @@
   // the archive.
   const latestApps = $derived(
     created && latest && created.archive === latest.path ? created.services?.length ?? 0 : 0
+  );
+
+  // An archive named by when it was taken while it is still in the list, and
+  // by its file name once retention has removed it.
+  function archiveLabel(path) {
+    const hit = archives?.find((a) => a.path === path);
+    return hit ? `the ${stamp(hit.created_at)} archive` : archiveName(path);
+  }
+
+  const drilledFrom = $derived(record ? archiveLabel(record.archive) : '');
+
+  // doctor's sharper warning, said here too: what passed is not what you
+  // would restore from.
+  const staleDrill = $derived(
+    !!record && !!latest && Date.parse(record.at) < Date.parse(latest.created_at)
   );
 
   const retention = $derived.by(() => {
@@ -295,10 +349,22 @@
             {/if}
           </span>
           <span class="stat-meta">{drill.passed} of {plural(drill.results.length, 'app')} came back</span>
-        {:else}
-          <span class="stat-value muted-value">None from this page</span>
+        {:else if record}
+          <span class="stat-value" title={exact(record.at)}>
+            {ago(record.at)}
+            {#if record.passed}
+              <span class="pill ok">Passed</span>
+            {:else}
+              <span class="pill bad">Failed</span>
+            {/if}
+          </span>
           <span class="stat-meta">
-            {#if canAct && archives.length}Run one to see whether the newest archive restores.{:else}<code>homebutler doctor</code> reports the drill history.{/if}
+            {record.app} from {drilledFrom}{#if staleDrill}, older than the newest archive{/if}
+          </span>
+        {:else}
+          <span class="stat-value muted-value">Never</span>
+          <span class="stat-meta">
+            {#if canAct && archives.length}Run one to see whether the newest archive restores.{:else}No archive has been drilled yet.{/if}
           </span>
         {/if}
       </div>
@@ -328,8 +394,7 @@
             <span class="pill bad">Failed</span>
           {/if}
           <strong>
-            {drill.passed} of {plural(drill.results.length, 'app')} came back from
-            <span class="file">{archiveName(drill.results[0]?.archive)}</span>
+            {drill.passed} of {plural(drill.results.length, 'app')} came back from {archiveLabel(drill.results[0]?.archive)}
           </strong>
         </div>
         <ul class="checks">
@@ -382,8 +447,13 @@
           {#each archives as archive (archive.path)}
             <tr>
               <td class="name-cell">
-                <span class="file" title={archive.path}>{archive.name}</span>
-                {#if created?.archive === archive.path}<span class="pill info">New</span>{/if}
+                <span class="when">
+                  {stamp(archive.created_at)}
+                  {#if created?.archive === archive.path}<span class="pill info">New</span>{/if}
+                </span>
+                <span class="fname" title={archive.name}>
+                  <span class="fhead">{headOf(archive.name)}</span><span class="ftail">{tailOf(archive.name)}</span>
+                </span>
                 <span class="phone-meta meta num">{archive.size} · {ago(archive.created_at)}</span>
               </td>
               <td class="right num wide-only">{archive.size}</td>
@@ -418,7 +488,7 @@
     name={restoring.name}
     label="Restore {restoring.name}"
     title="Restore from this archive?"
-    what="The volumes in {restoring.name} replace the data the apps are running on now. Bind mounts it declares are refused from here."
+    what="The volumes in the archive from {stamp(restoring.created_at)} replace the data the apps are running on now. Bind mounts it declares are refused from here."
     final="What the apps hold now is not kept. Create a backup first if you may want it."
     confirmLabel="Replace data"
     busyLabel="Restoring…"
@@ -688,18 +758,34 @@
     text-align: right !important;
   }
 
-  .name-cell {
+  .when {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  /* One line, the middle elided: the end carries the time and .tar.gz. */
+  .fname {
+    display: flex;
+    min-width: 0;
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+
+  .fhead {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .name-cell .file {
-    font-size: 14px;
-    color: var(--text);
-  }
-
-  .name-cell .pill {
-    margin-left: 6px;
+  .ftail {
+    flex: none;
   }
 
   .phone-meta {
@@ -722,8 +808,11 @@
   /* Narrower, the two short tiles share a row and retention, which has a
      sentence to say, takes the next one whole. */
   @media (max-width: 860px) {
+    /* Each tile as tall as what it says: two side by side are rarely the
+       same length, and a stretched one is mostly empty. */
     .stats {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
     }
 
     .stat:last-child {
@@ -750,26 +839,11 @@
       display: none;
     }
 
-    .name-cell {
-      white-space: normal !important;
-    }
 
-    /* The name is what a restore asks to be typed back, so on a phone it
-       wraps rather than losing the time that tells two archives apart. */
-    .name-cell .file {
-      display: block;
-      font-size: 13px;
-      overflow-wrap: anywhere;
-    }
-
-    /* The header is hidden, so a fixed layout would split the row evenly
-       between the name and the button. */
-    table.archives {
-      table-layout: auto;
-    }
-
+    /* The header is hidden, so the fixed layout takes its widths from the
+       first row: the button its own width, the name the rest. */
     table.archives td:last-child {
-      width: 1%;
+      width: 6rem;
       padding-left: 8px;
     }
 

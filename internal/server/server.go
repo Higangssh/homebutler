@@ -72,8 +72,9 @@ type Server struct {
 
 	// The demo's backup folder, held in memory so an archive created from the
 	// dashboard is in the list that follows. See demo_backup.go.
-	demoBackupMu sync.Mutex
-	demoBackups  []backup.ListEntry
+	demoBackupMu    sync.Mutex
+	demoBackups     []backup.ListEntry
+	demoLatestDrill *backup.DrillRecord
 }
 
 type proxmoxSnapshot struct {
@@ -304,6 +305,7 @@ func (s *Server) routes() {
 		s.record("GET /api/config", api(s.demoConfig))
 		s.record("GET /api/watch/incidents/{id}", api(s.demoWatchIncident))
 		s.record("GET /api/report", api(s.demoReport))
+		s.record("GET /api/backup/drills/latest", api(s.demoBackupLatestDrill))
 	} else {
 		s.record("GET /api/wake", api(s.handleWakeList))
 		s.record("GET /api/overview", api(s.handleOverview))
@@ -312,6 +314,7 @@ func (s *Server) routes() {
 		s.record("GET /api/config", api(s.handleConfig))
 		s.record("GET /api/watch/incidents/{id}", api(s.handleWatchIncident))
 		s.record("GET /api/report", api(s.handleReport))
+		s.record("GET /api/backup/drills/latest", api(s.handleBackupLatestDrill))
 	}
 	// Write endpoints exist only when a token does. Registering them behind a
 	// check that says "unauthorized" would still be a write surface on an

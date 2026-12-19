@@ -27,7 +27,7 @@ test('a backup that is created is in the list that follows', async ({ page }) =>
 // it matches, and what is sent is that row's path, never something typed.
 test('restoring needs the archive name typed back', async ({ page }) => {
   const first = page.locator('table.archives tbody tr').first();
-  const name = (await first.locator('.file').textContent()).trim();
+  const name = await first.locator('.fname').getAttribute('title');
   await first.getByRole('button', { name: `Restore ${name}` }).click();
 
   const dialog = page.getByRole('alertdialog', { name: `Restore ${name}` });

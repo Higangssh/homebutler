@@ -27,6 +27,31 @@ func (s *Server) handleBackupList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, entries)
 }
 
+// latestDrillResponse wraps the record so "never drilled" is a field that is
+// null rather than an empty body, which every client would read differently.
+type latestDrillResponse struct {
+	Latest *backup.DrillRecord `json:"latest"`
+}
+
+// handleBackupLatestDrill answers "when was a backup last shown to restore",
+// whatever ran the drill: the CLI, an agent over MCP or the dashboard all
+// leave the same record beside the archives, and doctor reads the same one.
+// It is not a capability for the reason the incident detail is not: it is one
+// field of what backup_drill already returns, read back later, not something
+// new homebutler can do.
+func (s *Server) handleBackupLatestDrill(w http.ResponseWriter, r *http.Request) {
+	records, err := backup.ListDrillRecords(s.config().ResolveBackupDir())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read the drill records: "+err.Error())
+		return
+	}
+	var out latestDrillResponse
+	if rec, ok := backup.LatestDrill(records); ok {
+		out.Latest = &rec
+	}
+	writeJSON(w, out)
+}
+
 func (s *Server) handleInstallList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, install.List())
 }

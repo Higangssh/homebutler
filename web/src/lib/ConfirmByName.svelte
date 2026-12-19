@@ -51,7 +51,6 @@
       autofocus
       spellcheck="false"
       bind:value={typed}
-      placeholder={name}
       disabled={busy}
     />
     <!-- A refusal is said here, where the person is looking: the card behind

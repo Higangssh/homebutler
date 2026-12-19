@@ -391,6 +391,12 @@ export function getBackups() {
   return fetchJSON('/api/backup');
 }
 
+// The newest drill on record, whatever ran it: the CLI, an agent or this page
+// all leave the same record. `latest` is null when nothing has been drilled.
+export function getLatestDrill() {
+  return fetchJSON('/api/backup/drills/latest');
+}
+
 export function createBackup() {
   return fetchJSON('/api/backup', { method: 'POST' });
 }
