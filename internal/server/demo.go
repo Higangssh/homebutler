@@ -323,7 +323,8 @@ func (s *Server) demoConfig(w http.ResponseWriter, r *http.Request) {
 			{"name": "pve", "host": "192.168.1.100", "port": 8006, "token_id": "root@pam!homebutler",
 				"token_set": true, "action_token_id": "", "action_token_set": false},
 		},
-		"alerts": map[string]any{"cpu": 90, "memory": 85, "disk": 90},
+		"alerts":      map[string]any{"cpu": 90, "memory": 85, "disk": 90, "ignore": []string{"nightly-backup"}, "sustain": ""},
+		"alert_rules": demoAlertRules(),
 		"watch": watchSettings{
 			Notify:    watchNotifySettings{Enabled: true, NotifyOn: "all", Cooldown: "5m"},
 			Flapping:  watchFlappingSettings{ShortWindow: "10m", ShortThreshold: 3, LongWindow: "24h", LongThreshold: 5},

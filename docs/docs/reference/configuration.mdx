@@ -50,7 +50,7 @@ homebutler still reads these, so an older setup keeps working:
 
 | Old form | Current form | Behavior |
 | --- | --- | --- |
-| `~/.homebutler/alerts.yaml` | `notify:` and `alerts.rules` in `config.yaml` | Read only when `config.yaml` has neither `alerts.rules` nor a `notify` provider. Each use prints `warning: ~/.homebutler/alerts.yaml is deprecated, move rules/notify into config.yaml`. |
+| `~/.homebutler/alerts.yaml` | `notify:` and `alerts.rules` in `config.yaml` | Read only when `config.yaml` has neither `alerts.rules` nor a `notify` provider. Each use prints `warning: ~/.homebutler/alerts.yaml is deprecated, move rules/notify into config.yaml`. While it exists, the dashboard refuses a save that would add the first or remove the last rule or channel in `config.yaml`, because that would start or stop the file's rules. |
 | `~/.homebutler/watch/config.json` | `watch:` in `config.yaml` | A value in `config.yaml` wins. |
 | `backup_dir: <path>` | `backup.dir` | Both are read. `backup.dir` wins. |
 | `watch.enabled`, `watch.notify_on`, `watch.on_incident`, `watch.on_flapping`, `watch.cooldown` | The same keys under `watch.notify` | Both are read. If `watch.notify` is present, the flat keys are ignored. Saving watch notifications from the dashboard moves the flat keys that are in effect into `watch.notify` and removes the rest. |
@@ -198,6 +198,8 @@ A rule under `alerts.rules`:
 | `cooldown` | duration | none | Minimum time between firings of the rule. |
 
 If a rule fails to load, `watch` starts without the rules and the threshold and container checks still run. `config validate` reports the rule that failed.
+
+The dashboard's settings screen can add, change and remove rules, except a rule that runs a command. A rule with `action: exec` or an `exec` key, or one that shares keys with another through a YAML anchor, is shown locked and is changed only in this file; the dashboard can't set `action: exec` either. Rules in `~/.homebutler/alerts.yaml` are shown read-only until they are moved here, and while that file exists a dashboard save that would switch `watch` to it or away from it is refused.
 
 ## notify
 

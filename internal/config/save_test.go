@@ -683,3 +683,19 @@ func TestSaveAddsTwoChannelsWhereThereWereNone(t *testing.T) {
 		t.Fatalf("read back %+v", cfg.Notify)
 	}
 }
+
+// A value the dashboard wrote quoted, because it had a space in it, was cut at
+// the space on the next save, and the result did not parse.
+func TestSaveReplacesAQuotedValueWhole(t *testing.T) {
+	path := writeSaveFixture(t, "notify:\n  ntfy:\n    url: https://ntfy.sh\n    topic: \"my #topic\"   # shared\n")
+	saveOne(t, path, Patch{Notify: map[string]*NotifyPatch{"ntfy": {Secrets: map[string]*Secret{"topic": SetSecret("other topic")}}}})
+	saveOne(t, path, Patch{Notify: map[string]*NotifyPatch{"ntfy": {Secrets: map[string]*Secret{"topic": SetSecret("third")}}}})
+	if got := readFile(t, path); got != "notify:\n  ntfy:\n    url: https://ntfy.sh\n    topic: third   # shared\n" {
+		t.Fatalf("got:\n%s", got)
+	}
+	path = writeSaveFixture(t, "notify:\n  ntfy:\n    url: https://ntfy.sh\n    topic: 'it''s mine'\n")
+	saveOne(t, path, Patch{Notify: map[string]*NotifyPatch{"ntfy": {Secrets: map[string]*Secret{"topic": SetSecret("t")}}}})
+	if got := readFile(t, path); got != "notify:\n  ntfy:\n    url: https://ntfy.sh\n    topic: t\n" {
+		t.Fatalf("got:\n%s", got)
+	}
+}

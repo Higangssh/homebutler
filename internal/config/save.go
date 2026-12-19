@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Higangssh/homebutler/internal/notify"
@@ -80,6 +81,14 @@ type AlertsPatch struct {
 	CPU    *float64
 	Memory *float64
 	Disk   *float64
+	// Ignore replaces alerts.ignore whole; an empty list removes it.
+	Ignore *[]string
+	// Sustain is a duration; an empty string removes it, which is one minute.
+	Sustain *string
+}
+
+func (a *AlertsPatch) isEmpty() bool {
+	return a == nil || (a.CPU == nil && a.Memory == nil && a.Disk == nil && a.Ignore == nil && a.Sustain == nil)
 }
 
 // Patch is the set of settings to change.
@@ -146,7 +155,10 @@ type Patch struct {
 	Alerts *AlertsPatch
 	Watch  *WatchPatch
 	// Notify is keyed by channel name, as internal/notify spells it.
-	Notify  map[string]*NotifyPatch
+	Notify map[string]*NotifyPatch
+	// Rules are alerts.rules entries. One that runs a command cannot be
+	// reached through this; see AlertRulePatch.
+	Rules   []AlertRulePatch
 	Wake    []WakePatch
 	Servers []ServerPatch
 	Proxmox []ProxmoxPatch
@@ -154,13 +166,13 @@ type Patch struct {
 
 // IsEmpty reports whether the patch would change nothing.
 func (p Patch) IsEmpty() bool {
-	if p.Alerts != nil && (p.Alerts.CPU != nil || p.Alerts.Memory != nil || p.Alerts.Disk != nil) {
+	if !p.Alerts.isEmpty() {
 		return false
 	}
 	if !p.Watch.isEmpty() {
 		return false
 	}
-	return len(p.Notify) == 0 && len(p.Wake) == 0 && len(p.Servers) == 0 && len(p.Proxmox) == 0
+	return len(p.Notify) == 0 && len(p.Rules) == 0 && len(p.Wake) == 0 && len(p.Servers) == 0 && len(p.Proxmox) == 0
 }
 
 // Validate reports what is wrong with the patch itself, before any file is
@@ -171,6 +183,30 @@ func (p Patch) Validate() error {
 		if err := p.Watch.validate(); err != nil {
 			return err
 		}
+	}
+	if a := p.Alerts; a != nil {
+		if a.Sustain != nil && *a.Sustain != "" {
+			if d, err := time.ParseDuration(*a.Sustain); err != nil || d < 0 {
+				return fmt.Errorf(`alerts.sustain: %q is not a duration; use one such as "1m" or "90s", or "0s" to report every change at once`, *a.Sustain)
+			}
+		}
+		if a.Ignore != nil {
+			for i, name := range *a.Ignore {
+				if strings.TrimSpace(name) == "" {
+					return fmt.Errorf("alerts.ignore[%d]: an empty name matches no container", i)
+				}
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range p.Rules {
+		if err := r.validate(); err != nil {
+			return err
+		}
+		if seen[r.Name] {
+			return fmt.Errorf("alerts.rules[%s]: the rule is in the request twice", r.Name)
+		}
+		seen[r.Name] = true
 	}
 	for name, channel := range p.Notify {
 		fields, ok := notify.FieldsFor(notify.Channel(name))
@@ -330,8 +366,20 @@ func Save(path string, rev Revision, patch Patch) error {
 		}
 	}
 
+	if len(patch.Rules) > 0 {
+		if err := checkRuleLocks(current, patch.Rules); err != nil {
+			return err
+		}
+	}
+
 	edited, err := applyPatch(current, patch)
 	if err != nil {
+		return err
+	}
+	if err := checkExecRulesUnchanged(current, edited); err != nil {
+		return err
+	}
+	if err := checkLegacyRulesUnaffected(current, edited); err != nil {
 		return err
 	}
 	if bytes.Equal(edited, current) {
@@ -458,6 +506,16 @@ func collectEdits(patch Patch) ([]edit, []removal) {
 			if kv.value != nil {
 				edits = append(edits, edit{path: []step{mapKey("alerts"), mapKey(kv.key)}, value: formatNumber(*kv.value)})
 			}
+		}
+		if s := patch.Alerts.Sustain; s != nil {
+			if *s == "" {
+				removals = append(removals, removal{path: []step{mapKey("alerts"), mapKey("sustain")}})
+			} else {
+				edits = append(edits, edit{path: []step{mapKey("alerts"), mapKey("sustain")}, value: quoteIfNeeded(*s)})
+			}
+		}
+		if patch.Alerts.Ignore != nil {
+			edits = append(edits, listEdit([]step{mapKey("alerts"), mapKey("ignore")}, *patch.Alerts.Ignore))
 		}
 	}
 
@@ -642,7 +700,28 @@ func applyPatch(current []byte, patch Patch) ([]byte, error) {
 		}
 		edits, removals = append(edits, more...), append(removals, gone...)
 	}
-	return applyEdits(current, edits, removals)
+	out, err := applyEdits(current, edits, removals)
+	if err != nil || len(patch.Rules) == 0 {
+		return out, err
+	}
+
+	// One rule at a time, each against the file the last one left. Two new
+	// rules in a file with no alerts.rules would otherwise each write the
+	// rules: key they both found missing, and the result would not parse.
+	existing, err := AlertRuleLocks(current)
+	if err != nil {
+		return nil, err
+	}
+	for _, rule := range patch.Rules {
+		edits, removals, err := ruleEdits([]AlertRulePatch{rule}, existing)
+		if err != nil {
+			return nil, err
+		}
+		if out, err = applyEdits(out, edits, removals); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // applyEdits is the editor itself, with nothing in it that knows what a wake
