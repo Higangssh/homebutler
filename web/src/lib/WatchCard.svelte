@@ -125,13 +125,13 @@
   {:else}
     {#if overview.targets.length > 0 && !overview.service.installed}
       <!-- The same state doctor warns about, in the same words: a list with
-           entries and no service installed is checked only while a watch
-           started by hand keeps running. -->
+           entries and homebutler's own user service not installed; a watch
+           run some other way is not seen by this check. -->
       <div class="card wide banner">
         <span class="icon-tile warn"><Icon /></span>
         <div class="grow">
           <strong>{overview.targets.length} target(s) on the watch list and no service installed to check them</strong>
-          <span class="say">Without one, they are checked only while a watch started by hand (homebutler watch start) keeps running, and that stops at logout or reboot.</span>
+          <span class="say">This checks only for homebutler's own user service (a systemd user unit or a launchd agent). A watch run any other way, by hand, under tmux, as a system unit or in a container, is not seen here, and may not come back after a reboot.</span>
           <code class="command">homebutler watch install</code>
         </div>
         <span class="pill warn">Not installed</span>

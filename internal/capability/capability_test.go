@@ -275,7 +275,8 @@ func TestAlertsHistorySaysWhatAnEmptyListMeans(t *testing.T) {
 		t.Fatal("alerts_history is not in the registry")
 	}
 	d := c.Tool.Description
-	if strings.Contains(d, "nothing was recording") || !strings.Contains(d, "watch_history") || !strings.Contains(d, "no rule fired") {
+	if strings.Contains(d, "nothing was recording") || !strings.Contains(d, "watch_history") || !strings.Contains(d, "no rule fired") ||
+		!strings.Contains(d, "container rule finding a container down") || strings.Contains(d, "alerts.rules") {
 		t.Errorf("alerts_history: %q", d)
 	}
 }

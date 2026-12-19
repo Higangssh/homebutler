@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/capability"
+	"github.com/Higangssh/homebutler/internal/watch"
 )
 
 // system is the system prompt request i was sent with, in either API shape.
@@ -59,16 +60,48 @@ func TestADigestIsNotToldLogsAreWithheld(t *testing.T) {
 	}
 }
 
-// The alert shows the Why, Exit code and Flapping lines above the model's
-// summary, and a real model restated them word for word under it.
-func TestTheAlertPromptSaysTheFactLinesAreAlreadyShown(t *testing.T) {
-	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false, say("nextcloud's image moved to 29."))
+// The alert shows its fact lines above the model's summary, and a real
+// model restated them word for word under it. The model is told which lines
+// this alert carries, and only those: a restart count on a container that
+// is not flapping is shown nowhere else.
+func TestTheAlertModelIsToldWhichFactLinesAreShown(t *testing.T) {
+	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false, say("nextcloud's image moved to 29."), say("It is flapping."))
 	h.sendAlert(demoIncident(), alertRestart)
 	system := fm.system(0)
-	for _, want := range []string{"Why, Exit code and Flapping lines", "Do not repeat any of them", "no backticks"} {
+	for _, want := range []string{"Do not repeat what those lines say", "no backticks"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the alert prompt does not say %q", want)
 		}
+	}
+	raw := fm.raw(0)
+	for _, want := range []string{"Shown above your summary:", "Why: killed for running out of memory (oom, high confidence)", "Exit code: 137"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("the wording request does not carry %q", want)
+		}
+	}
+	if strings.Contains(raw, "Flapping:") {
+		t.Error("the model was told a Flapping line is shown on an alert without one")
+	}
+
+	flapping := demoIncident()
+	flapping.Flapping = &watch.FlappingResult{IsFlapping: true, Level: "warning", Count: 4, Window: "short"}
+	h.sendAlert(flapping, alertFlapping)
+	if !strings.Contains(fm.raw(1), "Flapping: warning, 4 restarts in the short window") {
+		t.Error("the model was not told the Flapping line is shown")
+	}
+}
+
+// incident_context and watch_history are read without logs, so their log
+// fields come back empty rather than withheld. Without being told why, a
+// model can say no logs were captured.
+func TestWordingSaysLogFieldsAreLeftOutOnPurpose(t *testing.T) {
+	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false, say("nextcloud's image moved to 29."))
+	h.sendAlert(demoIncident(), alertRestart)
+	if !strings.Contains(fm.system(0), "left out of what you are sent on purpose") {
+		t.Error("the alert prompt does not say log fields are left out on purpose")
+	}
+	if !strings.Contains(digestPrompt, "left out of what you are sent on purpose") {
+		t.Error("the digest prompt does not say log fields are left out on purpose")
 	}
 }
 

@@ -51,13 +51,15 @@ func TestWatchListWithNoServiceIsAWarning(t *testing.T) {
 	if got[0].Command != "homebutler watch install" {
 		t.Errorf("the finding does not name the command that fixes it: %q", got[0].Command)
 	}
-	if !strings.Contains(got[0].Detail, "not whether a watch is running now") {
-		t.Errorf("the finding overstates what it checked: %q", got[0].Detail)
+	// It looks for homebutler's own user unit or agent, nothing else. A model
+	// read "nothing is polling them" as watch not running while one started
+	// by hand was, and a watch under tmux or a system unit need not stop.
+	d := got[0].Detail
+	if !strings.Contains(d, "checks only for homebutler's own user service") || !strings.Contains(d, "is not seen here") {
+		t.Errorf("the finding does not say what it checked: %q", d)
 	}
-	// A model read "nothing is polling them" as watch not running, while
-	// one started by hand was.
-	if strings.Contains(got[0].Detail, "Nothing is polling") || !strings.Contains(got[0].Detail, "homebutler watch start") {
-		t.Errorf("the finding says nothing is watching when it only found no service: %q", got[0].Detail)
+	if strings.Contains(d, "Nothing is polling") || strings.Contains(d, "stops at") {
+		t.Errorf("the finding claims more than it checked: %q", d)
 	}
 }
 

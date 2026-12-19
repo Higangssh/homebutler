@@ -376,7 +376,7 @@ With `cpu: 1` and `memory: 1` in the config's `alerts:` section, memory is over 
 
 <Badge tone="success">read</Badge>
 
-Returns the alert rules (`alerts.rules` in the config) that fired and the action each one took. An entry is written only when a configured rule triggers; container crashes and restarts the watcher records are in [`watch_history`](/mcp/watch#watch_history), not here. An empty array means no rule fired or none is configured, and says nothing about whether a watcher is running.
+Returns the alert rules that fired and the action each one took, including a `container` rule finding a container down. An entry is written only when a configured rule triggers; restarts and crashes the watcher records as incidents are in [`watch_history`](/mcp/watch#watch_history). An empty array means no rule fired or none is configured, and says nothing about whether a watcher is running.
 
 #### Arguments
 
