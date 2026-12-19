@@ -32,6 +32,11 @@ type step struct {
 	stop string
 	// redirect answers 307 to this address.
 	redirect string
+	// header is set on the answer, such as retry-after on an error.
+	header map[string]string
+	// cacheRead and cacheWrite are reported as Anthropic's cache usage,
+	// on top of tokens.
+	cacheRead, cacheWrite int
 }
 
 type fakeCall struct {
@@ -123,6 +128,9 @@ func (f *fakeModel) serve(w http.ResponseWriter, r *http.Request) {
 	if sizeTokens {
 		s.tokens = len(body) / 3
 	}
+	for k, v := range s.header {
+		w.Header().Set(k, v)
+	}
 	if s.status != 0 {
 		w.WriteHeader(s.status)
 		_, _ = io.WriteString(w, s.errBody)
@@ -150,11 +158,34 @@ func (f *fakeModel) id() string {
 // every message before it and of the blocks before it in its own message.
 // The API binds a block's signature to the conversation it was made in the
 // same way, and refuses it when anything before it has changed.
+// A cache breakpoint is not part of what is signed: where it goes moves
+// with every request, as the API's own automatic caching moves it.
 func thinkingSignature(before any, blocks []any) string {
-	a, _ := json.Marshal(before)
-	b, _ := json.Marshal(blocks)
+	a, _ := json.Marshal(withoutCacheControl(before))
+	b, _ := json.Marshal(withoutCacheControl(blocks))
 	sum := sha256.Sum256(append(append(a, 0), b...))
 	return "sig-" + hex.EncodeToString(sum[:8])
+}
+
+// withoutCacheControl is v with every cache_control key left out.
+func withoutCacheControl(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			if k != "cache_control" {
+				out[k] = withoutCacheControl(x)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = withoutCacheControl(x)
+		}
+		return out
+	}
+	return v
 }
 
 // unboundThinking names the first thinking block in a request whose
@@ -198,7 +229,8 @@ func (f *fakeModel) anthropicAnswer(s step, signature string) map[string]any {
 	}
 	return map[string]any{
 		"id": "msg_1", "type": "message", "role": "assistant", "content": content, "stop_reason": stop,
-		"usage": map[string]any{"input_tokens": s.tokens / 2, "output_tokens": s.tokens - s.tokens/2},
+		"usage": map[string]any{"input_tokens": s.tokens / 2, "output_tokens": s.tokens - s.tokens/2,
+			"cache_read_input_tokens": s.cacheRead, "cache_creation_input_tokens": s.cacheWrite},
 	}
 }
 

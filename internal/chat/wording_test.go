@@ -9,11 +9,25 @@ import (
 )
 
 // system is the system prompt request i was sent with, in either API shape.
+// Anthropic's is a string or, with a cache breakpoint on it, an array of
+// text blocks, read as their texts joined.
 func (f *fakeModel) system(i int) string {
 	f.t.Helper()
 	req := f.request(i)
 	if s, ok := req["system"].(string); ok {
 		return s
+	}
+	if blocks, ok := req["system"].([]any); ok && len(blocks) > 0 {
+		var texts []string
+		for _, b := range blocks {
+			block, _ := b.(map[string]any)
+			if block["type"] != "text" {
+				f.t.Fatalf("request %d has a system block of type %v", i, block["type"])
+			}
+			text, _ := block["text"].(string)
+			texts = append(texts, text)
+		}
+		return strings.Join(texts, "\n")
 	}
 	msgs, _ := req["messages"].([]any)
 	for _, m := range msgs {

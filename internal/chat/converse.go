@@ -381,6 +381,13 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 				// run, and not kept, since nothing answers those calls.
 				kept = nil
 			}
+			if strings.TrimSpace(reply.text) == "" {
+				// No words, such as an answer cut at max tokens while
+				// it was still thinking: remembered without its thinking
+				// it would be an assistant message with nothing in it,
+				// which the API refuses on every message after.
+				kept = nil
+			}
 			break
 		}
 		outcomes := make([]toolOutcome, 0, len(reply.calls))
@@ -441,9 +448,12 @@ func (b *Bot) modelFailed(ctx context.Context, entry Entry, err error, t *turn) 
 		case http.StatusUnauthorized, http.StatusForbidden:
 			brief += ". Check chat.model.api_key"
 		case http.StatusBadRequest:
-			// The request was refused as written, and the next one
-			// resends the same conversation.
-			brief += ". Send /new to start again without the earlier conversation"
+			// Refused for something in the conversation, which the next
+			// message resends. A 400 about anything else, such as the
+			// model or a setting, is not helped by forgetting it.
+			if me.History {
+				brief += ". Send /new to start again without the earlier conversation"
+			}
 		}
 	case errors.Is(err, context.DeadlineExceeded):
 		brief = fmt.Sprintf("the answer took longer than %s", b.turnTimeout)
