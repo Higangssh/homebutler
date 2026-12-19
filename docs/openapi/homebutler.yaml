@@ -2499,6 +2499,104 @@ paths:
           $ref: '#/components/responses/StaleRevision'
         '413':
           $ref: '#/components/responses/TooLarge'
+  /api/config/backup:
+    put:
+      tags:
+        - Config
+      operationId: saveBackup
+      summary: Save backup settings
+      description: 'Changes `backup.dir` and `backup.retention` in the config file. Protection: token. A field you leave out stays as it is, and an empty string removes the key, which is the default. `dir` has to be an absolute path, since backup does not expand `~/`, and not the filesystem root, a system directory such as `/etc` or `/var` (`/var/backups` and `/var/lib/homebutler` are fine), the home directory itself or a hidden directory in it other than `~/.homebutler`. Saving it removes the older top-level `backup_dir`, so clearing `dir` really goes back to the default. Moving the folder while retention is on needs `confirm: true`, because the next backup prunes the new folder. Retention deletes the oldest `.tar.gz` files in the folder whoever wrote them, so a save that would turn it on over a folder holding any `.tar.gz` that is not a homebutler backup, one named `backup_…` with backup''s `manifest.json` inside, is refused. `backup` reads the config each time it runs, so `restart_needed` is absent.'
+      x-protection: token
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupSettingsRequest'
+            example:
+              revision: de00b31a091f1c29664eba416271abe6acc33d96ed0dcf954cec6f9c0fd7cc9a
+              dir: /mnt/nas/homebutler
+              retention:
+                max_archives: 14
+                max_bytes: 20GB
+      responses:
+        '200':
+          description: The settings were saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveResponse'
+              example:
+                saved: true
+                revision: e1f870168b857bb64a55869ef60c659e39e636a94198af3b51e47f63cbacadf2
+        '400':
+          description: The body could not be read, the `revision` is missing, nothing was sent, or a value is one `config validate` refuses. The message starts with the key it is about.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'backup.retention.max_bytes: invalid size "InfGB": out of range; write a number and a unit, like 20GB or 500MB'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotRegistered'
+        '409':
+          $ref: '#/components/responses/StaleRevision'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+  /api/config/doctor:
+    put:
+      tags:
+        - Config
+      operationId: saveDoctor
+      summary: Save doctor settings
+      description: 'Changes `doctor.image_updates` and the `certificates` list in the config file. Protection: token. A field you leave out stays as it is. `certificates` replaces the whole list, and an empty list removes it. A `cache_ttl` outside 5m to 7 days is refused rather than saved and clamped. A certificate entry at a link-local or cloud metadata address (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `metadata.google.internal`) is refused; loopback and LAN addresses are fine. `doctor` reads the config on every run, so `restart_needed` is absent.'
+      x-protection: token
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DoctorRequest'
+            example:
+              revision: de00b31a091f1c29664eba416271abe6acc33d96ed0dcf954cec6f9c0fd7cc9a
+              image_updates:
+                enabled: true
+                cache_ttl: 12h
+              certificates:
+                - home.example.com
+                - nas.lan:8443
+      responses:
+        '200':
+          description: The settings were saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveResponse'
+              example:
+                saved: true
+                revision: e1f870168b857bb64a55869ef60c659e39e636a94198af3b51e47f63cbacadf2
+        '400':
+          description: The body could not be read, the `revision` is missing, nothing was sent, or a value is one `config validate` refuses. The message starts with the key it is about.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'certificates[0]: "https://home.example.com" is a URL, not host:port; write host:port, such as home.example.com:443'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotRegistered'
+        '409':
+          $ref: '#/components/responses/StaleRevision'
+        '413':
+          $ref: '#/components/responses/TooLarge'
   /api/config/servers:
     put:
       tags:
@@ -2569,7 +2667,7 @@ paths:
         - Config
       operationId: saveProxmox
       summary: Save Proxmox endpoints
-      description: 'Adds, changes, renames or removes Proxmox endpoints in the config file. Protection: token. A token you leave out stays as it is. Send a token as `{"value": "..."}` to set it or `{"clear": true}` to remove it. A token the endpoint needs, the read token or an action token while `action_token_id` is set, can''t be cleared: the save is refused with `400`.'
+      description: 'Adds, changes, renames or removes Proxmox endpoints in the config file, TLS settings included. Protection: token. A change that makes an endpoint trust a certificate it did not trust before, `insecure: true` or a new `fingerprint` or `ca_file`, needs `confirm: true` as a JSON boolean, the same confirmation a guest shutdown needs, and the answer''s `notices` says what it means. Clearing a `fingerprint` or `ca_file` while `insecure: true` stays needs it too, since nothing is then checked. Turning `insecure` off, or clearing a pin with `insecure` off, needs none. The change is judged against the config file as it is on disk. A token you leave out stays as it is. Send a token as `{"value": "..."}` to set it or `{"clear": true}` to remove it. A token the endpoint needs, the read token or an action token while `action_token_id` is set, can''t be cleared: the save is refused with `400`.'
       x-protection: token
       security:
         - bearerAuth: []
@@ -4634,6 +4732,18 @@ components:
         action_token_in_file:
           type: boolean
           description: '`true` when the action token is kept in a file.'
+        fingerprint:
+          type: string
+          description: The pinned certificate fingerprint, or empty.
+        ca_file:
+          type: string
+          description: The CA file the chain is checked against, or empty.
+        insecure:
+          type: boolean
+          description: '`true` when certificates are not checked.'
+        timeout:
+          type: string
+          description: The request timeout as written, or empty for the default.
     ConfigWake:
       type: object
       required:
@@ -4714,6 +4824,10 @@ components:
           items:
             $ref: '#/components/schemas/ConfigProxmox'
           description: The Proxmox endpoints.
+        backup:
+          $ref: '#/components/schemas/ConfigBackup'
+        doctor:
+          $ref: '#/components/schemas/ConfigDoctor'
         alerts:
           type: object
           required:
@@ -5149,6 +5263,90 @@ components:
           items:
             $ref: '#/components/schemas/WakeTargetInput'
           description: The targets to add, change or remove.
+    ConfigBackup:
+      type: object
+      properties:
+        dir:
+          type: string
+          description: '`backup.dir` as written, or the older `backup_dir`. Empty for the default.'
+        path:
+          type: string
+          description: Where archives go.
+        legacy_dir:
+          type: boolean
+          description: '`true` when `dir` came from the older top-level `backup_dir`. Saving `dir` replaces it.'
+        retention:
+          type: object
+          properties:
+            max_archives:
+              type: integer
+              description: Archives kept, newest first. `0` keeps every one.
+            max_bytes:
+              type: string
+              description: A size cap such as `20GB`. Empty for none.
+    ConfigDoctor:
+      type: object
+      properties:
+        image_updates:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            cache_ttl:
+              type: string
+              description: As written. Empty for the default.
+            cache_ttl_effective:
+              type: string
+              description: What doctor uses.
+        certificates:
+          type: array
+          items:
+            type: string
+          description: host:port endpoints whose certificate doctor checks. Proxmox endpoints are checked without being listed.
+    BackupSettingsRequest:
+      type: object
+      required:
+        - revision
+      properties:
+        revision:
+          type: string
+          description: The `revision` from [Get config](/reference/api/config/get-config).
+        confirm:
+          type: boolean
+          description: '`true` to move the folder while retention is on.'
+        dir:
+          type: string
+          description: An absolute path. Empty goes back to the default.
+        retention:
+          type: object
+          properties:
+            max_archives:
+              type: integer
+              description: 0 or more.
+            max_bytes:
+              type: string
+              description: A size with a unit, such as `20GB`. Empty removes the cap.
+    DoctorRequest:
+      type: object
+      required:
+        - revision
+      properties:
+        revision:
+          type: string
+          description: The `revision` from [Get config](/reference/api/config/get-config).
+        image_updates:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            cache_ttl:
+              type: string
+              description: A duration from 5m to 7 days. Empty goes back to 6h.
+        certificates:
+          type: array
+          items:
+            type: string
+          description: Replaces the list. Each is host:port, or a host for port 443.
     ServerInput:
       type: object
       required:
@@ -5221,6 +5419,18 @@ components:
           description: The action token id.
         action_token:
           $ref: '#/components/schemas/SecretInput'
+        fingerprint:
+          type: string
+          description: The SHA-256 fingerprint of the certificate to accept instead of checking the chain. Empty removes it.
+        ca_file:
+          type: string
+          description: An absolute path to a CA certificate file on this machine to check the chain against. It has to exist. Empty removes it.
+        insecure:
+          type: boolean
+          description: '`true` skips certificate checks and needs `confirm`. `false` removes the key.'
+        timeout:
+          type: string
+          description: A positive Go duration. Empty removes it.
         remove:
           type: boolean
           description: '`true` removes the endpoint.'
@@ -5238,6 +5448,9 @@ components:
           items:
             $ref: '#/components/schemas/ProxmoxEndpointInput'
           description: The endpoints to add, change or remove.
+        confirm:
+          type: boolean
+          description: '`true` when a change makes an endpoint trust a certificate it did not trust before.'
     SaveResponse:
       type: object
       required:

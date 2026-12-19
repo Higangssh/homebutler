@@ -638,7 +638,7 @@ func checkCertificates(r *Result, probes []CertProbe, now time.Time, unreachable
 			}
 			r.add(SeverityWarn, "exposure",
 				"Could not read the certificate for "+label,
-				dialDetail(p.Err),
+				dialDetail(p.Target),
 				"Check that it is up and answers TLS on this port. When it expires cannot be told until it does.",
 				command)
 			continue

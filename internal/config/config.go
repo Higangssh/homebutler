@@ -60,11 +60,45 @@ func CertificateEndpoint(entry string) (host, port string, err error) {
 	if host == "" {
 		return "", "", fmt.Errorf("%q has no host", entry)
 	}
+	if MetadataHost(host) {
+		return "", "", fmt.Errorf("%q is a link-local or cloud metadata address, which doctor does not read", entry)
+	}
 	n, perr := strconv.Atoi(port)
 	if perr != nil || n < 1 || n > 65535 {
 		return "", "", fmt.Errorf("%q has port %q, which is not 1-65535", entry, port)
 	}
 	return host, port, nil
+}
+
+// metadataNames are the names cloud providers give their metadata service.
+var metadataNames = map[string]bool{
+	"metadata":                   true,
+	"metadata.google.internal":   true,
+	"instance-data":              true,
+	"instance-data.ec2.internal": true,
+}
+
+// MetadataHost reports a host doctor will not dial for a certificate: a
+// link-local address, where cloud metadata services answer, or one of their
+// names. A certificate check against those reads nothing anyone asked about,
+// and the answer — up, down, not TLS — is a way to learn what answers there.
+// Loopback and private addresses are fine: a reverse proxy on this machine or
+// the LAN is what the check is for.
+func MetadataHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if metadataNames[h] {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return MetadataIP(ip)
+	}
+	return false
+}
+
+// MetadataIP reports a link-local address, or AWS's IPv6 metadata address,
+// which is not link-local.
+func MetadataIP(ip net.IP) bool {
+	return ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.Equal(net.ParseIP("fd00:ec2::254"))
 }
 
 // DoctorConfig holds settings for checks doctor runs.
