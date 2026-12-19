@@ -2096,7 +2096,7 @@ paths:
         - Config
       operationId: getConfig
       summary: Get config
-      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save.'
+      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds, watch settings, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save.'
       x-protection: none
       responses:
         '200':
@@ -2185,6 +2185,18 @@ paths:
                     port: 0
                     user: admin
                 transport_warning: ''
+                watch:
+                  notify:
+                    enabled: true
+                    notify_on: all
+                    cooldown: 5m
+                  flapping:
+                    short_window: 10m
+                    short_threshold: 3
+                    long_window: 24h
+                    long_threshold: 5
+                  retention:
+                    max_incidents: 200
                 wake:
                   - broadcast: 127.0.0.255
                     mac: AA:BB:CC:DD:EE:FF
@@ -2242,6 +2254,61 @@ paths:
                   summary: unreadable
                   value:
                     error: could not read the request
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotRegistered'
+        '409':
+          $ref: '#/components/responses/StaleRevision'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+  /api/config/watch:
+    put:
+      tags:
+        - Config
+      operationId: saveWatch
+      summary: Save watch settings
+      description: 'Changes when `watch` sends an incident, when restarts count as flapping, and how many incidents it keeps. Protection: token. Send the `revision` from [Get config](/reference/api/config/get-config). A field you leave out stays as it is. A save that changes `notify` writes a `watch.notify` block with `notify_on` set, and replaces the flat `watch.enabled`-style keys and the `on_incident` and `on_flapping` booleans with it; `notices` says when it did. `watch` reads these when it starts, so `restart_needed` names it.'
+      x-protection: token
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WatchRequest'
+            example:
+              revision: de00b31a091f1c29664eba416271abe6acc33d96ed0dcf954cec6f9c0fd7cc9a
+              notify:
+                enabled: true
+                notify_on: all
+              flapping:
+                short_threshold: 4
+              retention:
+                max_incidents: 500
+      responses:
+        '200':
+          description: The settings were saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveResponse'
+              example:
+                saved: true
+                revision: e1f870168b857bb64a55869ef60c659e39e636a94198af3b51e47f63cbacadf2
+                restart_needed:
+                  - watch
+                notices:
+                  - Replaced watch.enabled, watch.on_incident with a watch.notify block that sets notify_on, which is what they meant. watch acts on the same settings as before.
+        '400':
+          description: The body could not be read, the `revision` is missing, nothing was sent, or a value is not one `config validate` accepts. The message starts with the key it is about.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'watch.notify.notify_on: "sometimes" is not a mode; use "all", "incident", "flapping" or "off"'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -4479,6 +4546,7 @@ components:
         - servers
         - proxmox
         - alerts
+        - watch
         - wake
         - notify
         - editable
@@ -4514,6 +4582,8 @@ components:
             disk:
               type: number
               description: The disk threshold.
+        watch:
+          $ref: '#/components/schemas/ConfigWatch'
         wake:
           type: array
           items:
@@ -4559,6 +4629,68 @@ components:
         disk:
           type: number
           description: The new disk threshold in percent.
+    ConfigWatch:
+      type: object
+      description: What `watch` does with an incident. [Save watch settings](/reference/api/config/save-watch-settings) takes the same three objects, every field optional.
+      required:
+        - notify
+        - flapping
+        - retention
+      properties:
+        notify:
+          $ref: '#/components/schemas/WatchNotify'
+        flapping:
+          $ref: '#/components/schemas/WatchFlapping'
+        retention:
+          $ref: '#/components/schemas/WatchRetention'
+    WatchNotify:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Whether `watch` sends incidents at all.
+        notify_on:
+          type: string
+          enum: [all, incident, flapping, 'off']
+          description: Which incidents are sent. `on_incident` and `on_flapping` are not offered; this is the setting that decides.
+        cooldown:
+          type: string
+          description: How long to wait before sending about the same target again, as a Go duration.
+    WatchFlapping:
+      type: object
+      properties:
+        short_window:
+          type: string
+          description: The short window, as a Go duration such as `10m`. Must be positive.
+        short_threshold:
+          type: integer
+          description: Restarts within the short window that count as flapping. 1 or more.
+        long_window:
+          type: string
+          description: The long window, as a Go duration such as `24h`. Must be positive.
+        long_threshold:
+          type: integer
+          description: Restarts within the long window that count as flapping. 1 or more.
+    WatchRetention:
+      type: object
+      properties:
+        max_incidents:
+          type: integer
+          description: How many incidents are kept, newest first, or `-1` for all of them. `0` is refused.
+    WatchRequest:
+      type: object
+      required:
+        - revision
+      properties:
+        revision:
+          type: string
+          description: The `revision` from [Get config](/reference/api/config/get-config).
+        notify:
+          $ref: '#/components/schemas/WatchNotify'
+        flapping:
+          $ref: '#/components/schemas/WatchFlapping'
+        retention:
+          $ref: '#/components/schemas/WatchRetention'
     NotifyChannelInput:
       type: object
       properties:

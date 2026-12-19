@@ -144,6 +144,7 @@ type ProxmoxPatch struct {
 
 type Patch struct {
 	Alerts *AlertsPatch
+	Watch  *WatchPatch
 	// Notify is keyed by channel name, as internal/notify spells it.
 	Notify  map[string]*NotifyPatch
 	Wake    []WakePatch
@@ -156,6 +157,9 @@ func (p Patch) IsEmpty() bool {
 	if p.Alerts != nil && (p.Alerts.CPU != nil || p.Alerts.Memory != nil || p.Alerts.Disk != nil) {
 		return false
 	}
+	if !p.Watch.isEmpty() {
+		return false
+	}
 	return len(p.Notify) == 0 && len(p.Wake) == 0 && len(p.Servers) == 0 && len(p.Proxmox) == 0
 }
 
@@ -163,6 +167,11 @@ func (p Patch) IsEmpty() bool {
 // read. A channel or key homebutler does not have is a caller mistake rather
 // than a config problem, and saying so here keeps it out of the file.
 func (p Patch) Validate() error {
+	if p.Watch != nil {
+		if err := p.Watch.validate(); err != nil {
+			return err
+		}
+	}
 	for name, channel := range p.Notify {
 		fields, ok := notify.FieldsFor(notify.Channel(name))
 		if !ok {
@@ -626,6 +635,13 @@ func quoteIfNeeded(value string) string {
 // file; a save should read like something they did.
 func applyPatch(current []byte, patch Patch) ([]byte, error) {
 	edits, removals := collectEdits(patch)
+	if !patch.Watch.isEmpty() {
+		more, gone, err := watchEdits(current, patch.Watch)
+		if err != nil {
+			return nil, err
+		}
+		edits, removals = append(edits, more...), append(removals, gone...)
+	}
 	return applyEdits(current, edits, removals)
 }
 

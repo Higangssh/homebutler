@@ -316,12 +316,14 @@ func (s *Server) routes() {
 	if s.token != "" {
 		if s.demo {
 			s.record("PUT /api/config/alerts", api(s.demoSaveAlerts))
+			s.record("PUT /api/config/watch", api(s.demoSaveWatch))
 			s.record("PUT /api/config/notify", api(s.demoSaveNotify))
 			s.record("PUT /api/config/wake", api(s.demoSaveWake))
 			s.record("PUT /api/config/servers", api(s.demoSaveServers))
 			s.record("PUT /api/config/proxmox", api(s.demoSaveProxmox))
 		} else {
 			s.record("PUT /api/config/alerts", api(s.handleSaveAlerts))
+			s.record("PUT /api/config/watch", api(s.handleSaveWatch))
 			s.record("PUT /api/config/notify", api(s.handleSaveNotify))
 			s.record("PUT /api/config/wake", api(s.handleSaveWake))
 			s.record("PUT /api/config/servers", api(s.handleSaveServers))
@@ -808,6 +810,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"memory": cfg.Alerts.Memory,
 			"disk":   cfg.Alerts.Disk,
 		},
+		"watch":  watchSettingsOf(cfg),
 		"wake":   wakeTargets,
 		"notify": s.notifySettings(cfg),
 		// Whether this dashboard can write at all, so the UI offers editing

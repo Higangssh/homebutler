@@ -324,6 +324,11 @@ func (s *Server) demoConfig(w http.ResponseWriter, r *http.Request) {
 				"token_set": true, "action_token_id": "", "action_token_set": false},
 		},
 		"alerts": map[string]any{"cpu": 90, "memory": 85, "disk": 90},
+		"watch": watchSettings{
+			Notify:    watchNotifySettings{Enabled: true, NotifyOn: "all", Cooldown: "5m"},
+			Flapping:  watchFlappingSettings{ShortWindow: "10m", ShortThreshold: 3, LongWindow: "24h", LongThreshold: 5},
+			Retention: watchRetentionSettings{MaxIncidents: 200},
+		},
 		"wake": []map[string]string{
 			{"name": "gaming-pc", "mac": "AA:BB:CC:DD:EE:FF", "broadcast": "192.168.1.255"},
 		},

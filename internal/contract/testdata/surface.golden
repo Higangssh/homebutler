@@ -144,6 +144,7 @@ PUT /api/config/notify protection=token
 PUT /api/config/proxmox protection=token
 PUT /api/config/servers protection=token
 PUT /api/config/wake protection=token
+PUT /api/config/watch protection=token
 
 ## outputs
 alerts: AlertResult

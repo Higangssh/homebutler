@@ -53,7 +53,7 @@ homebutler still reads these, so an older setup keeps working:
 | `~/.homebutler/alerts.yaml` | `notify:` and `alerts.rules` in `config.yaml` | Read only when `config.yaml` has neither `alerts.rules` nor a `notify` provider. Each use prints `warning: ~/.homebutler/alerts.yaml is deprecated, move rules/notify into config.yaml`. |
 | `~/.homebutler/watch/config.json` | `watch:` in `config.yaml` | A value in `config.yaml` wins. |
 | `backup_dir: <path>` | `backup.dir` | Both are read. `backup.dir` wins. |
-| `watch.enabled`, `watch.notify_on`, `watch.on_incident`, `watch.on_flapping`, `watch.cooldown` | The same keys under `watch.notify` | Both are read. If `watch.notify` is present, the flat keys are ignored. |
+| `watch.enabled`, `watch.notify_on`, `watch.on_incident`, `watch.on_flapping`, `watch.cooldown` | The same keys under `watch.notify` | Both are read. If `watch.notify` is present, the flat keys are ignored. Saving watch notifications from the dashboard moves the flat keys that are in effect into `watch.notify` and removes the rest. |
 
 ## Check the file
 
@@ -245,6 +245,8 @@ Settings for [`watch`](/monitoring/watch). All keys are optional.
 | `flapping.long_window` | duration | `24h` | Long window for counting restarts. |
 | `flapping.long_threshold` | integer | `5` | Restarts in the long window that count as flapping. |
 | `retention.max_incidents` | integer | `200` | Incidents kept on disk, newest first. A negative number keeps all of them. |
+
+The dashboard's settings screen edits every key in this table except the two booleans. A save there writes `notify_on` and replaces `on_incident` and `on_flapping` with the `notify_on` they meant, so the file says one thing.
 
 ## backup
 
