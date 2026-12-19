@@ -184,7 +184,7 @@ func chatEdits(p *ChatPatch) ([]edit, []removal) {
 		if *p.AuditLog == "" {
 			removals = append(removals, removal{path: at("audit_log")})
 		} else {
-			edits = append(edits, edit{path: at("audit_log"), value: quoteIfNeeded(*p.AuditLog)})
+			edits = append(edits, textEdit(at("audit_log"), *p.AuditLog))
 		}
 	}
 
@@ -193,10 +193,10 @@ func chatEdits(p *ChatPatch) ([]edit, []removal) {
 			removals = append(removals, removal{path: at("model")})
 		} else {
 			if m.Provider != nil {
-				edits = append(edits, edit{path: at("model", "provider"), value: quoteIfNeeded(*m.Provider)})
+				edits = append(edits, textEdit(at("model", "provider"), *m.Provider))
 			}
 			if m.Model != nil {
-				edits = append(edits, edit{path: at("model", "model"), value: quoteIfNeeded(*m.Model)})
+				edits = append(edits, textEdit(at("model", "model"), *m.Model))
 			}
 			// A cleared key is removed rather than written empty: an empty
 			// api_key reads as "set to nothing" to someone looking at the
@@ -204,13 +204,13 @@ func chatEdits(p *ChatPatch) ([]edit, []removal) {
 			if m.APIKey != nil && m.APIKey.clear {
 				removals = append(removals, removal{path: at("model", "api_key")})
 			} else if value, write := m.APIKey.resolve(); write {
-				edits = append(edits, edit{path: at("model", "api_key"), value: quoteIfNeeded(value)})
+				edits = append(edits, textEdit(at("model", "api_key"), value))
 			}
 			if m.BaseURL != nil {
 				if *m.BaseURL == "" {
 					removals = append(removals, removal{path: at("model", "base_url")})
 				} else {
-					edits = append(edits, edit{path: at("model", "base_url"), value: quoteIfNeeded(*m.BaseURL)})
+					edits = append(edits, textEdit(at("model", "base_url"), *m.BaseURL))
 				}
 			}
 			if m.LocalSet {
@@ -227,7 +227,7 @@ func chatEdits(p *ChatPatch) ([]edit, []removal) {
 		if d.Remove {
 			removals = append(removals, removal{path: at("digest")})
 		} else if d.At != nil {
-			edits = append(edits, edit{path: at("digest", "at"), value: quoteIfNeeded(*d.At)})
+			edits = append(edits, textEdit(at("digest", "at"), *d.At))
 		}
 	}
 	return edits, removals
