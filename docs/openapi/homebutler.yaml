@@ -1299,7 +1299,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotRegistered'
         '409':
-          description: Another backup create, drill or restore is running on this machine. Only one runs at a time; nothing was started.
+          description: Another backup, drill or restore is running, started here or from the CLI, cron or an agent using the same backup folder. Only one runs at a time; nothing was started.
           content:
             application/json:
               schema:
@@ -1382,7 +1382,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotRegistered'
         '409':
-          description: Another backup create, drill or restore is running on this machine. Only one runs at a time; nothing was started.
+          description: Another backup, drill or restore is running, started here or from the CLI, cron or an agent using the same backup folder. Only one runs at a time; nothing was started.
           content:
             application/json:
               schema:
@@ -1449,7 +1449,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotRegistered'
         '409':
-          description: Another backup create, drill or restore is running on this machine. Only one runs at a time; nothing was started.
+          description: Another backup, drill or restore is running, started here or from the CLI, cron or an agent using the same backup folder. Only one runs at a time; nothing was started.
           content:
             application/json:
               schema:

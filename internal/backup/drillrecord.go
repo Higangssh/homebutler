@@ -95,14 +95,19 @@ func LatestDrill(records []DrillRecord) (DrillRecord, bool) {
 	return records[0], true
 }
 
+// futureSlack is how far ahead of the clock a record may be dated and still
+// count: enough for two machines' clocks to disagree, not enough for a record
+// from a clock set a year ahead to stay "the latest" for a year.
+const futureSlack = 5 * time.Minute
+
 // LatestPerApp returns each app's newest record, newest first, skipping any
-// record whose time does not read as a time.
+// record whose time does not read as a time or is later than now allows.
 //
 // The newest record alone is not the verdict. A drill of every app writes one
 // record per app, so the newest is whichever app went last: an earlier app
 // that failed in the same run would be hidden behind one that passed. Each
 // app's own latest record is what says whether that app comes back.
-func LatestPerApp(records []DrillRecord) []DrillRecord {
+func LatestPerApp(records []DrillRecord, now time.Time) []DrillRecord {
 	type dated struct {
 		rec DrillRecord
 		at  time.Time
@@ -110,7 +115,7 @@ func LatestPerApp(records []DrillRecord) []DrillRecord {
 	newest := map[string]dated{}
 	for _, rec := range records {
 		at, ok := ParseDrillTime(rec)
-		if !ok {
+		if !ok || at.After(now.Add(futureSlack)) {
 			continue
 		}
 		if cur, seen := newest[rec.App]; !seen || at.After(cur.at) {
@@ -151,18 +156,36 @@ func pruneDrillRecords(dir string, keep int) error {
 	if err != nil {
 		return err
 	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-			names = append(names, e.Name())
-		}
+	type written struct {
+		name string
+		at   time.Time
 	}
-	if len(names) <= keep {
+	var files []written
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, written{e.Name(), info.ModTime()})
+	}
+	if len(files) <= keep {
 		return nil
 	}
-	// The name begins with the timestamp, so lexical order is chronological.
-	sort.Sort(sort.Reverse(sort.StringSlice(names)))
-	for _, name := range names[keep:] {
+	// Newest written first. The name begins with the record's own timestamp,
+	// and sorting by that let a record dated in the future outlast every
+	// record written after it; the order they were written in cannot be
+	// claimed by a record.
+	sort.Slice(files, func(i, j int) bool {
+		if !files[i].at.Equal(files[j].at) {
+			return files[i].at.After(files[j].at)
+		}
+		return files[i].name > files[j].name
+	})
+	for _, f := range files[keep:] {
+		name := f.name
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			return err
 		}

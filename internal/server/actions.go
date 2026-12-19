@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -42,7 +43,7 @@ func (s *Server) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config()
 	result, err := backup.Run(cfg.ResolveBackupDir(), bodyString(r, "service"), cfg.ResolveBackupRetention(), bodyStrings(r, "exclude"))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		backupFailed(w, err)
 		return
 	}
 	writeJSON(w, result)
@@ -57,7 +58,7 @@ func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
 	if app == "" {
 		report, err := backup.RunDrillAll(opts)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			backupFailed(w, err)
 			return
 		}
 		writeJSON(w, report)
@@ -65,7 +66,7 @@ func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := backup.RunDrill(app, opts)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		backupFailed(w, err)
 		return
 	}
 	writeJSON(w, result)
@@ -79,10 +80,22 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 		Service: bodyString(r, "service"),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		backupFailed(w, err)
 		return
 	}
 	writeJSON(w, result)
+}
+
+// backupFailed answers a backup, drill or restore that did not run. One
+// refused because another holds the backup folder is a 409, like the one this
+// server refuses itself: that job may be the CLI, cron or an agent, which the
+// dashboard's own guard cannot see.
+func backupFailed(w http.ResponseWriter, err error) {
+	if errors.Is(err, backup.ErrBusy) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err.Error())
 }
 
 func (s *Server) handleInstallApp(w http.ResponseWriter, r *http.Request) {

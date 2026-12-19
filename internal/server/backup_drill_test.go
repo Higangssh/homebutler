@@ -181,3 +181,14 @@ func TestBackupWritesShareOneGuard(t *testing.T) {
 		}
 	}
 }
+
+// A job started from the CLI, cron or an agent holds the backup folder's lock,
+// which this server's own guard cannot see. Refused by the lock, the answer
+// is the same 409, not a 500.
+func TestABusyFolderIsA409(t *testing.T) {
+	w := httptest.NewRecorder()
+	backupFailed(w, &backup.BusyError{Holder: "a backup (pid 42, since now)"})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "a backup (pid 42") {
+		t.Fatalf("got %d %s, want 409 naming the holder", w.Code, w.Body.String())
+	}
+}

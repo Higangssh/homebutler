@@ -294,7 +294,7 @@ func staticDrills(records ...backup.DrillRecord) func(string) ([]backup.DrillRec
 func drillFindings(records ...backup.DrillRecord) map[string]Finding {
 	r := &Result{}
 	archive := fixedNow.Add(-2 * time.Hour)
-	checkDrills(r, "", archive, Options{Now: fixedNow, DrillRecordsFn: staticDrills(records...)})
+	checkDrills(r, "", archive, nil, Options{Now: fixedNow, DrillRecordsFn: staticDrills(records...)})
 	out := map[string]Finding{}
 	for _, f := range r.Findings {
 		out[f.Title] = f
@@ -331,6 +331,45 @@ func TestAnAppThatPassedSinceItFailedIsClear(t *testing.T) {
 	)
 	if f, ok := got["The last drill did not come back"]; ok {
 		t.Fatalf("gitea passed after it failed, got %q", f.Detail)
+	}
+}
+
+// An app taken out of the stack is never drilled again, so its last failure
+// would stand until fifty newer records pushed it out. Only apps the newest
+// archive holds are judged.
+func TestAFailureOfAnAppNoLongerBackedUpDoesNotLinger(t *testing.T) {
+	r := &Result{}
+	checkDrills(r, "", fixedNow.Add(-2*time.Hour), map[string]bool{"vaultwarden": true},
+		Options{Now: fixedNow, DrillRecordsFn: staticDrills(
+			drillAt("vaultwarden", true, time.Hour),
+			drillAt("gitea", false, 3*time.Hour),
+		)})
+	for _, f := range r.Findings {
+		t.Errorf("unexpected finding %q: %s", f.Title, f.Detail)
+	}
+}
+
+// Through Run, from the archive's real manifest: what doctor reads is the
+// newest archive's list of apps.
+func TestDoctorReadsTheNewestArchivesApps(t *testing.T) {
+	newest := backup.ListEntry{Name: "new.tar.gz", Path: "/b/new.tar.gz", CreatedAt: fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)}
+	older := backup.ListEntry{Name: "old.tar.gz", Path: "/b/old.tar.gz", CreatedAt: fixedNow.Add(-50 * time.Hour).Format(time.RFC3339)}
+	var asked string
+	got := newestArchiveApps([]backup.ListEntry{older, newest}, Options{ArchiveAppsFn: func(p string) ([]string, error) {
+		asked = p
+		return []string{"vaultwarden"}, nil
+	}})
+	if asked != "/b/new.tar.gz" || !got["vaultwarden"] || len(got) != 1 {
+		t.Fatalf("asked %q, got %v", asked, got)
+	}
+}
+
+// A record a little ahead of this clock is allowed; its age is never negative.
+func TestAFailureDatedJustAheadIsNotANegativeAge(t *testing.T) {
+	got := drillFindings(drillAt("gitea", false, -2*time.Minute))
+	f, ok := got["The last drill did not come back"]
+	if !ok || strings.Contains(f.Detail, "-") {
+		t.Fatalf("detail %q has a negative age", f.Detail)
 	}
 }
 

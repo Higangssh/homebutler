@@ -228,6 +228,12 @@ Three rules apply to pruning:
 
 While no limit is set, [`homebutler doctor`](/changes/doctor) warns when the folder holds 20 GB or more.
 
+## One job at a time
+
+A backup, a drill and a restore each lock the backup folder while they run, wherever they were started: the CLI, cron, `homebutler mcp` or the dashboard. A second one is refused at once with the name, process ID and start time of the one running. Nothing is queued. The lock is `.homebutler.lock` in the backup folder (a restore locks the folder its archive is in), and the operating system lets go of it when the job ends or its process dies. A folder the lock can't be created in, such as a read-only copy, works without one.
+
+Each docker or tar command these jobs run is stopped after 2 hours, so a docker daemon that stops answering can't hold the lock forever.
+
 ## Limits of a backup
 
 <Warning title="Databases can be inconsistent">

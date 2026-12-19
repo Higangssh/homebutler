@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/install"
@@ -61,7 +62,7 @@ func (s *Server) handleBackupLatestDrill(w http.ResponseWriter, r *http.Request)
 // timestamp is skipped: as text it sorts first, and would be shown as the
 // latest drill, dated nowhere.
 func drillAnswer(records []backup.DrillRecord) latestDrillResponse {
-	apps := backup.LatestPerApp(records)
+	apps := backup.LatestPerApp(records, time.Now())
 	out := latestDrillResponse{Apps: apps}
 	if len(apps) > 0 {
 		out.Latest = &apps[0]
