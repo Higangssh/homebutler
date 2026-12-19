@@ -262,6 +262,8 @@ Where backups go and how many to keep. See [Backup and restore](/backups/backup-
 | `retention.max_archives` | integer | `0` | Archives to keep. `0` keeps all. A negative number warns. |
 | `retention.max_bytes` | string | none | Size cap for the folder, such as `500MB` or `20GB`. Units `B`, `K`, `M`, `G`, `T` with an optional `B` or `iB`. An unparseable size is an error. |
 
+Retention deletes the oldest `.tar.gz` files in the folder, not only the ones homebutler wrote, so the dashboard refuses to turn it on over a folder that holds other `.tar.gz` files. Saving `dir` from the dashboard removes an older top-level `backup_dir`.
+
 ## certificates
 
 TLS endpoints whose certificate [`doctor`](/changes/doctor#certificates) checks for expiry and name. Each entry is `host:port`; a bare host means port `443`. A URL is an error. Proxmox endpoints are checked without being listed here.

@@ -320,6 +320,8 @@ func (s *Server) routes() {
 			s.record("PUT /api/config/notify", api(s.demoSaveNotify))
 			s.record("PUT /api/config/alert-rules", api(s.demoSaveAlertRules))
 			s.record("PUT /api/config/wake", api(s.demoSaveWake))
+			s.record("PUT /api/config/backup", api(s.demoSaveBackup))
+			s.record("PUT /api/config/doctor", api(s.demoSaveDoctor))
 			s.record("PUT /api/config/servers", api(s.demoSaveServers))
 			s.record("PUT /api/config/chat", api(s.demoSaveChat))
 			s.record("PUT /api/config/proxmox", api(s.demoSaveProxmox))
@@ -329,6 +331,8 @@ func (s *Server) routes() {
 			s.record("PUT /api/config/notify", api(s.handleSaveNotify))
 			s.record("PUT /api/config/alert-rules", api(s.handleSaveAlertRules))
 			s.record("PUT /api/config/wake", api(s.handleSaveWake))
+			s.record("PUT /api/config/backup", api(s.handleSaveBackup))
+			s.record("PUT /api/config/doctor", api(s.handleSaveDoctor))
 			s.record("PUT /api/config/servers", api(s.handleSaveServers))
 			s.record("PUT /api/config/chat", api(s.handleSaveChat))
 			s.record("PUT /api/config/proxmox", api(s.handleSaveProxmox))
@@ -802,6 +806,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"action_token_id":      endpoint.ActionTokenID,
 			"action_token_set":     endpoint.ActionToken != "" || endpoint.ActionTokenFile != "",
 			"action_token_in_file": endpoint.ActionTokenFile != "",
+			"fingerprint":          endpoint.Fingerprint,
+			"ca_file":              endpoint.CAFile,
+			"insecure":             endpoint.Insecure,
+			"timeout":              endpoint.Timeout,
 		}
 	}
 
@@ -809,6 +817,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"path":    cfgPath,
 		"servers": servers,
 		"proxmox": endpoints,
+		"backup":  backupSettingsOf(cfg),
+		"doctor":  doctorSettingsOf(cfg),
 		"alerts": map[string]any{
 			"cpu":    cfg.Alerts.CPU,
 			"memory": cfg.Alerts.Memory,

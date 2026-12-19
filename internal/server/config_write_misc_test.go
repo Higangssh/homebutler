@@ -1,0 +1,197 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Higangssh/homebutler/internal/config"
+)
+
+const miscConfigFile = `servers:
+  - name: local
+    host: 127.0.0.1
+    local: true
+proxmox:
+  - name: pve
+    host: 192.168.1.100
+    token_id: root@pam!homebutler
+    token: secret
+`
+
+func miscServer(t *testing.T, token string) (*Server, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(miscConfigFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, "127.0.0.1", 8080)
+	if token != "" {
+		srv.SetToken(token)
+	}
+	return srv, path
+}
+
+func miscBody(t *testing.T, srv *Server) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(do(t, srv, "GET", "/api/config", "").Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func miscPut(t *testing.T, srv *Server, route, fields string) *httptest.ResponseRecorder {
+	t.Helper()
+	return do(t, srv, "PUT", route, fmt.Sprintf(`{"revision":%q,%s}`, currentRevision(t, srv), fields))
+}
+
+func TestSavingBackupAndDoctorSettings(t *testing.T) {
+	srv, _ := miscServer(t, "test-token")
+	dir := t.TempDir()
+	if w := miscPut(t, srv, "/api/config/backup", fmt.Sprintf(`"dir":%q,"retention":{"max_archives":7,"max_bytes":"5GB"}`, dir)); w.Code != http.StatusOK {
+		t.Fatalf("backup: got %d: %s", w.Code, w.Body)
+	}
+	if w := miscPut(t, srv, "/api/config/doctor", `"image_updates":{"enabled":false,"cache_ttl":"1h"},"certificates":["home.example.com","nas.lan:8443"]`); w.Code != http.StatusOK {
+		t.Fatalf("doctor: got %d: %s", w.Code, w.Body)
+	}
+
+	body := miscBody(t, srv)
+	backup := body["backup"].(map[string]any)
+	if backup["dir"] != dir || backup["path"] != dir || backup["retention"].(map[string]any)["max_bytes"] != "5GB" {
+		t.Fatalf("backup: %v", backup)
+	}
+	doctor := body["doctor"].(map[string]any)
+	img := doctor["image_updates"].(map[string]any)
+	if img["enabled"] != false || img["cache_ttl"] != "1h" || img["cache_ttl_effective"] != "1h" || len(doctor["certificates"].([]any)) != 2 {
+		t.Fatalf("doctor: %v", doctor)
+	}
+}
+
+func TestSavingBackupAndDoctorRefusesWhatValidateWould(t *testing.T) {
+	srv, path := miscServer(t, "test-token")
+	for route, fields := range map[string]string{
+		"/api/config/backup":  `"retention":{"max_bytes":"InfGB"}`,
+		"/api/config/doctor":  `"certificates":["https://x.example.com/"]`,
+		"/api/config/proxmox": `"endpoints":[{"name":"pve","timeout":"soon"}]`,
+	} {
+		w := miscPut(t, srv, route, fields)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s %s: got %d %s", route, fields, w.Code, w.Body)
+		}
+	}
+	if data, _ := os.ReadFile(path); string(data) != miscConfigFile {
+		t.Fatalf("the file changed:\n%s", data)
+	}
+}
+
+// insecure: true, or a new pin or CA, changes which machine the token is
+// handed to. Each needs confirm=true, like a guest shutdown.
+func TestProxmoxTrustChangesNeedConfirm(t *testing.T) {
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fp := strings.Repeat("ab:", 31) + "ab"
+	for _, endpoint := range []string{
+		`{"name":"pve","insecure":true}`,
+		fmt.Sprintf(`{"name":"pve","fingerprint":%q}`, fp),
+		fmt.Sprintf(`{"name":"pve","ca_file":%q}`, ca),
+	} {
+		srv, path := miscServer(t, "test-token")
+		w := miscPut(t, srv, "/api/config/proxmox", `"endpoints":[`+endpoint+`]`)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "confirm=true") {
+			t.Errorf("%s without confirm: got %d %s", endpoint, w.Code, w.Body)
+		}
+		// The string "true" is what a form sends by accident.
+		if w := miscPut(t, srv, "/api/config/proxmox", `"confirm":"true","endpoints":[`+endpoint+`]`); w.Code != http.StatusBadRequest {
+			t.Errorf("%s with confirm as a string: got %d", endpoint, w.Code)
+		}
+		if data, _ := os.ReadFile(path); string(data) != miscConfigFile {
+			t.Errorf("%s: the file changed without confirm", endpoint)
+		}
+
+		w = miscPut(t, srv, "/api/config/proxmox", `"confirm":true,"endpoints":[`+endpoint+`]`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s with confirm: got %d %s", endpoint, w.Code, w.Body)
+		}
+		var resp saveResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		if len(resp.Notices) != 1 || !strings.HasPrefix(resp.Notices[0], "pve:") {
+			t.Errorf("%s: notices %v", endpoint, resp.Notices)
+		}
+	}
+}
+
+func TestProxmoxLoweringTrustNeedsNoConfirm(t *testing.T) {
+	srv, _ := miscServer(t, "test-token")
+	if w := miscPut(t, srv, "/api/config/proxmox", `"confirm":true,"endpoints":[{"name":"pve","insecure":true}]`); w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+	if w := miscPut(t, srv, "/api/config/proxmox", `"endpoints":[{"name":"pve","insecure":false,"timeout":"20s"}]`); w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+	endpoint := miscBody(t, srv)["proxmox"].([]any)[0].(map[string]any)
+	if endpoint["insecure"] != false || endpoint["timeout"] != "20s" {
+		t.Fatalf("endpoint: %v", endpoint)
+	}
+	if _, ok := endpoint["token"]; ok {
+		t.Fatal("the token was served")
+	}
+}
+
+func TestSavingBackupAndDoctorRefusesAStaleRevision(t *testing.T) {
+	srv, path := miscServer(t, "test-token")
+	rev := currentRevision(t, srv)
+	if err := os.WriteFile(path, []byte(miscConfigFile+"# edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/api/config/backup", "/api/config/doctor"} {
+		w := do(t, srv, "PUT", route, fmt.Sprintf(`{"revision":%q,"dir":"/srv/b","certificates":["a.example.com"]}`, rev))
+		if w.Code != http.StatusConflict {
+			t.Errorf("%s: got %d: %s", route, w.Code, w.Body)
+		}
+	}
+}
+
+func TestSavingBackupAndDoctorIsAbsentWithoutAToken(t *testing.T) {
+	srv, _ := miscServer(t, "")
+	for _, route := range []string{"/api/config/backup", "/api/config/doctor"} {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("PUT", route, strings.NewReader(`{}`)))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s: expected the route not to exist, got %d", route, w.Code)
+		}
+	}
+}
+
+func TestDemoMiscSavesValidate(t *testing.T) {
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, "127.0.0.1", 8080, true)
+	srv.SetToken("test-token")
+	for route, fields := range map[string]string{
+		"/api/config/backup":  `"retention":{"max_bytes":"lots"}`,
+		"/api/config/doctor":  `"image_updates":{"cache_ttl":"30s"}`,
+		"/api/config/proxmox": `"endpoints":[{"name":"pve","insecure":true}]`,
+	} {
+		w := do(t, srv, "PUT", route, fmt.Sprintf(`{"revision":%q,%s}`, demoRevision, fields))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: got %d %s", route, w.Code, w.Body)
+		}
+	}
+	if w := do(t, srv, "PUT", "/api/config/backup", fmt.Sprintf(`{"revision":%q,"retention":{"max_archives":3}}`, demoRevision)); w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+}
