@@ -321,6 +321,7 @@ func (s *Server) routes() {
 			s.record("PUT /api/config/alert-rules", api(s.demoSaveAlertRules))
 			s.record("PUT /api/config/wake", api(s.demoSaveWake))
 			s.record("PUT /api/config/servers", api(s.demoSaveServers))
+			s.record("PUT /api/config/chat", api(s.demoSaveChat))
 			s.record("PUT /api/config/proxmox", api(s.demoSaveProxmox))
 		} else {
 			s.record("PUT /api/config/alerts", api(s.handleSaveAlerts))
@@ -329,6 +330,7 @@ func (s *Server) routes() {
 			s.record("PUT /api/config/alert-rules", api(s.handleSaveAlertRules))
 			s.record("PUT /api/config/wake", api(s.handleSaveWake))
 			s.record("PUT /api/config/servers", api(s.handleSaveServers))
+			s.record("PUT /api/config/chat", api(s.handleSaveChat))
 			s.record("PUT /api/config/proxmox", api(s.handleSaveProxmox))
 		}
 	}
@@ -819,6 +821,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"watch":       watchSettingsOf(cfg),
 		"wake":        wakeTargets,
 		"notify":      s.notifySettings(cfg),
+		"chat":        chatSettingsOf(cfg),
 		// Whether this dashboard can write at all, so the UI offers editing
 		// only where it exists rather than offering it and failing.
 		"editable":          editable,

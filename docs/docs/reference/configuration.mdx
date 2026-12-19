@@ -231,6 +231,8 @@ The [Telegram chat](/monitoring/chat). It answers through `notify.telegram.bot_t
 | `digest.at` | string | none | Send every allowed user a [daily digest](/monitoring/chat#daily-digest) at this local time, as `HH:MM` on a 24-hour clock, such as `"08:00"`. Without a `digest` block none is sent. Anything that is not a time of day is an error in `config validate`, and the chat does not start. |
 | `model.local` | boolean | inferred | Whether the model may read container logs. Unset, an `openai-compatible` `base_url` at `localhost` or a loopback, private or link-local IP address is local, and everything else is hosted. Set `false` for a private address that forwards to a hosted provider. |
 
+The dashboard's settings screen edits every key here except `max_risk`, which it shows and changes only in this file. From there, `audit_log` has to end in `.jsonl`, and changing `model.provider` or `model.base_url` while a key is saved needs the key sent again.
+
 ## watch
 
 Settings for [`watch`](/monitoring/watch). All keys are optional.
