@@ -236,9 +236,9 @@ Settings for [`watch`](/monitoring/watch). All keys are optional.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `notify.enabled` | boolean | `false` | Send notifications for incidents. Needs a complete `notify` channel. |
-| `notify.notify_on` | string | `flapping` | `all`, `incident`, `flapping` or `off`. |
-| `notify.on_incident` | boolean | derived | Set by `notify_on`. |
-| `notify.on_flapping` | boolean | derived | Set by `notify_on`. |
+| `notify.notify_on` | string | `flapping` | `all`, `incident`, `flapping` or `off`. When unset, derived from the two booleans below. |
+| `notify.on_incident` | boolean | `false` | Older spelling: send a single incident. Ignored when `notify_on` is set. |
+| `notify.on_flapping` | boolean | `true` | Older spelling: send repeated restarts as flapping. Ignored when `notify_on` is set. |
 | `notify.cooldown` | duration | `5m` | Minimum time between notifications, such as `10m`. |
 | `flapping.short_window` | duration | `10m` | Short window for counting restarts. |
 | `flapping.short_threshold` | integer | `3` | Restarts in the short window that count as flapping. |

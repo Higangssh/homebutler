@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/backup"
+	"github.com/Higangssh/homebutler/internal/watch"
 	"gopkg.in/yaml.v3"
 )
 
@@ -347,6 +348,47 @@ func (r *ValidationResult) checkWatchKeys(rawTop map[string]yaml.Node) {
 		r.add(SeverityWarning, "watch",
 			fmt.Sprintf("Both watch.notify and the flat form (%s) are set.", strings.Join(flat, ", ")),
 			"The watch.notify block wins and the flat keys are ignored. Keep one form.")
+	}
+
+	r.checkNotifyBooleans(&node)
+}
+
+// checkNotifyBooleans warns when on_incident or on_flapping disagrees with a
+// notify_on set beside it. notify_on wins, so the boolean has no effect, and
+// it reads as though it does.
+func (r *ValidationResult) checkNotifyBooleans(watchNode *yaml.Node) {
+	notifyNode, prefix := watchNode, "watch."
+	for i := 0; i+1 < len(watchNode.Content); i += 2 {
+		if watchNode.Content[i].Value == "notify" {
+			notifyNode, prefix = watchNode.Content[i+1], "watch.notify."
+		}
+	}
+	var set struct {
+		NotifyOn   *string `yaml:"notify_on"`
+		OnIncident *bool   `yaml:"on_incident"`
+		OnFlapping *bool   `yaml:"on_flapping"`
+	}
+	if notifyNode.Decode(&set) != nil || set.NotifyOn == nil {
+		return
+	}
+	implied := watch.NotifySettings{NotifyOn: *set.NotifyOn}
+	implied.Normalize()
+	if implied.NotifyOn != *set.NotifyOn {
+		return // an unknown notify_on is reported by checkWatch
+	}
+	for _, b := range []struct {
+		key     string
+		set     *bool
+		implied bool
+	}{
+		{"on_incident", set.OnIncident, implied.OnIncident},
+		{"on_flapping", set.OnFlapping, implied.OnFlapping},
+	} {
+		if b.set != nil && *b.set != b.implied {
+			r.add(SeverityWarning, prefix+b.key,
+				fmt.Sprintf("%s: %t has no effect; notify_on: %s decides what is sent.", b.key, *b.set, *set.NotifyOn),
+				"Remove "+b.key+", or change notify_on to the mode you want.")
+		}
 	}
 }
 
