@@ -9,6 +9,36 @@ import (
 	"github.com/Higangssh/homebutler/internal/capability"
 )
 
+// The model is told, outside any tool result, that an earlier result was
+// shortened after its answer was written, and to call the tool again for
+// detail rather than take that answer back. A real Haiku did take it back
+// with only the marker to go on.
+func TestTheModelIsToldToCallAgainRatherThanRetract(t *testing.T) {
+	for _, kind := range []string{ProviderAnthropic, ProviderOpenAI} {
+		h, fm := modelHarness(t, kind, capability.RiskRead, false,
+			call("doctor", map[string]any{}),
+			say("first answer"),
+			say("second answer"))
+		h.deliver(message(alice, aliceDM, "is the server ok?"))
+		h.deliver(message(alice, aliceDM, "how many warnings did doctor report?"))
+		// OpenAI's API takes the system prompt as the first message.
+		field := "messages"
+		if kind == ProviderAnthropic {
+			field = "system"
+		}
+		system, _ := json.Marshal(fm.request(-1)[field])
+		for _, want := range []string{
+			"Tool results from earlier messages are kept shortened",
+			"Your earlier answers were written from the full results and stand.",
+			"call the tool again instead of saying an earlier answer was not confirmed",
+		} {
+			if !strings.Contains(string(system), want) {
+				t.Errorf("%s: the system prompt does not say %q", kind, want)
+			}
+		}
+	}
+}
+
 // toolResults lists the content of every tool result request i carried,
 // in order.
 func (f *fakeModel) toolResults(i int) []string {
