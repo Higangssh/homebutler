@@ -98,6 +98,12 @@ const archiveStampLayout = "2006-01-02_150405.000"
 // succeeded. Pruning before, or on the way out of a failure, would delete
 // history to make room for a backup that does not exist.
 func Run(backupDir, service string, retention RetentionConfig, exclude []string) (*BackupResult, error) {
+	release, err := lockFolder(backupDir, "a backup")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	projects, err := listComposeProjects()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list compose projects: %w", err)
@@ -205,7 +211,7 @@ func Run(backupDir, service string, retention RetentionConfig, exclude []string)
 
 	// Create final tar.gz archive
 	archivePath := workDir + ".tar.gz"
-	_, err = util.RunCmd("tar", "czf", archivePath, "-C", backupDir, filepath.Base(workDir))
+	_, err = runCmd("tar", "czf", archivePath, "-C", backupDir, filepath.Base(workDir))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create archive: %w", err)
 	}
@@ -288,7 +294,7 @@ func List(backupDir string) ([]ListEntry, error) {
 
 // listComposeProjects discovers running compose projects.
 func listComposeProjects() ([]ComposeProject, error) {
-	out, err := util.RunCmd("docker", "compose", "ls", "--format", "json")
+	out, err := runCmd("docker", "compose", "ls", "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("docker compose ls failed: %w", err)
 	}
@@ -306,7 +312,7 @@ func listComposeProjects() ([]ComposeProject, error) {
 // inspectProject discovers services and mounts for a compose project.
 func inspectProject(proj ComposeProject, filterService string) ([]ServiceInfo, error) {
 	// Get container IDs for this project
-	out, err := util.RunCmd("docker", "compose", "-p", proj.Name, "ps", "-q")
+	out, err := runCmd("docker", "compose", "-p", proj.Name, "ps", "-q")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list containers for project %s: %w", proj.Name, err)
 	}
@@ -354,7 +360,7 @@ type dockerInspectResult struct {
 
 // inspectContainer returns service info from docker inspect.
 func inspectContainer(containerID string) (*ServiceInfo, error) {
-	out, err := util.RunCmd("docker", "inspect", containerID)
+	out, err := runCmd("docker", "inspect", containerID)
 	if err != nil {
 		return nil, fmt.Errorf("docker inspect failed for %s: %w", containerID, err)
 	}
@@ -407,7 +413,7 @@ func backupMount(m Mount, destDir string) error {
 	switch m.Type {
 	case "volume":
 		// Named volume: use docker run alpine tar pattern
-		_, err := util.RunCmd("docker", "run", "--rm",
+		_, err := runCmd("docker", "run", "--rm",
 			"-v", m.Name+":/source:ro",
 			"-v", destDir+":/backup",
 			"alpine",
@@ -420,7 +426,7 @@ func backupMount(m Mount, destDir string) error {
 		if _, err := os.Stat(m.Source); err != nil {
 			return fmt.Errorf("bind mount source %s not accessible: %w", m.Source, err)
 		}
-		_, err := util.RunCmd("tar", "czf", filepath.Join(destDir, archiveName), "-C", m.Source, ".")
+		_, err := runCmd("tar", "czf", filepath.Join(destDir, archiveName), "-C", m.Source, ".")
 		if err != nil {
 			return fmt.Errorf("failed to backup bind mount %s: %w", m.Source, err)
 		}

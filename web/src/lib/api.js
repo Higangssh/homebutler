@@ -15,16 +15,38 @@ export class StaleConfigError extends Error {
   }
 }
 
-// errorText pulls the server's sentence out of its JSON, falling back to the
-// body when it is not JSON.
-function errorText(body) {
+// serverSentence is homebutler's own `{"error": ...}`, or null when the body
+// is anything else.
+function serverSentence(body) {
   try {
     const parsed = JSON.parse(body);
     if (parsed && parsed.error) return parsed.error;
   } catch {
-    // not JSON; the body is the message
+    // not JSON
   }
-  return body;
+  return null;
+}
+
+// errorText pulls the server's sentence out of its JSON. A body that is not
+// that is shown only when it is a short line of text: a proxy's 502 or 504
+// page is HTML, and printing it would put markup where a sentence goes.
+function errorText(body, res) {
+  const sentence = serverSentence(body);
+  if (sentence) return sentence;
+  const text = (body || '').trim();
+  if (text && !text.startsWith('<') && text.length <= 200) return text;
+  return `${res.status} ${res.statusText}`.trim();
+}
+
+// failure is a refusal homebutler itself sent. `answered` is what a screen
+// reads to know the server got the request and said no, as against a
+// connection that dropped or a proxy that gave up, after which whatever was
+// asked may still be running.
+function failure(ErrorType, body, res) {
+  const err = ErrorType === Error ? new Error(errorText(body, res)) : new ErrorType(errorText(body, res));
+  err.status = res.status;
+  err.answered = serverSentence(body) !== null;
+  return err;
 }
 
 export class UnauthorizedError extends Error {
@@ -92,11 +114,11 @@ async function fetchJSON(path, opts = {}) {
     // The file moved on under us. Distinguished by type for the same reason
     // 401 is: the answer is to reload, not to change what was sent.
     const body = await res.text();
-    throw new StaleConfigError(errorText(body));
+    throw failure(StaleConfigError, body, res);
   }
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(errorText(body) || res.statusText);
+    throw failure(Error, body, res);
   }
   return res.json();
 }
@@ -380,4 +402,44 @@ export function rebootGuest(guest, endpoint) {
 // that is off except the operator, and the guest stays off until they do.
 export function shutdownGuest(guest, endpoint) {
   return guestAction('shutdown', guest, endpoint, { confirm: true });
+}
+
+// Backups.
+//
+// The list is a read anyone can make. Creating and drilling run on the click:
+// an archive that was not wanted is one more file, and a drill boots a copy of
+// the app beside the live one and removes it either way.
+export function getBackups() {
+  return fetchJSON('/api/backup');
+}
+
+// The newest drill on record, whatever ran it: the CLI, an agent or this page
+// all leave the same record. `latest` is null when nothing has been drilled.
+export function getLatestDrill() {
+  return fetchJSON('/api/backup/drills/latest');
+}
+
+export function createBackup() {
+  return fetchJSON('/api/backup', { method: 'POST' });
+}
+
+// Without an app or an archive the server drills every app it has a health
+// check for, from the newest archive.
+export function drillBackup() {
+  return fetchJSON('/api/backup/drill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+// The third tier, like purge. The server names an archive by its path, so the
+// path is what goes back as confirm_name: the person typed the archive's name
+// to choose the row, and the path is that row's, not something to mistype.
+export function restoreBackup(archive) {
+  return fetchJSON('/api/backup/restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ archive, confirm_name: archive }),
+  });
 }

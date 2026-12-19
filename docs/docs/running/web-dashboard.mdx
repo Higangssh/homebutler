@@ -59,7 +59,7 @@ Then open `http://localhost:8080` on your own computer. If you bind a public add
 
 ## What the dashboard shows
 
-The header has five tabs and, on the Dashboard and Report tabs, a server picker listing every entry in `servers:`. The dashboard opens on the `local: true` server when it can read it, and otherwise on the first server it can, such as when homebutler runs [in a container](/running/container#what-the-container-cant-do). On the Report tab, the report, the **Doctor** findings and **Save a snapshot** are for the server the picker names, so saving with an SSH server picked saves the snapshot on that server.
+The header has six tabs and, on the Dashboard and Report tabs, a server picker listing every entry in `servers:`. The dashboard opens on the `local: true` server when it can read it, and otherwise on the first server it can, such as when homebutler runs [in a container](/running/container#what-the-container-cant-do). On the Report tab, the report, the **Doctor** findings and **Save a snapshot** are for the server the picker names, so saving with an SSH server picked saves the snapshot on that server.
 
 | Tab | What it answers | Contents |
 | --- | --- | --- |
@@ -67,6 +67,7 @@ The header has five tabs and, on the Dashboard and Report tabs, a server picker 
 | **Report** | What changed since the last snapshot | **What changed**, **Needs attention**, **Notable changes**, **Suggested actions** and **Doctor**, which counts its findings as failing, to look at, to know about (the `info` findings, shown only when there are some) and fine. |
 | **Watch** | What went down, and why | **Watched** targets and **Incidents**, with the logs captured at the time. |
 | **Apps** | Which apps are installed | The app catalog with install, uninstall and purge. |
+| **Backup** | Whether there is a backup that restores | The last archive, the last drill whatever ran it, and how close the folder is to its retention limit, then the archives with create, drill and restore. |
 | **Config** | How homebutler is set up | **Servers**, **Alert thresholds**, **Proxmox**, **Notifications** and **Wake-on-LAN devices**. |
 
 The Dashboard tab's cards show:

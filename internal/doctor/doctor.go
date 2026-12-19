@@ -183,6 +183,17 @@ type Options struct {
 
 	// DrillRecordsFn reads the drill history. Empty takes the real one.
 	DrillRecordsFn func(string) ([]backup.DrillRecord, error)
+
+	// ArchiveAppsFn reads which apps an archive holds. Empty takes the real
+	// one, which reads the archive's manifest.
+	ArchiveAppsFn func(string) ([]string, error)
+}
+
+func (o Options) archiveApps(path string) ([]string, error) {
+	if o.ArchiveAppsFn != nil {
+		return o.ArchiveAppsFn(path)
+	}
+	return backup.ArchiveApps(path)
 }
 
 func (o Options) drillRecords(backupDir string) ([]backup.DrillRecord, error) {
@@ -448,7 +459,7 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		r.add(SeverityWarn, "backup", "Latest backup is older than expected", fmt.Sprintf("Latest backup is %s old; expected within %s.", roundDuration(age), roundDuration(opts.BackupMaxAge)), "Run a fresh backup. If this app matters, follow up with a backup drill.", "homebutler backup")
 	}
 
-	checkDrills(r, backupDir, latest, opts)
+	checkDrills(r, backupDir, latest, newestArchiveApps(entries, opts), opts)
 	checkBackupSize(r, cfg, backupDir, len(entries), opts)
 }
 
@@ -460,7 +471,12 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 //
 // Both findings are warnings. Never having drilled is the state every install
 // starts in, and `--strict` in a cron job should not go red on day one for it.
-func checkDrills(r *Result, backupDir string, latestArchive time.Time, opts Options) {
+//
+// inArchive is the apps the newest archive holds. Only their records are
+// judged: an app taken out of the stack is never drilled again, and its last
+// failure would otherwise stand until fifty newer records pushed it out. Nil
+// means the archive could not be read, and every app's records count.
+func checkDrills(r *Result, backupDir string, latestArchive time.Time, inArchive map[string]bool, opts Options) {
 	records, err := opts.drillRecords(backupDir)
 	if err != nil {
 		r.add(SeverityWarn, "backup", "Could not check drill history", err.Error(),
@@ -468,21 +484,40 @@ func checkDrills(r *Result, backupDir string, latestArchive time.Time, opts Opti
 		return
 	}
 
-	latest, ok := backup.LatestDrill(records)
-	if !ok {
+	if len(records) == 0 {
 		r.add(SeverityWarn, "backup", "No backup has ever been drilled",
 			"Backups exist and none has been restored to see whether it comes back.",
 			"Drill one app to find out whether the archive is worth having.", "homebutler backup drill --all")
 		return
 	}
 
-	drilledAt, ok := backup.ParseDrillTime(latest)
-	if !ok {
+	// Each app's own latest record, not the newest record overall: a drill of
+	// every app records one per app, and the newest is only whichever went
+	// last. Judged by that one, a run where gitea failed and uptime-kuma
+	// passed after it read as a pass.
+	perApp := backup.LatestPerApp(records, opts.Now)
+	if len(perApp) == 0 {
 		r.add(SeverityWarn, "backup", "Could not read the drill history",
 			"Drill records exist, but none had a valid timestamp.",
 			"Run a drill to write a fresh record.", "homebutler backup drill --all")
 		return
 	}
+	if inArchive != nil {
+		kept := perApp[:0:0]
+		for _, rec := range perApp {
+			if inArchive[rec.App] {
+				kept = append(kept, rec)
+			}
+		}
+		if len(kept) == 0 {
+			r.add(SeverityWarn, "backup", "The newest backup has never been drilled",
+				"No app in the newest archive has a drill on record.",
+				"Drill again so the verdict is about the archive you actually have.", "homebutler backup drill --all")
+			return
+		}
+		perApp = kept
+	}
+	drilledAt, _ := backup.ParseDrillTime(perApp[0])
 
 	// The sharper of the two: what passed is not what you would restore.
 	if drilledAt.Before(latestArchive) {
@@ -490,12 +525,25 @@ func checkDrills(r *Result, backupDir string, latestArchive time.Time, opts Opti
 			fmt.Sprintf("The last drill was %s before the newest archive was taken, so what passed is not what you would restore from.",
 				roundDuration(latestArchive.Sub(drilledAt))),
 			"Drill again so the verdict is about the archive you actually have.", "homebutler backup drill --all")
-		return
 	}
 
-	if !latest.Passed {
+	// Said even when the drill is older than the newest archive: an app that
+	// did not come back is still the thing to look at, and an all-clear is
+	// the one answer this must never give by omission.
+	var failed []string
+	for _, rec := range perApp {
+		if rec.Passed {
+			continue
+		}
+		at, _ := backup.ParseDrillTime(rec)
+		// A record a few minutes ahead of this clock is allowed for clock
+		// disagreement; it is "0s ago", never a negative age.
+		ago := max(opts.Now.Sub(at), 0)
+		failed = append(failed, fmt.Sprintf("%s failed its drill %s ago", rec.App, roundDuration(ago)))
+	}
+	if len(failed) > 0 {
 		r.add(SeverityWarn, "backup", "The last drill did not come back",
-			fmt.Sprintf("%s failed its drill %s ago.", latest.App, roundDuration(opts.Now.Sub(drilledAt))),
+			strings.Join(failed, "; ")+".",
 			"Take a fresh backup of that app and drill it again.", "homebutler backup")
 	}
 }
@@ -1186,6 +1234,32 @@ func overallStatus(s Summary) string {
 		return SeverityWarn
 	}
 	return SeverityPass
+}
+
+// newestArchiveApps is the set of apps the newest archive holds, or nil when
+// it cannot be read cheaply, in which case every app's records count as they
+// did before this was asked.
+func newestArchiveApps(entries []backup.ListEntry, opts Options) map[string]bool {
+	var newest backup.ListEntry
+	var at time.Time
+	for _, e := range entries {
+		t, err := time.Parse(time.RFC3339, e.CreatedAt)
+		if err == nil && (at.IsZero() || t.After(at)) {
+			newest, at = e, t
+		}
+	}
+	if newest.Path == "" {
+		return nil
+	}
+	apps, err := opts.archiveApps(newest.Path)
+	if err != nil {
+		return nil
+	}
+	set := make(map[string]bool, len(apps))
+	for _, a := range apps {
+		set[a] = true
+	}
+	return set
 }
 
 func latestBackup(entries []backup.ListEntry) (time.Time, bool) {

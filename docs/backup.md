@@ -217,7 +217,7 @@ being true, and not as "every row is there".
 ### The drill leaves a record, and `doctor` reads it
 
 Each drill writes a small record — the app, the archive, the verdict, and when
-— into `.drills/` beside the backups, capped at the most recent 50 the way
+— into `.drills/` beside the backups, one per app for `--all`, capped at the most recent 50 the way
 `watch` caps incidents. `backup drill --json` carries the same timestamp as
 `drilled_at`.
 

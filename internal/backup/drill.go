@@ -12,8 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // DrillOptions configures a drill run.
@@ -54,7 +52,30 @@ type DrillReport struct {
 // RunDrill executes a backup drill for a single app.
 // Returns (nil, error) if the drill cannot start at all.
 // Returns (*DrillResult, nil) once the drill runs — check result.Passed.
-func RunDrill(appName string, opts DrillOptions) (result *DrillResult, err error) {
+func RunDrill(appName string, opts DrillOptions) (*DrillResult, error) {
+	release, err := lockFolder(drillFolder(opts), "a drill")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return runDrill(appName, opts)
+}
+
+// drillFolder is the folder a drill locks: the backup folder, or the
+// archive's own when one was named without it.
+func drillFolder(opts DrillOptions) string {
+	if opts.BackupDir != "" {
+		return opts.BackupDir
+	}
+	if opts.Archive != "" {
+		return filepath.Dir(opts.Archive)
+	}
+	return ""
+}
+
+// runDrill is RunDrill without the lock, for RunDrillAll, which holds it for
+// the whole run.
+func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error) {
 	start := time.Now()
 
 	hc, ok := HealthChecks[appName]
@@ -71,6 +92,7 @@ func RunDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 		App:     appName,
 		Archive: archivePath,
 	}
+	notInArchive := false
 
 	defer func() {
 		result.TotalSeconds = int(time.Since(start).Seconds())
@@ -84,7 +106,7 @@ func RunDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 		// drill that panicked still counts as having been attempted. A failed
 		// drill is the one worth remembering: it is the archive you would have
 		// restored from.
-		if dir := opts.BackupDir; dir != "" {
+		if dir := opts.BackupDir; dir != "" && !notInArchive {
 			rec := DrillRecord{
 				App:     result.App,
 				Archive: result.Archive,
@@ -130,6 +152,11 @@ func RunDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 	if svc == nil {
 		result.App = composeService(appName)
 		result.Error = fmt.Sprintf("service %q not found in backup", appName)
+		// Answered, and not recorded. A record says how this app's backup
+		// fared; there was no backup of it to fare, and a failure written for
+		// an app that is not in the stack any more would stand until fifty
+		// newer records pushed it out, since nothing drills that app again.
+		notInArchive = true
 		return result, nil
 	}
 	result.App = svc.Name
@@ -176,6 +203,12 @@ func RunDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 // RunDrillAll executes a backup drill for every app found in the backup
 // that has a defined health check.
 func RunDrillAll(opts DrillOptions) (*DrillReport, error) {
+	release, err := lockFolder(drillFolder(opts), "a drill")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	archivePath, err := locateBackup(opts)
 	if err != nil {
 		return nil, err
@@ -207,8 +240,12 @@ func RunDrillAll(opts DrillOptions) (*DrillReport, error) {
 	report := &DrillReport{Total: len(apps)}
 
 	for _, app := range apps {
-		appOpts := DrillOptions{Archive: archivePath}
-		result, runErr := RunDrill(app, appOpts)
+		// BackupDir is carried so each app leaves the record a single-app
+		// drill leaves. Without it a drill of every app recorded nothing, and
+		// doctor, whose own advice is `backup drill --all`, went on saying no
+		// backup had ever been drilled after the advice was taken.
+		appOpts := DrillOptions{BackupDir: opts.BackupDir, Archive: archivePath}
+		result, runErr := runDrill(app, appOpts)
 		if runErr != nil {
 			// Fatal error — couldn't even start the drill
 			report.Results = append(report.Results, DrillResult{
@@ -271,7 +308,7 @@ func findLatestBackup(backupDir string) (string, error) {
 }
 
 func verifyArchive(archivePath string) (int, error) {
-	out, err := util.RunCmd("tar", "tzf", archivePath)
+	out, err := runCmd("tar", "tzf", archivePath)
 	if err != nil {
 		return 0, fmt.Errorf("tar integrity check failed: %w", err)
 	}
@@ -342,19 +379,19 @@ func createIsolation(appName string) (*drillIsolation, error) {
 	networkName := "drill-net-" + suffix
 	containerName := "drill-" + appName + "-" + suffix
 
-	if _, err := util.DockerCmd("network", "create", networkName); err != nil {
+	if _, err := dockerCmd("network", "create", networkName); err != nil {
 		return nil, fmt.Errorf("failed to create drill network: %w", err)
 	}
 
 	port, err := findFreePort()
 	if err != nil {
-		util.DockerCmd("network", "rm", networkName)
+		dockerCmd("network", "rm", networkName)
 		return nil, fmt.Errorf("failed to find free port: %w", err)
 	}
 
 	mountDir, err := os.MkdirTemp("", "homebutler-drill-mounts-*")
 	if err != nil {
-		util.DockerCmd("network", "rm", networkName)
+		dockerCmd("network", "rm", networkName)
 		return nil, fmt.Errorf("failed to create mount dir: %w", err)
 	}
 
@@ -367,8 +404,8 @@ func createIsolation(appName string) (*drillIsolation, error) {
 }
 
 func (iso *drillIsolation) cleanup() {
-	util.DockerCmd("rm", "-f", iso.container)
-	util.DockerCmd("network", "rm", iso.network)
+	dockerCmd("rm", "-f", iso.container)
+	dockerCmd("network", "rm", iso.network)
 	if iso.mountDir != "" {
 		os.RemoveAll(iso.mountDir)
 	}
@@ -406,7 +443,7 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 	args = append(args, volumeArgs...)
 	args = append(args, svc.Image)
 
-	if _, err := util.DockerCmd(args...); err != nil {
+	if _, err := dockerCmd(args...); err != nil {
 		return fmt.Errorf("docker run failed: %w", err)
 	}
 	return nil
@@ -415,12 +452,12 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 func waitForContainer(containerName string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		out, err := util.DockerCmd("inspect", "--format", "{{.State.Running}}", containerName)
+		out, err := dockerCmd("inspect", "--format", "{{.State.Running}}", containerName)
 		if err == nil && strings.TrimSpace(out) == "true" {
 			return nil
 		}
 
-		out, err = util.DockerCmd("inspect", "--format", "{{.State.Status}}", containerName)
+		out, err = dockerCmd("inspect", "--format", "{{.State.Status}}", containerName)
 		if err == nil && strings.TrimSpace(out) == "exited" {
 			return fmt.Errorf("container exited prematurely")
 		}
@@ -467,7 +504,7 @@ func proveHealth(hc HealthCheck, hostPort string) (int, error) {
 }
 
 func containerLogs(containerName string) string {
-	out, err := util.DockerCmd("logs", "--tail", "20", containerName)
+	out, err := dockerCmd("logs", "--tail", "20", containerName)
 	if err != nil {
 		return ""
 	}

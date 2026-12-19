@@ -122,6 +122,11 @@ func Restore(archivePath string, opts RestoreOptions) (*RestoreResult, error) {
 	if _, err := os.Stat(archivePath); err != nil {
 		return nil, fmt.Errorf("archive not found: %s", archivePath)
 	}
+	release, err := lockFolder(filepath.Dir(archivePath), "a restore")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 
 	// Create temp dir for extraction
 	tmpDir, err := os.MkdirTemp("", "homebutler-restore-*")
@@ -298,7 +303,7 @@ func restoreMount(m Mount, volDir, sourceArchive string) error {
 	switch m.Type {
 	case "volume":
 		// Restore named volume using docker run alpine tar pattern
-		_, err := util.RunCmd("docker", "run", "--rm",
+		_, err := runCmd("docker", "run", "--rm",
 			"-v", m.Name+":/target",
 			"-v", volDir+":/backup:ro",
 			"alpine",

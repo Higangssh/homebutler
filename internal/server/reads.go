@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/install"
@@ -25,6 +27,88 @@ func (s *Server) handleBackupList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, entries)
+}
+
+// latestDrillResponse wraps the record so "never drilled" is a field that is
+// null rather than an empty body, which every client would read differently.
+//
+// Apps is each app's own newest record, newest first. It is the verdict:
+// a drill of every app writes one record per app, so Latest is only the app
+// that went last, and an earlier failure in the same run is in Apps.
+type latestDrillResponse struct {
+	Latest *backup.DrillRecord  `json:"latest"`
+	Apps   []backup.DrillRecord `json:"apps"`
+}
+
+// handleBackupLatestDrill answers "when was a backup last shown to restore",
+// whatever ran the drill: the CLI, an agent over MCP or the dashboard all
+// leave the same record beside the archives, and doctor reads the same one.
+// It is not a capability for the reason the incident detail is not: it is one
+// field of what backup_drill already returns, read back later, not something
+// new homebutler can do.
+func (s *Server) handleBackupLatestDrill(w http.ResponseWriter, r *http.Request) {
+	if !localOnly(w, r) {
+		return
+	}
+	records, err := backup.ListDrillRecords(s.config().ResolveBackupDir())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read the drill records: "+err.Error())
+		return
+	}
+	writeJSON(w, drillAnswer(records))
+}
+
+// drillAnswer reads records the way doctor does. A record with a mangled
+// timestamp is skipped: as text it sorts first, and would be shown as the
+// latest drill, dated nowhere.
+func drillAnswer(records []backup.DrillRecord) latestDrillResponse {
+	apps := backup.LatestPerApp(records, time.Now())
+	out := latestDrillResponse{Apps: apps}
+	if len(apps) > 0 {
+		out.Latest = &apps[0]
+	}
+	return out
+}
+
+// localOnly refuses ?server= on a route that reads only this machine, rather
+// than answering for this machine while the caller believes it asked about
+// another.
+func localOnly(w http.ResponseWriter, r *http.Request) bool {
+	if name := r.URL.Query().Get("server"); name != "" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("the drill record is read from this machine only; ?server=%s is not supported here", name))
+		return false
+	}
+	return true
+}
+
+// oneBackupJob lets one backup create, drill or restore run at a time.
+//
+// Two at once read volumes while another writes them: a backup taken during a
+// restore archives half of each, and a drill during either boots on a moving
+// archive. The dashboard disables its buttons while one runs, but that state
+// is the page's, and a second tab, a reload or an agent calling the API do
+// not share it. A request that finds one running is refused at once rather
+// than queued: a queued restore would run minutes later, after whoever asked
+// had stopped watching.
+func (s *Server) oneBackupJob(what string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.backupJobMu.Lock()
+		running := s.backupJob
+		if running == "" {
+			s.backupJob = what
+		}
+		s.backupJobMu.Unlock()
+		if running != "" {
+			writeError(w, http.StatusConflict, fmt.Sprintf("%s is already running on this machine; wait for it to finish, then try again", running))
+			return
+		}
+		defer func() {
+			s.backupJobMu.Lock()
+			s.backupJob = ""
+			s.backupJobMu.Unlock()
+		}()
+		h(w, r)
+	}
 }
 
 func (s *Server) handleInstallList(w http.ResponseWriter, r *http.Request) {
