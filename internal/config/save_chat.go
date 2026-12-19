@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -99,20 +100,33 @@ func (p *ChatPatch) validate() error {
 }
 
 // checkAuditLogPath holds audit_log, when it comes from the dashboard, to a
-// file that is only ever an audit log.
+// .jsonl file inside ~/.homebutler, where the default one lives.
 //
 // The audit log is appended to with what Telegram users sent — tool
 // arguments, error text — by a process that may run as root. Pointed at
 // ~/.bashrc, a line holding $(…) in an argument would run at the next login,
 // and the dashboard token would have become a way to run a command, which is
-// what keeping exec rules out of the dashboard is for. A .jsonl name is not
-// one any shell, cron or ssh reads.
+// what keeping exec rules out of the dashboard is for. A .jsonl name alone
+// still let it write anywhere the process can, so the directory is
+// homebutler's own as well.
 func checkAuditLogPath(path string) error {
-	if !strings.HasPrefix(path, "~/") && !filepath.IsAbs(path) {
-		return fmt.Errorf("chat.audit_log: %q is not an absolute path; start it with / or ~/", path)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return errors.New("chat.audit_log: the home directory is unknown, so the audit log cannot be placed under ~/.homebutler")
 	}
-	if filepath.Ext(path) != ".jsonl" || strings.ContainsAny(path, "\n\r\x00") {
-		return fmt.Errorf("chat.audit_log: %q has to be a .jsonl file; the dashboard does not point the audit log at any other kind of file", path)
+	state := filepath.Join(home, ".homebutler")
+	refuse := fmt.Errorf("chat.audit_log: %q has to be a .jsonl file inside ~/.homebutler, such as ~/.homebutler/chat/audit.jsonl", path)
+
+	abs := path
+	if strings.HasPrefix(path, "~/") {
+		abs = filepath.Join(home, path[2:])
+	}
+	if !filepath.IsAbs(abs) || strings.ContainsAny(path, "\n\r\x00") || filepath.Ext(abs) != ".jsonl" {
+		return refuse
+	}
+	rel, err := filepath.Rel(state, filepath.Clean(abs))
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return refuse
 	}
 	return nil
 }

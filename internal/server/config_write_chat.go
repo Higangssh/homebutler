@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/Higangssh/homebutler/internal/config"
 )
@@ -86,6 +87,10 @@ type chatRequest struct {
 	// MaxRisk is decoded only to be refused by name. Dropped silently, a
 	// request to raise it would be answered "saved".
 	MaxRisk json.RawMessage `json:"max_risk,omitempty"`
+	// Confirm is needed when the save sends conversations somewhere new,
+	// changes whether logs go to the model, or lets a new user in. Only a
+	// JSON true counts.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 type chatModelInput struct {
@@ -147,30 +152,73 @@ func decodeChat(w http.ResponseWriter, r *http.Request, dst *chatRequest) bool {
 	return true
 }
 
-// chatNotices says what a save means beyond the values: who can now talk to
-// the machine, and where its logs can now go.
-func chatNotices(cfg *config.Config, p *config.ChatPatch) (notices, logged []string) {
+// chatConfirmReasons lists what about a chat save needs confirm=true, judged
+// against cfg, the file as it is on disk.
+//
+// Each of these moves something off the machine or lets someone new in: a
+// new provider or base_url sends every conversation, and the tool results in
+// it, to a different service; local flipping decides whether container logs
+// go to the model; and a user added to allowed_users can use the chat up to
+// max_risk at once. The same confirm=true a guest shutdown needs, so a form
+// cannot do any of it as a side effect of a save about something else.
+// Removing a user, or the model, takes nothing away from the machine and
+// needs none.
+func chatConfirmReasons(cfg *config.Config, p *config.ChatPatch) []string {
+	var out []string
 	if p.AllowedUsers != nil {
 		for _, id := range *p.AllowedUsers {
 			if !slices.Contains(cfg.Chat.AllowedUsers, id) {
-				logged = append(logged, fmt.Sprintf("chat: Telegram user %d added to allowed_users", id))
-				notices = append(notices, fmt.Sprintf("Telegram user %d can now use the chat, up to max_risk %s.", id, cfg.Chat.Risk()))
+				out = append(out, fmt.Sprintf("chat.allowed_users: Telegram user %d can then use the chat, up to max_risk %s", id, cfg.Chat.Risk()))
 			}
 		}
 	}
-	if m := p.Model; m != nil && m.LocalSet && m.Local != nil && *m.Local {
-		base := ""
-		if cfg.Chat.Model != nil {
-			base = cfg.Chat.Model.BaseURL
-		}
-		if m.BaseURL != nil {
-			base = *m.BaseURL
-		}
-		if !config.LocalAddress(base) {
-			notices = append(notices, "chat.model.local is true, so container logs can be sent to the model, and its address does not look like this machine or this network. Check it is hardware you control.")
+
+	m := p.Model
+	if m == nil || m.Remove {
+		return out
+	}
+	var before config.ChatModelConfig
+	if cfg.Chat.Model != nil {
+		before = *cfg.Chat.Model
+	}
+	after := before
+	if m.Provider != nil {
+		after.Provider = *m.Provider
+	}
+	if m.BaseURL != nil {
+		after.BaseURL = *m.BaseURL
+	}
+	if m.LocalSet {
+		after.Local = m.Local
+	}
+	if after.Provider != before.Provider {
+		out = append(out, fmt.Sprintf("chat.model.provider: conversations would go to %s", describeProvider(after.Provider)))
+	}
+	if after.BaseURL != before.BaseURL {
+		out = append(out, fmt.Sprintf("chat.model.base_url: conversations would go to %s", describeURL(after.BaseURL, after.Provider)))
+	}
+	if cfg.Chat.Model != nil && before.IsLocal() != after.IsLocal() {
+		if after.IsLocal() {
+			out = append(out, "chat.model.local: the model would be treated as local, so container logs can be sent to it")
+		} else {
+			out = append(out, "chat.model.local: the model would be treated as hosted, so it stops being sent container logs")
 		}
 	}
-	return notices, logged
+	return out
+}
+
+func describeProvider(p string) string {
+	if p == "" {
+		return "no provider"
+	}
+	return p
+}
+
+func describeURL(u, provider string) string {
+	if u == "" {
+		return provider + "'s own API"
+	}
+	return u
 }
 
 func (s *Server) handleSaveChat(w http.ResponseWriter, r *http.Request) {
@@ -189,14 +237,19 @@ func (s *Server) handleSaveChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	notices, logged := chatNotices(s.config(), p)
-	// The chat runs inside watch start, and on its own as homebutler chat;
-	// both read the config when they start.
-	if !s.applySave(w, req.Revision, patch, []string{"watch", "chat"}, notices...) {
+	reasons, ok := s.confirmAgainstDisk(w, req.Revision, req.Confirm, func(onDisk *config.Config) []string {
+		return chatConfirmReasons(onDisk, p)
+	})
+	if !ok {
 		return
 	}
-	for _, line := range logged {
-		log.Print(line)
+	// The chat runs inside watch start, and on its own as homebutler chat;
+	// both read the config when they start.
+	if !s.applySave(w, req.Revision, patch, []string{"watch", "chat"}, reasons...) {
+		return
+	}
+	for _, line := range reasons {
+		log.Print("config: " + line)
 	}
 }
 
@@ -234,5 +287,16 @@ func (s *Server) demoSaveChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, saveResponse{Saved: true, Revision: demoRevision, RestartNeeded: []string{"watch", "chat"}})
+	// The demo holds to the confirm rule against the settings it shows.
+	demo := demoChatSettings()
+	shown := &config.Config{Chat: config.ChatConfig{
+		AllowedUsers: demo.AllowedUsers,
+		Model:        &config.ChatModelConfig{Provider: demo.Model.Provider, Model: demo.Model.Model, BaseURL: demo.Model.BaseURL},
+	}}
+	reasons := chatConfirmReasons(shown, p)
+	if len(reasons) > 0 && !req.Confirm {
+		writeError(w, http.StatusBadRequest, strings.Join(reasons, "; ")+". Send confirm=true to say that is what you meant")
+		return
+	}
+	writeJSON(w, saveResponse{Saved: true, Revision: demoRevision, RestartNeeded: []string{"watch", "chat"}, Notices: reasons})
 }

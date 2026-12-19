@@ -36,7 +36,7 @@ func TestChatSaveKeepsCommentsUnknownKeysAndMaxRisk(t *testing.T) {
 	}})
 	got := readFile(t, path)
 	want := strings.NewReplacer(
-		"  allowed_users: [111, 222]   # me and my partner\n", "  allowed_users:\n    - 111\n    - 333\n",
+		"  allowed_users: [111, 222]   # me and my partner\n", "  allowed_users: [111, 333]   # me and my partner\n",
 		"    model: gpt-4o-mini\n", "    model: gpt-4.1-mini\n",
 		`    at: "08:00"`, `    at: "07:30"`,
 	).Replace(chatFile)
