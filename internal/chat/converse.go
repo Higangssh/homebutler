@@ -49,8 +49,11 @@ const (
 	// historyCut ends a result cut for the conversation history. Tool
 	// results are data to the model, so it states facts and gives no
 	// order: the cut came after the answer was written, and the tool
-	// can be called again.
-	historyCut = " … (this stored copy is shortened; the rest was read when the answer above was written, and the tool can be called again for the rest)"
+	// can be called again. A result already cut before the model read
+	// it keeps sentCut after this, so "as it was sent" stays true.
+	historyCut = " … (this stored copy is shortened; the rest of the result as it was sent was read when the answer that followed this result was written, and the tool can be called again for it)"
+	// sentCut ends a result too long to send to the model whole.
+	sentCut = " … (cut: the result was longer than the model is sent)"
 	// bytesPerToken is how a request's size is estimated before it is
 	// sent. JSON in English runs nearer four bytes a token; three makes
 	// the estimate err large.
@@ -192,14 +195,16 @@ func (m *memory) fit(c *conversation, room int) {
 	for _, t := range c.turns {
 		size += turnSize(t)
 	}
-	for len(c.turns) > 0 && size > room {
-		if len(c.turns) == 1 && c.older != nil {
-			size += turnSize(c.older) - turnSize(c.turns[0])
-			c.turns[0], c.older = c.older, nil
-			continue
-		}
+	for len(c.turns) > 1 && size > room {
 		size -= turnSize(c.turns[0])
 		c.turns = c.turns[1:]
+	}
+	if len(c.turns) == 1 && size > room && c.older != nil {
+		size = turnSize(c.older)
+		c.turns[0], c.older = c.older, nil
+	}
+	if size > room {
+		c.turns = nil
 	}
 	if len(c.turns) == 0 {
 		c.older = nil
@@ -301,7 +306,7 @@ func (b *Bot) forModel(result any, limit int) string {
 	}
 	s := string(raw)
 	if len(s) > limit {
-		s = clipBytes(s, limit) + " … (cut: the result was longer than the model is sent)"
+		s = clipBytes(s, limit) + sentCut
 	}
 	return s
 }
@@ -341,13 +346,17 @@ func clipBytes(s string, n int) string {
 func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
 // clipResults is outcomes with each result longer than n cut to n bytes
-// and marked as cut for the conversation history.
+// and marked as cut for the conversation history. A result the model was
+// sent already cut keeps saying so.
 func clipResults(outcomes []toolOutcome, n int) []toolOutcome {
 	out := make([]toolOutcome, len(outcomes))
 	for i, o := range outcomes {
 		out[i] = o
 		if len(o.content) > n {
 			out[i].content = clipBytes(o.content, n) + historyCut
+			if strings.HasSuffix(o.content, sentCut) {
+				out[i].content += sentCut
+			}
 		}
 	}
 	return out
