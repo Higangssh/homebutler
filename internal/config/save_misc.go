@@ -173,18 +173,18 @@ func checkBackupTarget(current []byte, p *BackupPatch) error {
 func miscEdits(p Patch) ([]edit, []removal) {
 	var edits []edit
 	var removals []removal
-	set := func(path []step, value *string, write func(string) string) {
+	set := func(path []step, value *string) {
 		switch {
 		case value == nil:
 		case *value == "":
 			removals = append(removals, removal{path: path})
 		default:
-			edits = append(edits, edit{path: path, value: write(*value)})
+			edits = append(edits, textEdit(path, *value))
 		}
 	}
 
 	if b := p.Backup; b != nil {
-		set([]step{mapKey("backup"), mapKey("dir")}, b.Dir, quoteIfNeeded)
+		set([]step{mapKey("backup"), mapKey("dir")}, b.Dir)
 		if b.Dir != nil {
 			// backup_dir is the older spelling. Left beside backup.dir it is
 			// ignored, and the moment backup.dir is cleared it would quietly
@@ -194,14 +194,14 @@ func miscEdits(p Patch) ([]edit, []removal) {
 		if b.MaxArchives != nil {
 			edits = append(edits, edit{path: []step{mapKey("backup"), mapKey("retention"), mapKey("max_archives")}, value: strconv.Itoa(*b.MaxArchives)})
 		}
-		set([]step{mapKey("backup"), mapKey("retention"), mapKey("max_bytes")}, b.MaxBytes, quoteIfNeeded)
+		set([]step{mapKey("backup"), mapKey("retention"), mapKey("max_bytes")}, b.MaxBytes)
 	}
 
 	if d := p.Doctor; d != nil {
 		if d.ImageUpdates != nil {
 			edits = append(edits, edit{path: []step{mapKey("doctor"), mapKey("image_updates"), mapKey("enabled")}, value: strconv.FormatBool(*d.ImageUpdates)})
 		}
-		set([]step{mapKey("doctor"), mapKey("image_updates"), mapKey("cache_ttl")}, d.CacheTTL, quoteIfNeeded)
+		set([]step{mapKey("doctor"), mapKey("image_updates"), mapKey("cache_ttl")}, d.CacheTTL)
 	}
 
 	if p.Certificates != nil {
@@ -225,7 +225,7 @@ func proxmoxTLSEdits(e ProxmoxPatch, item func(key, value string) edit) ([]edit,
 		case *f.value == "":
 			removals = append(removals, removal{path: append(append([]step{}, at...), mapKey(f.key))})
 		default:
-			edits = append(edits, item(f.key, quoteIfNeeded(*f.value)))
+			edits = append(edits, textEdit(append(append([]step{}, at...), mapKey(f.key)), *f.value))
 		}
 	}
 	if e.Insecure != nil {
