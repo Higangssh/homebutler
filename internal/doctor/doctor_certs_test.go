@@ -459,7 +459,7 @@ func TestUnreachableProxmoxIsNotReportedTwice(t *testing.T) {
 		t.Fatalf("a Proxmox endpoint already reported unreachable got a second finding: %+v", r.Findings)
 	}
 	checkCertificates(r, []CertProbe{probe}, time.Now(), map[string]bool{})
-	if len(r.Findings) != 1 || r.Findings[0].Detail != "No answer within 5 seconds." {
+	if len(r.Findings) != 1 || r.Findings[0].Detail != "No certificate could be read from :." {
 		t.Fatalf("a reachable Proxmox endpoint whose TLS failed was not reported: %+v", r.Findings)
 	}
 }

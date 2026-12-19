@@ -69,7 +69,9 @@ func doctorSettingsOf(cfg *config.Config) doctorSettings {
 }
 
 type backupRequest struct {
-	Revision  string                `json:"revision"`
+	Revision string `json:"revision"`
+	// Confirm is needed to move the folder while retention is on.
+	Confirm   bool                  `json:"confirm,omitempty"`
 	Dir       *string               `json:"dir,omitempty"`
 	Retention *backupRetentionInput `json:"retention,omitempty"`
 }
@@ -116,9 +118,21 @@ func (s *Server) handleSaveBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "nothing to change")
 		return
 	}
+	// A folder that is refused outright is said so before anything asks
+	// for a confirm that would not help.
+	if err := patch.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	notices, ok := s.confirmAgainstDisk(w, req.Revision, req.Confirm, func(onDisk *config.Config) []string {
+		return backupDirMoves(onDisk, patch.Backup)
+	})
+	if !ok {
+		return
+	}
 	// backup reads the config each time it runs, from cron or by hand, so
 	// nothing waits for a restart.
-	s.applySave(w, req.Revision, patch, nil)
+	s.applySave(w, req.Revision, patch, nil, notices...)
 }
 
 func (s *Server) handleSaveDoctor(w http.ResponseWriter, r *http.Request) {
@@ -136,33 +150,69 @@ func (s *Server) handleSaveDoctor(w http.ResponseWriter, r *http.Request) {
 }
 
 // proxmoxTrustChanges lists the endpoints a save would have trust a
-// certificate they did not trust before: insecure turned on, or a
-// fingerprint or CA file that is new. Any of them is a way to have the API
-// token accepted by a machine in the middle, so each needs the same
-// confirm=true a guest shutdown does. Turning insecure off, or clearing a pin
-// so the system's CAs decide again, does not.
+// certificate they did not trust before, judged on each endpoint as it will
+// be after the save against cfg, the file as it is on disk: insecure turned
+// on, a fingerprint or CA file that is new, or a pin or CA file cleared while
+// insecure stays on, which leaves nothing checked. Any of them is a way to
+// have the API token accepted by a machine in the middle, so each needs the
+// same confirm=true a guest shutdown does. Turning insecure off, or clearing
+// a pin so the system's CAs decide again, does not.
 func proxmoxTrustChanges(cfg *config.Config, endpoints []proxmoxEndpointInput) []string {
 	var out []string
 	for _, in := range endpoints {
 		if in.Remove {
 			continue
 		}
-		var current config.ProxmoxConfig
+		var before config.ProxmoxConfig
 		for _, p := range cfg.Proxmox {
 			if p.Name == in.Name {
-				current = p
+				before = p
 			}
 		}
+		after := before
+		if in.Insecure != nil {
+			after.Insecure = *in.Insecure
+		}
+		if in.Fingerprint != nil {
+			after.Fingerprint = *in.Fingerprint
+		}
+		if in.CAFile != nil {
+			after.CAFile = *in.CAFile
+		}
+		unchecked := func(p config.ProxmoxConfig) bool { return p.Insecure && p.Fingerprint == "" && p.CAFile == "" }
 		switch {
-		case in.Insecure != nil && *in.Insecure && !current.Insecure:
+		case after.Insecure && !before.Insecure:
 			out = append(out, fmt.Sprintf("%s: insecure: true sends the API token to whatever answers at its address, without checking its certificate", in.Name))
-		case in.Fingerprint != nil && *in.Fingerprint != "" && *in.Fingerprint != current.Fingerprint:
+		case after.Fingerprint != "" && after.Fingerprint != before.Fingerprint:
 			out = append(out, fmt.Sprintf("%s: the new fingerprint makes the API token go to whichever machine holds that certificate", in.Name))
-		case in.CAFile != nil && *in.CAFile != "" && *in.CAFile != current.CAFile:
+		case after.CAFile != "" && after.CAFile != before.CAFile:
 			out = append(out, fmt.Sprintf("%s: the new ca_file makes the API token go to any machine with a certificate that CA signed", in.Name))
+		case unchecked(after) && !unchecked(before):
+			out = append(out, fmt.Sprintf("%s: with insecure: true still set, removing the pin leaves the certificate unchecked, so the API token goes to whatever answers at its address", in.Name))
 		}
 	}
 	return out
+}
+
+// backupDirMoves says what changing the backup folder means while retention
+// is on, judged against the file on disk: the next backup prunes the new
+// folder, and archives left in the old one are no longer counted or kept.
+func backupDirMoves(onDisk *config.Config, p *config.BackupPatch) []string {
+	if p.Dir == nil {
+		return nil
+	}
+	after := *onDisk
+	after.Backup.Dir, after.BackupDir = *p.Dir, ""
+	if p.MaxArchives != nil {
+		after.Backup.Retention.MaxArchives = *p.MaxArchives
+	}
+	if p.MaxBytes != nil {
+		after.Backup.Retention.MaxBytes = *p.MaxBytes
+	}
+	if after.ResolveBackupDir() == onDisk.ResolveBackupDir() || after.Backup.Retention.IsZero() {
+		return nil
+	}
+	return []string{fmt.Sprintf("backup.dir: retention is on, so the next backup deletes the oldest archives in %s, and the ones in %s stop being counted", after.ResolveBackupDir(), onDisk.ResolveBackupDir())}
 }
 
 func demoBackupSettings() backupSettings {
@@ -179,6 +229,12 @@ func demoDoctorSettings() doctorSettings {
 func (s *Server) demoSaveBackup(w http.ResponseWriter, r *http.Request) {
 	var req backupRequest
 	if !decodeSave(w, r, &req) {
+		return
+	}
+	// The demo folder has retention on, so moving it needs the confirm a
+	// real one would.
+	if req.Dir != nil && !req.Confirm && req.Revision == demoRevision {
+		writeError(w, http.StatusBadRequest, "backup.dir: retention is on, so the next backup deletes the oldest archives in the new folder. Send confirm=true to say that is what you meant")
 		return
 	}
 	s.demoValidate(w, req.Revision, config.Patch{Backup: req.patch()})

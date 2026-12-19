@@ -1,6 +1,8 @@
 package config
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +40,10 @@ experimental:
 `
 
 func TestBackupDoctorAndCertificatesRoundTrip(t *testing.T) {
-	dir := t.TempDir()
+	// Clearing backup.dir goes back to ~/.homebutler/backups, which retention
+	// then looks at; a real one on this machine is not this test's business.
+	t.Setenv("HOME", backupTempDir(t))
+	dir := backupTempDir(t)
 	path := writeSaveFixture(t, miscFile)
 	saveOne(t, path, Patch{
 		Backup:       &BackupPatch{Dir: miscStr(dir), MaxArchives: miscInt(14), MaxBytes: miscStr("20GB")},
@@ -76,13 +81,11 @@ func TestBackupDoctorAndCertificatesRoundTrip(t *testing.T) {
 // Retention deletes the oldest .tar.gz files in the directory, whoever wrote
 // them.
 func TestBackupDirWithSomebodyElsesArchivesIsRefused(t *testing.T) {
-	dir := t.TempDir()
+	dir := backupTempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "photos-2019.tar.gz"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "backup_20261201-030000.tar.gz"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeArchive(t, dir, "backup_2026-12-01_030000.000", true)
 	path := writeSaveFixture(t, miscFile)
 	err := miscSaveErr(t, path, Patch{Backup: &BackupPatch{Dir: miscStr(dir), MaxArchives: miscInt(3)}})
 	if err == nil || !strings.Contains(err.Error(), "photos-2019.tar.gz") {
@@ -127,6 +130,12 @@ func TestMiscPatchRefusesWhatValidateWould(t *testing.T) {
 		field string
 	}{
 		{Patch{Backup: &BackupPatch{Dir: miscStr("backups")}}, "backup.dir"},
+		{Patch{Backup: &BackupPatch{Dir: miscStr("~/backups")}}, "backup.dir"},
+		{Patch{Proxmox: []ProxmoxPatch{{Name: "pve", CAFile: miscStr("~/ca.pem")}}}, "proxmox[pve].ca_file"},
+		{Patch{Certificates: &[]string{"169.254.169.254:80"}}, "certificates[0]"},
+		{Patch{Certificates: &[]string{"[fe80::1]:443"}}, "certificates[0]"},
+		{Patch{Certificates: &[]string{"[fd00:ec2::254]:80"}}, "certificates[0]"},
+		{Patch{Certificates: &[]string{"metadata.google.internal"}}, "certificates[0]"},
 		{Patch{Backup: &BackupPatch{MaxArchives: miscInt(-1)}}, "backup.retention.max_archives"},
 		{Patch{Backup: &BackupPatch{MaxBytes: miscStr("NaNGB")}}, "backup.retention.max_bytes"},
 		{Patch{Backup: &BackupPatch{MaxBytes: miscStr("9EiB")}}, "backup.retention.max_bytes"},
@@ -145,6 +154,103 @@ func TestMiscPatchRefusesWhatValidateWould(t *testing.T) {
 		}
 		if readFile(t, path) != miscFile {
 			t.Errorf("%s: the file changed", tc.field)
+		}
+	}
+}
+
+// backupTempDir is a folder backup.dir accepts on every platform: t.TempDir
+// is under /var on macOS, which is refused.
+func backupTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "homebutler-backup-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// writeArchive lays an archive out the way backup.Run does: a directory named
+// after the archive, tarred and gzipped, with manifest.json inside it after
+// the volume archives.
+func writeArchive(t *testing.T, dir, name string, manifest bool) {
+	t.Helper()
+	f, err := os.Create(filepath.Join(dir, name+".tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	files := map[string]string{name + "/web/data.tar.gz": "volume"}
+	order := []string{name + "/web/data.tar.gz"}
+	if manifest {
+		files[name+"/manifest.json"] = `{"version":"1"}`
+		order = append(order, name+"/manifest.json")
+	}
+	for _, p := range order {
+		if err := tw.WriteHeader(&tar.Header{Name: p, Mode: 0o644, Size: int64(len(files[p])), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(files[p])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A name is something anybody can give a file. Only an archive with backup's
+// manifest in it is taken for one of backup's.
+func TestRetentionTrustsOnlyArchivesWithAManifest(t *testing.T) {
+	dir := backupTempDir(t)
+	writeArchive(t, dir, "backup_2026-12-01_030000.000", true)
+	writeArchive(t, dir, "backup_2026-04-04_1711", true) // an older stamp layout
+	path := writeSaveFixture(t, miscFile)
+	saveOne(t, path, Patch{Backup: &BackupPatch{Dir: miscStr(dir), MaxArchives: miscInt(3)}})
+
+	writeArchive(t, dir, "backup_2026-12-02_030000.000", false)
+	if err := os.WriteFile(filepath.Join(dir, "backup_photos.tar.gz"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := miscSaveErr(t, path, Patch{Backup: &BackupPatch{MaxArchives: miscInt(2)}})
+	if err == nil || !strings.Contains(err.Error(), "backup_2026-12-02_030000.000.tar.gz") || !strings.Contains(err.Error(), "backup_photos.tar.gz") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBackupDirRefusesWhatIsNotABackupFolder(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, dir := range []string{"/", "/etc", "/etc/homebutler", "/usr/local/backups", "/var", "/var/lib", "/root", "/boot",
+		"/proc", "/System/Library", home, filepath.Join(home, ".ssh"), filepath.Join(home, ".config", "backups"), "/tmp/../etc"} {
+		if err := checkBackupDir(dir); err == nil {
+			t.Errorf("%s was accepted", dir)
+		}
+	}
+	for _, dir := range []string{"/srv/backups", "/mnt/nas/homebutler", "/var/backups", "/var/backups/homebutler", "/var/lib/homebutler/backups",
+		filepath.Join(home, ".homebutler", "backups"), filepath.Join(home, "backups")} {
+		if err := checkBackupDir(dir); err != nil {
+			t.Errorf("%s was refused: %v", dir, err)
+		}
+	}
+}
+
+func TestMetadataHostsAreRefusedAndLANIsNot(t *testing.T) {
+	for _, entry := range []string{"169.254.169.254", "169.254.0.1:443", "[fe80::1]:443", "[fd00:ec2::254]:80", "metadata.google.internal:80", "METADATA.google.internal."} {
+		if _, _, err := CertificateEndpoint(entry); err == nil {
+			t.Errorf("%s was accepted", entry)
+		}
+	}
+	for _, entry := range []string{"127.0.0.1:443", "localhost:8443", "192.168.1.10:443", "10.0.0.2", "[::1]:443", "home.example.com"} {
+		if _, _, err := CertificateEndpoint(entry); err != nil {
+			t.Errorf("%s was refused: %v", entry, err)
 		}
 	}
 }

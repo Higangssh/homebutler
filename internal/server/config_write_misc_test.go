@@ -57,8 +57,15 @@ func miscPut(t *testing.T, srv *Server, route, fields string) *httptest.Response
 
 func TestSavingBackupAndDoctorSettings(t *testing.T) {
 	srv, _ := miscServer(t, "test-token")
-	dir := t.TempDir()
-	if w := miscPut(t, srv, "/api/config/backup", fmt.Sprintf(`"dir":%q,"retention":{"max_archives":7,"max_bytes":"5GB"}`, dir)); w.Code != http.StatusOK {
+	dir, err := os.MkdirTemp("/tmp", "homebutler-backup-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if w := miscPut(t, srv, "/api/config/backup", fmt.Sprintf(`"dir":%q,"retention":{"max_archives":7,"max_bytes":"5GB"}`, dir)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "confirm=true") {
+		t.Fatalf("moving the folder with retention on, unconfirmed: got %d: %s", w.Code, w.Body)
+	}
+	if w := miscPut(t, srv, "/api/config/backup", fmt.Sprintf(`"confirm":true,"dir":%q,"retention":{"max_archives":7,"max_bytes":"5GB"}`, dir)); w.Code != http.StatusOK {
 		t.Fatalf("backup: got %d: %s", w.Code, w.Body)
 	}
 	if w := miscPut(t, srv, "/api/config/doctor", `"image_updates":{"enabled":false,"cache_ttl":"1h"},"certificates":["home.example.com","nas.lan:8443"]`); w.Code != http.StatusOK {
@@ -193,5 +200,98 @@ func TestDemoMiscSavesValidate(t *testing.T) {
 	}
 	if w := do(t, srv, "PUT", "/api/config/backup", fmt.Sprintf(`{"revision":%q,"retention":{"max_archives":3}}`, demoRevision)); w.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+}
+
+// The trust check reads the file on disk. serve's copy can be older than the
+// file the page was built from, and judged against it a change already in the
+// file looked new, and one undone in the file looked like nothing.
+func TestProxmoxTrustIsJudgedAgainstTheFileOnDisk(t *testing.T) {
+	srv, path := miscServer(t, "test-token")
+	onDisk := strings.Replace(miscConfigFile, "    token: secret\n", "    token: secret\n    insecure: true\n", 1)
+	if err := os.WriteFile(path, []byte(onDisk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Already insecure on disk: nothing new is trusted.
+	if w := miscPut(t, srv, "/api/config/proxmox", `"endpoints":[{"name":"pve","insecure":true,"timeout":"20s"}]`); w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+
+	// And the reverse: serve's copy says insecure, the file does not.
+	srv2, path2 := miscServer(t, "test-token")
+	insecure := strings.Replace(miscConfigFile, "    token: secret\n", "    token: secret\n    insecure: true\n", 1)
+	if err := os.WriteFile(path2, []byte(insecure), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv2.cfg.Store(cfg)
+	if err := os.WriteFile(path2, []byte(miscConfigFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := miscPut(t, srv2, "/api/config/proxmox", `"endpoints":[{"name":"pve","insecure":true}]`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "confirm=true") {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+	_ = srv
+}
+
+func TestClearingThePinWhileInsecureNeedsConfirm(t *testing.T) {
+	srv, path := miscServer(t, "test-token")
+	fp := strings.Repeat("ab:", 31) + "ab"
+	pinned := strings.Replace(miscConfigFile, "    token: secret\n", "    token: secret\n    insecure: true\n    fingerprint: "+fp+"\n", 1)
+	if err := os.WriteFile(path, []byte(pinned), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := miscPut(t, srv, "/api/config/proxmox", `"endpoints":[{"name":"pve","fingerprint":""}]`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unchecked") {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+	// Clearing both is lowering nothing: the system's CAs decide again.
+	if w := miscPut(t, srv, "/api/config/proxmox", `"endpoints":[{"name":"pve","fingerprint":"","insecure":false}]`); w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+}
+
+func TestMovingTheBackupFolderWithoutRetentionNeedsNoConfirm(t *testing.T) {
+	srv, _ := miscServer(t, "test-token")
+	if w := miscPut(t, srv, "/api/config/backup", `"dir":"/srv/homebutler-backups"`); w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+}
+
+// A dashboard with a token answers nothing without it, the settings included.
+func TestConfigIsNotServedWithoutTheToken(t *testing.T) {
+	srv, path := miscServer(t, "test-token")
+	withPaths := strings.Replace(miscConfigFile, "    token: secret\n", "    token: secret\n    ca_file: /etc/ssl/pve-root.pem\nbackup:\n  dir: /srv/secret-backups\n", 1)
+	if err := os.WriteFile(path, []byte(withPaths), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Store(cfg)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/config", nil))
+	if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "secret-backups") || strings.Contains(w.Body.String(), "pve-root") {
+		t.Fatalf("got %d: %s", w.Code, w.Body)
+	}
+}
+
+// A folder refused outright says why, rather than asking for a confirm that
+// would not help.
+func TestARefusedBackupFolderIsRefusedBeforeConfirm(t *testing.T) {
+	srv, path := miscServer(t, "test-token")
+	withRetention := miscConfigFile + "backup:\n  retention:\n    max_archives: 3\n"
+	if err := os.WriteFile(path, []byte(withRetention), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"/etc", "~/backups", "/"} {
+		w := miscPut(t, srv, "/api/config/backup", fmt.Sprintf(`"dir":%q`, dir))
+		if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "confirm") {
+			t.Errorf("%s: got %d %s", dir, w.Code, w.Body)
+		}
 	}
 }

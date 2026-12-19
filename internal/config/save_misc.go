@@ -1,9 +1,13 @@
 package config
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,8 +42,8 @@ func (p *DoctorPatch) isEmpty() bool {
 
 func (p *BackupPatch) validate() error {
 	if p.Dir != nil && *p.Dir != "" {
-		if !strings.HasPrefix(*p.Dir, "~/") && !filepath.IsAbs(*p.Dir) {
-			return fmt.Errorf("backup.dir: %q is not an absolute path; start it with / or ~/", *p.Dir)
+		if err := checkBackupDir(*p.Dir); err != nil {
+			return err
 		}
 	}
 	if p.MaxArchives != nil && *p.MaxArchives < 0 {
@@ -92,10 +96,12 @@ func validateProxmoxTLS(p ProxmoxPatch) error {
 	}
 	if p.CAFile != nil && *p.CAFile != "" {
 		path := *p.CAFile
-		if !strings.HasPrefix(path, "~/") && !filepath.IsAbs(path) {
-			return fmt.Errorf("%s.ca_file: %q is not an absolute path; start it with / or ~/", field, path)
+		// Absolute only: the Proxmox client opens ca_file as written, and a
+		// ~/ it does not expand would name a directory called ~.
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("%s.ca_file: %q is not an absolute path; start it with /", field, path)
 		}
-		info, err := os.Stat(expandHome(path))
+		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("%s.ca_file: %s is not a file on this machine", field, path)
 		}
@@ -145,7 +151,10 @@ func checkBackupTarget(current []byte, p *BackupPatch) error {
 	var foreign []string
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() && strings.HasSuffix(name, ".tar.gz") && !strings.HasPrefix(name, "backup_") {
+		if e.IsDir() || !strings.HasSuffix(name, ".tar.gz") {
+			continue
+		}
+		if !e.Type().IsRegular() || !IsHomebutlerArchive(filepath.Join(dir, name)) {
 			foreign = append(foreign, name)
 		}
 	}
@@ -157,7 +166,7 @@ func checkBackupTarget(current []byte, p *BackupPatch) error {
 	if len(shown) > 3 {
 		shown = shown[:3]
 	}
-	return fmt.Errorf("backup.dir: %s holds %d .tar.gz file(s) homebutler did not write (%s). Retention deletes the oldest .tar.gz files there, not only homebutler's; point backup.dir at a directory of its own",
+	return fmt.Errorf("backup.dir: %s holds %d .tar.gz file(s) that are not homebutler backups (%s). Retention deletes the oldest .tar.gz files there, not only homebutler's; point backup.dir at a directory of its own",
 		dir, len(foreign), strings.Join(shown, ", "))
 }
 
@@ -227,4 +236,126 @@ func proxmoxTLSEdits(e ProxmoxPatch, item func(key, value string) edit) ([]edit,
 		}
 	}
 	return edits, removals
+}
+
+// forbiddenBackupDirs are where a backup folder does not belong. Retention
+// deletes .tar.gz files in it and backup writes into it as whoever runs
+// homebutler, often root, so a folder the system owns is refused outright
+// rather than left to a confirm.
+var forbiddenBackupDirs = []string{
+	"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
+	"/boot", "/dev", "/proc", "/sys", "/run", "/root", "/var",
+	"/System", "/Library", "/private/etc", "/private/var",
+}
+
+// allowedUnderForbidden are the places inside those that are meant for this.
+var allowedUnderForbidden = []string{"/var/backups", "/var/lib/homebutler", "/private/var/backups", "/private/var/lib/homebutler"}
+
+// checkBackupDir refuses a backup folder that is not one.
+//
+// The path has to be absolute: backup opens it as written and never expands
+// a ~/, so ~/backups would have been a folder called ~ in whatever directory
+// backup ran from. Beyond that, the root, the system's own directories, the
+// home directory itself and the hidden directories in it — ~/.ssh, ~/.config
+// — are refused; ~/.homebutler, where the default lives, is not.
+func checkBackupDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("backup.dir: %q is not an absolute path; start it with /", dir)
+	}
+	clean := filepath.Clean(dir)
+	candidates := []string{clean}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
+		candidates = append(candidates, resolved)
+	}
+	home, _ := os.UserHomeDir()
+	for _, path := range candidates {
+		if reason := backupDirProblem(path, home); reason != "" {
+			return fmt.Errorf("backup.dir: %s is %s; choose a folder of its own, such as /srv/backups or %s", dir, reason, filepath.Join(home, ".homebutler", "backups"))
+		}
+	}
+	return nil
+}
+
+func backupDirProblem(path, home string) string {
+	if path == "/" {
+		return "the root of the filesystem"
+	}
+	for _, ok := range allowedUnderForbidden {
+		if within(path, ok) {
+			return ""
+		}
+	}
+	for _, sys := range forbiddenBackupDirs {
+		if within(path, sys) {
+			return "a directory the system owns"
+		}
+	}
+	if home == "" {
+		return ""
+	}
+	home = filepath.Clean(home)
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		if within(path, resolved) && !within(path, home) {
+			home = resolved
+		}
+	}
+	if path == home {
+		return "the home directory itself"
+	}
+	if within(path, filepath.Join(home, ".homebutler")) {
+		return ""
+	}
+	if rel, err := filepath.Rel(home, path); err == nil && !strings.HasPrefix(rel, "..") {
+		if first := strings.Split(rel, string(filepath.Separator))[0]; strings.HasPrefix(first, ".") {
+			return "a hidden directory in the home directory"
+		}
+	}
+	return ""
+}
+
+// within reports whether path is dir or inside it.
+func within(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+// archiveName is what backup names an archive: backup_ and its stamp. The
+// stamp's layout has changed between versions, so it is not matched exactly:
+// the manifest inside is what tells.
+var archiveName = regexp.MustCompile(`^backup_[0-9][0-9A-Za-z._-]*\.tar\.gz$`)
+
+// maxArchiveScan bounds how much of an archive is decompressed looking for
+// its manifest. tar puts the manifest wherever the directory listing put it,
+// so it can follow the volume archives; an archive whose manifest is past
+// this is treated as not homebutler's, which only ever refuses a save.
+const maxArchiveScan = 256 << 20
+
+// IsHomebutlerArchive reports whether the file at path is one backup wrote:
+// named backup_<stamp>.tar.gz, and holding backup_<stamp>/manifest.json. A
+// name alone is something anybody can give a file.
+func IsHomebutlerArchive(path string) bool {
+	name := filepath.Base(path)
+	if !archiveName.MatchString(name) {
+		return false
+	}
+	want := strings.TrimSuffix(name, ".tar.gz") + "/manifest.json"
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return false
+	}
+	defer gz.Close()
+	tr := tar.NewReader(io.LimitReader(gz, maxArchiveScan))
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			return false
+		}
+		if strings.TrimPrefix(h.Name, "./") == want && h.Typeflag == tar.TypeReg {
+			return true
+		}
+	}
 }

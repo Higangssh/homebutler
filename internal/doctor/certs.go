@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
@@ -134,7 +135,23 @@ func probeCertificates(targets []CertTarget, probe func(context.Context, CertTar
 // certDial opens the TCP connection. A variable so a test can serve a
 // certificate for a name on 127.0.0.1 and still dial by that name.
 var certDial = func(ctx context.Context, addr string) (net.Conn, error) {
-	return (&net.Dialer{Timeout: certDialTimeout}).DialContext(ctx, "tcp", addr)
+	return (&net.Dialer{Timeout: certDialTimeout, Control: refuseMetadata}).DialContext(ctx, "tcp", addr)
+}
+
+// errMetadata is a dial refused because the name resolved to a link-local or
+// metadata address. The config check refuses those written as addresses; a
+// name that resolves to one is caught here, after resolving.
+var errMetadata = errors.New("refused a link-local or metadata address")
+
+func refuseMetadata(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); ip != nil && config.MetadataIP(ip) {
+		return errMetadata
+	}
+	return nil
 }
 
 func handshake(ctx context.Context, addr string, config *tls.Config) (*tls.Conn, error) {
@@ -249,12 +266,16 @@ func opensslCommand(target CertTarget) string {
 	return "openssl s_client -connect " + addr + sni + " </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates"
 }
 
-// dialDetail is a failed probe's error as a finding's detail.
-func dialDetail(err error) string {
-	if errors.Is(err, errNoAnswer) {
-		return "No answer within " + strconv.Itoa(int(certDialTimeout.Seconds())) + " seconds."
-	}
-	return err.Error()
+// dialDetail is a failed probe's error as a finding's detail: the same
+// sentence whatever went wrong.
+//
+// The certificates list can be written from the dashboard, and doctor's
+// answer goes back to it. Telling a refused connection from a port that
+// answered without TLS, or from silence, would make the list a way to ask
+// what listens where on this machine's network. The openssl command in the
+// finding shows the reason to someone at the machine.
+func dialDetail(target CertTarget) string {
+	return "No certificate could be read from " + net.JoinHostPort(target.Host, target.Port) + "."
 }
 
 func upperFirst(s string) string {

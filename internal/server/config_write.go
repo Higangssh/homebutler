@@ -518,13 +518,21 @@ func (s *Server) handleSaveProxmox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	trust := proxmoxTrustChanges(s.config(), req.Endpoints)
-	if len(trust) > 0 && !req.Confirm {
-		writeError(w, http.StatusBadRequest, strings.Join(trust, "; ")+". Send confirm=true to say that is what you meant")
+	patch := req.patch()
+	if err := patch.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Judged against the file on disk, not serve's copy of it, which can be
+	// older than the file the page was built from.
+	trust, ok := s.confirmAgainstDisk(w, req.Revision, req.Confirm, func(onDisk *config.Config) []string {
+		return proxmoxTrustChanges(onDisk, req.Endpoints)
+	})
+	if !ok {
 		return
 	}
 
-	if !s.applySave(w, req.Revision, req.patch(), []string{"watch"}, trust...) {
+	if !s.applySave(w, req.Revision, patch, []string{"watch"}, trust...) {
 		return
 	}
 	for _, line := range trust {
