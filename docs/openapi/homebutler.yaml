@@ -1481,17 +1481,33 @@ paths:
                 type: object
                 required:
                   - latest
+                  - apps
                 properties:
                   latest:
+                    description: The newest record of any app.
                     oneOf:
                       - $ref: '#/components/schemas/DrillRecord'
                       - type: 'null'
+                  apps:
+                    type: array
+                    description: Each app's newest record, newest first. This is the verdict, as `doctor` reads it. A drill of every app writes one record per app, so `latest` is only the app drilled last, and an earlier app that failed in the same run is here.
+                    items:
+                      $ref: '#/components/schemas/DrillRecord'
               example:
                 latest:
-                  app: gitea
+                  app: uptime-kuma
                   archive: /home/you/backups/backup_2026-10-25_115840.971.tar.gz
                   passed: true
-                  at: '2026-10-25T12:03:10Z'
+                  at: '2026-10-25T12:03:40Z'
+                apps:
+                  - app: uptime-kuma
+                    archive: /home/you/backups/backup_2026-10-25_115840.971.tar.gz
+                    passed: true
+                    at: '2026-10-25T12:03:40Z'
+                  - app: gitea
+                    archive: /home/you/backups/backup_2026-10-25_115840.971.tar.gz
+                    passed: false
+                    at: '2026-10-25T12:03:10Z'
         '400':
           description: '`?server=` was given. The record is read from this machine only.'
           content:

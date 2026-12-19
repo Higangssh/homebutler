@@ -95,6 +95,45 @@ func LatestDrill(records []DrillRecord) (DrillRecord, bool) {
 	return records[0], true
 }
 
+// LatestPerApp returns each app's newest record, newest first, skipping any
+// record whose time does not read as a time.
+//
+// The newest record alone is not the verdict. A drill of every app writes one
+// record per app, so the newest is whichever app went last: an earlier app
+// that failed in the same run would be hidden behind one that passed. Each
+// app's own latest record is what says whether that app comes back.
+func LatestPerApp(records []DrillRecord) []DrillRecord {
+	type dated struct {
+		rec DrillRecord
+		at  time.Time
+	}
+	newest := map[string]dated{}
+	for _, rec := range records {
+		at, ok := ParseDrillTime(rec)
+		if !ok {
+			continue
+		}
+		if cur, seen := newest[rec.App]; !seen || at.After(cur.at) {
+			newest[rec.App] = dated{rec, at}
+		}
+	}
+	all := make([]dated, 0, len(newest))
+	for _, d := range newest {
+		all = append(all, d)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if !all[i].at.Equal(all[j].at) {
+			return all[i].at.After(all[j].at)
+		}
+		return all[i].rec.App < all[j].rec.App
+	})
+	out := make([]DrillRecord, len(all))
+	for i, d := range all {
+		out[i] = d.rec
+	}
+	return out
+}
+
 // ParseDrillTime reads a record's timestamp.
 func ParseDrillTime(rec DrillRecord) (time.Time, bool) {
 	t, err := time.Parse(time.RFC3339, rec.At)

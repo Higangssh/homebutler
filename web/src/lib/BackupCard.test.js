@@ -238,4 +238,28 @@ describe('the backup card', () => {
     const tile = screen.getByText('Last drill').parentElement;
     expect(tile.textContent).not.toContain('NaN');
   });
+
+  // The tile judges the way doctor does: each app's own latest record. The
+  // newest alone would call a run where one app failed before another passed
+  // a pass.
+  it("says a drill failed when any app's latest record failed", async () => {
+    getLatestDrill.mockResolvedValue({
+      latest: { app: 'uptime-kuma', archive: two[1].path, passed: true, at: hoursAgo(1) },
+      apps: [
+        { app: 'uptime-kuma', archive: two[1].path, passed: true, at: hoursAgo(1) },
+        { app: 'gitea', archive: two[1].path, passed: false, at: hoursAgo(1.01) },
+        { app: 'vaultwarden', archive: two[1].path, passed: true, at: hoursAgo(1.02) },
+      ],
+    });
+    getBackups.mockResolvedValue(two);
+    getConfig.mockResolvedValue(settings);
+    render(BackupCard, { canAct: true });
+    const tile = await vi.waitFor(() => {
+      const t = screen.getByText('Last drill').parentElement;
+      expect(t.textContent).toContain('3 apps');
+      return t;
+    });
+    expect(within(tile).getByText('Failed')).toBeTruthy();
+    expect(tile.textContent).toContain('1 failed: gitea');
+  });
 });

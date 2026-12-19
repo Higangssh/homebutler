@@ -30,8 +30,13 @@ func (s *Server) handleBackupList(w http.ResponseWriter, r *http.Request) {
 
 // latestDrillResponse wraps the record so "never drilled" is a field that is
 // null rather than an empty body, which every client would read differently.
+//
+// Apps is each app's own newest record, newest first. It is the verdict:
+// a drill of every app writes one record per app, so Latest is only the app
+// that went last, and an earlier failure in the same run is in Apps.
 type latestDrillResponse struct {
-	Latest *backup.DrillRecord `json:"latest"`
+	Latest *backup.DrillRecord  `json:"latest"`
+	Apps   []backup.DrillRecord `json:"apps"`
 }
 
 // handleBackupLatestDrill answers "when was a backup last shown to restore",
@@ -49,19 +54,19 @@ func (s *Server) handleBackupLatestDrill(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "could not read the drill records: "+err.Error())
 		return
 	}
-	writeJSON(w, latestDrillResponse{Latest: newestDated(records)})
+	writeJSON(w, drillAnswer(records))
 }
 
-// newestDated is the newest record whose time reads as a time. The records
-// sort by the text of `at`, so one with a mangled timestamp would sort first
-// and be shown as the latest drill, dated nowhere.
-func newestDated(records []backup.DrillRecord) *backup.DrillRecord {
-	for _, rec := range records {
-		if _, ok := backup.ParseDrillTime(rec); ok {
-			return &rec
-		}
+// drillAnswer reads records the way doctor does. A record with a mangled
+// timestamp is skipped: as text it sorts first, and would be shown as the
+// latest drill, dated nowhere.
+func drillAnswer(records []backup.DrillRecord) latestDrillResponse {
+	apps := backup.LatestPerApp(records)
+	out := latestDrillResponse{Apps: apps}
+	if len(apps) > 0 {
+		out.Latest = &apps[0]
 	}
-	return nil
+	return out
 }
 
 // localOnly refuses ?server= on a route that reads only this machine, rather

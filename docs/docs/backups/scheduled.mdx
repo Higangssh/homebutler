@@ -74,13 +74,13 @@ Replace the `echo` with a command that reaches you, such as `mail`, `logger`, or
 
 ## Make doctor see the drill
 
-`backup drill --all` doesn't write the drill record that [`homebutler doctor`](/changes/doctor) reads. To keep `doctor` informed, drill the apps you care about by name instead. A single-app drill writes a record, and `doctor` stays quiet about backups while the newest record is a pass that is newer than the newest archive:
+Every drill writes the record [`homebutler doctor`](/changes/doctor) reads, one per app, `backup drill --all` included. `doctor` stays quiet about backups while every app's newest record is a pass and the newest record is newer than the newest archive:
 
 ```cron
-0 3 * * * /usr/local/bin/homebutler backup && /usr/local/bin/homebutler backup drill vaultwarden || echo "homebutler: backup or drill failed"
+0 3 * * * /usr/local/bin/homebutler backup && /usr/local/bin/homebutler backup drill --all || echo "homebutler: backup or drill failed"
 ```
 
-Chain more `&& /usr/local/bin/homebutler backup drill <app>` commands for more apps. The apps that have a health check are listed in [Backup drill](/backups/drill#apps-with-a-health-check).
+To drill only some apps, name them instead: `backup drill vaultwarden`. The apps that have a health check are listed in [Backup drill](/backups/drill#apps-with-a-health-check).
 
 ## Limits of the schedule
 

@@ -291,6 +291,61 @@ func staticDrills(records ...backup.DrillRecord) func(string) ([]backup.DrillRec
 	return func(string) ([]backup.DrillRecord, error) { return records, nil }
 }
 
+func drillFindings(records ...backup.DrillRecord) map[string]Finding {
+	r := &Result{}
+	archive := fixedNow.Add(-2 * time.Hour)
+	checkDrills(r, "", archive, Options{Now: fixedNow, DrillRecordsFn: staticDrills(records...)})
+	out := map[string]Finding{}
+	for _, f := range r.Findings {
+		out[f.Title] = f
+	}
+	return out
+}
+
+func drillAt(app string, passed bool, ago time.Duration) backup.DrillRecord {
+	return backup.DrillRecord{App: app, Archive: "backup.tar.gz", Passed: passed, At: fixedNow.Add(-ago).UTC().Format(time.RFC3339)}
+}
+
+// A drill of every app leaves one record per app, and the newest is only the
+// one that went last. Judged by that one, gitea failing before uptime-kuma
+// passed read as an all-clear.
+func TestAFailedAppIsNotHiddenByOneThatPassedAfterIt(t *testing.T) {
+	got := drillFindings(
+		drillAt("uptime-kuma", true, 59*time.Minute),
+		drillAt("gitea", false, time.Hour),
+	)
+	f, ok := got["The last drill did not come back"]
+	if !ok {
+		t.Fatalf("no failure finding; got %#v", got)
+	}
+	if !strings.Contains(f.Detail, "gitea failed its drill 1h0m0s ago") || strings.Contains(f.Detail, "uptime-kuma") {
+		t.Fatalf("detail = %q, want it to name gitea and when, and only gitea", f.Detail)
+	}
+}
+
+// An app's own newer pass clears its older failure.
+func TestAnAppThatPassedSinceItFailedIsClear(t *testing.T) {
+	got := drillFindings(
+		drillAt("gitea", true, 30*time.Minute),
+		drillAt("gitea", false, time.Hour),
+	)
+	if f, ok := got["The last drill did not come back"]; ok {
+		t.Fatalf("gitea passed after it failed, got %q", f.Detail)
+	}
+}
+
+// Still said when the newest drill predates the newest archive, and the
+// failure beside it is not dropped for being older.
+func TestAStaleDrillStillSaysSoAndKeepsItsFailure(t *testing.T) {
+	got := drillFindings(drillAt("gitea", false, 3*time.Hour))
+	if _, ok := got["The newest backup has never been drilled"]; !ok {
+		t.Fatalf("want the stale-drill finding, got %#v", got)
+	}
+	if _, ok := got["The last drill did not come back"]; !ok {
+		t.Fatalf("want the failure kept, got %#v", got)
+	}
+}
+
 // The drift `serve install` cannot catch. Installing refuses a reachable bind
 // with no token, and that decision is made once — the config file outlives it.
 func TestAnInstalledDashboardThatLostItsTokenIsAFailure(t *testing.T) {

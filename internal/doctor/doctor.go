@@ -468,21 +468,25 @@ func checkDrills(r *Result, backupDir string, latestArchive time.Time, opts Opti
 		return
 	}
 
-	latest, ok := backup.LatestDrill(records)
-	if !ok {
+	if len(records) == 0 {
 		r.add(SeverityWarn, "backup", "No backup has ever been drilled",
 			"Backups exist and none has been restored to see whether it comes back.",
 			"Drill one app to find out whether the archive is worth having.", "homebutler backup drill --all")
 		return
 	}
 
-	drilledAt, ok := backup.ParseDrillTime(latest)
-	if !ok {
+	// Each app's own latest record, not the newest record overall: a drill of
+	// every app records one per app, and the newest is only whichever went
+	// last. Judged by that one, a run where gitea failed and uptime-kuma
+	// passed after it read as a pass.
+	perApp := backup.LatestPerApp(records)
+	if len(perApp) == 0 {
 		r.add(SeverityWarn, "backup", "Could not read the drill history",
 			"Drill records exist, but none had a valid timestamp.",
 			"Run a drill to write a fresh record.", "homebutler backup drill --all")
 		return
 	}
+	drilledAt, _ := backup.ParseDrillTime(perApp[0])
 
 	// The sharper of the two: what passed is not what you would restore.
 	if drilledAt.Before(latestArchive) {
@@ -490,12 +494,22 @@ func checkDrills(r *Result, backupDir string, latestArchive time.Time, opts Opti
 			fmt.Sprintf("The last drill was %s before the newest archive was taken, so what passed is not what you would restore from.",
 				roundDuration(latestArchive.Sub(drilledAt))),
 			"Drill again so the verdict is about the archive you actually have.", "homebutler backup drill --all")
-		return
 	}
 
-	if !latest.Passed {
+	// Said even when the drill is older than the newest archive: an app that
+	// did not come back is still the thing to look at, and an all-clear is
+	// the one answer this must never give by omission.
+	var failed []string
+	for _, rec := range perApp {
+		if rec.Passed {
+			continue
+		}
+		at, _ := backup.ParseDrillTime(rec)
+		failed = append(failed, fmt.Sprintf("%s failed its drill %s ago", rec.App, roundDuration(opts.Now.Sub(at))))
+	}
+	if len(failed) > 0 {
 		r.add(SeverityWarn, "backup", "The last drill did not come back",
-			fmt.Sprintf("%s failed its drill %s ago.", latest.App, roundDuration(opts.Now.Sub(drilledAt))),
+			strings.Join(failed, "; ")+".",
 			"Take a fresh backup of that app and drill it again.", "homebutler backup")
 	}
 }

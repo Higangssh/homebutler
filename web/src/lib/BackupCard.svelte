@@ -11,8 +11,11 @@
   let archives = $state(null);
   let settings = $state(null);
   let error = $state('');
-  // The newest drill record, from the CLI, an agent or this page.
+  // The newest drill record, from the CLI, an agent or this page, and each
+  // app's own newest one. The verdict is the second: a drill of every app
+  // records one per app, and the newest record is only the app that went last.
   let record = $state(null);
+  let drillApps = $state([]);
   let restoring = $state(null);
 
   // Creating, drilling and restoring each hold the whole card, and the state
@@ -37,6 +40,7 @@
     archives = [...(list ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     settings = cfg?.backup ?? null;
     record = last?.latest ?? null;
+    drillApps = last?.apps ?? (record ? [record] : []);
   }
 
   onMount(async () => {
@@ -220,6 +224,7 @@
   }
 
   const drilledFrom = $derived(record ? archiveLabel(record.archive) : '');
+  const failedApps = $derived(drillApps.filter((a) => !a.passed));
 
   // doctor's sharper warning, said here too: what passed is not what you
   // would restore from.
@@ -373,14 +378,19 @@
         {:else if record}
           <span class="stat-value" title={exact(record.at)}>
             {ago(record.at)}
-            {#if record.passed}
+            {#if failedApps.length === 0}
               <span class="pill ok">Passed</span>
             {:else}
               <span class="pill bad">Failed</span>
             {/if}
           </span>
           <span class="stat-meta">
-            {record.app} from {drilledFrom}{#if staleDrill}, older than the newest archive{/if}
+            {#if drillApps.length > 1}
+              {plural(drillApps.length, 'app')} ·
+              {#if failedApps.length}{failedApps.length} failed: {failedApps.map((a) => a.app).join(', ')}{:else}all came back{/if}
+            {:else}
+              {record.app} from {drilledFrom}
+            {/if}{#if staleDrill}, older than the newest archive{/if}
           </span>
         {:else}
           <span class="stat-value muted-value">Never</span>

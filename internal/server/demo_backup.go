@@ -53,13 +53,13 @@ func (s *Server) demoBackupFolder() []backup.ListEntry {
 			s.demoBackups = append(s.demoBackups, demoArchive(last.Add(-time.Duration(i)*24*time.Hour), size))
 		}
 	}
-	if s.demoLatestDrill == nil {
+	if s.demoDrills == nil {
 		// A drill run from the CLI the day before, on the archive before the
 		// newest, so the tab has something to say before anyone presses Run.
-		s.demoLatestDrill = &backup.DrillRecord{
+		s.demoDrills = []backup.DrillRecord{{
 			App: "gitea", Archive: s.demoBackups[1].Path, Passed: true,
 			At: last.Add(-24 * time.Hour).Add(40 * time.Minute).UTC().Format(time.RFC3339),
-		}
+		}}
 	}
 	out := make([]backup.ListEntry, len(s.demoBackups))
 	copy(out, s.demoBackups)
@@ -135,17 +135,18 @@ func (s *Server) demoBackupLatestDrill(w http.ResponseWriter, r *http.Request) {
 	}
 	s.demoBackupFolder()
 	s.demoBackupMu.Lock()
-	rec := *s.demoLatestDrill
+	records := append([]backup.DrillRecord(nil), s.demoDrills...)
 	s.demoBackupMu.Unlock()
-	writeJSON(w, latestDrillResponse{Latest: &rec})
+	writeJSON(w, drillAnswer(records))
 }
 
-// demoRecordDrill leaves the record a real drill leaves, last app last.
+// demoRecordDrill leaves the records a real drill leaves: one per app, read
+// back by the same code the real route uses.
 func (s *Server) demoRecordDrill(results ...backup.DrillResult) {
 	s.demoBackupMu.Lock()
 	defer s.demoBackupMu.Unlock()
 	for _, res := range results {
-		s.demoLatestDrill = &backup.DrillRecord{App: res.App, Archive: res.Archive, Passed: res.Passed, At: res.DrilledAt}
+		s.demoDrills = append(s.demoDrills, backup.DrillRecord{App: res.App, Archive: res.Archive, Passed: res.Passed, At: res.DrilledAt})
 	}
 }
 

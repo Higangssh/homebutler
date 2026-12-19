@@ -90,6 +90,29 @@ func TestLatestDrillSkipsARecordWithNoTime(t *testing.T) {
 	}
 }
 
+// The route answers the way doctor judges: each app's own latest record, so an
+// app that failed is there even when another passed after it.
+func TestLatestDrillCarriesEachAppsVerdict(t *testing.T) {
+	dir := t.TempDir()
+	srv := New(&config.Config{Backup: config.BackupConfig{Dir: dir}}, "127.0.0.1", 8080)
+	srv.SetToken("test-token")
+	for _, rec := range []backup.DrillRecord{
+		{App: "gitea", Archive: "a", Passed: false, At: "2026-12-19T03:00:00Z"},
+		{App: "uptime-kuma", Archive: "a", Passed: true, At: "2026-12-19T03:01:00Z"},
+	} {
+		if err := backup.SaveDrillRecord(dir, rec, backup.DefaultDrillKeep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := latestDrill(t, srv)
+	if got.Latest == nil || got.Latest.App != "uptime-kuma" {
+		t.Fatalf("latest = %+v, want the newest record", got.Latest)
+	}
+	if len(got.Apps) != 2 || got.Apps[1].App != "gitea" || got.Apps[1].Passed {
+		t.Fatalf("apps = %+v, want gitea's failure beside uptime-kuma's pass", got.Apps)
+	}
+}
+
 // The route reads this machine only. Answering for it while the caller named
 // another server would be a wrong answer that looks right.
 func TestLatestDrillRefusesAnotherServer(t *testing.T) {

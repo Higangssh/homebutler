@@ -196,7 +196,7 @@ Docker before 29.2, or a client pinned below API 1.53, doesn't say whether an im
 | `Latest backup is older than expected` | The newest archive is older than `--backup-max-age`. |
 | `No backup has ever been drilled` | Archives exist and no [drill](/backups/drill) record does. |
 | `The newest backup has never been drilled` | The last drill predates the newest archive. |
-| `The last drill did not come back` | The most recent drill failed. |
+| `The last drill did not come back` | An app's most recent drill failed. The finding names each such app. |
 | `Backups have no retention limit and the directory is large` | The directory holds 20 GB or more and `backup.retention` is not set. |
 | `Could not check backups`, `Could not read backup timestamps`, `Could not check drill history`, `Could not read the drill history` | The directory or a record could not be read. |
 

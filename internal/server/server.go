@@ -77,9 +77,9 @@ type Server struct {
 	backupJobMu sync.Mutex
 	backupJob   string
 
-	demoBackupMu    sync.Mutex
-	demoBackups     []backup.ListEntry
-	demoLatestDrill *backup.DrillRecord
+	demoBackupMu sync.Mutex
+	demoBackups  []backup.ListEntry
+	demoDrills   []backup.DrillRecord
 }
 
 type proxmoxSnapshot struct {

@@ -205,7 +205,7 @@ service "missing" not found in any compose project
 
 <Badge tone="warning">write</Badge>
 
-Verifies a backup by booting an app from the archive in an isolated Docker environment and requiring an HTTP health check to pass. The second copy runs beside the live one on a network and a port of its own, and everything the drill created is removed afterwards. A pass means the archive isn't corrupt and the app starts on its data, not that every row is there. Each drilled app leaves a record, with `all` set to `true` as well, and [`doctor`](/mcp/report-doctor-inventory#doctor) reads the newest one.
+Verifies a backup by booting an app from the archive in an isolated Docker environment and requiring an HTTP health check to pass. The second copy runs beside the live one on a network and a port of its own, and everything the drill created is removed afterwards. A pass means the archive isn't corrupt and the app starts on its data, not that every row is there. Each drilled app leaves a record, with `all` set to `true` as well, and [`doctor`](/mcp/report-doctor-inventory#doctor) reads each app's newest record, so an app that failed is reported even when another passed after it.
 
 #### Arguments
 

@@ -179,14 +179,14 @@ Each single-app drill writes a record to `.drills/` inside the backup folder, as
 }
 ```
 
-homebutler keeps the 50 newest records. A failed drill is recorded as well. `backup drill --all` writes one record per app, in the order the apps were drilled, so the newest record is the last app it drilled.
+homebutler keeps the 50 newest records. A failed drill is recorded as well. `backup drill --all` writes one record per app.
 
-[`homebutler doctor`](/changes/doctor) compares the newest record with the newest archive and warns in three cases:
+[`homebutler doctor`](/changes/doctor) reads each app's newest record and warns in three cases:
 
 | Finding | When |
 | --- | --- |
 | `No backup has ever been drilled` | Archives exist and there are no records. |
-| `The newest backup has never been drilled` | The newest record is older than the newest archive. |
-| `The last drill did not come back` | The newest record is a failure and is newer than the newest archive. |
+| `The newest backup has never been drilled` | The newest record of any app is older than the newest archive. |
+| `The last drill did not come back` | Some app's newest record is a failure. The finding names each such app and how long ago it was drilled. |
 
-The check looks at the newest record of any app, so a drill of one app counts for every app in the archive. To run drills on a schedule, see [Scheduled backups](/backups/scheduled).
+A failure stays until that app is drilled again and passes, even when another app passed after it. Whether the drill is recent enough is judged by the newest record of any app, so a drill of one app counts for every app in the archive. To run drills on a schedule, see [Scheduled backups](/backups/scheduled).
