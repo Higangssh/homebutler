@@ -318,6 +318,7 @@ func (s *Server) routes() {
 			s.record("PUT /api/config/alerts", api(s.demoSaveAlerts))
 			s.record("PUT /api/config/watch", api(s.demoSaveWatch))
 			s.record("PUT /api/config/notify", api(s.demoSaveNotify))
+			s.record("PUT /api/config/alert-rules", api(s.demoSaveAlertRules))
 			s.record("PUT /api/config/wake", api(s.demoSaveWake))
 			s.record("PUT /api/config/servers", api(s.demoSaveServers))
 			s.record("PUT /api/config/proxmox", api(s.demoSaveProxmox))
@@ -325,6 +326,7 @@ func (s *Server) routes() {
 			s.record("PUT /api/config/alerts", api(s.handleSaveAlerts))
 			s.record("PUT /api/config/watch", api(s.handleSaveWatch))
 			s.record("PUT /api/config/notify", api(s.handleSaveNotify))
+			s.record("PUT /api/config/alert-rules", api(s.handleSaveAlertRules))
 			s.record("PUT /api/config/wake", api(s.handleSaveWake))
 			s.record("PUT /api/config/servers", api(s.handleSaveServers))
 			s.record("PUT /api/config/proxmox", api(s.handleSaveProxmox))
@@ -809,10 +811,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"cpu":    cfg.Alerts.CPU,
 			"memory": cfg.Alerts.Memory,
 			"disk":   cfg.Alerts.Disk,
+			// sustain is as written; empty means one minute.
+			"ignore":  nonNil(cfg.Alerts.Ignore),
+			"sustain": cfg.Alerts.Sustain,
 		},
-		"watch":  watchSettingsOf(cfg),
-		"wake":   wakeTargets,
-		"notify": s.notifySettings(cfg),
+		"alert_rules": alertRulesOf(cfg),
+		"watch":       watchSettingsOf(cfg),
+		"wake":        wakeTargets,
+		"notify":      s.notifySettings(cfg),
 		// Whether this dashboard can write at all, so the UI offers editing
 		// only where it exists rather than offering it and failing.
 		"editable":          editable,

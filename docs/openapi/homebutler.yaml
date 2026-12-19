@@ -2096,7 +2096,7 @@ paths:
         - Config
       operationId: getConfig
       summary: Get config
-      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds, watch settings, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save.'
+      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds and rules, watch settings, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save.'
       x-protection: none
       responses:
         '200':
@@ -2110,6 +2110,23 @@ paths:
                   cpu: 90
                   disk: 90
                   memory: 85
+                  ignore: []
+                  sustain: ''
+                alert_rules:
+                  source: config
+                  path: /home/you/.config/homebutler/config.yaml
+                  editable: true
+                  rules:
+                    - name: disk-full
+                      metric: disk
+                      threshold: 85
+                      action: notify
+                    - name: prune
+                      metric: disk
+                      threshold: 95
+                      action: exec
+                      locked: true
+                      lock_reason: 'Runs a command. Rules with action: exec are changed in the config file only.'
                 editable: true
                 notify:
                   - channel: telegram
@@ -2209,7 +2226,7 @@ paths:
         - Config
       operationId: saveAlerts
       summary: Save alert thresholds
-      description: 'Changes the CPU, memory or disk threshold in the config file. Protection: token. Send the `revision` from [Get config](/reference/api/config/get-config). A save changes only the fields you send. A running `watch` or `alerts` process reads thresholds when it starts, so `restart_needed` names the ones to restart.'
+      description: 'Changes the CPU, memory or disk threshold, `alerts.ignore` or `alerts.sustain` in the config file. `ignore` replaces the whole list, and an empty list or an empty `sustain` removes the key. Protection: token. Send the `revision` from [Get config](/reference/api/config/get-config). A save changes only the fields you send. A running `watch` or `alerts` process reads thresholds when it starts, so `restart_needed` names the ones to restart.'
       x-protection: token
       security:
         - bearerAuth: []
@@ -2363,6 +2380,69 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: <message>
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotRegistered'
+        '409':
+          $ref: '#/components/responses/StaleRevision'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+  /api/config/alert-rules:
+    put:
+      tags:
+        - Config
+      operationId: saveAlertRules
+      summary: Save alert rules
+      description: 'Adds, changes, renames or removes `alerts.rules` entries in the config file. Protection: token. A rule is addressed by its `name`; a field you leave out stays as it is, and an empty string removes an optional one. A rule that runs a command can''t be created, changed, renamed or removed here: `action: exec`, `exec` and `timeout` are refused, and so is any change to a rule that `alert_rules` in [Get config](/reference/api/config/get-config) marks `locked`. Those are changed in the config file. Rules read from `~/.homebutler/alerts.yaml` are refused too, because a rule saved into the config file would stop that file being read. A key the endpoint doesn''t know is refused rather than ignored.'
+      x-protection: token
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertRulesRequest'
+            example:
+              revision: de00b31a091f1c29664eba416271abe6acc33d96ed0dcf954cec6f9c0fd7cc9a
+              rules:
+                - name: disk-full
+                  threshold: 80
+                - name: web-down
+                  metric: container
+                  watch:
+                    - nginx
+                  action: restart
+                  cooldown: 5m
+      responses:
+        '200':
+          description: The rules were saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveResponse'
+              example:
+                saved: true
+                revision: e1f870168b857bb64a55869ef60c659e39e636a94198af3b51e47f63cbacadf2
+                restart_needed:
+                  - watch
+                  - alerts
+        '400':
+          description: The body could not be read or has a key this endpoint doesn't take, the `revision` is missing, a rule runs a command, or a value is one `watch` would not load. The message starts with the rule it is about.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                exec:
+                  summary: exec
+                  value:
+                    error: 'alerts.rules[prune].exec: rules that run a command (action: exec) are only changed in the config file itself'
+                invalid:
+                  summary: invalid value
+                  value:
+                    error: 'alerts.rules[disk-full].threshold: 120 is not a percentage between 1 and 100'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -4571,7 +4651,7 @@ components:
             - cpu
             - memory
             - disk
-          description: The alert thresholds in percent.
+          description: The alert thresholds in percent, and what the watcher leaves out.
           properties:
             cpu:
               type: number
@@ -4582,6 +4662,14 @@ components:
             disk:
               type: number
               description: The disk threshold.
+            ignore:
+              type: array
+              items:
+                type: string
+              description: Containers whose stopping and starting is not reported.
+            sustain:
+              type: string
+              description: '`alerts.sustain` as written. Empty means `1m`.'
         watch:
           $ref: '#/components/schemas/ConfigWatch'
         wake:
@@ -4594,6 +4682,8 @@ components:
           items:
             $ref: '#/components/schemas/ChannelSettings'
           description: Every channel homebutler has, configured or not.
+        alert_rules:
+          $ref: '#/components/schemas/ConfigAlertRules'
         editable:
           type: boolean
           description: '`true` when the server has a token, which is what enables the save routes.'
@@ -4629,6 +4719,14 @@ components:
         disk:
           type: number
           description: The new disk threshold in percent.
+        ignore:
+          type: array
+          items:
+            type: string
+          description: Containers whose stopping and starting is not reported. Replaces the list; empty removes it.
+        sustain:
+          type: string
+          description: How long a level has to hold before it is reported, as a Go duration. Empty goes back to the default of `1m`.
     ConfigWatch:
       type: object
       description: What `watch` does with an incident. [Save watch settings](/reference/api/config/save-watch-settings) takes the same three objects, every field optional.
@@ -4721,6 +4819,116 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/NotifyChannelInput'
           description: The channels to change, by name.
+    ConfigAlertRules:
+      type: object
+      description: The rules `watch` runs, and where they come from.
+      properties:
+        source:
+          type: string
+          enum: [config, legacy]
+          description: '`config` for `alerts.rules` in the config file, `legacy` for `~/.homebutler/alerts.yaml`, which `watch` reads when the config file has neither rules nor a notification channel.'
+        path:
+          type: string
+          description: The file the rules are in.
+        editable:
+          type: boolean
+          description: '`false` for the legacy file, or when `alerts.rules` is not a plain list.'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertRule'
+    AlertRule:
+      type: object
+      description: One rule. A rule that runs a command is returned `locked` and without its command, because this response is readable without a token.
+      properties:
+        name:
+          type: string
+        metric:
+          type: string
+          enum: [cpu, memory, disk, container]
+        threshold:
+          type: number
+          description: Percent, for `cpu`, `memory` and `disk`.
+        duration:
+          type: string
+        watch:
+          type: array
+          items:
+            type: string
+          description: Targets, for `container`.
+        kind:
+          type: string
+          enum: [docker, systemd, pm2]
+        action:
+          type: string
+          enum: [notify, restart, exec]
+        notify:
+          type: string
+        cooldown:
+          type: string
+        max_retries:
+          type: integer
+        locked:
+          type: boolean
+          description: '`true` when the rule can''t be changed from the API.'
+        lock_reason:
+          type: string
+          description: Why, in a sentence the dashboard can show.
+    AlertRuleInput:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          description: The rule's name as it is now. A name not in the file adds a rule, which then needs `metric` and `action`.
+        rename:
+          type: string
+        metric:
+          type: string
+          enum: [cpu, memory, disk, container]
+        threshold:
+          type: number
+        duration:
+          type: string
+          description: Empty removes it.
+        watch:
+          type: array
+          items:
+            type: string
+          description: Replaces the list.
+        kind:
+          type: string
+          enum: [docker, systemd, pm2]
+          description: Empty removes it.
+        action:
+          type: string
+          enum: [notify, restart]
+          description: '`exec` is refused.'
+        notify:
+          type: string
+          description: Empty removes it.
+        cooldown:
+          type: string
+          description: Empty removes it.
+        max_retries:
+          type: integer
+        remove:
+          type: boolean
+          description: '`true` removes the rule.'
+    AlertRulesRequest:
+      type: object
+      required:
+        - revision
+        - rules
+      properties:
+        revision:
+          type: string
+          description: The `revision` from [Get config](/reference/api/config/get-config).
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertRuleInput'
     WakeTargetInput:
       type: object
       required:

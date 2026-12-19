@@ -148,6 +148,10 @@ type alertsRequest struct {
 	CPU      *float64 `json:"cpu,omitempty"`
 	Memory   *float64 `json:"memory,omitempty"`
 	Disk     *float64 `json:"disk,omitempty"`
+	// Ignore replaces the whole list; an empty one removes it.
+	Ignore *[]string `json:"ignore,omitempty"`
+	// Sustain is a duration; an empty string goes back to the default.
+	Sustain *string `json:"sustain,omitempty"`
 }
 
 // secretInput is how a credential arrives: not sent at all, sent with a new
@@ -190,12 +194,12 @@ func (s *Server) handleSaveAlerts(w http.ResponseWriter, r *http.Request) {
 	if !decodeSave(w, r, &req) {
 		return
 	}
-	if req.CPU == nil && req.Memory == nil && req.Disk == nil {
+	if req.CPU == nil && req.Memory == nil && req.Disk == nil && req.Ignore == nil && req.Sustain == nil {
 		writeError(w, http.StatusBadRequest, "nothing to change")
 		return
 	}
 	s.applySave(w, req.Revision, config.Patch{
-		Alerts: &config.AlertsPatch{CPU: req.CPU, Memory: req.Memory, Disk: req.Disk},
+		Alerts: &config.AlertsPatch{CPU: req.CPU, Memory: req.Memory, Disk: req.Disk, Ignore: req.Ignore, Sustain: req.Sustain},
 	}, []string{"watch", "alerts"})
 }
 

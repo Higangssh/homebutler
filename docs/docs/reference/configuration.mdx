@@ -199,6 +199,8 @@ A rule under `alerts.rules`:
 
 If a rule fails to load, `watch` starts without the rules and the threshold and container checks still run. `config validate` reports the rule that failed.
 
+The dashboard's settings screen can add, change and remove rules, except a rule that runs a command. A rule with `action: exec` or an `exec` key, or one that shares keys with another through a YAML anchor, is shown locked and is changed only in this file; the dashboard can't set `action: exec` either. Rules in `~/.homebutler/alerts.yaml` are shown read-only until they are moved here.
+
 ## notify
 
 Notification channels, all off until configured. A channel is used only when its block is complete; an incomplete block disables that channel and leaves the others on. [`homebutler notify test`](/monitoring/notifications) sends one message per channel.
