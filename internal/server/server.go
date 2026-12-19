@@ -72,6 +72,11 @@ type Server struct {
 
 	// The demo's backup folder, held in memory so an archive created from the
 	// dashboard is in the list that follows. See demo_backup.go.
+	// backupJob is the backup create, drill or restore running now, if
+	// any. See oneBackupJob.
+	backupJobMu sync.Mutex
+	backupJob   string
+
 	demoBackupMu    sync.Mutex
 	demoBackups     []backup.ListEntry
 	demoLatestDrill *backup.DrillRecord
@@ -382,9 +387,9 @@ func (s *Server) capabilityHandlers() map[string]http.HandlerFunc {
 			"doctor":                 s.demoDoctor,
 			"docker_restart":         s.demoDockerRestart,
 			"docker_stop":            s.demoDockerStop,
-			"backup_create":          s.demoBackupCreate,
-			"backup_drill":           s.demoBackupDrill,
-			"backup_restore":         s.demoBackupRestore,
+			"backup_create":          s.oneBackupJob("a backup", s.demoBackupCreate),
+			"backup_drill":           s.oneBackupJob("a drill", s.demoBackupDrill),
+			"backup_restore":         s.oneBackupJob("a restore", s.demoBackupRestore),
 			"install_app":            s.demoInstallApp,
 			"install_uninstall":      s.demoInstallUninstall,
 			"install_purge":          s.demoInstallPurge,
@@ -415,9 +420,9 @@ func (s *Server) capabilityHandlers() map[string]http.HandlerFunc {
 		"report":                 s.handleReportSnapshot,
 		"docker_restart":         s.handleDockerRestart,
 		"docker_stop":            s.handleDockerStop,
-		"backup_create":          s.handleBackupCreate,
-		"backup_drill":           s.handleBackupDrill,
-		"backup_restore":         s.handleBackupRestore,
+		"backup_create":          s.oneBackupJob("a backup", s.handleBackupCreate),
+		"backup_drill":           s.oneBackupJob("a drill", s.handleBackupDrill),
+		"backup_restore":         s.oneBackupJob("a restore", s.handleBackupRestore),
 		"install_app":            s.handleInstallApp,
 		"install_uninstall":      s.handleInstallUninstall,
 		"install_purge":          s.handleInstallPurge,

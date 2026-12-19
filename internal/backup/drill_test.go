@@ -1000,3 +1000,42 @@ func TestFormatSizeEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+// A drill of every app is the one doctor tells people to run, so it has to
+// leave the records doctor reads: one per app, as a single-app drill does.
+func TestRunDrillAllRecordsEachApp(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	archive := createDrillArchive(t, []ServiceInfo{
+		{Name: "vaultwarden", Image: "vaultwarden/server:1"},
+		{Name: "gitea", Image: "gitea/gitea:1"},
+	})
+	dir := t.TempDir()
+
+	report, err := RunDrillAll(DrillOptions{BackupDir: dir, Archive: archive})
+	if err != nil {
+		t.Fatalf("RunDrillAll() error = %v", err)
+	}
+	if report.Total != 2 {
+		t.Fatalf("drilled %d apps, want 2", report.Total)
+	}
+
+	records, err := ListDrillRecords(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps := map[string]bool{}
+	for _, rec := range records {
+		apps[rec.App] = true
+		if rec.Archive != archive || rec.Passed {
+			t.Errorf("record %+v: want archive %s and a failure (docker is stubbed to fail)", rec, archive)
+		}
+	}
+	if !apps["vaultwarden"] || !apps["gitea"] || len(records) != 2 {
+		t.Fatalf("records = %+v, want one for each of vaultwarden and gitea", records)
+	}
+}

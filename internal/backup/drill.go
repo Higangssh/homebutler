@@ -207,7 +207,11 @@ func RunDrillAll(opts DrillOptions) (*DrillReport, error) {
 	report := &DrillReport{Total: len(apps)}
 
 	for _, app := range apps {
-		appOpts := DrillOptions{Archive: archivePath}
+		// BackupDir is carried so each app leaves the record a single-app
+		// drill leaves. Without it a drill of every app recorded nothing, and
+		// doctor, whose own advice is `backup drill --all`, went on saying no
+		// backup had ever been drilled after the advice was taken.
+		appOpts := DrillOptions{BackupDir: opts.BackupDir, Archive: archivePath}
 		result, runErr := RunDrill(app, appOpts)
 		if runErr != nil {
 			// Fatal error — couldn't even start the drill

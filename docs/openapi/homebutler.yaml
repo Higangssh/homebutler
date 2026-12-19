@@ -1298,6 +1298,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotRegistered'
+        '409':
+          description: Another backup create, drill or restore is running on this machine. Only one runs at a time; nothing was started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: a backup is already running on this machine; wait for it to finish, then try again
         '500':
           description: The backup failed, for example because no compose project has the service.
           content:
@@ -1373,6 +1381,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotRegistered'
+        '409':
+          description: Another backup create, drill or restore is running on this machine. Only one runs at a time; nothing was started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: a backup is already running on this machine; wait for it to finish, then try again
         '500':
           description: The drill could not start, for example because the app has no health check.
           content:
@@ -1432,6 +1448,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotRegistered'
+        '409':
+          description: Another backup create, drill or restore is running on this machine. Only one runs at a time; nothing was started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: a backup is already running on this machine; wait for it to finish, then try again
         '500':
           description: The restore failed, for example because the archive does not exist.
           content:
@@ -1446,7 +1470,7 @@ paths:
         - Backups
       operationId: getLatestBackupDrill
       summary: Get latest backup drill
-      description: Returns the most recent drill on record, whatever ran it. `homebutler backup drill`, the MCP tool and [Run backup drill](/reference/api/backups/run-backup-drill) each leave a record beside the archives, one per app, and `doctor` reads the same records. `latest` is `null` when nothing has been drilled.
+      description: Returns the most recent drill on record, whatever ran it, from this machine only. A record whose time does not read as a time is skipped. `homebutler backup drill`, the MCP tool and [Run backup drill](/reference/api/backups/run-backup-drill) each leave a record beside the archives, one per app, and `doctor` reads the same records. `latest` is `null` when nothing has been drilled.
       x-protection: none
       responses:
         '200':
@@ -1468,6 +1492,14 @@ paths:
                   archive: /home/you/backups/backup_2026-10-25_115840.971.tar.gz
                   passed: true
                   at: '2026-10-25T12:03:10Z'
+        '400':
+          description: '`?server=` was given. The record is read from this machine only.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'the drill record is read from this machine only; ?server=nas is not supported here'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':

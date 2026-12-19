@@ -149,3 +149,23 @@ describe('report requests', () => {
     ]);
   });
 });
+
+describe('a failure that is not homebutler answering', () => {
+  const failing = (status, statusText, body) => ({ ok: false, status, statusText, text: async () => body });
+
+  // A proxy's 504 page is HTML. It used to be the error message, markup and all.
+  it('shows the status, never an HTML body', async () => {
+    fetch.mockResolvedValue(failing(504, 'Gateway Timeout', '<html><body><h1>504</h1></body></html>'));
+    const err = await getStatus().catch(e => e);
+    expect(err.message).toBe('504 Gateway Timeout');
+    expect(err.answered).toBe(false);
+  });
+
+  it("marks homebutler's own refusal as answered", async () => {
+    fetch.mockResolvedValue(failing(500, 'Internal Server Error', JSON.stringify({ error: 'archive not found: x' })));
+    const err = await getStatus().catch(e => e);
+    expect(err.message).toBe('archive not found: x');
+    expect(err.answered).toBe(true);
+    expect(err.status).toBe(500);
+  });
+});

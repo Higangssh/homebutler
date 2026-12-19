@@ -3,6 +3,8 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/backup"
@@ -66,5 +68,93 @@ func TestDemoLatestDrillFollowsADrill(t *testing.T) {
 	after := latestDrill(t, srv).Latest
 	if after == nil || after.App != "uptime-kuma" || !after.Passed || after.At < before.At {
 		t.Fatalf("after a drill, latest = %+v (before %+v)", after, before)
+	}
+}
+
+// A mangled timestamp sorts first as text; it must not become "the latest
+// drill", dated nowhere.
+func TestLatestDrillSkipsARecordWithNoTime(t *testing.T) {
+	dir := t.TempDir()
+	srv := New(&config.Config{Backup: config.BackupConfig{Dir: dir}}, "127.0.0.1", 8080)
+	srv.SetToken("test-token")
+	for _, rec := range []backup.DrillRecord{
+		{App: "good", Archive: "a", Passed: true, At: "2026-12-18T03:00:00Z"},
+		{App: "junk", Archive: "b", Passed: true, At: "zzz-not-a-time"},
+	} {
+		if err := backup.SaveDrillRecord(dir, rec, backup.DefaultDrillKeep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := latestDrill(t, srv).Latest; got == nil || got.App != "good" {
+		t.Fatalf("latest = %+v, want the record with a real time", got)
+	}
+}
+
+// The route reads this machine only. Answering for it while the caller named
+// another server would be a wrong answer that looks right.
+func TestLatestDrillRefusesAnotherServer(t *testing.T) {
+	for _, demo := range []bool{false, true} {
+		srv := New(&config.Config{Backup: config.BackupConfig{Dir: t.TempDir()}}, "127.0.0.1", 8080, demo)
+		srv.SetToken("test-token")
+		w := do(t, srv, "GET", "/api/backup/drills/latest?server=nas", "")
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "this machine only") {
+			t.Fatalf("demo=%v: got %d %s, want 400 saying it reads this machine only", demo, w.Code, w.Body.String())
+		}
+	}
+}
+
+// Only one backup create, drill or restore at a time. The page's own busy
+// state does not cover a second tab, a reload or an API caller.
+func TestOneBackupJobAtATime(t *testing.T) {
+	srv := New(&config.Config{}, "127.0.0.1", 8080)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	slow := srv.oneBackupJob("a backup", func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusOK)
+	})
+	other := srv.oneBackupJob("a restore", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	done := make(chan int)
+	go func() {
+		w := httptest.NewRecorder()
+		slow(w, httptest.NewRequest("POST", "/api/backup", nil))
+		done <- w.Code
+	}()
+	<-started
+
+	w := httptest.NewRecorder()
+	other(w, httptest.NewRequest("POST", "/api/backup/restore", nil))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "a backup is already running") {
+		t.Fatalf("second job got %d %s, want 409 naming the running backup", w.Code, w.Body.String())
+	}
+
+	close(release)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("first job = %d", code)
+	}
+	w = httptest.NewRecorder()
+	other(w, httptest.NewRequest("POST", "/api/backup/restore", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("after the first finished, got %d, want the restore to run", w.Code)
+	}
+}
+
+// Every backup route that changes something goes through the guard, in both
+// modes: a guard on two of three would let the third run under the others.
+func TestBackupWritesShareOneGuard(t *testing.T) {
+	for _, demo := range []bool{false, true} {
+		srv := New(&config.Config{}, "127.0.0.1", 8080, demo)
+		srv.SetToken("test-token")
+		srv.backupJob = "a drill"
+		for _, path := range []string{"/api/backup", "/api/backup/drill", "/api/backup/restore"} {
+			w := do(t, srv, "POST", path, `{"archive":"x","confirm_name":"x"}`)
+			if w.Code != http.StatusConflict {
+				t.Errorf("demo=%v POST %s = %d, want 409 while a drill runs", demo, path, w.Code)
+			}
+		}
 	}
 }

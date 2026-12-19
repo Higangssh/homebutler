@@ -15,16 +15,38 @@ export class StaleConfigError extends Error {
   }
 }
 
-// errorText pulls the server's sentence out of its JSON, falling back to the
-// body when it is not JSON.
-function errorText(body) {
+// serverSentence is homebutler's own `{"error": ...}`, or null when the body
+// is anything else.
+function serverSentence(body) {
   try {
     const parsed = JSON.parse(body);
     if (parsed && parsed.error) return parsed.error;
   } catch {
-    // not JSON; the body is the message
+    // not JSON
   }
-  return body;
+  return null;
+}
+
+// errorText pulls the server's sentence out of its JSON. A body that is not
+// that is shown only when it is a short line of text: a proxy's 502 or 504
+// page is HTML, and printing it would put markup where a sentence goes.
+function errorText(body, res) {
+  const sentence = serverSentence(body);
+  if (sentence) return sentence;
+  const text = (body || '').trim();
+  if (text && !text.startsWith('<') && text.length <= 200) return text;
+  return `${res.status} ${res.statusText}`.trim();
+}
+
+// failure is a refusal homebutler itself sent. `answered` is what a screen
+// reads to know the server got the request and said no, as against a
+// connection that dropped or a proxy that gave up, after which whatever was
+// asked may still be running.
+function failure(ErrorType, body, res) {
+  const err = ErrorType === Error ? new Error(errorText(body, res)) : new ErrorType(errorText(body, res));
+  err.status = res.status;
+  err.answered = serverSentence(body) !== null;
+  return err;
 }
 
 export class UnauthorizedError extends Error {
@@ -92,11 +114,11 @@ async function fetchJSON(path, opts = {}) {
     // The file moved on under us. Distinguished by type for the same reason
     // 401 is: the answer is to reload, not to change what was sent.
     const body = await res.text();
-    throw new StaleConfigError(errorText(body));
+    throw failure(StaleConfigError, body, res);
   }
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(errorText(body) || res.statusText);
+    throw failure(Error, body, res);
   }
   return res.json();
 }

@@ -1,38 +1,30 @@
-<script module>
-  // The last drill run from this page, kept across tab switches. It says more
-  // than the record on the server — every app and what was checked — so it
-  // stands in for that record until the page is reloaded.
-  let remembered = null;
-
-  // Tests start each card from a page that has run nothing.
-  export function forgetLastDrill() {
-    remembered = null;
-  }
-</script>
-
 <script>
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import ConfirmByName from './ConfirmByName.svelte';
   import ReadOnlyHint from './ReadOnlyHint.svelte';
   import { getBackups, getConfig, getLatestDrill, createBackup, drillBackup, restoreBackup } from './api.js';
+  import { job } from './backupJob.svelte.js';
 
   let { canAct = false } = $props();
 
   let archives = $state(null);
   let settings = $state(null);
   let error = $state('');
-
-  // Creating, drilling and restoring each hold the whole card: two of them at
-  // once would be reading volumes while another writes them.
-  let busy = $state('');
-  let actionError = $state(null);
-  let created = $state(null);
-  let drill = $state(remembered);
   // The newest drill record, from the CLI, an agent or this page.
   let record = $state(null);
   let restoring = $state(null);
-  let restored = $state(null);
+
+  // Creating, drilling and restoring each hold the whole card, and the state
+  // that says so lives in backupJob.svelte.js so it outlasts a tab switch.
+  const busy = $derived(job.busy);
+  const actionError = $derived(job.error);
+  const created = $derived(job.created);
+  const restored = $derived(job.restored);
+  // The last drill run from this page says more than the record on the
+  // server — every app and what was checked — so it stands in for that record
+  // until the page is reloaded.
+  const drill = $derived(job.drill);
 
   async function load() {
     const [list, cfg, last] = await Promise.all([
@@ -55,60 +47,88 @@
     }
   });
 
-  async function run(label, work, failure) {
-    if (busy) return null;
-    busy = label;
-    actionError = null;
+  // An action that ends, whichever card started it, is a reason to read the
+  // folder again: a new archive, a new drill record, or a restore refused
+  // because its archive is gone.
+  let seen = job.finished;
+  $effect(() => {
+    if (job.finished === seen) return;
+    seen = job.finished;
+    load().catch((err) => (error = err.message));
+  });
+
+  // What a failure may say depends on who said it. A refusal homebutler sent
+  // means the request was turned down; a dropped connection or a proxy that
+  // gave up means nobody knows, and the job may still be running.
+  function explain(err, said) {
+    if (err.answered) {
+      if (err.status === 409) return { what: said.what, message: err.message, next: 'Nothing new was started.' };
+      return { what: said.what, message: err.message, next: said.next };
+    }
+    return {
+      what: said.unknown,
+      message: err.status ? `The answer was ${err.message}, not one from homebutler.` : 'The connection to the server was lost.',
+      next: said.check,
+    };
+  }
+
+  async function run(label, work, said) {
+    if (job.busy) return null;
+    job.busy = label;
+    job.error = null;
     try {
       return await work();
     } catch (err) {
-      actionError = { ...failure, message: err.message };
+      job.error = explain(err, said);
       return null;
     } finally {
-      busy = '';
+      job.busy = '';
+      job.finished += 1;
     }
   }
 
   async function create() {
-    created = null;
-    restored = null;
+    job.created = null;
+    job.restored = null;
     const answer = await run('create', createBackup, {
       what: 'Could not create a backup',
       next: 'Nothing was written. Check that Docker is running and the compose projects are up, then try again.',
+      unknown: 'No answer about the backup',
+      check: 'It may still be running. Reload in a few minutes and see whether a new archive is in the list before creating another.',
     });
-    if (!answer) return;
-    created = answer;
-    await load().catch((err) => (error = err.message));
+    if (answer) job.created = answer;
   }
 
   async function runDrill() {
-    restored = null;
+    job.restored = null;
     const answer = await run('drill', drillBackup, {
       what: 'The drill did not run',
       next: 'Nothing was left running. Check that Docker can start containers on this machine, then run it again.',
+      unknown: 'No answer about the drill',
+      check: 'It may still be running. Its result appears under Last drill when it finishes; reload in a few minutes before running another.',
     });
     if (!answer) return;
     // One app answers a DrillResult; every app answers a DrillReport.
     const results = answer.results ?? [answer];
-    drill = { at: Date.now(), results, passed: results.filter((r) => r.passed).length };
-    remembered = drill;
-    record = (await getLatestDrill().catch(() => null))?.latest ?? record;
+    job.drill = { at: Date.now(), results, passed: results.filter((r) => r.passed).length };
   }
 
   async function restore(archive) {
     const answer = await run('restore', () => restoreBackup(archive.path), {
       what: 'The restore did not finish',
       next: '',
+      unknown: 'No answer about the restore',
+      check: 'It may still be running. Do not start another; reload in a few minutes and check the apps.',
     });
     if (!answer) return;
     restoring = null;
-    created = null;
-    restored = answer;
+    job.created = null;
+    job.restored = answer;
   }
 
   function closeRestore() {
     restoring = null;
-    actionError = null;
+    job.error = null;
   }
 
   // ---- Reading what the server sends ----------------------------------
@@ -137,6 +157,7 @@
 
   function ago(value) {
     const at = typeof value === 'number' ? value : Date.parse(value);
+    if (Number.isNaN(at)) return 'at an unknown time';
     const minutes = Math.round((Date.now() - at) / 60000);
     if (minutes < 1) return 'just now';
     if (minutes < 60) return `${minutes}m ago`;
@@ -464,7 +485,7 @@
                     class="btn text"
                     aria-label="Restore {archive.name}"
                     onclick={() => {
-                      actionError = null;
+                      job.error = null;
                       restoring = archive;
                     }}
                     disabled={!!busy}
@@ -494,7 +515,7 @@
     busyLabel="Restoring…"
     keepLabel="Keep current data"
     busy={busy === 'restore'}
-    error={actionError ? actionError.message : ''}
+    error={actionError ? [actionError.message, actionError.next].filter(Boolean).join(' ') : ''}
     onconfirm={() => restore(restoring)}
     oncancel={closeRestore}
   />
@@ -527,7 +548,8 @@
   }
 
   .notice p {
-    flex: none;
+    flex: 1 1 auto;
+    min-width: 0;
     overflow-wrap: anywhere;
   }
 

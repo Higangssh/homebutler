@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/Higangssh/homebutler/internal/backup"
@@ -40,16 +41,68 @@ type latestDrillResponse struct {
 // field of what backup_drill already returns, read back later, not something
 // new homebutler can do.
 func (s *Server) handleBackupLatestDrill(w http.ResponseWriter, r *http.Request) {
+	if !localOnly(w, r) {
+		return
+	}
 	records, err := backup.ListDrillRecords(s.config().ResolveBackupDir())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not read the drill records: "+err.Error())
 		return
 	}
-	var out latestDrillResponse
-	if rec, ok := backup.LatestDrill(records); ok {
-		out.Latest = &rec
+	writeJSON(w, latestDrillResponse{Latest: newestDated(records)})
+}
+
+// newestDated is the newest record whose time reads as a time. The records
+// sort by the text of `at`, so one with a mangled timestamp would sort first
+// and be shown as the latest drill, dated nowhere.
+func newestDated(records []backup.DrillRecord) *backup.DrillRecord {
+	for _, rec := range records {
+		if _, ok := backup.ParseDrillTime(rec); ok {
+			return &rec
+		}
 	}
-	writeJSON(w, out)
+	return nil
+}
+
+// localOnly refuses ?server= on a route that reads only this machine, rather
+// than answering for this machine while the caller believes it asked about
+// another.
+func localOnly(w http.ResponseWriter, r *http.Request) bool {
+	if name := r.URL.Query().Get("server"); name != "" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("the drill record is read from this machine only; ?server=%s is not supported here", name))
+		return false
+	}
+	return true
+}
+
+// oneBackupJob lets one backup create, drill or restore run at a time.
+//
+// Two at once read volumes while another writes them: a backup taken during a
+// restore archives half of each, and a drill during either boots on a moving
+// archive. The dashboard disables its buttons while one runs, but that state
+// is the page's, and a second tab, a reload or an agent calling the API do
+// not share it. A request that finds one running is refused at once rather
+// than queued: a queued restore would run minutes later, after whoever asked
+// had stopped watching.
+func (s *Server) oneBackupJob(what string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.backupJobMu.Lock()
+		running := s.backupJob
+		if running == "" {
+			s.backupJob = what
+		}
+		s.backupJobMu.Unlock()
+		if running != "" {
+			writeError(w, http.StatusConflict, fmt.Sprintf("%s is already running on this machine; wait for it to finish, then try again", running))
+			return
+		}
+		defer func() {
+			s.backupJobMu.Lock()
+			s.backupJob = ""
+			s.backupJobMu.Unlock()
+		}()
+		h(w, r)
+	}
 }
 
 func (s *Server) handleInstallList(w http.ResponseWriter, r *http.Request) {

@@ -179,7 +179,7 @@ Each single-app drill writes a record to `.drills/` inside the backup folder, as
 }
 ```
 
-homebutler keeps the 50 newest records. A failed drill is recorded as well. `backup drill --all` doesn't write records, so only single-app drills change what `doctor` reports.
+homebutler keeps the 50 newest records. A failed drill is recorded as well. `backup drill --all` writes one record per app, in the order the apps were drilled, so the newest record is the last app it drilled.
 
 [`homebutler doctor`](/changes/doctor) compares the newest record with the newest archive and warns in three cases:
 

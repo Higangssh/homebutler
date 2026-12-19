@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import BackupCard, { forgetLastDrill } from './BackupCard.svelte';
+import BackupCard from './BackupCard.svelte';
+import { resetBackupJob } from './backupJob.svelte.js';
 import { createBackup, drillBackup, getBackups, getConfig, getLatestDrill, restoreBackup } from './api.js';
 
 vi.mock('./api.js', () => ({
@@ -11,6 +12,9 @@ vi.mock('./api.js', () => ({
   drillBackup: vi.fn(),
   restoreBackup: vi.fn(),
 }));
+
+// A refusal homebutler sent, as api.js marks one.
+const answered = (message, status) => Object.assign(new Error(message), { answered: true, status });
 
 const hoursAgo = h => new Date(Date.now() - h * 3600_000).toISOString();
 
@@ -39,7 +43,7 @@ async function show(props = {}, list = two, cfg = settings, latest = null) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  forgetLastDrill();
+  resetBackupJob();
 });
 afterEach(cleanup);
 
@@ -91,7 +95,7 @@ describe('the backup card', () => {
   });
 
   it('a failed create says what happened and what to do, and the list stays', async () => {
-    createBackup.mockRejectedValue(new Error('docker compose ls failed: exit status 1'));
+    createBackup.mockRejectedValue(answered('docker compose ls failed: exit status 1', 500));
     await show({ canAct: true });
     await screen.getByRole('button', { name: 'Create backup' }).click();
     await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain('docker compose ls failed'));
@@ -159,5 +163,79 @@ describe('the backup card', () => {
     const box = within(screen.getByRole('alertdialog')).getByRole('textbox');
     expect(box.value).toBe('');
     expect(box.getAttribute('placeholder')).toBeNull();
+  });
+
+  // The busy state used to live in the card, and a tab switch unmounts it:
+  // coming back offered Create again while the first one was still running.
+  it('a backup still running when the card comes back keeps every action held', async () => {
+    let finish;
+    createBackup.mockReturnValue(new Promise(r => (finish = r)));
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Create backup' }).click();
+    expect(createBackup).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    await show({ canAct: true });
+    const again = screen.getByRole('button', { name: /Creating/ });
+    expect(again.disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Run drill' }).disabled).toBe(true);
+    for (const b of screen.getAllByRole('button', { name: /^Restore / })) expect(b.disabled).toBe(true);
+    await again.click();
+    expect(createBackup).toHaveBeenCalledTimes(1);
+
+    finish({ archive: '/home/you/backups/new.tar.gz', services: ['gitea'], volumes: 1, size: '1 GB' });
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Create backup' }).disabled).toBe(false));
+    // The card that is mounted now reads the list again when it ends.
+    await vi.waitFor(() => expect(getBackups).toHaveBeenCalledTimes(3));
+  });
+
+  // The row restored is the row whose button was pressed, not the newest.
+  it('restores the archive of the row that was chosen', async () => {
+    restoreBackup.mockResolvedValue({ archive: two[0].path, services: ['gitea'], volumes: 1 });
+    await show({ canAct: true });
+    // two[0] is the older one, so it is the second row.
+    await screen.getByRole('button', { name: `Restore ${two[0].name}` }).click();
+    const dialog = within(screen.getByRole('alertdialog'));
+    await fireEvent.input(dialog.getByRole('textbox'), { target: { value: two[0].name } });
+    await dialog.getByRole('button', { name: 'Replace data' }).click();
+    await vi.waitFor(() => expect(restoreBackup).toHaveBeenCalledWith(two[0].path));
+  });
+
+  // A dropped connection says nothing about whether the backup ran.
+  it('a create with no answer says the result is unknown, not that nothing was written', async () => {
+    createBackup.mockRejectedValue(new TypeError('Failed to fetch'));
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Create backup' }).click();
+    const alert = await vi.waitFor(() => screen.getByRole('alert'));
+    expect(alert.textContent).toContain('No answer about the backup');
+    expect(alert.textContent).toContain('may still be running');
+    expect(alert.textContent).not.toContain('Nothing was written');
+  });
+
+  it('a proxy that gave up is not read as homebutler refusing', async () => {
+    drillBackup.mockRejectedValue(Object.assign(new Error('504 Gateway Timeout'), { status: 504, answered: false }));
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Run drill' }).click();
+    const alert = await vi.waitFor(() => screen.getByRole('alert'));
+    expect(alert.textContent).toContain('504 Gateway Timeout');
+    expect(alert.textContent).toContain('may still be running');
+    expect(alert.textContent).not.toContain('Nothing was left running');
+  });
+
+  it('a restore refused because its archive is gone reads the list again', async () => {
+    restoreBackup.mockRejectedValue(answered(`archive not found: ${two[1].path}`, 500));
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: `Restore ${two[1].name}` }).click();
+    const dialog = within(screen.getByRole('alertdialog'));
+    await fireEvent.input(dialog.getByRole('textbox'), { target: { value: two[1].name } });
+    await dialog.getByRole('button', { name: 'Replace data' }).click();
+    await vi.waitFor(() => expect(dialog.getByRole('alert').textContent).toContain('archive not found'));
+    await vi.waitFor(() => expect(getBackups).toHaveBeenCalledTimes(2));
+  });
+
+  it('a drill record with a mangled time does not say NaN', async () => {
+    await show({ canAct: true }, two, settings, { app: 'x', archive: 'y', passed: true, at: 'zzz' });
+    const tile = screen.getByText('Last drill').parentElement;
+    expect(tile.textContent).not.toContain('NaN');
   });
 });

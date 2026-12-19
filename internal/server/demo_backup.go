@@ -130,6 +130,9 @@ func demoDrillResult(app string, archive backup.ListEntry, port int) backup.Dril
 }
 
 func (s *Server) demoBackupLatestDrill(w http.ResponseWriter, r *http.Request) {
+	if !localOnly(w, r) {
+		return
+	}
 	s.demoBackupFolder()
 	s.demoBackupMu.Lock()
 	rec := *s.demoLatestDrill

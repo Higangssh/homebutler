@@ -89,9 +89,67 @@ test('a drill that cannot run says why and what to do', async ({ page }) => {
   await expect(alert).toContainText('run it again');
 });
 
-test('the archive list fits a phone without scrolling sideways', async ({ page }) => {
+const sideways = page => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+// Checked after every action and not only on the idle list: the notice a
+// create leaves once made the page 156px wider than a phone.
+test('the tab fits a phone after every action, not only at rest', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('table.archives tbody tr').first().locator('.phone-meta')).toBeVisible();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  await page.getByRole('button', { name: 'Create backup' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Created' })).toBeVisible();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  await page.getByRole('button', { name: 'Run drill' }).click();
+  await expect(page.getByRole('region', { name: 'Drill result' })).toBeVisible();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  const first = page.locator('table.archives tbody tr').first();
+  const name = await first.locator('.fname').getAttribute('title');
+  await first.getByRole('button', { name: `Restore ${name}` }).click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('textbox').fill(name);
+  await dialog.getByRole('button', { name: 'Replace data' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored' })).toBeVisible();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+  await page.route('**/api/backup', route =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 500, json: { error: 'docker compose ls failed: exit status 1 '.repeat(4) } })
+      : route.continue(),
+  );
+  await page.getByRole('button', { name: 'Create backup' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
+// The busy state used to be the card's, and a tab switch unmounts the card.
+test('a backup still running after a tab switch keeps the actions held', async ({ page }) => {
+  let posts = 0;
+  let release;
+  const held = new Promise(r => (release = r));
+  await page.route('**/api/backup', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts += 1;
+    await held;
+    await route.continue();
+  });
+
+  await page.getByRole('button', { name: 'Create backup' }).click();
+  await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Apps', exact: true }).click();
+  await page.getByRole('heading', { name: 'Apps' }).waitFor();
+  await page.getByRole('button', { name: 'Backup', exact: true }).click();
+
+  await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Run drill' })).toBeDisabled();
+  await expect(page.locator('table.archives tbody tr').first().getByRole('button', { name: /^Restore / })).toBeDisabled();
+  expect(posts).toBe(1);
+
+  release();
+  await expect(page.getByRole('button', { name: 'Create backup' })).toBeEnabled();
+  await expect(page.getByRole('status').filter({ hasText: 'Created' })).toBeVisible();
+  expect(posts).toBe(1);
 });
