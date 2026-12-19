@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -237,6 +238,70 @@ func TestParseRetryAfter(t *testing.T) {
 		if got := parseRetryAfter(in, now); got != want {
 			t.Errorf("%q: %s, want %s", in, got, want)
 		}
+	}
+}
+
+// A conversation grown past the context window is refused as too long,
+// and a new one is what fixes it.
+func TestAPromptTooLongSaysToStartAgain(t *testing.T) {
+	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
+		step{status: 400, errBody: `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 1048577 tokens > 1048576 maximum"}}`})
+	h.deliver(message(alice, aliceDM, "hello"))
+	if got := h.lastText(); !strings.Contains(got, "answered 400") || !strings.Contains(got, "Send /new") {
+		t.Errorf("answer %q", got)
+	}
+}
+
+// The request that makes the model answer in words changes tool_choice,
+// which voids the cached messages, and is the last of its turn: it marks
+// no messages cache, only the tools and system prompt.
+func TestTheForcedWordsRequestMarksNoMessagesCache(t *testing.T) {
+	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskRead, false)
+	h.bot.maxToolCalls = 1
+	fm.then = func(n int) step {
+		if n == 1 {
+			return call("system_status", map[string]any{})
+		}
+		return say("in words")
+	}
+	h.deliver(message(alice, aliceDM, "how is it"))
+	if n := fm.requestCount(); n != 2 {
+		t.Fatalf("%d requests, want 2", n)
+	}
+	if tc, _ := fm.request(1)["tool_choice"].(map[string]any); tc["type"] != "none" {
+		t.Fatalf("the second request did not force words: %v", fm.request(1)["tool_choice"])
+	}
+	if got := strings.Join(fm.cacheMarks(1), " "); got != "system.0" {
+		t.Errorf("the forced-words request marked %q, want only system.0", got)
+	}
+}
+
+// A 429 is retried only after the wait its retry-after names, which is
+// read from the response.
+func TestARateLimitIsRetriedAfterItsRetryAfter(t *testing.T) {
+	fastRetries(t)
+	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
+		step{status: 429, errBody: `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`,
+			header: map[string]string{"retry-after": "0.3"}},
+		say("after the wait"))
+	start := time.Now()
+	h.deliver(message(alice, aliceDM, "hello"))
+	if got := h.lastText(); got != "after the wait" {
+		t.Fatalf("answer %q", got)
+	}
+	if took := time.Since(start); took < 300*time.Millisecond {
+		t.Errorf("answered after %s, before the 300ms retry-after", took)
+	}
+	if n := fm.requestCount(); n != 2 {
+		t.Errorf("%d requests, want 2", n)
+	}
+}
+
+func TestCachedThroughLeavesANullBlockAlone(t *testing.T) {
+	in := []json.RawMessage{json.RawMessage(`{"role":"user","content":[null]}`)}
+	out := cachedThrough(in)
+	if string(out[0]) != string(in[0]) {
+		t.Errorf("marked %s", out[0])
 	}
 }
 

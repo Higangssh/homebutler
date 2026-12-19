@@ -6,14 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### ✨ Features
 
-- With an `anthropic` model, a question costs less. Every request of a turn sent the system prompt and every tool definition again, about 8k tokens before the question, and a question that called a tool took two or three such requests. Those and the conversation so far are now cached, so the requests after the first in a turn, and a question asked within five minutes of the last, read them from the cache at a tenth of the price or less. Cached tokens count toward a message's token limit as they did when they were sent uncached (#452)
+- With an `anthropic` model, the chat caches what it sends again. Every request of a turn sent the system prompt and every tool definition, about 8k tokens before the question, and a question that called a tool took two or three such requests. Those and the conversation so far are now cached for five minutes: a later request in the same turn, or a question asked within five minutes of the last, reads them at a tenth of the price or less. Writing the cache costs a quarter more than sending those tokens plainly, so a lone question with no tool call and nothing after it within five minutes costs slightly more than before. Cached tokens count toward a message's token limit as they did when they were sent uncached (#452)
 
 ### 🐛 Fixes
 
 - With an `anthropic` model, an API that answered 529 overloaded dropped the message, and an alert went out without its wording. A 529, 500 or 503, or a 429 that says when to come back, is now asked again up to twice, after `retry-after` or a second, then two. A retry that would not leave the turn, or the alert's 20 seconds of wording, five seconds to answer in is not made, and a 400 is never retried (#452)
 - After an answer cut at the model's length limit before it said anything, the next message failed with `anthropic answered 400` and so did every message after it until `/new`: the empty answer was remembered, and the API refuses an empty message. An answer with no words is no longer remembered (#452)
-- Every 400 from an `anthropic` model said to send `/new`, though only a 400 about the conversation, such as a thinking block whose signature no longer matches, is helped by it. The advice is now given only for those (#452)
-
+- Every 400 from an `anthropic` model said to send `/new`, though only a 400 about the conversation is helped by it: a thinking block whose signature no longer matches, or a conversation too long for the model. The advice is now given only for those (#452)
 - `backup.retention.max_bytes` accepted `NaNGB`, `InfGB` and sizes of 8 EiB or more, which passed `config validate` and then turned into no limit at all. They are now refused as out of range, like a negative size (#448)
 - `backup drill` could not find a Pi-hole that `homebutler install` had set up, and `backup drill --all` left it out without a word. The app is `pi-hole` and its compose service is `pihole`, which is the name a backup holds. Both names now work, and the result names the service (#449)
 

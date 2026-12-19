@@ -340,11 +340,15 @@ func (p *anthropicProvider) complete(ctx context.Context, system string, tools [
 		// A prefix shorter than the model's minimum is not cached, and
 		// that is not an error.
 		sys["cache_control"] = cacheControl
-		body["messages"] = cachedThrough(msgs)
 		body["tools"] = defs
-		if !allowTools {
+		if allowTools {
+			body["messages"] = cachedThrough(msgs)
+		} else {
 			// The tools stay defined, because the conversation already
 			// holds tool_use blocks and the API refuses those without them.
+			// A change of tool_choice voids the cached messages, though not
+			// the tools and system prompt, and this is the turn's last
+			// request: a messages cache written here would not be read.
 			body["tool_choice"] = map[string]string{"type": "none"}
 		}
 	}
@@ -404,7 +408,9 @@ func (p *anthropicProvider) complete(ctx context.Context, system string, tools [
 // readAnthropicError is the error type a body names, if any, and whether
 // it is about the conversation. A 400 about a message in it, such as a
 // thinking block whose signature no longer matches, names the message by
-// its place first: "messages.3.content.0: ...".
+// its place first: "messages.3.content.0: ...". A conversation grown past
+// the model's context window is refused as "prompt is too long", and a
+// shorter one is the cure for that too.
 func readAnthropicError(data []byte) errorBody {
 	var e struct {
 		Error struct {
@@ -415,8 +421,9 @@ func readAnthropicError(data []byte) errorBody {
 	_ = json.Unmarshal(data, &e)
 	m := e.Error.Message
 	return errorBody{
-		codes:   []string{e.Error.Type},
-		history: strings.HasPrefix(m, "messages.") || strings.HasPrefix(m, "messages:"),
+		codes: []string{e.Error.Type},
+		history: strings.HasPrefix(m, "messages.") || strings.HasPrefix(m, "messages:") ||
+			strings.HasPrefix(m, "prompt is too long"),
 	}
 }
 
@@ -481,7 +488,8 @@ func cachedThrough(msgs []json.RawMessage) []json.RawMessage {
 	}
 	var msg map[string]json.RawMessage
 	var content []map[string]json.RawMessage
-	if json.Unmarshal(msgs[len(msgs)-1], &msg) != nil || json.Unmarshal(msg["content"], &content) != nil || len(content) == 0 {
+	if json.Unmarshal(msgs[len(msgs)-1], &msg) != nil || json.Unmarshal(msg["content"], &content) != nil ||
+		len(content) == 0 || content[len(content)-1] == nil {
 		return msgs
 	}
 	content[len(content)-1]["cache_control"], _ = json.Marshal(cacheControl)
