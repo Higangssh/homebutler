@@ -246,3 +246,40 @@ func TestWatchSaveReplacesTheLastLineOfTheSection(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// The default config has no watch section. A save touching two of its groups
+// each wrote `watch:`, and was refused as "mapping key watch already
+// defined"; a full form is exactly that save.
+func TestWatchSaveOfEveryGroupIntoAFileWithoutWatch(t *testing.T) {
+	path := writeSaveFixture(t, handWritten)
+	saveOne(t, path, Patch{Watch: &WatchPatch{
+		Enabled: boolp(true), NotifyOn: strp("all"), Cooldown: strp("5m"),
+		ShortWindow: strp("10m"), ShortThreshold: intp(3), LongWindow: strp("24h"), LongThreshold: intp(5),
+		MaxIncidents: intp(200),
+	}})
+	got := readFile(t, path)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Watch.Notify.Enabled || cfg.Watch.Notify.NotifyOn != "all" || cfg.Watch.Flapping.LongThreshold != 5 || cfg.Watch.Retention.MaxIncidents != 200 {
+		t.Fatalf("read back %+v from:\n%s", cfg.Watch, got)
+	}
+	if strings.Count(got, "watch:") != 1 {
+		t.Fatalf("watch written twice:\n%s", got)
+	}
+}
+
+// A watch with only a notify block, saved from the whole form: notify_on and
+// cooldown were written under the new flapping block.
+func TestWatchSaveOfTheWholeFormKeepsNotifyKeysInNotify(t *testing.T) {
+	path := writeSaveFixture(t, "watch:\n  notify:\n    enabled: true\n")
+	saveOne(t, path, Patch{Watch: &WatchPatch{
+		Enabled: boolp(true), NotifyOn: strp("incident"), Cooldown: strp("2m"),
+		ShortWindow: strp("10m"), ShortThreshold: intp(3), MaxIncidents: intp(50),
+	}})
+	want := "watch:\n  notify:\n    enabled: true\n    notify_on: incident\n    cooldown: 2m\n  flapping:\n    short_window: 10m\n    short_threshold: 3\n  retention:\n    max_incidents: 50\n"
+	if got := readFile(t, path); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
