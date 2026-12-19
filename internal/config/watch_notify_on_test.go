@@ -114,3 +114,29 @@ func TestValidateQuietWhenABooleanAgreesWithNotifyOn(t *testing.T) {
 		t.Errorf("agreeing boolean was reported: %+v", f)
 	}
 }
+
+// enabled with on_flapping: false and no notify_on derives off. That is the
+// one config that goes quiet after upgrading, so validate says so.
+func TestValidateWarnsWhenBooleansLeaveNothingToSend(t *testing.T) {
+	for _, form := range []struct {
+		name   string
+		nested bool
+		field  string
+	}{{"nested", true, "watch.notify.on_flapping"}, {"flat", false, "watch.on_flapping"}} {
+		t.Run(form.name, func(t *testing.T) {
+			r := Validate(writeConfig(t, watchYAML(form.nested, []string{"on_flapping: false"})))
+			f := requireFinding(t, r, form.field, SeverityWarning)
+			if !strings.Contains(f.Message, "nothing is sent") {
+				t.Errorf("the warning does not say what happens: %q", f.Message)
+			}
+		})
+	}
+}
+
+// A written notify_on: off is a choice, not an accident.
+func TestValidateQuietOnExplicitNotifyOnOff(t *testing.T) {
+	r := Validate(writeConfig(t, watchYAML(true, []string{"notify_on: off"})))
+	if f, found := findingFor(r, "nothing is sent"); found {
+		t.Errorf("explicit notify_on: off was reported: %+v", f)
+	}
+}
