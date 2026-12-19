@@ -280,6 +280,31 @@ func backupDirProblem(path, home string) string {
 	if path == "/" {
 		return "the root of the filesystem"
 	}
+	// The home directory is judged by its own rules before the system's:
+	// a home can sit under a directory the system owns — /root, /var/lib
+	// for a service account, /var/folders on a Mac — and the default
+	// ~/.homebutler/backups is inside it.
+	if home != "" && filepath.Clean(home) != "/" {
+		home = filepath.Clean(home)
+		if resolved, err := filepath.EvalSymlinks(home); err == nil {
+			if within(path, resolved) && !within(path, home) {
+				home = resolved
+			}
+		}
+		if path == home {
+			return "the home directory itself"
+		}
+		if within(path, home) {
+			if within(path, filepath.Join(home, ".homebutler")) {
+				return ""
+			}
+			rel, _ := filepath.Rel(home, path)
+			if first := strings.Split(rel, string(filepath.Separator))[0]; strings.HasPrefix(first, ".") {
+				return "a hidden directory in the home directory"
+			}
+			return ""
+		}
+	}
 	for _, ok := range allowedUnderForbidden {
 		if within(path, ok) {
 			return ""
@@ -288,26 +313,6 @@ func backupDirProblem(path, home string) string {
 	for _, sys := range forbiddenBackupDirs {
 		if within(path, sys) {
 			return "a directory the system owns"
-		}
-	}
-	if home == "" {
-		return ""
-	}
-	home = filepath.Clean(home)
-	if resolved, err := filepath.EvalSymlinks(home); err == nil {
-		if within(path, resolved) && !within(path, home) {
-			home = resolved
-		}
-	}
-	if path == home {
-		return "the home directory itself"
-	}
-	if within(path, filepath.Join(home, ".homebutler")) {
-		return ""
-	}
-	if rel, err := filepath.Rel(home, path); err == nil && !strings.HasPrefix(rel, "..") {
-		if first := strings.Split(rel, string(filepath.Separator))[0]; strings.HasPrefix(first, ".") {
-			return "a hidden directory in the home directory"
 		}
 	}
 	return ""
