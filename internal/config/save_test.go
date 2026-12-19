@@ -666,3 +666,20 @@ func TestSavingAThresholdKeepsIgnoreAndRules(t *testing.T) {
 		t.Fatalf("ignore read back as %v", cfg.Alerts.Ignore)
 	}
 }
+
+// Two channels in a file with no notify: each found notify missing and each
+// wrote it, and the save was refused because the result no longer parsed.
+func TestSaveAddsTwoChannelsWhereThereWereNone(t *testing.T) {
+	path := writeSaveFixture(t, handWritten)
+	saveOne(t, path, Patch{Notify: map[string]*NotifyPatch{
+		"ntfy":   {Values: map[string]string{"url": "https://ntfy.sh"}, Secrets: map[string]*Secret{"topic": SetSecret("t")}},
+		"gotify": {Values: map[string]string{"url": "https://gotify.example.com"}, Secrets: map[string]*Secret{"token": SetSecret("g")}},
+	}})
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Notify.Ntfy == nil || cfg.Notify.Gotify == nil {
+		t.Fatalf("read back %+v", cfg.Notify)
+	}
+}
