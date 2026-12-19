@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.13.0](https://github.com/Higangssh/homebutler/compare/v1.12.1...v1.13.0) - 2026-12-20
+
+**With a Claude model, the chat repeated its own alerts back to you, said a running watch was off, took back facts it had read correctly and lost answers whenever the API was busy; and `on_incident: true` without `notify_on` sent nothing for a crash.**
 
 ### ⚠️ Behavior changes
 
