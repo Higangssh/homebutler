@@ -159,7 +159,7 @@ func TestALongConversationKeepsWorking(t *testing.T) {
 			t.Errorf("request %d opened a turn at %d bytes, over the %d it is fitted to", i+1, sizes[i], limit)
 		}
 	}
-	if !strings.Contains(fm.raw(-2), "cut for the conversation history") {
+	if !strings.Contains(fm.raw(-2), historyCut) {
 		t.Error("earlier tool results are remembered at full length")
 	}
 }
@@ -280,7 +280,7 @@ func TestTheMessageAfterALongResultIsAnswered(t *testing.T) {
 		call("system_status", map[string]any{}),
 		say("first answer"),
 		say("second answer"))
-	h.tools.answers = map[string]any{"system_status": map[string]any{"detail": strings.Repeat("abcdefgh ", 300)}}
+	h.tools.answers = map[string]any{"system_status": map[string]any{"detail": strings.Repeat("abcdefgh ", 1000)}}
 
 	h.deliver(message(alice, aliceDM, "how is it?"))
 	h.deliver(message(alice, aliceDM, "and now?"))
@@ -289,7 +289,7 @@ func TestTheMessageAfterALongResultIsAnswered(t *testing.T) {
 		t.Fatalf("the second message was answered %q", got)
 	}
 	second := fm.raw(-1)
-	if !strings.Contains(second, "first answer") || !strings.Contains(second, "cut for the conversation history") {
+	if !strings.Contains(second, "first answer") || !strings.Contains(second, historyCut) {
 		t.Errorf("the second message did not carry the first exchange as remembered: %s", second)
 	}
 }

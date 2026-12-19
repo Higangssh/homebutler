@@ -37,9 +37,23 @@ const (
 	memoryIdle = 15 * time.Minute
 	// maxToolResult bounds one tool result as the model reads it.
 	maxToolResult = 12_000
-	// maxHistoryResult bounds one tool result as the conversation
-	// remembers it, for the messages after.
+	// maxLatestResult bounds one tool result in the latest remembered
+	// exchange, the one a follow-up question is most likely about. A
+	// result cut shorter than the model read it reads, on the next
+	// message, as all it ever saw, and the model took back what it had
+	// said from the rest.
+	maxLatestResult = 6_000
+	// maxHistoryResult bounds one tool result in an older exchange, so
+	// the history the token budget is shared with stays small.
 	maxHistoryResult = 1_500
+	// historyCut ends a result cut for the conversation history. Tool
+	// results are data to the model, so it states facts and gives no
+	// order: the cut came after the answer was written, and the tool
+	// can be called again. A result already cut before the model read
+	// it keeps sentCut after this, so "as it was sent" stays true.
+	historyCut = " … (this stored copy is shortened; the rest of the result as it was sent was read when the answer that followed this result was written, and the tool can be called again for it)"
+	// sentCut ends a result too long to send to the model whole.
+	sentCut = " … (cut: the result was longer than the model is sent)"
 	// bytesPerToken is how a request's size is estimated before it is
 	// sent. JSON in English runs nearer four bytes a token; three makes
 	// the estimate err large.
@@ -85,6 +99,9 @@ const withheld = "(withheld: container logs are not sent to a hosted model)"
 // every call the model made is followed by its result.
 type conversation struct {
 	turns [][]json.RawMessage
+	// older is the latest turn as it is remembered once another comes
+	// after it, with its tool results cut to maxHistoryResult.
+	older []json.RawMessage
 	last  time.Time
 	notes []string
 }
@@ -151,32 +168,55 @@ func (m *memory) delivered(c *conversation, n int) {
 	c.notes = c.notes[n:]
 }
 
-func (m *memory) keep(c *conversation, turn []json.RawMessage) {
+// keep remembers a turn as the latest, and the turn that was latest as
+// its older copy. Both copies are the same messages but for how far
+// their tool results are cut.
+func (m *memory) keep(c *conversation, turn, older []json.RawMessage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(c.turns) > 0 && c.older != nil {
+		c.turns[len(c.turns)-1] = c.older
+	}
 	c.turns = append(c.turns, turn)
+	c.older = older
 	if len(c.turns) > memoryTurns {
 		c.turns = c.turns[len(c.turns)-memoryTurns:]
 	}
 }
 
 // fit forgets the oldest turns until what is left is at most room bytes.
-// Whole turns go, so a tool call is never kept without its result.
+// Whole turns go, so a tool call is never kept without its result. The
+// latest turn, once it is all that is left, is cut to its older copy
+// before it is forgotten.
 func (m *memory) fit(c *conversation, room int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	size := 0
 	for _, t := range c.turns {
-		for _, msg := range t {
-			size += len(msg)
-		}
+		size += turnSize(t)
 	}
-	for len(c.turns) > 0 && size > room {
-		for _, msg := range c.turns[0] {
-			size -= len(msg)
-		}
+	for len(c.turns) > 1 && size > room {
+		size -= turnSize(c.turns[0])
 		c.turns = c.turns[1:]
 	}
+	if len(c.turns) == 1 && size > room && c.older != nil {
+		size = turnSize(c.older)
+		c.turns[0], c.older = c.older, nil
+	}
+	if size > room {
+		c.turns = nil
+	}
+	if len(c.turns) == 0 {
+		c.older = nil
+	}
+}
+
+func turnSize(t []json.RawMessage) int {
+	n := 0
+	for _, msg := range t {
+		n += len(msg)
+	}
+	return n
 }
 
 func (m *memory) history(c *conversation) []json.RawMessage {
@@ -266,7 +306,7 @@ func (b *Bot) forModel(result any, limit int) string {
 	}
 	s := string(raw)
 	if len(s) > limit {
-		s = clipBytes(s, limit) + " … (cut: the result was longer than the model is sent)"
+		s = clipBytes(s, limit) + sentCut
 	}
 	return s
 }
@@ -304,6 +344,23 @@ func clipBytes(s string, n int) string {
 }
 
 func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+// clipResults is outcomes with each result longer than n cut to n bytes
+// and marked as cut for the conversation history. A result the model was
+// sent already cut keeps saying so.
+func clipResults(outcomes []toolOutcome, n int) []toolOutcome {
+	out := make([]toolOutcome, len(outcomes))
+	for i, o := range outcomes {
+		out[i] = o
+		if len(o.content) > n {
+			out[i].content = clipBytes(o.content, n) + historyCut
+			if strings.HasSuffix(o.content, sentCut) {
+				out[i].content += sentCut
+			}
+		}
+	}
+	return out
+}
 
 // turn is one message being answered.
 type turn struct {
@@ -344,10 +401,14 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 	room := b.turnTokens/4*bytesPerToken - len(system) - len(toolsJSON) - len(asked)
 	b.memory.fit(conv, room)
 	msgs := append(b.memory.history(conv), asked)
-	// kept is the turn as it is remembered: the same messages, with each
-	// tool result cut shorter than the model read it this time, and each
+	// kept is the turn as it is remembered while it is the latest: the
+	// same messages, with a tool result over maxLatestResult cut shorter
+	// than the model read it this time, and each
 	// answer as its provider keeps it once the turn is done.
 	kept := []json.RawMessage{asked}
+	// older is the turn as it is remembered once another comes after
+	// it, with its tool results cut to maxHistoryResult.
+	older := []json.RawMessage{asked}
 	entry := Entry{UserID: user, ChatID: chatID, Command: text, Via: viaModel, Provider: b.model.Provider, Model: b.model.Model}
 
 	var answer string
@@ -366,7 +427,9 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 		}
 		t.tokens += reply.tokens
 		msgs = append(msgs, reply.message)
-		kept = append(kept, b.llm.remembered(reply.message))
+		answered := b.llm.remembered(reply.message)
+		kept = append(kept, answered)
+		older = append(older, answered)
 		if reply.refused {
 			b.endTurn(ctx, entry, "The model declined to answer that.", "the model refused", t)
 			return
@@ -395,14 +458,8 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 			outcomes = append(outcomes, b.modelCall(ctx, t, c))
 		}
 		msgs = append(msgs, b.llm.results(outcomes)...)
-		short := make([]toolOutcome, len(outcomes))
-		for i, o := range outcomes {
-			short[i] = o
-			if len(o.content) > maxHistoryResult {
-				short[i].content = clipBytes(o.content, maxHistoryResult) + " … (cut for the conversation history)"
-			}
-		}
-		kept = append(kept, b.llm.results(short)...)
+		kept = append(kept, b.llm.results(clipResults(outcomes, maxLatestResult))...)
+		older = append(older, b.llm.results(clipResults(outcomes, maxHistoryResult))...)
 		if ctx.Err() != nil {
 			b.modelFailed(ctx, entry, ctx.Err(), t)
 			return
@@ -416,7 +473,7 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 		kept = nil
 	}
 	if kept != nil {
-		b.memory.keep(conv, kept)
+		b.memory.keep(conv, kept, older)
 	}
 	b.memory.delivered(conv, len(notes))
 	entry.Decision = DecisionAllowed
