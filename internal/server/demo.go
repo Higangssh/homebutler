@@ -729,30 +729,6 @@ func (s *Server) demoDockerStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"action": "stop", "container": r.PathValue("name"), "status": "ok"})
 }
 
-func (s *Server) demoBackupCreate(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{
-		"archive": "/home/demo/.homebutler/backups/backup_2026-04-30_1200.tar.gz",
-		"size":    "12.3 MB", "services": []string{"vaultwarden"}, "volumes": 2, "pruned": 0,
-	})
-}
-
-func (s *Server) demoBackupDrill(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{
-		"app": "uptime-kuma", "archive": "/home/demo/.homebutler/backups/demo.tar.gz",
-		"size": "12.3 MB", "file_count": 8, "integrity": true, "booted": true,
-		"boot_seconds": 1, "health_status": 200, "health_port": "60405",
-		"passed": true, "total_seconds": 3,
-		"drilled_at": time.Now().UTC().Format(time.RFC3339),
-	})
-}
-
-func (s *Server) demoBackupRestore(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{
-		"archive": bodyString(r, "archive"), "restored": []string{"vaultwarden_data"},
-		"refused": []string{}, "services": []string{"vaultwarden"},
-	})
-}
-
 func (s *Server) demoInstallApp(w http.ResponseWriter, r *http.Request) {
 	app := r.PathValue("app")
 	port := bodyString(r, "port")
@@ -826,13 +802,6 @@ func demoBool(v bool) *bool { return &v }
 // data taken from anywhere else would drift away from what install_app
 // accepts, and the e2e suite would be exercising a list the product does not
 // have.
-
-func (s *Server) demoBackupList(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, []map[string]any{
-		{"name": "uptime-kuma-20260430T120000Z.tar.gz", "path": "~/.homebutler/backups/uptime-kuma-20260430T120000Z.tar.gz", "size": "12.3 MB", "created_at": "2026-04-30T12:00:00Z"},
-		{"name": "gitea-20260428T030000Z.tar.gz", "path": "~/.homebutler/backups/gitea-20260428T030000Z.tar.gz", "size": "88.1 MB", "created_at": "2026-04-28T03:00:00Z"},
-	})
-}
 
 func (s *Server) demoInstallList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, install.List())

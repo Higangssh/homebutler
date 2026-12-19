@@ -99,6 +99,7 @@ watch_remove {"readOnlyHint":false,"destructiveHint":true}
 ## routes
 GET /api/alerts protection=none
 GET /api/backup protection=none
+GET /api/backup/drills/latest protection=none
 GET /api/capabilities protection=none
 GET /api/config protection=none
 GET /api/docker protection=none

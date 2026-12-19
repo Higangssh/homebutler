@@ -381,3 +381,43 @@ export function rebootGuest(guest, endpoint) {
 export function shutdownGuest(guest, endpoint) {
   return guestAction('shutdown', guest, endpoint, { confirm: true });
 }
+
+// Backups.
+//
+// The list is a read anyone can make. Creating and drilling run on the click:
+// an archive that was not wanted is one more file, and a drill boots a copy of
+// the app beside the live one and removes it either way.
+export function getBackups() {
+  return fetchJSON('/api/backup');
+}
+
+// The newest drill on record, whatever ran it: the CLI, an agent or this page
+// all leave the same record. `latest` is null when nothing has been drilled.
+export function getLatestDrill() {
+  return fetchJSON('/api/backup/drills/latest');
+}
+
+export function createBackup() {
+  return fetchJSON('/api/backup', { method: 'POST' });
+}
+
+// Without an app or an archive the server drills every app it has a health
+// check for, from the newest archive.
+export function drillBackup() {
+  return fetchJSON('/api/backup/drill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+}
+
+// The third tier, like purge. The server names an archive by its path, so the
+// path is what goes back as confirm_name: the person typed the archive's name
+// to choose the row, and the path is that row's, not something to mistype.
+export function restoreBackup(archive) {
+  return fetchJSON('/api/backup/restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ archive, confirm_name: archive }),
+  });
+}

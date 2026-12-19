@@ -23,6 +23,7 @@
   import ReportCard from './lib/ReportCard.svelte';
   import WatchCard from './lib/WatchCard.svelte';
   import AppsCard from './lib/AppsCard.svelte';
+  import BackupCard from './lib/BackupCard.svelte';
   import ProxmoxCard from './lib/ProxmoxCard.svelte';
   import SummaryHero from './lib/SummaryHero.svelte';
   import AttentionCard from './lib/AttentionCard.svelte';
@@ -32,6 +33,7 @@
     { id: 'report', label: 'Report' },
     { id: 'watch', label: 'Watch' },
     { id: 'apps', label: 'Apps' },
+    { id: 'backup', label: 'Backup' },
     { id: 'config', label: 'Config' },
   ];
 
@@ -176,6 +178,8 @@
       <WatchCard {canAct} />
     {:else if activeTab === 'apps'}
       <AppsCard {canAct} />
+    {:else if activeTab === 'backup'}
+      <BackupCard {canAct} />
     {:else}
       <ConfigCard />
     {/if}
@@ -360,8 +364,8 @@
       scroll-padding: 0 16px;
     }
 
-    /* All five fit across a 390px phone, sharing the width; narrower than
-       that, the strip scrolls rather than cutting the last one off. */
+    /* The tabs share the width when they fit; on a 390px phone six do not,
+       and the strip scrolls rather than cutting the last one off. */
     .tabs {
       gap: 2px;
     }
