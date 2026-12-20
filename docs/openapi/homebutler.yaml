@@ -2182,7 +2182,7 @@ paths:
         - Config
       operationId: getConfig
       summary: Get config
-      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds and rules, watch settings, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save.'
+      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds and rules, watch settings, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save, and the values are read from the config file as it is now, so they always match that revision. A file that does not load as it stands gets no `revision`.'
       x-protection: none
       responses:
         '200':
@@ -3042,6 +3042,14 @@ components:
         error:
           type: string
           description: A sentence that says what went wrong.
+        confirm_reasons:
+          type: array
+          items:
+            type: string
+          description: >-
+            Only on a settings save refused because it needs `confirm: true`.
+            The same reasons the `error` sentence joins with `; `, as a list, so
+            a reason that quotes a path or URL containing `; ` stays whole.
     CPUInfo:
       type: object
       required:
@@ -4983,7 +4991,10 @@ components:
           description: A warning when the token travels over plain HTTP on a public address. Empty otherwise.
         revision:
           type: string
-          description: Send this back with a save. Present only when `editable` is `true`, and an empty string when the config file doesn't exist yet. It is valid until the file changes or the server restarts.
+          description: Send this back with a save. Present only when `editable` is `true` and the config file exists and loads; absent when there is no config file, or when it doesn't load as it stands (see `load_error`). It is valid until the file changes or the server restarts.
+        load_error:
+          type: string
+          description: Present only when `editable` is `true` and the config file is there but doesn't load as it stands (broken YAML, open permissions with secrets in it, or holding no settings, as while an editor writes it). Why, one line per problem, as line numbers and fixed descriptions only; nothing of the file's values is repeated, since they can be credentials. A file deleted while the server runs has neither `revision` nor `load_error`. There is no `revision` then, and the values are the ones the server last loaded.
     ConfigChat:
       type: object
       description: The Telegram chat. The API key is never returned.

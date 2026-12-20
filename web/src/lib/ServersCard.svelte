@@ -2,7 +2,7 @@
   import { saveServers, StaleConfigError } from './api.js';
   import ReadOnlyHint from './ReadOnlyHint.svelte';
 
-  let { servers = [], revision = '', editable = false, onsaved, onreload } = $props();
+  let { servers = [], revision = '', editable = false, onsaved, onreload, ondirty } = $props();
 
   // Only what has been typed is kept; the input falls back to what the file
   // holds. A server added here appears in the list on the next render, and a
@@ -73,7 +73,7 @@
     stale = false;
     try {
       const result = await saveServers(revision, servers);
-      onsaved?.(result.revision);
+      onsaved?.(result.revision, result);
       const text = [done, ...(result.notices ?? [])].join(' ');
       if (atSection) notice = { ok: true, text };
       else message = { [key]: { ok: true, text } };
@@ -125,12 +125,20 @@
   function startAdding() {
     added = { name: '', host: '', user: '', port: '', auth: 'key', password: '' };
   }
+  // Whether anything here is typed and not saved, for the settings screen's
+  // leave-without-saving question.
+  const dirty = $derived(
+    servers.some(s => changed(patchFor(s))) ||
+      Boolean(added && (added.name || added.host || added.user || added.port || added.password))
+  );
+  $effect(() => {
+    ondirty?.(dirty);
+  });
 </script>
 
 <div class="card section">
   <div class="card-header">
-    <h2>Servers</h2>
-    <span class="sub">{servers.length}</span>
+    <span class="sub">{servers.length} {servers.length === 1 ? 'server' : 'servers'}</span>
     {#if editable && !added}
       <button type="button" class="btn add end" onclick={startAdding}>Add a server</button>
     {/if}

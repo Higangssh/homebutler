@@ -24,12 +24,12 @@ test('a failing endpoint is reported by its own card, not by the whole page', as
   await expect(page.getByRole('heading', { name: 'System Status' })).toBeVisible();
 });
 
-test('the config tab shows where the config was read from', async ({ page }) => {
+test('the settings tab shows where the config was read from', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Config' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
 
   await expect(page.getByText('Config file')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Alert Thresholds' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Thresholds' })).toBeVisible();
 });
 
 // Both cards rendered nothing against a real server: Top Processes for an SSH

@@ -46,6 +46,14 @@ function failure(ErrorType, body, res) {
   const err = ErrorType === Error ? new Error(errorText(body, res)) : new ErrorType(errorText(body, res));
   err.status = res.status;
   err.answered = serverSentence(body) !== null;
+  // A settings save that needs confirm=true lists its reasons as well as
+  // joining them into the sentence; the list is the one to show.
+  try {
+    const parsed = JSON.parse(body);
+    if (Array.isArray(parsed?.confirm_reasons)) err.confirmReasons = parsed.confirm_reasons;
+  } catch {
+    // not JSON
+  }
   return err;
 }
 

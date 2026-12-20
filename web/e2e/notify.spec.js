@@ -3,8 +3,7 @@ import { expect, test } from './fixtures.js';
 const ntfy = page => page.locator('.channel').filter({ has: page.locator('.channel-name', { hasText: /^ntfy$/ }) });
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Config' }).click();
+  await page.goto('/#settings/notifications');
   await page.getByRole('heading', { name: 'Notifications' }).waitFor();
 });
 
@@ -125,8 +124,10 @@ test.describe('on a phone', () => {
     await page.goto('/');
 
     // The server picker used to sit on top of the tabs, so this tap opened the
-    // picker instead of the settings.
-    await page.getByRole('button', { name: 'Config' }).click();
+    // picker instead of the settings. On a phone the tab opens the list of
+    // sections, and a section is pushed over it.
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('link', { name: /Notifications/ }).click();
     await page.getByRole('heading', { name: 'Notifications' }).waitFor();
 
     const width = await page.evaluate(() => document.documentElement.scrollWidth);

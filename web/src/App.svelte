@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     defaultServer,
     getConfig,
@@ -19,7 +19,10 @@
   import AlertCard from './lib/AlertCard.svelte';
   import PortsCard from './lib/PortsCard.svelte';
   import WakeCard from './lib/WakeCard.svelte';
-  import ConfigCard from './lib/ConfigCard.svelte';
+  import Settings from './lib/settings/Settings.svelte';
+  import LeaveSheet from './lib/settings/LeaveSheet.svelte';
+  import { go, nav, startRouting } from './lib/nav.svelte.js';
+  import { hashFor, parseHash } from './lib/route.js';
   import ReportCard from './lib/ReportCard.svelte';
   import WatchCard from './lib/WatchCard.svelte';
   import AppsCard from './lib/AppsCard.svelte';
@@ -34,7 +37,7 @@
     { id: 'watch', label: 'Watch' },
     { id: 'apps', label: 'Apps' },
     { id: 'backup', label: 'Backup' },
-    { id: 'config', label: 'Config' },
+    { id: 'settings', label: 'Settings' },
   ];
 
   // On a phone the tabs scroll sideways. The one that was picked is brought
@@ -48,19 +51,30 @@
   let servers = $state([]);
   let selectedServer = $state('');
   let version = $state('dev');
-  let activeTab = $state('dashboard');
+  // The tab, and in Settings the section, come from the URL hash, so a
+  // reload or the browser's Back lands where the person was.
+  const route = $derived(parseHash(nav.hash));
+  const activeTab = $derived(route.tab);
 
   // 'checking' until one request has answered. Nothing that fetches is mounted
   // before then, so a dashboard that needs a token says so once instead of
   // every card reporting its own 401.
   let auth = $state('checking');
+  // Whether the dashboard itself has been shown yet. After that it stays
+  // mounted, hidden, while the token is asked for again.
+  let opened = $state(false);
+  let returnTo = null;
+  let lastFocused = null;
+  $effect(() => {
+    if (auth === 'ok') opened = true;
+  });
   let rejected = $state(false);
 
   // Whether this dashboard can run an action at all. Without a token the
   // action routes are not registered, so a button would 404 rather than 401 —
   // the screen cannot tell that apart from a missing feature by status code,
   // and finding out by calling is the wrong way round. /api/config already
-  // answers it, and reading the same flag the Config tab reads keeps there
+  // answers it, and reading the same flag the Settings tab reads keeps there
   // from being a second copy to disagree with.
   let canAct = $state(false);
 
@@ -106,6 +120,9 @@
     setToken(token);
     rejected = false;
     if (await checkAuth()) {
+      await tick();
+      if (returnTo?.isConnected) returnTo.focus();
+      returnTo = null;
       await Promise.all([loadServers(), loadCapabilities()]);
       return;
     }
@@ -115,21 +132,42 @@
     rejected = true;
   }
 
-  onMount(async () => {
+  onMount(() => {
+    const stopRouting = startRouting();
     // A token can stop being valid while the page is open — the server gets
     // restarted under a different one — so any 401 comes back here.
     onUnauthorized(() => {
+      // Where the person was (the Save they pressed), to go back to once the
+      // token is accepted; the dashboard behind the question keeps it. The
+      // last thing focused rather than what has focus now: a Save disables
+      // itself while the request is out, and a disabled button lets go.
+      if (auth === 'ok') returnTo = lastFocused;
       auth = 'token-required';
     });
-    if (await checkAuth()) await Promise.all([loadServers(), loadCapabilities()]);
+    const track = (event) => {
+      if (auth === 'ok' && event.target instanceof HTMLElement) lastFocused = event.target;
+    };
+    window.addEventListener('focusin', track);
+    checkAuth().then((ok) => ok && Promise.all([loadServers(), loadCapabilities()]));
+    return () => {
+      stopRouting();
+      window.removeEventListener('focusin', track);
+    };
   });
 </script>
 
-{#if auth === 'checking'}
+{#if auth === 'checking' && !opened}
   <div class="booting"></div>
-{:else if auth === 'token-required'}
-  <TokenGate {rejected} onsubmit={submitToken} />
 {:else}
+  {#if auth === 'token-required'}
+    <TokenGate {rejected} onsubmit={submitToken} />
+  {/if}
+  {#if opened}
+  <!-- Once the dashboard has been open, a token that stops working hides it
+       behind the question rather than throwing it away: a settings section
+       with unsaved changes is still there, as typed, when the token is
+       given again. -->
+  <div class="body" hidden={auth !== 'ok'} inert={auth !== 'ok'}>
   <header class="top">
     <div class="top-in">
       <div class="brand">
@@ -143,7 +181,7 @@
             class="tab"
             class:active={activeTab === tab.id}
             aria-current={activeTab === tab.id ? 'page' : undefined}
-            onclick={() => (activeTab = tab.id)}
+            onclick={() => go(hashFor(tab.id))}
             use:reveal={activeTab === tab.id}
           >{tab.label}</button>
         {/each}
@@ -181,18 +219,30 @@
     {:else if activeTab === 'backup'}
       <BackupCard {canAct} />
     {:else}
-      <ConfigCard />
+      <Settings section={route.section} />
     {/if}
   </main>
+
+  {#if auth === 'ok'}<LeaveSheet />{/if}
 
   <footer>
     <span>homebutler {version} · powered by Go</span>
   </footer>
+  </div>
+  {/if}
 {/if}
 
 <style>
   .booting {
     min-height: 100vh;
+  }
+
+  .body {
+    display: contents;
+  }
+
+  .body[hidden] {
+    display: none;
   }
 
   .top {
@@ -380,6 +430,19 @@
       flex: 1 1 0;
       display: flex;
       justify-content: flex-end;
+    }
+  }
+
+  /* Six tabs fit across a 390px phone at this size, so none is scrolled out
+     of sight on the phones most people have. A narrower screen still scrolls. */
+  @media (max-width: 430px) {
+    .tabs {
+      gap: 0;
+    }
+
+    .tab {
+      padding: 8px 6px;
+      font-size: 13px;
     }
   }
 

@@ -10,8 +10,7 @@ const saveThresholds = page => page.locator('form.thresholds').getByRole('button
 const threshold = page => page.locator('form.thresholds input[type="number"]').first();
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Config' }).click();
+  await page.goto('/#settings/thresholds');
 });
 
 test('thresholds can be edited when the dashboard has a token', async ({ page }) => {
@@ -23,7 +22,7 @@ test('thresholds can be edited when the dashboard has a token', async ({ page })
 
   // Saving is not the end of it: watch and alerts read the file when they
   // start, so the page says when the change actually takes effect.
-  await expect(page.getByText(/watch and alerts pick this up when they next start/)).toBeVisible();
+  await expect(page.getByText(/watch and alerts pick this up when they next start/i)).toBeVisible();
 });
 
 // Someone edited the file in an editor while this page had it open. The save
@@ -43,8 +42,8 @@ test('a config edited elsewhere is reported, not overwritten', async ({ page }) 
   await cpu.fill('65');
   await saveThresholds(page).click();
 
-  await expect(page.getByText(/changed on disk since this page loaded it/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await expect(page.getByText('The config changed since you opened this')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload and keep my changes' })).toBeVisible();
 
   // What they typed is still there: reloading is their decision, and doing it
   // for them would throw the edit away.

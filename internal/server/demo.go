@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
@@ -408,7 +407,7 @@ func (s *Server) demoSaveProxmox(w http.ResponseWriter, r *http.Request) {
 	}
 	// The trust rule needs no file, so the demo holds to it too.
 	if trust := proxmoxTrustChanges(&config.Config{}, req.Endpoints); len(trust) > 0 && !req.Confirm {
-		writeError(w, http.StatusBadRequest, strings.Join(trust, "; ")+". Send confirm=true to say that is what you meant")
+		writeConfirmNeeded(w, trust)
 		return
 	}
 	writeJSON(w, saveResponse{Saved: true, Revision: demoRevision, RestartNeeded: []string{"watch"}})

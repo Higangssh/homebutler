@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### ⚠️ Behavior changes
+
+- **The dashboard's Config tab is now Settings, with one section open at a time.** Thresholds, Notifications, Servers, Wake targets and Proxmox each have a row in a list that says what they hold now, and the open one is in the address, as `#settings/servers`. A bookmark to `#config` or `#config/<section>` opens Settings. Thresholds now save from a bar that appears once something has changed; the other sections still save one item at a time. Leaving a section with unsaved changes asks first, where it used to drop them without a word (#463)
+- **`serve` picks up hand edits to `config.yaml` on the next `GET /api/config`, with a token set.** It used to answer with what it loaded at start or at its own last save, next to a revision read from the file as it is now. After a hand edit that was the old values under the new revision, so a dashboard save made from them passed the staleness check and wrote the old values over the edit. The values and the revision now come from one read of the file, after a dashboard save too. A file that does not load as it stands (broken YAML mid-edit, open permissions, or holding no settings, as while an editor writes it) is answered with what `serve` last loaded, no `revision`, and a `load_error` saying why in line numbers and fixed descriptions, never the file's values, and the Settings tab shows it read-only with that sentence until the file loads (#463)
+
+### ✨ Features
+
+- The dashboard's Settings tab answers a save the way it will answer every later section's: a refused value is said beside the field it names, a save that never reached the server keeps what was typed, and a config file changed on disk offers **Reload and keep my changes**, which keeps your edits over the new file and marks any that also changed on disk. A save `watch` only reads at start says **Not running yet** with the restart command for the installed unit, and, when the dashboard cannot see the restart, keeps saying so in that browser until **I restarted it**. A problem that keeps the chat from starting is listed at the top of the list with a link to the section that fixes it, and **Show config keys** puts each setting's `config.yaml` key under its label (#463)
+- A settings save refused because it needs `confirm: true` now also lists its reasons as `confirm_reasons` beside the `error` sentence. A reason can quote a path or URL with `; ` in it, and the sentence joins reasons with `; ` (#463)
+
 ## [1.13.0](https://github.com/Higangssh/homebutler/compare/v1.12.1...v1.13.0) - 2026-12-20
 
 **A dashboard save could move a server's password to the next server added, a drill of every app was never counted by `doctor`, and with a Claude model the chat repeated its own alerts, took back facts it had read correctly and dropped messages whenever the API was busy; now saves are checked against the whole file, the dashboard has a Backup tab, and watch, alert rules, the chat, backups and doctor's checks can be changed from the settings API.**

@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/Higangssh/homebutler/internal/config"
 )
@@ -295,7 +294,7 @@ func (s *Server) demoSaveChat(w http.ResponseWriter, r *http.Request) {
 	}}
 	reasons := chatConfirmReasons(shown, p)
 	if len(reasons) > 0 && !req.Confirm {
-		writeError(w, http.StatusBadRequest, strings.Join(reasons, "; ")+". Send confirm=true to say that is what you meant")
+		writeConfirmNeeded(w, reasons)
 		return
 	}
 	writeJSON(w, saveResponse{Saved: true, Revision: demoRevision, RestartNeeded: []string{"watch", "chat"}, Notices: reasons})

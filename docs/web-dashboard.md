@@ -93,7 +93,7 @@ ssh -L 8080:localhost:8080 user@your-server
 | **Dashboard** | What is true right now — servers, containers, ports, alerts |
 | **Report** | What changed since the last snapshot, and what `doctor` thinks of the machine |
 | **Watch** | What went down, why, and the logs captured at the time |
-| **Config** | Every setting, editable with `--token`: thresholds, notification channels, servers, Proxmox endpoints, Wake-on-LAN devices |
+| **Settings** | Every setting, editable with `--token`: thresholds, notification channels, servers, Wake-on-LAN targets, Proxmox endpoints. The open section is in the address, as `#settings/<section>`; `#config` links still open it |
 
 The Report tab leads with what needs attention, then the changes with the kind
 word each one carries, then the snapshot the comparison is against and how old

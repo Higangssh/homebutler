@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -69,6 +70,10 @@ type Server struct {
 	proxmoxCache map[string]proxmoxSnapshot
 	serverMu     sync.RWMutex
 	serverCache  map[string]serverSnapshot
+
+	// loadedRevision is the revision of the file cfg was loaded from, when
+	// that is known, so GET /api/config can tell a file edited by hand since.
+	loadedRevision atomic.Pointer[config.Revision]
 
 	// The demo's backup folder, held in memory so an archive created from the
 	// dashboard is in the list that follows. See demo_backup.go.
@@ -761,7 +766,7 @@ func (s *Server) handleWakeSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := s.config()
+	cfg, revision, loadError := s.configForEditing()
 	servers := make([]map[string]any, len(cfg.Servers))
 	for i, srv := range cfg.Servers {
 		auth := srv.AuthMode
@@ -856,13 +861,64 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	// made in an editor meanwhile is not silently overwritten. A dashboard
 	// that cannot write has nothing to send it back with, so it does not get
 	// one — a digest of the file is not something to hand out for no reason.
-	if editable {
-		if rev, err := config.ReadRevision(cfg.Path); err == nil {
-			body["revision"] = s.revisionToken(rev)
-		}
+	if editable && revision != "" {
+		body["revision"] = revision
+	}
+	// Why there is no revision, when the file is there but does not load as
+	// it stands. The page shows the settings read-only with this sentence
+	// rather than offering a save that cannot be made.
+	if editable && loadError != "" {
+		body["load_error"] = loadError
 	}
 
 	writeJSON(w, body)
+}
+
+// configForEditing is the config GET /api/config answers with, and the
+// revision that describes it.
+//
+// The two have to be of the same file. serve holds the config it loaded at
+// start (or after its own last save), while the revision is read from disk;
+// a file edited by hand in between used to come back as the old values with
+// the new revision, so the page's next save went through the staleness check
+// and wrote its old view over the hand edit. When the file has moved on, it
+// is read again here, under the same lock a save takes.
+//
+// A file that cannot be loaded as it stands (broken YAML mid-edit, open
+// permissions, an editor's empty moment between truncating and writing) gets
+// no revision, and loadError says why: the page shows what serve last loaded,
+// read-only, and cannot save over a file it has not seen.
+func (s *Server) configForEditing() (cfg *config.Config, revision, loadError string) {
+	cfg = s.config()
+	if s.token == "" || cfg.Path == "" {
+		return cfg, "", ""
+	}
+
+	saveMu.Lock()
+	defer saveMu.Unlock()
+
+	cfg = s.config()
+	// The cheap check first: the file is still the bytes cfg came from.
+	if current, err := config.ReadRevision(cfg.Path); err == nil && current.Exists() {
+		if loaded := s.loadedRevision.Load(); loaded != nil && *loaded == current {
+			return cfg, s.revisionToken(current), ""
+		}
+	}
+
+	// Values and revision from one read of the file, so they cannot be of
+	// two different versions of it.
+	fresh, rev, err := config.LoadWithRevision(cfg.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Deleted while serve runs: there is no file to save to, which the
+		// page says in its own words, not as a file that fails to load.
+		return cfg, "", ""
+	}
+	if err != nil {
+		return cfg, "", config.DescribeLoadError(err)
+	}
+	s.cfg.Store(fresh)
+	s.loadedRevision.Store(&rev)
+	return fresh, s.revisionToken(rev), ""
 }
 
 // watchService is what doctor checks and the dashboard now shows: whether a
