@@ -5,8 +5,10 @@
 // 1. Write sections/<Name>.svelte. It receives two props:
 //      section  this entry
 //      ctx      { config, editable, reload(), saved(id, result) }
-//    `ctx.config` is GET /api/config, kept current by the shell (including
-//    `revision`). Use SectionForm (form.svelte.js) for the editing state:
+//    `ctx.config` is GET /api/config, kept current by the shell. Use
+//    SectionForm (form.svelte.js) for the editing state; it keeps its own
+//    revision with the values it read, so a save never pairs an old view of
+//    the file with a newer revision:
 //
 //      const form = new SectionForm({
 //        id: section.id, ctx,
@@ -17,7 +19,7 @@
 //
 //    and lay the section out as
 //
-//      <ResultBanner section={section.id} result={form.result} ondismiss={() => form.dismissResult()} />
+//      <ResultBanner {section} result={form.result} ondismiss={() => form.dismissResult()} />
 //      <form onsubmit={(e) => { e.preventDefault(); form.save(); }}>
 //        <div class="block"><Field {form} name="watch.notify.cooldown" label="Don't repeat a message within"
 //               readonly={!ctx.editable} display="5 min">{#snippet children(id)}…control…{/snippet}</Field></div>
@@ -26,7 +28,11 @@
 //      <SectionConfirm {form} plain={{ cancelLabel: "Don't add", confirmLabel: 'Add them' }} />
 //
 //    The form's value keys are config keys, so a refusal such as
-//    "watch.notify.cooldown: ..." lands beside that field by itself. The dock
+//    "watch.notify.cooldown: ..." lands beside that field by itself; for list
+//    items, form.errorFor('alerts.rules[disk-full]') gives the refusal that
+//    names that item. A key only in the draft (a new item, a write-only
+//    api_key) counts as a change; base is re-read from the config after a
+//    save, so such a key never looks saved. The dock
 //    handles dirty tracking, the leave-with-unsaved guard, saving, network
 //    failure, 409 ("Reload and keep my changes") and the confirm retry.
 //    Read-only (no token): pass readonly={!ctx.editable} to each Field.
@@ -38,6 +44,8 @@
 //      icon      a SettingsIcon name
 //      keys      config key prefixes the section owns; an attention item whose
 //                field starts with one links here
+//      restarts  what reads these settings only when it starts (the save's
+//                restart_needed), or [] when a save takes effect at once
 //      summary   (config) => the row's second line, the current value in plain
 //                words; only say what the data says
 //      badge     optional (config) => { tone: 'warn'|'bad'|'info', text } | null
@@ -83,6 +91,7 @@ export const SECTIONS = [
     lede: 'How busy the CPU and how full the memory and disks get before homebutler says so.',
     icon: 'gauge',
     keys: ['alerts.cpu', 'alerts.memory', 'alerts.disk'],
+    restarts: ['watch', 'alerts'],
     summary: (c) => `Critical at ${pct(c.alerts?.cpu)} CPU, ${pct(c.alerts?.memory)} memory, ${pct(c.alerts?.disk)} disk`,
     component: ThresholdsSection,
   },
@@ -93,6 +102,7 @@ export const SECTIONS = [
     lede: 'Where alerts and watch messages are sent.',
     icon: 'bell',
     keys: ['notify'],
+    restarts: ['watch', 'alerts'],
     summary: (c) =>
       names(
         (c.notify ?? []).filter((ch) => ch.configured).map((ch) => CHANNEL_NAMES[ch.channel] ?? ch.channel),
@@ -107,6 +117,7 @@ export const SECTIONS = [
     lede: 'The machines homebutler reads over SSH, and this one.',
     icon: 'servers',
     keys: ['servers'],
+    restarts: ['watch'],
     summary: (c) => names((c.servers ?? []).map((s) => s.name), 'None'),
     component: ServersSection,
   },
@@ -127,6 +138,7 @@ export const SECTIONS = [
     lede: 'The Proxmox VE hosts the dashboard reads, and with an action token starts, reboots and shuts down guests on.',
     icon: 'proxmox',
     keys: ['proxmox'],
+    restarts: ['watch'],
     summary: (c) => names((c.proxmox ?? []).map((e) => e.name), 'Not set up'),
     component: ProxmoxSection,
   },

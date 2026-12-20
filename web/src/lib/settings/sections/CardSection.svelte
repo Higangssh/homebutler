@@ -16,12 +16,14 @@
     await ctx.saved(section.id, result);
   }
 
+  const source = $derived(`card:${section.id}`);
+
   function dirty(on) {
-    reportUnsaved(section.id, section.title, on ? -1 : 0);
+    reportUnsaved(source, section.id, section.title, on ? -1 : 0);
   }
 
-  $effect(() => () => reportUnsaved(section.id, section.title, 0));
+  $effect(() => () => reportUnsaved(source, section.id, section.title, 0));
 </script>
 
-<ResultBanner section={section.id} />
+<ResultBanner {section} />
 {@render children({ saved, dirty })}

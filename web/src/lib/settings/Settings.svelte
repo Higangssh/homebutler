@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { getConfig } from '../api.js';
-  import { go } from '../nav.svelte.js';
+  import { go, nav, replaceHash, unsaved } from '../nav.svelte.js';
   import { hashFor } from '../route.js';
   import ReadOnlyHint from '../ReadOnlyHint.svelte';
   import SettingsIcon from './SettingsIcon.svelte';
@@ -9,7 +9,7 @@
   import { attentionItems } from './attention.js';
   import { prefs, setShowKeys } from './prefs.svelte.js';
   import { GROUPS, SECTIONS, sectionById, sectionFor } from './registry.js';
-  import { anyPending, isPending, markSaved, refreshWatch, restart } from './restart.svelte.js';
+  import { anyPending, fromConfig, isPending, markSaved, refreshWatch, savedHere } from './restart.svelte.js';
 
   // The Settings tab. On a wide screen, two panes: the list of sections on
   // the left, each with its current value in words, and the open section on
@@ -30,6 +30,7 @@
     try {
       config = await getConfig();
       loadError = '';
+      fromConfig(config);
       return true;
     } catch (err) {
       if (!config) loadError = err.message;
@@ -47,12 +48,14 @@
     reload: load,
     // A section calls this after a save went through: the new revision is
     // used at once, the restart it needs is remembered, and the config is
-    // read again so every row's summary says what the file now holds.
+    // read again so every row's summary says what the file now holds. It
+    // answers whether that read worked.
     async saved(id, result) {
       if (result?.revision && config) config.revision = result.revision;
       if (result?.restart_needed?.length) markSaved(id, result.restart_needed);
-      await load();
+      const ok = await load();
       if (result?.restart_needed?.length) await refreshWatch();
+      return ok;
     },
   };
 
@@ -61,6 +64,19 @@
   // first one. A phone with none open shows the list.
   const open = $derived(known ?? (wide ? SECTIONS[0] : null));
   const Pane = $derived(open?.component);
+
+  // What a bare #settings opens, for the leave guard: going from the first
+  // section to #settings on a wide screen is not leaving it.
+  $effect(() => {
+    nav.defaultSection = wide ? SECTIONS[0].id : '';
+    nav.sections = SECTIONS.map((s) => s.id);
+  });
+
+  // A section that does not exist is corrected to the list rather than left
+  // in the address bar to be bookmarked.
+  $effect(() => {
+    if (routeSection && !known) replaceHash('#settings');
+  });
 
   const groups = $derived(
     GROUPS.map((g) => ({ ...g, sections: SECTIONS.filter((s) => s.group === g.id) })).filter((g) => g.sections.length)
@@ -81,14 +97,23 @@
     refreshWatch();
 
     const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 900px)') : null;
-    const fit = () => (wide = mq ? mq.matches : true);
-    fit();
+    wide = mq ? mq.matches : true;
+    const fit = () => {
+      const next = mq ? mq.matches : true;
+      // Narrowing a wide #settings would swap the open section for the list
+      // and drop whatever was typed in it. Name the section in the address
+      // instead, so the same one stays open.
+      if (wide && !next && !known) replaceHash(hashFor('settings', SECTIONS[0].id));
+      wide = next;
+    };
     mq?.addEventListener?.('change', fit);
 
     // Under systemd the server says when watch has restarted, so a pending
-    // pill is checked again rather than left until the page is reloaded.
+    // pill is checked again rather than left until the page is reloaded. The
+    // config is only read again while nothing is being edited: a card
+    // re-reads its items when the config changes under it.
     const timer = setInterval(() => {
-      if (anyPending() && restart.server !== null) refreshWatch();
+      if (anyPending() && !unsaved.any) load();
     }, 20000);
 
     return () => {
@@ -98,18 +123,25 @@
   });
 
   // On a phone, a section that opens is a new screen: start at its top and
-  // put focus on its heading, as a page load would.
+  // put focus on its heading, as a page load would. Coming back to the list,
+  // focus goes to the row that was open, so a keyboard or screen reader is
+  // where it left off.
   let lastOpen = '';
   $effect(() => {
     const id = known?.id ?? '';
     if (id === lastOpen) return;
-    const first = lastOpen === '' && id === '';
+    const left = lastOpen;
+    const first = left === '' && id === '';
     lastOpen = id;
     expanded = false;
     if (first || wide) return;
     tick().then(() => {
-      window.scrollTo?.(0, 0);
-      paneHeading?.focus({ preventScroll: true });
+      if (id) {
+        window.scrollTo?.(0, 0);
+        paneHeading?.focus({ preventScroll: true });
+      } else if (left) {
+        document.querySelector(`a.srow[href="${hashFor('settings', left)}"]`)?.focus();
+      }
     });
   });
 </script>
@@ -153,6 +185,9 @@
             </div>
           {:else}
             <div class="attn" role="region" aria-label="Needs attention">
+              {#if open && expanded}
+                <button type="button" class="btn text attn-open attn-hide" onclick={() => (expanded = false)}>Hide</button>
+              {/if}
               {#each others as item (item.key)}
                 <div class="attn-item">
                   <p class="attn-head">
@@ -188,8 +223,8 @@
                   <span class="grow">
                     <span class="t">{s.title}</span>
                     <span class="s">{s.summary(config)}</span>
-                    {#if isPending(s.id)}
-                      <span class="pill info">Saved · not running yet</span>
+                    {#if isPending(s)}
+                      <span class="pill info">{savedHere(s.id) ? 'Saved · not running yet' : 'Not running yet'}</span>
                     {:else if badge}
                       <span class="pill {badge.tone}">{badge.text}</span>
                     {/if}
@@ -347,6 +382,11 @@
 
   .more {
     color: var(--text-2);
+  }
+
+  .attn-hide {
+    align-self: flex-end;
+    margin: -8px -8px -8px 0;
   }
 
   .attn-open {

@@ -4,7 +4,7 @@
 //
 // Two ways of knowing when that stops being true:
 //
-// - The server says so. Under systemd, GET /api/watch reports whether the
+// - The server says so. Under systemd, GET /api/config reports whether the
 //   running watch started before the config file last changed. That answer is
 //   the same on every device and also catches a file edited by hand, so when
 //   it is there it wins, and the pill goes away by itself.
@@ -14,14 +14,14 @@
 //   person pressing "I restarted it". Another device does not see it.
 import { getWatch } from '../api.js';
 
-// Where GET /api/watch carries the server's answer: true, false, or null for
-// "cannot tell". One place to change if the backend names it differently.
-export const RESTART_PENDING_PATH = ['service', 'restart_pending'];
+// Where GET /api/config carries the server's answer: true, false, or null
+// for "cannot tell". One place to change if the backend names it differently.
+export const RESTART_PENDING_PATH = ['restart_pending'];
 
 const STORE_KEY = 'homebutler.settings.restart';
 
-export function serverRestartPending(watch) {
-  let v = watch;
+export function serverRestartPending(config) {
+  let v = config;
   for (const key of RESTART_PENDING_PATH) v = v?.[key];
   return typeof v === 'boolean' ? v : null;
 }
@@ -53,6 +53,14 @@ export const restart = $state({
   service: null,
 });
 
+// fromConfig takes the server's answer out of a GET /api/config the shell
+// has just read. A false clears what this browser remembered: watch has
+// read the file as it is now.
+export function fromConfig(config) {
+  restart.server = serverRestartPending(config);
+  if (restart.server === false && Object.keys(restart.pending).length) clearRestart();
+}
+
 export function markSaved(sectionId, needed) {
   if (!needed?.length) return;
   restart.pending = { ...restart.pending, [sectionId]: { at: new Date().toISOString(), needed: [...needed] } };
@@ -66,24 +74,32 @@ export function clearRestart() {
   persist(restart.pending);
 }
 
-export function isPending(sectionId) {
+// isPending says whether a section's settings may not be the ones watch is
+// running. Saved here and not restarted since; or, when the server says the
+// file changed after watch started (including by hand), any section watch
+// reads at start, saved here or not.
+export function isPending(section) {
   if (restart.server === false) return false;
+  if (restart.pending[section.id]) return true;
+  return restart.server === true && Boolean(section.restarts?.length);
+}
+
+export function savedHere(sectionId) {
   return Boolean(restart.pending[sectionId]);
 }
 
 export function anyPending() {
-  return restart.server !== false && Object.keys(restart.pending).length > 0;
+  return restart.server === true || (restart.server !== false && Object.keys(restart.pending).length > 0);
 }
 
+// refreshWatch reads which watch unit is installed, for the restart command.
 export async function refreshWatch() {
   try {
     const watch = await getWatch();
     restart.service = watch?.service ?? null;
-    restart.server = serverRestartPending(watch);
-    if (restart.server === false && Object.keys(restart.pending).length) clearRestart();
   } catch {
-    // Not knowing is the per-browser case, not an error to show here.
-    restart.server = null;
+    // No command is shown; the per-browser instruction still is.
+    restart.service = null;
   }
 }
 

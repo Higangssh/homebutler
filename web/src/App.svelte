@@ -60,6 +60,12 @@
   // before then, so a dashboard that needs a token says so once instead of
   // every card reporting its own 401.
   let auth = $state('checking');
+  // Whether the dashboard itself has been shown yet. After that it stays
+  // mounted, hidden, while the token is asked for again.
+  let opened = $state(false);
+  $effect(() => {
+    if (auth === 'ok') opened = true;
+  });
   let rejected = $state(false);
 
   // Whether this dashboard can run an action at all. Without a token the
@@ -133,11 +139,18 @@
   });
 </script>
 
-{#if auth === 'checking'}
+{#if auth === 'checking' && !opened}
   <div class="booting"></div>
-{:else if auth === 'token-required'}
-  <TokenGate {rejected} onsubmit={submitToken} />
 {:else}
+  {#if auth === 'token-required'}
+    <TokenGate {rejected} onsubmit={submitToken} />
+  {/if}
+  {#if opened}
+  <!-- Once the dashboard has been open, a token that stops working hides it
+       behind the question rather than throwing it away: a settings section
+       with unsaved changes is still there, as typed, when the token is
+       given again. -->
+  <div class="body" hidden={auth !== 'ok'} inert={auth !== 'ok'}>
   <header class="top">
     <div class="top-in">
       <div class="brand">
@@ -193,16 +206,26 @@
     {/if}
   </main>
 
-  <LeaveSheet />
+  {#if auth === 'ok'}<LeaveSheet />{/if}
 
   <footer>
     <span>homebutler {version} · powered by Go</span>
   </footer>
+  </div>
+  {/if}
 {/if}
 
 <style>
   .booting {
     min-height: 100vh;
+  }
+
+  .body {
+    display: contents;
+  }
+
+  .body[hidden] {
+    display: none;
   }
 
   .top {

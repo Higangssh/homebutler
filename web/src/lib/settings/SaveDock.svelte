@@ -15,18 +15,20 @@
   const n = $derived(form.count);
   const changes = $derived(`${n} ${n === 1 ? 'change' : 'changes'}`);
   const shown = $derived(form.dirty || form.status === 'conflict');
+  const bad = $derived(['network', 'noanswer', 'error'].includes(form.status));
   const fieldError = $derived(Object.keys(form.fieldErrors).length > 0);
 
+  const source = $derived(`form:${section}`);
   $effect(() => {
-    reportUnsaved(section, title, form.count);
+    reportUnsaved(source, section, title, form.count);
   });
-  $effect(() => () => reportUnsaved(section, title, 0));
+  $effect(() => () => reportUnsaved(source, section, title, 0));
 </script>
 
 {#if shown}
   <div
     class="dock"
-    class:bad={form.status === 'network' || form.status === 'error'}
+    class:bad
     class:warn={form.status === 'conflict'}
     role="region"
     aria-label="Unsaved changes"
@@ -36,14 +38,21 @@
         <div class="grow" role="alert">
           <strong><SettingsIcon name="sync" size={18} /> The config changed since you opened this</strong>
           <span class="meta">The file was changed on disk, or serve restarted. Nothing was saved.</span>
+          {#if form.error}<span class="meta">{form.error}</span>{/if}
         </div>
         <div class="buttons">
           <button type="button" class="btn big warn-btn" onclick={() => form.reloadKeep()}>Reload and keep my changes</button>
         </div>
-      {:else if form.status === 'network'}
+      {:else if form.status === 'network' || form.status === 'noanswer'}
+        <!-- The request went out and homebutler's answer never came back:
+             the connection dropped, or a proxy answered instead. Whether it
+             was saved is not known, so this does not say it was not. -->
         <div class="grow" role="alert">
-          <strong><SettingsIcon name="offline" size={18} /> Couldn't reach homebutler</strong>
-          <span class="meta">Nothing was saved. Your {changes} {n === 1 ? 'is' : 'are'} still here.</span>
+          <strong><SettingsIcon name="offline" size={18} /> No answer came back</strong>
+          <span class="meta">
+            {form.status === 'noanswer' ? `Something in between answered ${form.error} instead of homebutler. ` : ''}It
+            may or may not have been saved. Your {changes} {n === 1 ? 'is' : 'are'} still here.
+          </span>
         </div>
         <div class="buttons">
           <button type="button" class="btn text big" onclick={() => form.discard()}>Discard</button>

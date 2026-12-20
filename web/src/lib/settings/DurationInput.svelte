@@ -21,13 +21,17 @@
 
   const parts = $derived(split(toSeconds(value || fallback), units) ?? { n: 1, unit: units[0] });
 
-  // What is in the box. It follows the value, except while someone is
-  // halfway through typing a number that is not one yet.
+  // What is in the box. It follows the value, except while the box has the
+  // focus: re-reading every keystroke's value would turn 60 typed on the way
+  // to 605 seconds into "1 min" under the cursor. It catches up on blur.
   let text = $state('');
   let unit = $state('');
+  let focused = $state(false);
   $effect.pre(() => {
-    text = String(parts.n);
-    unit = parts.unit;
+    const p = parts;
+    if (focused) return;
+    text = String(p.n);
+    unit = p.unit;
   });
 
   function seconds(n, u) {
@@ -74,6 +78,8 @@
       autocomplete="off"
       value={text}
       oninput={typed}
+      onfocus={() => (focused = true)}
+      onblur={() => (focused = false)}
       aria-label={`${label}, in ${UNITS[unit]?.label ?? ''}`}
     />
     <button type="button" class="step" aria-label="More" onclick={() => step(1)}>+</button>

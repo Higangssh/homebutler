@@ -7,16 +7,18 @@
   // notices), and, while it is true, that the running watch has not read it
   // yet and how to restart it on this install.
   //
-  // result is { notices, restartNeeded } from the last save made here, or
-  // null. The restart half does not depend on it: a section saved earlier,
-  // from this browser, still says "not running yet" after a reload.
+  // section is the registry entry. result is { notices, restartNeeded } from
+  // the last save made here, or null. The restart half does not depend on
+  // it: a section saved earlier, from this browser, still says "not running
+  // yet" after a reload, and so does one whose file the server says changed
+  // after watch started.
   let { section, result = null, ondismiss } = $props();
 
   const pending = $derived(isPending(section));
   const how = $derived(restartHow(restart.service));
   const serverKnows = $derived(restart.server !== null);
   const needed = $derived(
-    result?.restartNeeded?.length ? result.restartNeeded : restart.pending[section]?.needed ?? ['watch']
+    result?.restartNeeded?.length ? result.restartNeeded : restart.pending[section.id]?.needed ?? section.restarts ?? ['watch']
   );
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const picksUp = $derived(

@@ -39,15 +39,18 @@
     form.set(key, raw === '' ? '' : Number(raw));
   }
 
+  // A threshold the config does not have says so, rather than "undefined%".
+  const shown = (v) => (v === undefined || v === null || v === '' ? 'Not set' : `${v}%`);
+
   function submit(event) {
     event.preventDefault();
     form.save();
   }
 </script>
 
-<ResultBanner section={section.id} result={form.result} ondismiss={() => form.dismissResult()} />
+<ResultBanner {section} result={form.result} ondismiss={() => form.dismissResult()} />
 
-<form class="thresholds" onsubmit={submit}>
+{#snippet fields()}
   <div class="settings-block">
     <p class="block-lede">A reading at or over its line is critical. From nine tenths of the line, it is a warning.</p>
     <div class="metrics">
@@ -57,8 +60,8 @@
           name={metric.key}
           label={metric.label}
           readonly={!ctx.editable}
-          display={`${ctx.config.alerts?.[metric.key.slice(7)]}%`}
-          show={(v) => `${v}%`}
+          display={shown(ctx.config.alerts?.[metric.key.slice(7)])}
+          show={shown}
         >
           {#snippet children(id)}
             <span class="with-unit">
@@ -67,7 +70,7 @@
                 type="number"
                 min="1"
                 max="100"
-                step="0.5"
+                step="any"
                 required
                 value={form.draft[metric.key] ?? ''}
                 oninput={(e) => typed(metric.key, e.currentTarget.value)}
@@ -79,11 +82,18 @@
       {/each}
     </div>
   </div>
+{/snippet}
 
-  {#if ctx.editable}
+<!-- Read-only, the values are text and there is nothing to submit, so there
+     is no form either. -->
+{#if ctx.editable}
+  <form class="thresholds" onsubmit={submit}>
+    {@render fields()}
     <SaveDock {form} section={section.id} title={section.title} note="Watch and alerts pick them up when they next start." />
-  {/if}
-</form>
+  </form>
+{:else}
+  <div class="thresholds">{@render fields()}</div>
+{/if}
 
 <SectionConfirm {form} />
 

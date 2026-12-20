@@ -11,6 +11,7 @@
   let { label = '', busy = false, oncancel, children } = $props();
 
   let panel = $state();
+  let layer = $state();
 
   // Focus goes back where it came from — the button that opened this — so a
   // keyboard user is not dropped at the top of the page after answering. Read
@@ -24,7 +25,20 @@
     // under the sheet, with the thumb that was trying to reach the buttons.
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    // Everything outside the dialog is inert while it is open, so a screen
+    // reader or a stray tap cannot reach the page behind the scrim. Only
+    // what this set is unset again.
+    const quieted = [];
+    for (let el = layer; el && el.parentElement && el !== document.body; el = el.parentElement) {
+      for (const sibling of el.parentElement.children) {
+        if (sibling !== el && !sibling.inert) {
+          sibling.inert = true;
+          quieted.push(sibling);
+        }
+      }
+    }
     return () => {
+      for (const el of quieted) el.inert = false;
       document.body.style.overflow = overflow;
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
@@ -72,7 +86,7 @@
   }
 </script>
 
-<div class="layer">
+<div class="layer" bind:this={layer}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="scrim" aria-hidden="true" onclick={() => !busy && oncancel?.()}></div>
   <div

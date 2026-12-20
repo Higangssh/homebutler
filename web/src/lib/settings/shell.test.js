@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseHash } from '../route.js';
 import { format, split, toSeconds, words } from './duration.js';
-import { confirmReasons, fieldFor } from './form.svelte.js';
-import { restartHow, serverRestartPending } from './restart.svelte.js';
+import { confirmReasons, errorKey, fieldFor } from './form.svelte.js';
+import { fromConfig, isPending, restartHow, serverRestartPending } from './restart.svelte.js';
 import { attentionItems } from './attention.js';
 import { GROUPS, SECTIONS, names, sectionFor } from './registry.js';
 
@@ -68,6 +68,20 @@ describe('what a refused save says', () => {
     expect(confirmReasons('watch.notify.cooldown: not a duration')).toBeNull();
   });
 
+  // The server lists the reasons too, and a reason can quote a path with
+  // "; " in it; the list is used whenever it is there.
+  it('prefers the listed reasons to splitting the sentence', () => {
+    const reasons = ['backup.dir moves to /mnt/a; b', 'retention is on'];
+    const msg = `${reasons.join('; ')}. Send confirm=true to say that is what you meant`;
+    expect(confirmReasons(msg, reasons)).toEqual(reasons);
+  });
+
+  it('reads the whole key a refusal names', () => {
+    expect(errorKey('alerts.rules[disk-full].threshold: too high')).toBe('alerts.rules[disk-full].threshold');
+    expect(errorKey('refusing to save: chat.allowed_users[1]: not a user')).toBe('chat.allowed_users[1]');
+    expect(errorKey('the config file could not be read')).toBe('');
+  });
+
   // The message names the config key it is about, so the form can put it
   // beside that field. The longest key wins, and a key is only matched whole.
   it('finds the field an error is about', () => {
@@ -83,11 +97,24 @@ describe('what a refused save says', () => {
 
 describe('the pending restart', () => {
   it('reads the server answer from one place, and nothing else counts as one', () => {
-    expect(serverRestartPending({ service: { restart_pending: true } })).toBe(true);
-    expect(serverRestartPending({ service: { restart_pending: false } })).toBe(false);
-    expect(serverRestartPending({ service: { restart_pending: null } })).toBeNull();
-    expect(serverRestartPending({ service: { installed: true } })).toBeNull();
+    expect(serverRestartPending({ restart_pending: true })).toBe(true);
+    expect(serverRestartPending({ restart_pending: false })).toBe(false);
+    expect(serverRestartPending({ restart_pending: null })).toBeNull();
+    expect(serverRestartPending({ restart_pending: 'yes' })).toBeNull();
+    expect(serverRestartPending({ alerts: {} })).toBeNull();
     expect(serverRestartPending(null)).toBeNull();
+  });
+
+  // A file edited by hand after watch started has no record in this
+  // browser, and is still not running.
+  it('takes the server at its word with no record of a save here', () => {
+    fromConfig({ restart_pending: true });
+    expect(isPending({ id: 'thresholds', restarts: ['watch'] })).toBe(true);
+    expect(isPending({ id: 'wake', restarts: [] })).toBe(false);
+    fromConfig({ restart_pending: false });
+    expect(isPending({ id: 'thresholds', restarts: ['watch'] })).toBe(false);
+    fromConfig({});
+    expect(isPending({ id: 'thresholds', restarts: ['watch'] })).toBe(false);
   });
 
   it('names the restart command for the installed unit only', () => {

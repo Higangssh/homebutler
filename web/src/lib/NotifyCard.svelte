@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from 'svelte';
   import { saveNotify, testNotify, StaleConfigError } from './api.js';
   import ReadOnlyHint from './ReadOnlyHint.svelte';
 
@@ -27,9 +28,21 @@
     return out;
   }
 
+  // A reload re-seeds only the channels nobody is typing in, and the one just
+  // saved. Saving one channel reloads the list, and re-seeding all of them
+  // threw away what was half-typed in the others.
   let drafts = $state(seed(channels));
+  let justSaved = new Set();
   $effect(() => {
-    drafts = seed(channels);
+    const fresh = seed(channels);
+    untrack(() => {
+      for (const c of channels) {
+        if (justSaved.has(c.channel) || !drafts[c.channel]) continue;
+        if (Object.keys(patchFor(c)).length) fresh[c.channel] = drafts[c.channel];
+      }
+      justSaved = new Set();
+      drafts = fresh;
+    });
   });
 
   let clearing = $state({});
@@ -81,6 +94,7 @@
     stale = false;
     try {
       const result = await saveNotify(revision, { [channel]: patch });
+      justSaved.add(channel);
       onsaved?.(result.revision, result);
       message = { [channel]: { ok: true, text: done } };
       for (const key of Object.keys(clearing)) {
