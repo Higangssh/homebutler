@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [1.14.0](https://github.com/Higangssh/homebutler/compare/v1.13.0...v1.14.0) - 2026-12-20
+## [1.14.0](https://github.com/Higangssh/homebutler/compare/v1.13.0...v1.14.0) - 2026-12-21
 
 **Most of what homebutler does could only be changed by editing `config.yaml` by hand, and an alert rule for a systemd or pm2 service fired on every check; now the dashboard's Settings tab changes watch messages, alert rules, the chat, backups, doctor's checks and Proxmox TLS, says when a change is saved but not yet running, and asks for a typed answer before trusting a certificate or letting someone new into the chat.**
 
