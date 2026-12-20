@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     defaultServer,
     getConfig,
@@ -63,6 +63,8 @@
   // Whether the dashboard itself has been shown yet. After that it stays
   // mounted, hidden, while the token is asked for again.
   let opened = $state(false);
+  let returnTo = null;
+  let lastFocused = null;
   $effect(() => {
     if (auth === 'ok') opened = true;
   });
@@ -118,6 +120,9 @@
     setToken(token);
     rejected = false;
     if (await checkAuth()) {
+      await tick();
+      if (returnTo?.isConnected) returnTo.focus();
+      returnTo = null;
       await Promise.all([loadServers(), loadCapabilities()]);
       return;
     }
@@ -132,10 +137,22 @@
     // A token can stop being valid while the page is open — the server gets
     // restarted under a different one — so any 401 comes back here.
     onUnauthorized(() => {
+      // Where the person was (the Save they pressed), to go back to once the
+      // token is accepted; the dashboard behind the question keeps it. The
+      // last thing focused rather than what has focus now: a Save disables
+      // itself while the request is out, and a disabled button lets go.
+      if (auth === 'ok') returnTo = lastFocused;
       auth = 'token-required';
     });
+    const track = (event) => {
+      if (auth === 'ok' && event.target instanceof HTMLElement) lastFocused = event.target;
+    };
+    window.addEventListener('focusin', track);
     checkAuth().then((ok) => ok && Promise.all([loadServers(), loadCapabilities()]));
-    return stopRouting;
+    return () => {
+      stopRouting();
+      window.removeEventListener('focusin', track);
+    };
   });
 </script>
 

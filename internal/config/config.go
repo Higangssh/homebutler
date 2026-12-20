@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -607,7 +608,35 @@ func load(path string, refuseOpenPermissions bool) (*Config, error) {
 		}
 		return nil, fmt.Errorf("failed to read config: %w", err)
 	}
+	return parse(data, path, refuseOpenPermissions)
+}
 
+// LoadWithRevision loads the config and the revision of the very bytes it was
+// loaded from. Loading and then reading the revision separately is two reads
+// of the file, and an edit landing between them pairs the old values with the
+// new revision: a save made from those values then passes the staleness check
+// and writes them over the edit.
+//
+// An empty file is refused rather than loaded as the defaults. An editor that
+// truncates the file and then writes it leaves it empty for a moment, and
+// serve picking that moment up would swap every setting for the defaults.
+func LoadWithRevision(path string) (*Config, Revision, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, Revision{}, fmt.Errorf("failed to read config: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, Revision{}, errors.New("the config file is empty")
+	}
+	cfg, err := parse(data, path, true)
+	if err != nil {
+		return nil, Revision{}, err
+	}
+	return cfg, revisionOf(data), nil
+}
+
+func parse(data []byte, path string, refuseOpenPermissions bool) (*Config, error) {
+	cfg := newDefaultConfig()
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}

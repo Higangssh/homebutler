@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"path/filepath"
+	"regexp"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
 	"github.com/Higangssh/homebutler/internal/backup"
@@ -765,7 +766,7 @@ func (s *Server) handleWakeSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
-	cfg, revision := s.configForEditing()
+	cfg, revision, loadError := s.configForEditing()
 	servers := make([]map[string]any, len(cfg.Servers))
 	for i, srv := range cfg.Servers {
 		auth := srv.AuthMode
@@ -863,6 +864,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if editable && revision != "" {
 		body["revision"] = revision
 	}
+	// Why there is no revision, when the file is there but does not load as
+	// it stands. The page shows the settings read-only with this sentence
+	// rather than offering a save that cannot be made.
+	if editable && loadError != "" {
+		body["load_error"] = loadError
+	}
 
 	writeJSON(w, body)
 }
@@ -878,39 +885,44 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // is read again here, under the same lock a save takes.
 //
 // A file that cannot be loaded as it stands (broken YAML mid-edit, open
-// permissions) gets no revision: the page shows what serve last loaded and
-// cannot save over a file it has not seen.
-func (s *Server) configForEditing() (*config.Config, string) {
-	cfg := s.config()
+// permissions, an editor's empty moment between truncating and writing) gets
+// no revision, and loadError says why: the page shows what serve last loaded,
+// read-only, and cannot save over a file it has not seen.
+func (s *Server) configForEditing() (cfg *config.Config, revision, loadError string) {
+	cfg = s.config()
 	if s.token == "" || cfg.Path == "" {
-		return cfg, ""
+		return cfg, "", ""
 	}
 
 	saveMu.Lock()
 	defer saveMu.Unlock()
 
 	cfg = s.config()
-	before, err := config.ReadRevision(cfg.Path)
-	if err != nil || !before.Exists() {
-		return cfg, ""
-	}
-	if loaded := s.loadedRevision.Load(); loaded != nil && *loaded == before {
-		return cfg, s.revisionToken(before)
+	// The cheap check first: the file is still the bytes cfg came from.
+	if current, err := config.ReadRevision(cfg.Path); err == nil && current.Exists() {
+		if loaded := s.loadedRevision.Load(); loaded != nil && *loaded == current {
+			return cfg, s.revisionToken(current), ""
+		}
 	}
 
-	fresh, err := config.Load(cfg.Path)
+	// Values and revision from one read of the file, so they cannot be of
+	// two different versions of it.
+	fresh, rev, err := config.LoadWithRevision(cfg.Path)
 	if err != nil {
-		return cfg, ""
-	}
-	after, err := config.ReadRevision(cfg.Path)
-	if err != nil || after != before {
-		// Written to again while it was being read: neither copy can be
-		// trusted to match a revision, so none is handed out this time.
-		return cfg, ""
+		return cfg, "", redactQuoted(err.Error())
 	}
 	s.cfg.Store(fresh)
-	s.loadedRevision.Store(&before)
-	return fresh, s.revisionToken(before)
+	s.loadedRevision.Store(&rev)
+	return fresh, s.revisionToken(rev), ""
+}
+
+// quotedValue is how the YAML parser quotes a value it could not use:
+// "cannot unmarshal !!str `sk-...` into int". The value can be a credential the
+// API otherwise never returns, so it is not passed on.
+var quotedValue = regexp.MustCompile("`[^`]*`")
+
+func redactQuoted(msg string) string {
+	return quotedValue.ReplaceAllString(msg, "a value")
 }
 
 // watchService is what doctor checks and the dashboard now shows: whether a

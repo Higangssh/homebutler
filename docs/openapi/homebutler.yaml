@@ -4991,7 +4991,10 @@ components:
           description: A warning when the token travels over plain HTTP on a public address. Empty otherwise.
         revision:
           type: string
-          description: Send this back with a save. Present only when `editable` is `true`, and an empty string when the config file doesn't exist yet. It is valid until the file changes or the server restarts.
+          description: Send this back with a save. Present only when `editable` is `true` and the config file exists and loads; absent when there is no config file, or when it doesn't load as it stands (see `load_error`). It is valid until the file changes or the server restarts.
+        load_error:
+          type: string
+          description: Present only when `editable` is `true` and the config file is there but doesn't load as it stands (broken YAML, open permissions with secrets in it, or empty while an editor writes it). Why, with any value the parser quoted left out. There is no `revision` then, and the values are the ones the server last loaded.
     ConfigChat:
       type: object
       description: The Telegram chat. The API key is never returned.

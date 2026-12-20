@@ -404,6 +404,24 @@ test('a token that stops working does not throw the edits away', async ({ page }
   await page.keyboard.press('Enter');
   await expect(cpu(page)).toHaveValue('75');
   await expect(dock(page)).toContainText('1 change, not saved');
+  // Back where they were: on the Save they pressed.
+  await expect(dock(page).getByRole('button', { name: 'Save' })).toBeFocused();
+});
+
+// The file is there and does not load (a typo mid-edit). There is nothing to
+// save against, so the screen says why and shows the values read-only
+// instead of offering a save that cannot be made.
+test("a config file that doesn't load is shown read-only with the reason", async ({ page }) => {
+  await configWith(page, body => {
+    delete body.revision;
+    body.load_error = "failed to parse config: yaml: line 3: did not find expected key";
+  });
+  await page.goto('/#settings/thresholds');
+  await expect(page.getByRole('alert').filter({ hasText: "config.yaml doesn't load as it stands" })).toContainText(
+    'did not find expected key'
+  );
+  await expect(page.locator('.thresholds input')).toHaveCount(0);
+  await expect(page.getByText(/Read-only: to edit settings here/)).toHaveCount(0);
 });
 
 test('the page behind a question cannot be reached', async ({ page }) => {

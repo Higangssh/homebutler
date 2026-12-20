@@ -322,12 +322,9 @@ func (s *Server) applySave(w http.ResponseWriter, revision string, patch config.
 
 	// serve owns the file it just wrote, so it reads it back rather than
 	// carrying a copy that no longer matches.
-	reloaded, err := config.Load(path)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "saved, but the file could not be read back")
-		return false
-	}
-	next, err := config.ReadRevision(path)
+	// One read for both: an edit landing between loading the file and reading
+	// its revision would pair the saved values with the edit's revision.
+	reloaded, next, err := config.LoadWithRevision(path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "saved, but the file could not be read back")
 		return false

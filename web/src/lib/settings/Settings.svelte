@@ -42,8 +42,11 @@
     get config() {
       return config;
     },
+    // Editable needs a token and a revision to save against. With a token
+    // and no revision the file is not one a save can be made over (it does
+    // not load, or there is none), and the screen is read-only, saying why.
     get editable() {
-      return Boolean(config?.editable);
+      return Boolean(config?.editable && config?.revision);
     },
     reload: load,
     // A section calls this after a save went through: the new revision is
@@ -165,6 +168,21 @@
           <div class="ro">
             <SettingsIcon name="lock" size={18} />
             <ReadOnlyHint what="settings" />
+          </div>
+        {:else if !config.revision}
+          <div class="ro bad" role="alert">
+            <SettingsIcon name="warn" size={18} />
+            {#if config.load_error}
+              <p>
+                <strong>config.yaml doesn't load as it stands:</strong> {config.load_error}. These are the settings
+                homebutler last loaded. Fix the file and reload this page to change them here.
+              </p>
+            {:else}
+              <p>
+                <strong>There is no config file to save to.</strong> Run <code>homebutler init</code>, then reload this
+                page to change settings here.
+              </p>
+            {/if}
           </div>
         {/if}
 
@@ -297,6 +315,18 @@
     border-radius: var(--radius);
     background: var(--card);
     color: var(--text-2);
+  }
+
+  .ro.bad {
+    background: var(--bad-weak);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+
+  .ro.bad :global(svg) {
+    color: var(--bad-text);
   }
 
   .ro :global(svg) {
