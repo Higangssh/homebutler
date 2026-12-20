@@ -21,6 +21,7 @@ All notable changes to this project will be documented in this file.
 ### 🐛 Fixes
 
 - The red button that confirms a removal, a restore, a container stop or a settings change no longer turns pale pink under its white label while the pointer is over it, which made it unreadable at the moment it was about to be pressed
+- An alert rule with `metric: container` and `kind: systemd` or `kind: pm2` fired on every check. Its targets were looked up in the docker container list, where a systemd unit or pm2 app is never found, so the rule tripped as soon as its cooldown ran out and its action ran again: a notification each time, or a restart of a service that was running. The rule now asks `systemctl show` or `pm2 jlist`, as `watch` does. A unit is up when systemd calls it `active` or `reloading`, so one in `failed`, `inactive` or `activating` (waiting out `RestartSec` after a crash) trips the rule; a pm2 app is up when pm2 says `online`, in any instance. When the state cannot be read at all, such as a systemd rule on a host without `systemctl`, the rule is skipped for that check rather than tripped, as a docker rule already was when docker did not answer. The `→ Executing:` line of a restart rule now names `systemctl restart` or `pm2 restart` for those kinds instead of `docker restart`. Docker rules, and rules without `kind`, behave as before
 
 ## [1.13.0](https://github.com/Higangssh/homebutler/compare/v1.12.1...v1.13.0) - 2026-12-20
 

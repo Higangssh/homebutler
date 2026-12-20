@@ -12,6 +12,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/system"
 	"github.com/Higangssh/homebutler/internal/util"
+	"github.com/Higangssh/homebutler/internal/watch"
 )
 
 // Event represents a single alert event fired by the watcher.
@@ -366,7 +367,12 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, ch chan<-
 				details = fmt.Sprintf("disk %.1f%% >= %.0f%%", diskPct, rule.Threshold)
 			}
 		case "container":
-			statuses, err := CheckContainers(rule.Watch)
+			// An error is a state that could not be read, such as a
+			// systemd rule on a host without systemctl. The rule is not
+			// judged on it: a target nobody could see is not a target
+			// that is down, and tripping would run the action every
+			// cooldown.
+			statuses, err := CheckTargets(rule.Kind, rule.Watch)
 			if err != nil {
 				continue
 			}
@@ -462,6 +468,12 @@ func ResolveNotifyConfig(cfg *AlertsConfig) *NotifyConfig {
 func actionDescription(rule Rule) string {
 	switch rule.Action {
 	case "restart":
+		switch rule.EffectiveKind() {
+		case watch.KindSystemd:
+			return "systemctl restart " + strings.Join(rule.Watch, ", ")
+		case watch.KindPM2:
+			return "pm2 restart " + strings.Join(rule.Watch, ", ")
+		}
 		return "docker restart " + strings.Join(rule.Watch, ", ")
 	case "exec":
 		return rule.Exec
