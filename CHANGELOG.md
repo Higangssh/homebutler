@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.14.0](https://github.com/Higangssh/homebutler/compare/v1.13.0...v1.14.0) - 2026-12-20
+
+**Most of what homebutler does could only be changed by editing `config.yaml` by hand, and an alert rule for a systemd or pm2 service fired on every check; now the dashboard's Settings tab changes watch messages, alert rules, the chat, backups, doctor's checks and Proxmox TLS, says when a change is saved but not yet running, and asks for a typed answer before trusting a certificate or letting someone new into the chat.**
+
+The dashboard's Settings tab, formerly Config. Rules that run a command and `chat.max_risk` stay in the config file.
+
+Three things to check before upgrading. `serve` now picks up hand edits to `config.yaml` the next time the dashboard reads it. A Proxmox save that lets a pin, CA file or `insecure` already in the file start deciding where the API token goes now needs `confirm: true`. And a container rule with `kind: systemd` or `kind: pm2` now checks that service, so a rule that fired on every check goes quiet, and a restart rule leaves a unit that is still starting to its supervisor.
+
 ### ⚠️ Behavior changes
 
 - **The dashboard's Config tab is now Settings, with one section open at a time.** Thresholds, Notifications, Servers, Wake targets and Proxmox each have a row in a list that says what they hold now, and the open one is in the address, as `#settings/servers`. A bookmark to `#config` or `#config/<section>` opens Settings. Thresholds now save from a bar that appears once something has changed; the other sections still save one item at a time. Leaving a section with unsaved changes asks first, where it used to drop them without a word (#463)
