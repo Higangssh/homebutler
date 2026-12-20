@@ -132,20 +132,28 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 	return results
 }
 
-// parsePM2List finds the process list in pm2 jlist's output. pm2 can print a
-// banner such as "[PM2] Spawning PM2 daemon" around it, and the output is
-// read with stderr mixed in, so the list is the first [ that decodes as one.
+// parsePM2List finds the process list in pm2 jlist's output. pm2 can print
+// banner lines such as "[PM2] Spawning PM2 daemon" before it, and the output
+// is read with stderr mixed in.
+//
+// The list is a line starting with [ from which the rest of the output is one
+// JSON array and nothing else. Any [ that decodes would accept an empty array
+// inside a truncated list, or a [] in a banner, and read every app as not
+// found, which a restart rule would act on.
 func parsePM2List(out string) ([]pm2Process, error) {
-	for i := strings.IndexByte(out, '['); i >= 0; {
-		var procs []pm2Process
-		if err := json.NewDecoder(strings.NewReader(out[i:])).Decode(&procs); err == nil {
-			return procs, nil
+	for start := 0; start < len(out); {
+		line := strings.TrimLeft(out[start:], " \t\r")
+		if strings.HasPrefix(line, "[") {
+			var procs []pm2Process
+			if err := json.Unmarshal([]byte(line), &procs); err == nil {
+				return procs, nil
+			}
 		}
-		next := strings.IndexByte(out[i+1:], '[')
-		if next < 0 {
+		nl := strings.IndexByte(out[start:], '\n')
+		if nl < 0 {
 			break
 		}
-		i += next + 1
+		start += nl + 1
 	}
 	return nil, errors.New("no process list in its output")
 }

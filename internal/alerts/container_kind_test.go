@@ -2,6 +2,9 @@ package alerts
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -138,6 +141,7 @@ func TestContainerRuleChecksTheRulesKind(t *testing.T) {
 		{name: "pm2 app not listed", kind: watch.KindPM2, watch: []string{"ghost"}, want: "ghost is not found"},
 		{name: "pm2 app launching, first check", kind: watch.KindPM2, watch: []string{"boot"}},
 		{name: "pm2 list behind a daemon banner", kind: watch.KindPM2, watch: []string{"api"}, pm2: "[PM2] Spawning PM2 daemon with pm2_home=/root/.pm2\n[PM2] PM2 Successfully daemonized\n" + pm2List},
+		{name: "pm2 list behind a banner holding []", kind: watch.KindPM2, watch: []string{"worker"}, pm2: "[PM2][WARN] Applications [] not running\n[]\n" + pm2List, want: "worker is stopped"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -181,13 +185,110 @@ func TestRestartRuleLeavesTargetsBetweenStatesToTheirSupervisor(t *testing.T) {
 			f := &fakeRunner{systemd: tc.systemd, pm2: pm2List}
 			useRunner(t, f)
 			c := newChecks(Rule{Name: "svc", Metric: "container", Kind: tc.kind, Watch: []string{tc.target}, Action: "restart"})
-			for i := 0; i < 4; i++ {
-				if out := c.once(); strings.Contains(out, "triggered") {
-					t.Fatalf("check %d tripped a restart rule:\n%s", i+1, out)
+			if out := c.once(); strings.Contains(out, "triggered") {
+				t.Fatalf("first check tripped:\n%s", out)
+			}
+			// Still that way on the next check: a unit stuck activating
+			// is said, but its restart is left to the supervisor.
+			for i := 2; i <= 4; i++ {
+				out := c.once()
+				if !strings.Contains(out, "svc triggered (") {
+					t.Fatalf("check %d did not say the target is stuck:\n%s", i, out)
+				}
+				if !strings.Contains(out, "Not acted on: "+strconv.Quote(tc.target)+" is ") || !strings.Contains(out, "left to "+tc.kind) {
+					t.Fatalf("check %d did not say the restart was left to %s:\n%s", i, tc.kind, out)
+				}
+				if strings.Contains(out, "Executing") {
+					t.Fatalf("check %d ran the action:\n%s", i, out)
 				}
 			}
 			if r := f.restarts(); len(r) > 0 {
 				t.Fatalf("restarted a target its supervisor was starting: %v", r)
+			}
+		})
+	}
+}
+
+// An exec rule is a remediation too, and is not run for a target its
+// supervisor is bringing up.
+func TestExecRuleIsNotRunForATargetBetweenStates(t *testing.T) {
+	f := &fakeRunner{systemd: map[string]string{"nginx": "activating"}}
+	useRunner(t, f)
+	marker := filepath.Join(t.TempDir(), "ran")
+	c := newChecks(Rule{Name: "svc", Metric: "container", Kind: watch.KindSystemd, Watch: []string{"nginx"}, Action: "exec", Exec: "touch " + marker})
+	c.once()
+	out := c.once()
+	if !strings.Contains(out, "svc triggered (nginx is activating)") {
+		t.Fatalf("stuck target not said:\n%s", out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("exec ran for a target between states:\n%s", out)
+	}
+}
+
+// Checks a rule skipped in cooldown break a run between states. Counting
+// across them would trip on one check after the cooldown.
+func TestRunBetweenStatesDoesNotCarryAcrossACooldown(t *testing.T) {
+	f := &fakeRunner{systemd: map[string]string{"nginx": "activating"}}
+	useRunner(t, f)
+	c := newChecks(Rule{Name: "svc", Metric: "container", Kind: watch.KindSystemd, Watch: []string{"nginx"}, Action: "notify", Cooldown: "1h"})
+	if out := c.once(); strings.Contains(out, "triggered") {
+		t.Fatalf("first check tripped:\n%s", out)
+	}
+	c.cooldowns.MarkFired("svc")
+	c.once() // in cooldown, not checked
+	c.cooldowns = newCooldownTracker()
+	if out := c.once(); strings.Contains(out, "triggered") {
+		t.Fatalf("the first check after a cooldown tripped on a count from before it:\n%s", out)
+	}
+	if out := c.once(); !strings.Contains(out, "svc triggered (nginx is activating)") {
+		t.Fatalf("two adjacent checks did not trip:\n%s", out)
+	}
+}
+
+// A unit systemd does not know cannot be restarted; handing it to systemctl
+// only adds a failure to the report.
+func TestRestartRuleDoesNotRestartATargetThatIsNotFound(t *testing.T) {
+	for _, kind := range []string{watch.KindSystemd, watch.KindPM2} {
+		t.Run(kind, func(t *testing.T) {
+			f := &fakeRunner{pm2: pm2List}
+			useRunner(t, f)
+			out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: kind, Watch: []string{"ghost"}, Action: "restart"})
+			if !strings.Contains(out, "svc triggered (ghost is not found)") {
+				t.Fatalf("unknown target not said:\n%s", out)
+			}
+			if r := f.restarts(); len(r) > 0 {
+				t.Fatalf("restarted a target that is not found: %v", r)
+			}
+			if !strings.Contains(out, `Not acted on: "ghost" is not found, `+kind+" does not know it") {
+				t.Fatalf("not-found target not said as left alone:\n%s", out)
+			}
+		})
+	}
+}
+
+// A pm2 list read as empty reads every app as not found, and a restart rule
+// would restart apps that are running. Output that is not a whole list is not
+// read as one.
+func TestPM2OutputThatIsNotAWholeListIsNotChecked(t *testing.T) {
+	var apps []string
+	for i := 0; i < 40; i++ {
+		apps = append(apps, `{"name":"app`+strconv.Itoa(i)+`","pm2_env":{"status":"online","args":[],"node_args":[],"env":{"PATH":"/usr/bin"}}}`)
+	}
+	full := "[" + strings.Join(apps, ",") + "]"
+	for name, out := range map[string]string{
+		"truncated list":    full[:len(full)/2],
+		"banner holding []": "[PM2][WARN] Applications [] not running, starting...\n" + full[:len(full)/2],
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeRunner{pm2: out}
+			useRunner(t, f)
+			got := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindPM2, Watch: []string{"app0"}, Action: "restart"})
+			if strings.Contains(got, "triggered") || len(f.restarts()) > 0 {
+				t.Fatalf("acted on output that is not a whole list:\n%s", got)
+			}
+			if !strings.Contains(got, `svc: "app0" not checked (pm2 jlist: no process list`) {
+				t.Fatalf("not said as not checked:\n%s", got)
 			}
 		})
 	}
@@ -252,7 +353,7 @@ func TestUnreadableStateIsSaidAndNotJudged(t *testing.T) {
 			if strings.Contains(out, "triggered") {
 				t.Fatalf("rule acted on a state it could not read:\n%s", out)
 			}
-			if !strings.Contains(out, "svc: nginx not checked ("+tc.reason) {
+			if !strings.Contains(out, `svc: "nginx" not checked (`+tc.reason) {
 				t.Fatalf("first check did not say the target was not checked:\n%s", out)
 			}
 			if !strings.Contains(out, "All clear") || !strings.Contains(out, "not checked: svc") {
@@ -260,7 +361,7 @@ func TestUnreadableStateIsSaidAndNotJudged(t *testing.T) {
 			}
 
 			out = c.once()
-			if strings.Contains(out, "svc: nginx not checked") {
+			if strings.Contains(out, `svc: "nginx" not checked`) {
 				t.Fatalf("the same reason was said again on the next check:\n%s", out)
 			}
 			if !strings.Contains(out, "not checked: svc") {
@@ -269,7 +370,7 @@ func TestUnreadableStateIsSaidAndNotJudged(t *testing.T) {
 
 			*tc.f = fakeRunner{systemd: map[string]string{"nginx": "active"}, pm2: `[{"name":"nginx","pm2_env":{"status":"online"}}]`}
 			out = c.once()
-			if !strings.Contains(out, "svc: nginx checked again") || strings.Contains(out, "not checked") {
+			if !strings.Contains(out, `svc: "nginx" checked again`) || strings.Contains(out, "not checked") {
 				t.Fatalf("readable again was not said:\n%s", out)
 			}
 		})
@@ -284,7 +385,7 @@ func TestOneUnreadableTargetDoesNotBlindTheRule(t *testing.T) {
 	}
 	useRunner(t, f)
 	out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindSystemd, Watch: []string{"flaky", "nginx"}, Action: "notify"})
-	if !strings.Contains(out, "svc: flaky not checked (systemctl show: exit status 1)") {
+	if !strings.Contains(out, `svc: "flaky" not checked (systemctl show: exit status 1)`) {
 		t.Fatalf("unreadable unit not said:\n%s", out)
 	}
 	if !strings.Contains(out, "svc triggered (nginx is failed)") {
@@ -301,7 +402,7 @@ func TestNamesSystemctlWouldMisreadAreRefused(t *testing.T) {
 				f := &fakeRunner{systemd: map[string]string{"ok": "failed"}, pm2: `[{"name":"ok","pm2_env":{"status":"stopped"}}]`}
 				useRunner(t, f)
 				out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: kind, Watch: []string{name, "ok"}, Action: "notify"})
-				if !strings.Contains(out, "svc: "+name+" not checked (") {
+				if !strings.Contains(out, "svc: "+strconv.Quote(name)+" not checked (") {
 					t.Fatalf("name %q was not refused:\n%s", name, out)
 				}
 				if !strings.Contains(out, "svc triggered (ok is ") {

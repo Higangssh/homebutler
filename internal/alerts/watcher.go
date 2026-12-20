@@ -319,12 +319,31 @@ func WatchRules(ctx context.Context, interval time.Duration, rulesCfg *AlertsCon
 // been between states, and why a target could not be read, so that is said
 // when it starts and when it changes rather than on every check.
 type ruleMemory struct {
-	pending map[string]int
+	// seq numbers the checks. A rule in cooldown is not checked, so a
+	// target's run between states counts only checks with adjacent numbers.
+	seq     int
+	pending map[string]pendingRun
 	unread  map[string]string
 }
 
+type pendingRun struct{ checks, lastSeq int }
+
 func newRuleMemory() *ruleMemory {
-	return &ruleMemory{pending: map[string]int{}, unread: map[string]string{}}
+	return &ruleMemory{pending: map[string]pendingRun{}, unread: map[string]string{}}
+}
+
+// between counts this check towards the target's run between states and
+// says whether it has now been seen that way on two checks in a row.
+func (m *ruleMemory) between(key string) bool {
+	p := m.pending[key]
+	if p.lastSeq == m.seq-1 {
+		p.checks++
+	} else {
+		p.checks = 1
+	}
+	p.lastSeq = m.seq
+	m.pending[key] = p
+	return p.checks >= 2
 }
 
 // unreadAll is every target of a rule whose states could not be read at all.
@@ -339,6 +358,7 @@ func unreadAll(names []string, err error) []ContainerStatus {
 func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *ruleMemory, ch chan<- string, flap FlapChecker) {
 	now := time.Now()
 	ts := now.Format("15:04:05")
+	mem.seq++
 
 	// Gather system metrics once
 	info, sysErr := ruleSystemStatus()
@@ -364,7 +384,11 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 
 		var ruleTriggered bool
 		var details string
-		var downTargets []string
+		// down is whether any target is down. restartable are the down
+		// targets a restart can act on, and leftAlone says why each of the
+		// others that tripped the rule is not acted on.
+		var down bool
+		var restartable, leftAlone []string
 
 		switch rule.Metric {
 		case "cpu":
@@ -396,7 +420,8 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 			if err != nil {
 				statuses = unreadAll(rule.Watch, err)
 			}
-			var down, pending string
+			kind := rule.EffectiveKind()
+			var downDetails, pendingDetails string
 			for _, s := range statuses {
 				key := rule.Name + "\x00" + s.Name
 				if s.Unread != "" {
@@ -407,38 +432,47 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 					delete(mem.pending, key)
 					if mem.unread[key] != s.Unread {
 						mem.unread[key] = s.Unread
-						ch <- fmt.Sprintf("  ⏱️  %s  ⚠️  %s: %s not checked (%s)", ts, rule.Name, s.Name, s.Unread)
+						ch <- fmt.Sprintf("  ⏱️  %s  ⚠️  %s: %q not checked (%s)", ts, rule.Name, s.Name, s.Unread)
 					}
 					continue
 				}
 				if _, was := mem.unread[key]; was {
 					delete(mem.unread, key)
-					ch <- fmt.Sprintf("  ⏱️  %s  %s: %s checked again", ts, rule.Name, s.Name)
+					ch <- fmt.Sprintf("  ⏱️  %s  ✅  %s: %q checked again", ts, rule.Name, s.Name)
 				}
 				switch {
 				case s.Running:
 					delete(mem.pending, key)
 				case s.Transitional:
-					// systemd or pm2 is bringing it up or down. A notify
-					// rule says so once it is still that way on the next
-					// check; a rule that acts leaves it to its supervisor.
-					mem.pending[key]++
-					if pending == "" && mem.pending[key] >= 2 {
-						pending = fmt.Sprintf("%s is %s", s.Name, s.State)
+					// systemd or pm2 is bringing it up or down. The rule
+					// trips once it is still that way on the next check,
+					// and its action is left to the supervisor.
+					if mem.between(key) {
+						if pendingDetails == "" {
+							pendingDetails = fmt.Sprintf("%s is %s", s.Name, s.State)
+						}
+						leftAlone = append(leftAlone, fmt.Sprintf("%q is %s, left to %s", s.Name, s.State, kind))
 					}
 				default:
 					delete(mem.pending, key)
-					if down == "" {
-						down = fmt.Sprintf("%s is %s", s.Name, s.State)
+					down = true
+					if downDetails == "" {
+						downDetails = fmt.Sprintf("%s is %s", s.Name, s.State)
 					}
-					downTargets = append(downTargets, s.Name)
+					if kind != watch.KindDocker && s.State == "not found" {
+						// Nothing to restart: systemctl or pm2 would only
+						// say the same.
+						leftAlone = append(leftAlone, fmt.Sprintf("%q is not found, %s does not know it", s.Name, kind))
+					} else {
+						restartable = append(restartable, s.Name)
+					}
 				}
 			}
 			switch {
-			case down != "":
-				ruleTriggered, details = true, down
-			case pending != "" && rule.Action == "notify":
-				ruleTriggered, details = true, pending
+			case downDetails != "":
+				ruleTriggered, details = true, downDetails
+			case pendingDetails != "":
+				ruleTriggered, details = true, pendingDetails
 			}
 		}
 
@@ -457,25 +491,42 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 		ch <- fmt.Sprintf("  ⏱️  %s  %s  %s triggered (%s)", ts, icon, rule.Name, details)
 
 		// Execute action. A systemd or pm2 restart restarts the targets
-		// that are down, not the rule's others: those are running, or their
-		// supervisor is already starting or stopping them. Docker restarts
-		// every target, as it always has.
+		// that are down and known, not the rule's others: those are
+		// running, unknown, or their supervisor is already starting or
+		// stopping them. Docker restarts every target, as it always has. An
+		// exec runs only when something is down.
 		acted := rule
-		if rule.Metric == "container" && rule.Action == "restart" && rule.EffectiveKind() != watch.KindDocker {
-			acted.Watch = downTargets
+		run := true
+		if rule.Metric == "container" {
+			switch rule.Action {
+			case "restart":
+				if rule.EffectiveKind() != watch.KindDocker {
+					acted.Watch = restartable
+					run = len(restartable) > 0
+				}
+			case "exec":
+				run = down
+			}
 		}
-		result := ExecuteAction(acted, flap)
-		resultStatus := "success"
-		if !result.Success {
-			resultStatus = "failed"
+		resultStatus := "skipped"
+		if run {
+			result := ExecuteAction(acted, flap)
+			resultStatus = "success"
+			if !result.Success {
+				resultStatus = "failed"
+			}
+			if rule.Action != "notify" {
+				ch <- fmt.Sprintf("                 → Executing: %s", actionDescription(acted))
+				if result.Success {
+					ch <- fmt.Sprintf("                 → ✅ %s", result.Output)
+				} else {
+					ch <- fmt.Sprintf("                 → ❌ %s", result.Output)
+				}
+			}
 		}
-
-		if rule.Action != "notify" {
-			ch <- fmt.Sprintf("                 → Executing: %s", actionDescription(acted))
-			if result.Success {
-				ch <- fmt.Sprintf("                 → ✅ %s", result.Output)
-			} else {
-				ch <- fmt.Sprintf("                 → ❌ %s", result.Output)
+		if rule.Action != "notify" && (rule.Action == "restart" || !run) {
+			for _, why := range leftAlone {
+				ch <- fmt.Sprintf("                 → Not acted on: %s", why)
 			}
 		}
 
