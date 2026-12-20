@@ -31,7 +31,6 @@ import (
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"github.com/Higangssh/homebutler/internal/remote"
-	"github.com/Higangssh/homebutler/internal/service"
 	"github.com/Higangssh/homebutler/internal/system"
 	"github.com/Higangssh/homebutler/internal/util"
 	"github.com/Higangssh/homebutler/internal/wake"
@@ -85,6 +84,10 @@ type Server struct {
 	demoBackupMu sync.Mutex
 	demoBackups  []backup.ListEntry
 	demoDrills   []backup.DrillRecord
+
+	// restarts remembers which saves needed the watch service restarted.
+	// See watch_restart.go.
+	restarts restartLog
 }
 
 type proxmoxSnapshot struct {
@@ -855,6 +858,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		// only where it exists rather than offering it and failing.
 		"editable":          editable,
 		"transport_warning": s.transportWarning(),
+		"restart_pending":   s.restartPending(cfg.Path),
 	}
 
 	// The revision this page was built from comes back with a save, so an edit
@@ -924,9 +928,16 @@ func (s *Server) configForEditing() (cfg *config.Config, revision, loadError str
 // watchService is what doctor checks and the dashboard now shows: whether a
 // unit exists to poll the watch list. Installed is about the file, not whether
 // the supervisor has it running.
+//
+// Running and Since are what the supervisor says, and null when it was not
+// asked (nothing installed) or could not say: Windows, a systemd too old to
+// answer, or a launchd agent whose start time ps did not give. Since is only
+// set while the service is running.
 type watchService struct {
-	Installed bool   `json:"installed"`
-	Unit      string `json:"unit,omitempty"`
+	Installed bool       `json:"installed"`
+	Unit      string     `json:"unit,omitempty"`
+	Running   *bool      `json:"running"`
+	Since     *time.Time `json:"since"`
 }
 
 // watchRetention says how full the incident directory is. Max is 0 when
@@ -963,7 +974,7 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 		targets = []watch.Target{}
 	}
 
-	installed, unit := service.InstalledUnit(service.Watch)
+	svc := watchServiceState()
 
 	// A directory that cannot be listed is reported as no incidents kept
 	// rather than failing the whole view: the target list is the part that
@@ -972,7 +983,7 @@ func (s *Server) handleWatch(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, watchOverview{
 		Targets: targets,
-		Service: watchService{Installed: installed, Unit: unit},
+		Service: svc,
 		Retention: watchRetention{
 			Kept: kept,
 			Max:  s.config().Watch.Retention.MaxIncidents,

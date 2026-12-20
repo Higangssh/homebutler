@@ -367,14 +367,23 @@ func lowerFirst(s string) string {
 //	rev, _ := config.ReadRevision(path)
 //	err := config.Save(path, rev, config.Patch{Alerts: &config.AlertsPatch{CPU: &v}})
 func Save(path string, rev Revision, patch Patch) error {
+	_, err := SaveRevision(path, rev, patch)
+	return err
+}
+
+// SaveRevision is Save, answering with the revision of what it wrote: the
+// bytes it put in the file, not what the file holds when somebody reads it
+// back, which another writer may already have changed. A save that changed
+// nothing answers with rev.
+func SaveRevision(path string, rev Revision, patch Patch) (Revision, error) {
 	if path == "" {
-		return errors.New("no config path")
+		return Revision{}, errors.New("no config path")
 	}
 	if patch.IsEmpty() {
-		return errors.New("nothing to change")
+		return Revision{}, errors.New("nothing to change")
 	}
 	if err := patch.Validate(); err != nil {
-		return err
+		return Revision{}, err
 	}
 
 	// The current revision is computed the way ReadRevision computes it,
@@ -388,11 +397,11 @@ func Save(path string, rev Revision, patch Patch) error {
 		current, currentRev = data, revisionOf(data)
 	case os.IsNotExist(err):
 	default:
-		return fmt.Errorf("failed to read config: %w", err)
+		return Revision{}, fmt.Errorf("failed to read config: %w", err)
 	}
 
 	if currentRev != rev {
-		return ErrStale
+		return Revision{}, ErrStale
 	}
 
 	// Whether a change moves a credential depends on where the item points
@@ -401,46 +410,49 @@ func Save(path string, rev Revision, patch Patch) error {
 	if len(patch.Servers) > 0 || len(patch.Proxmox) > 0 {
 		var onDisk Config
 		if err := yaml.Unmarshal(current, &onDisk); err != nil {
-			return fmt.Errorf("failed to parse config: %w", err)
+			return Revision{}, fmt.Errorf("failed to parse config: %w", err)
 		}
 		if err := checkDestinations(&onDisk, patch); err != nil {
-			return err
+			return Revision{}, err
 		}
 	}
 
 	if len(patch.Rules) > 0 {
 		if err := checkRuleLocks(current, patch.Rules); err != nil {
-			return err
+			return Revision{}, err
 		}
 	}
 	if p := patch.Chat; p != nil {
 		if err := checkChatDestination(current, p); err != nil {
-			return err
+			return Revision{}, err
 		}
 	}
 	if p := patch.Backup; p != nil {
 		if err := checkBackupTarget(current, p); err != nil {
-			return err
+			return Revision{}, err
 		}
 	}
 
 	edited, err := applyPatch(current, patch)
 	if err != nil {
-		return err
+		return Revision{}, err
 	}
 	if err := checkExecRulesUnchanged(current, edited); err != nil {
-		return err
+		return Revision{}, err
 	}
 	if err := checkLegacyRulesUnaffected(current, edited); err != nil {
-		return err
+		return Revision{}, err
 	}
 	if bytes.Equal(edited, current) {
 		// Nothing changed, so nothing is written: not a byte, not the file's
 		// permissions, not its modification time.
-		return nil
+		return rev, nil
 	}
 
-	return writeAtomic(path, edited)
+	if err := writeAtomic(path, edited); err != nil {
+		return Revision{}, err
+	}
+	return revisionOf(edited), nil
 }
 
 // ErrFlowStyle is returned for a section written on one line. Editing text at

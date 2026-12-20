@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -281,5 +282,61 @@ func TestParseSystemdTime(t *testing.T) {
 		if got != c.want {
 			t.Errorf("Local=%s %q read as %q, want %q", c.local, c.value, got, c.want)
 		}
+	}
+}
+
+// launchctl print for a loaded agent, trimmed. The nested block has a state of
+// its own, which is not the service's.
+func TestParseLaunchdPrint(t *testing.T) {
+	out := "gui/501/dev.homebutler.watch = {\n\tactive count = 1\n\tstate = running\n\tpid = 76685\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n"
+	running, pid := parseLaunchdPrint(out)
+	if !running || pid != 76685 {
+		t.Errorf("running=%v pid=%d", running, pid)
+	}
+	running, pid = parseLaunchdPrint("gui/501/x = {\n\tstate = not running\n\t\tstate = active\n}\n")
+	if running || pid != 0 {
+		t.Errorf("stopped agent read as running=%v pid=%d", running, pid)
+	}
+}
+
+// What systemctl --user show --timestamp=us+utc prints, recorded on the Pi
+// (systemd 255). Microseconds are what let a save in the same second as a
+// restart be ordered against it.
+func TestParseRunningPrecise(t *testing.T) {
+	st, ok := parseRunningPrecise("ActiveState=active\nActiveEnterTimestamp=Sun 2026-12-20 11:00:49.123456 UTC\n")
+	if !ok || !st.Running || !st.Precise || st.Since.UTC().Format(time.RFC3339Nano) != "2026-12-20T11:00:49.123456Z" {
+		t.Errorf("active: %+v ok=%v", st, ok)
+	}
+	if st, ok := parseRunningPrecise("ActiveState=inactive\nActiveEnterTimestamp=n/a\n"); !ok || st.Running || !st.Known {
+		t.Errorf("inactive: %+v ok=%v", st, ok)
+	}
+	// A systemd without us+utc prints another form, or nothing usable; each
+	// has to fall back rather than be read as a time.
+	for _, out := range []string{
+		"",
+		"ActiveState=active\nActiveEnterTimestamp=Sun 2026-12-20 20:00:49 KST\n",
+		"ActiveState=active\nActiveEnterTimestamp=@1790772472\n",
+	} {
+		if _, ok := parseRunningPrecise(out); ok {
+			t.Errorf("%q was taken as the precise form", out)
+		}
+	}
+}
+
+// The kernel's start time for this test's own process: before now, and not
+// long before.
+func TestProcessStart(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		if !processStart(os.Getpid()).IsZero() {
+			t.Error("processStart answered off macOS, where nothing needs it")
+		}
+		return
+	}
+	got := processStart(os.Getpid())
+	if got.IsZero() || got.After(time.Now()) || time.Since(got) > time.Hour {
+		t.Errorf("this process started at %v?", got)
+	}
+	if !processStart(-1).IsZero() {
+		t.Error("no process has pid -1")
 	}
 }

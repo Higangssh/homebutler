@@ -4,12 +4,15 @@
 //
 // Two ways of knowing when that stops being true:
 //
-// - The server says so. Under systemd, GET /api/config reports whether the
-//   running watch started before the config file last changed. That answer is
-//   the same on every device and also catches a file edited by hand, so when
-//   it is there it wins, and the pill goes away by itself.
-// - The server cannot tell (launchd, a watch started by hand, a container, or
-//   a server from before the field existed). Then the state is this browser's
+// - The server says so. Under systemd or launchd, GET /api/config reports
+//   whether the running watch started before the config file last changed in
+//   a way it has to restart for. That answer is the same on every device and
+//   also catches a file edited by hand, so when it is there it wins, and the
+//   pill goes away by itself.
+// - The server cannot tell (no watch service installed or running, a watch
+//   started by hand, a container, Windows, a config file other than
+//   ~/.config/homebutler/config.yaml, or a server from before the field
+//   existed). Then the state is this browser's
 //   own record of what it saved, kept in localStorage and cleared by the
 //   person pressing "I restarted it". Another device does not see it.
 import { getWatch } from '../api.js';
