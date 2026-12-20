@@ -222,6 +222,27 @@ export function saveAlerts(revision, thresholds) {
   });
 }
 
+// What watch does with an incident: { notify, flapping, retention }, each
+// with only the keys that changed.
+export function saveWatch(revision, settings) {
+  return fetchJSON('/api/config/watch', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision, ...settings }),
+  });
+}
+
+// One entry per rule that changed, addressed by the name it has in the file.
+// There is no way to send exec here: the server refuses it, and the form
+// never offers it.
+export function saveAlertRules(revision, rules) {
+  return fetchJSON('/api/config/alert-rules', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision, rules }),
+  });
+}
+
 export function saveNotify(revision, channels) {
   return fetchJSON('/api/config/notify', {
     method: 'PUT',

@@ -192,7 +192,7 @@
 
   .units button {
     min-width: 44px;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 12px;
     border: 0;
     border-radius: 999px;

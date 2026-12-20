@@ -29,7 +29,7 @@ test('the settings tab shows where the config was read from', async ({ page }) =
   await page.getByRole('button', { name: 'Settings' }).click();
 
   await expect(page.getByText('Config file')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Thresholds' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Watch', level: 2 })).toBeVisible();
 });
 
 // Both cards rendered nothing against a real server: Top Processes for an SSH

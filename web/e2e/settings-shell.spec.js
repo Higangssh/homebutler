@@ -49,7 +49,7 @@ test('the open section is in the address, so reload lands on it', async ({ page 
 test('the list has a row for each section and says what each holds', async ({ page }) => {
   await page.goto('/#settings');
   const links = rows(page).getByRole('link');
-  await expect(links).toHaveCount(9);
+  await expect(links).toHaveCount(11);
   await expect(rows(page).getByRole('link', { name: /Thresholds/ })).toContainText('Critical at 90% CPU, 85% memory, 90% disk');
   await expect(rows(page).getByRole('link', { name: /Servers/ })).toContainText('mac-mini, nas-box, raspberry-pi');
   await expect(rows(page).getByRole('link', { name: /Notifications/ })).toContainText('ntfy, Gotify');
@@ -339,14 +339,15 @@ test('a chat problem is at the top of the list and links to the fix', async ({ p
 // one being edited: nothing is being left. And the edits keep the guard
 // armed afterwards.
 test('the Settings tab while its first section has edits is not leaving it', async ({ page }) => {
-  await page.goto('/#settings/thresholds');
-  await cpu(page).fill('75');
+  await page.goto('/#settings/watch');
+  const restarts = page.locator('form.watch-settings input[type="number"]').first();
+  await restarts.fill('4');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(cpu(page)).toHaveValue('75');
+  await expect(restarts).toHaveValue('4');
 
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
-  await expect(page.getByRole('alertdialog', { name: 'Leave Thresholds without saving?' })).toBeVisible();
+  await expect(page.getByRole('alertdialog', { name: 'Leave Watch without saving?' })).toBeVisible();
 });
 
 test('leaving a section keeps the guard armed until it is gone', async ({ page }) => {
@@ -366,10 +367,11 @@ test('leaving a section keeps the guard armed until it is gone', async ({ page }
 // the list, and drop what was typed in it.
 test('narrowing the window keeps the open section and its edits', async ({ page }) => {
   await page.goto('/#settings');
-  await cpu(page).fill('75');
+  const restarts = page.locator('form.watch-settings input[type="number"]').first();
+  await restarts.fill('4');
   await page.setViewportSize({ width: 800, height: 900 });
-  await expect(page).toHaveURL(/#settings\/thresholds$/);
-  await expect(cpu(page)).toHaveValue('75');
+  await expect(page).toHaveURL(/#settings\/watch$/);
+  await expect(restarts).toHaveValue('4');
 });
 
 test('a section that does not exist is corrected to the list', async ({ page }) => {

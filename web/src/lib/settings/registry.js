@@ -52,7 +52,11 @@
 //      component the .svelte file
 // Nothing else in the shell changes. A group with no sections is not shown,
 // and a section that is not in this list has no row.
+import WatchSection from './sections/Watch.svelte';
+import AlertRulesSection from './sections/AlertRules.svelte';
 import ThresholdsSection from './sections/Thresholds.svelte';
+import { rulesSummary } from './rules.js';
+import { watchSummary } from './watchSettings.js';
 import NotificationsSection from './sections/Notifications.svelte';
 import ServersSection from './sections/Servers.svelte';
 import WakeSection from './sections/Wake.svelte';
@@ -91,12 +95,35 @@ const pct = (v) => (v === undefined || v === null || v === '' ? '?' : `${v}%`);
 
 export const SECTIONS = [
   {
+    id: 'watch',
+    group: 'alerts',
+    title: 'Watch',
+    lede: 'Messages when something on the watch list restarts, and how much of that history to keep.',
+    icon: 'eye',
+    keys: ['watch'],
+    restarts: ['watch'],
+    summary: watchSummary,
+    component: WatchSection,
+  },
+  {
+    id: 'rules',
+    group: 'alerts',
+    title: 'Alert rules',
+    lede: 'What watch checks on every round, and what it does when one trips.',
+    icon: 'sliders',
+    keys: ['alerts.rules', 'alert_rules'],
+    restarts: ['watch', 'alerts'],
+    summary: rulesSummary,
+    badge: (c) => (c.alert_rules?.source === 'legacy' ? { tone: 'warn', text: 'In the old alerts.yaml' } : null),
+    component: AlertRulesSection,
+  },
+  {
     id: 'thresholds',
     group: 'alerts',
     title: 'Thresholds',
-    lede: 'How busy the CPU and how full the memory and disks get before homebutler says so.',
+    lede: 'How busy the CPU and how full the memory and disks get before homebutler says so, and which containers it leaves alone.',
     icon: 'gauge',
-    keys: ['alerts.cpu', 'alerts.memory', 'alerts.disk'],
+    keys: ['alerts.cpu', 'alerts.memory', 'alerts.disk', 'alerts.ignore', 'alerts.sustain'],
     restarts: ['watch', 'alerts'],
     summary: (c) => `Critical at ${pct(c.alerts?.cpu)} CPU, ${pct(c.alerts?.memory)} memory, ${pct(c.alerts?.disk)} disk`,
     component: ThresholdsSection,

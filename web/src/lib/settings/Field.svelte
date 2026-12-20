@@ -10,7 +10,10 @@
   //
   // With `form` and `name`, the changed mark, the server's error and the
   // "also changed on disk" flag come from the SectionForm; without them the
-  // caller passes `changed` and `error` itself.
+  // caller passes `changed` and `error` itself, and `diskNote` for the "also
+  // changed on disk" sentence. `labelFor` is false when the control is a
+  // group (radio rows, a switch) that names itself, so the label does not
+  // point at something a label cannot be for.
   let {
     label,
     name = '',
@@ -19,6 +22,8 @@
     form = null,
     changed = false,
     error = '',
+    diskNote = '',
+    labelFor = true,
     readonly = false,
     display = '',
     show = (v) => String(v ?? ''),
@@ -34,9 +39,13 @@
 
 <div class="setting" class:has-error={message}>
   <div class="head">
-    <label class="q" for={readonly ? undefined : id}>{label}</label>
+    {#if labelFor && !readonly}
+      <label class="q" for={id}>{label}</label>
+    {:else}
+      <span class="q">{label}</span>
+    {/if}
     {#if isChanged && !readonly}<span class="tag">Changed</span>{/if}
-    {#if disk}<span class="tag warn">Changed on disk</span>{/if}
+    {#if disk || diskNote}<span class="tag warn">Changed on disk</span>{/if}
   </div>
   {#if prefs.showKeys && key}<code class="config-key">{key}</code>{/if}
 
@@ -54,6 +63,9 @@
       <SettingsIcon name="sync" size={16} />
       <span>Also changed on disk, to {show(disk.value)}. Yours ({show(disk.yours)}) is kept; check it before saving.</span>
     </p>
+  {/if}
+  {#if diskNote && !disk}
+    <p class="disk-flag"><SettingsIcon name="sync" size={16} /><span>{diskNote}</span></p>
   {/if}
   {#if hint}<p class="hint">{hint}</p>{/if}
 </div>

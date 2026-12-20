@@ -23,6 +23,8 @@ import { StaleConfigError, UnauthorizedError } from '../api.js';
 const CONFIRM_TAIL = /\.?\s*Send confirm=true to say that is what you meant\.?$/;
 const REFUSING = /^refusing to save:\s*/;
 
+const isItem = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
 function same(a, b) {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
@@ -77,6 +79,10 @@ export class SectionForm {
   // key -> the value the file now holds, for an edited field that also
   // changed on disk under "Reload and keep my changes".
   onDisk = $state({});
+  // Edits "Reload and keep my changes" could not keep, because the item
+  // they were to is no longer in the file (or can no longer be changed
+  // here): [{ key, value }]. The section says which, and why.
+  dropped = $state([]);
   // The last successful save's answer, for the result banner.
   result = $state(null);
   // { reasons, changes, typed } while a save waits on the person to confirm
@@ -92,9 +98,15 @@ export class SectionForm {
   #typed;
   #ctx;
   #id;
+  #perField;
 
-  constructor({ id, ctx, values, send, typed }) {
+  // perField: the values are items (an alert rule), each an object of
+  // fields. Reloading after a 409 then keeps only the fields that were
+  // edited, over the item as the file now has it, rather than putting the
+  // whole item back as it was read before.
+  constructor({ id, ctx, values, send, typed, perField = false }) {
     this.#id = id;
+    this.#perField = perField;
     this.#ctx = ctx;
     this.#values = values;
     this.#send = send;
@@ -149,6 +161,7 @@ export class SectionForm {
 
   discard() {
     this.draft = { ...this.base };
+    this.dropped = [];
     this.fieldErrors = {};
     this.errorKey = '';
     this.onDisk = {};
@@ -187,6 +200,7 @@ export class SectionForm {
     this.result = { notices: result?.notices ?? [], restartNeeded: result?.restart_needed ?? [] };
     this.status = 'idle';
     this.onDisk = {};
+    this.dropped = [];
     const sentBase = { ...this.base };
     const reread = await this.#ctx.saved(this.#id, result);
     const typedMeanwhile = {};
@@ -266,14 +280,37 @@ export class SectionForm {
       return;
     }
     const fresh = this.#values(this.#ctx.config);
+    const kept = {};
     const onDisk = {};
-    for (const k of Object.keys(edits)) {
+    const dropped = [];
+    for (const [k, edit] of Object.entries(edits)) {
+      if (this.#perField && k in before && !(k in fresh)) {
+        // The item this edit was to has gone from the file, or can no
+        // longer be changed here. Kept, it would be sent as something new.
+        dropped.push({ key: k, value: edit });
+        continue;
+      }
+      if (this.#perField && isItem(edit) && isItem(before[k]) && isItem(fresh[k])) {
+        const merged = { ...fresh[k] };
+        const moved = {};
+        for (const f of new Set([...Object.keys(edit), ...Object.keys(before[k])])) {
+          if (same(edit[f], before[k][f])) continue;
+          if (f in edit) merged[f] = edit[f];
+          else delete merged[f];
+          if (!same(fresh[k][f], before[k][f])) moved[f] = fresh[k][f];
+        }
+        kept[k] = merged;
+        if (Object.keys(moved).length) onDisk[k] = moved;
+        continue;
+      }
+      kept[k] = edit;
       if (!same(fresh[k], before[k])) onDisk[k] = fresh[k];
     }
     this.base = { ...fresh };
     this.revision = this.#ctx.config.revision;
-    this.draft = { ...fresh, ...edits };
+    this.draft = { ...fresh, ...kept };
     this.onDisk = onDisk;
+    this.dropped = dropped;
     this.status = 'idle';
     this.error = '';
   }
