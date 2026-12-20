@@ -5008,7 +5008,7 @@ components:
 
             The start time is compared to the microsecond under systemd 248 and later and launchd. With an older systemd it is whole seconds, and a change in the same second as the start counts as pending.
 
-            It can be wrong both ways. A save that needed no restart reads `true` after this server restarts, until watch restarts, and so does a `chmod` made after watch restarted but before this server first read the file. A config file that is a symlink re-pointed at an older file, a backup taken with `cp -p` of this server's own write and restored over an edit, or an outside change in the same microsecond as the start, can read `false` while the change is not live.
+            It can be wrong both ways. A save that needed no restart reads `true` after this server restarts, until watch restarts, and so does a `chmod` made after watch restarted but before this server first read the file. A config file that is a symlink re-pointed at an older file, a `cp -p` copy of an earlier version of the file restored over a later edit, or an outside change in the same microsecond as the start, can read `false` while the change is not live.
 
             `null` when the server cannot tell: no watch service installed, one that is not running, a supervisor that gave no start time, Windows, or a config file other than `~/.config/homebutler/config.yaml`, which is the one the service reads. The dashboard then keeps its own note of the save.
 

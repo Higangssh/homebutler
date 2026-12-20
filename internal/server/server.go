@@ -931,7 +931,7 @@ func (s *Server) configForEditing() (cfg *config.Config, revision, loadError str
 //
 // Running and Since are what the supervisor says, and null when it was not
 // asked (nothing installed) or could not say: Windows, a systemd too old to
-// answer, or a launchd agent whose start time ps did not give. Since is only
+// answer, or a launchd agent whose start time the kernel did not give. Since is only
 // set while the service is running.
 type watchService struct {
 	Installed bool       `json:"installed"`
