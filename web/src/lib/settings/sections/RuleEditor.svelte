@@ -46,6 +46,23 @@
   const removed = $derived(Boolean(rule.remove));
   const kind = $derived(rule.kind || 'docker');
   const picks = $derived(targets.filter((t) => (t.kind || 'docker') === kind).map((t) => t.container));
+
+  // Changing what the names are keeps the names. Said, rather than cleared,
+  // so a kind picked by mistake loses nothing: the names that were chosen as
+  // something else, or that the watch list knows only as something else.
+  // For a new rule, the kind each name was picked under.
+  let pickedAs = $state({});
+  const kindOne = $derived(KINDS.find((k) => k.value === kind)?.one ?? kind);
+  const recheck = $derived.by(() => {
+    if (readonly || !rule.watch.length) return [];
+    const kindChanged = base ? (rule.kind || 'docker') !== (base.kind || 'docker') : false;
+    return rule.watch.filter((n) => {
+      const listed = targets.filter((t) => t.container === n).map((t) => t.kind || 'docker');
+      if (listed.length) return !listed.includes(kind);
+      return kindChanged || (!base && pickedAs[n] && pickedAs[n] !== kind);
+    });
+  });
+
   const label = (list, value) => list.find((c) => c.value === value)?.label ?? value;
 
   // Keys a hand-written rule can carry that watch does not read. Shown, so
@@ -254,6 +271,16 @@
         {/snippet}
       </Field>
 
+      {#if recheck.length}
+        <p class="kind-note" role="note">
+          <SettingsIcon name="warn" size={16} />
+          <span>
+            {recheck.join(', ')} {recheck.length === 1 ? 'was' : 'were'} picked as something other than a {kindOne}. Changing
+            what they are keeps the names; check each is a {kindOne}, or remove it.
+          </span>
+        </p>
+      {/if}
+
       <Field
         label={rule.metric === 'container' ? 'Which ones' : 'What to restart'}
         configKey="watch"
@@ -273,7 +300,10 @@
             placeholder="Name"
             check={nameCheck}
             missing={problems.watch ?? ''}
-            onchange={(watch) => set({ watch })}
+            onchange={(watch) => {
+              for (const n of watch) if (!(n in pickedAs)) pickedAs[n] = kind;
+              set({ watch });
+            }}
           />
         {/snippet}
       </Field>
@@ -420,6 +450,19 @@
     color: var(--bad-text);
   }
 
+  .kind-note {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--warn-weak);
+    color: var(--warn-text);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  .kind-note :global(svg),
   .item-error :global(svg) {
     margin-top: 2px;
   }

@@ -38,10 +38,12 @@ export const ACTIONS = [
 ];
 
 export const KINDS = [
-  { value: 'docker', label: 'Docker containers' },
-  { value: 'systemd', label: 'systemd services' },
-  { value: 'pm2', label: 'pm2 apps' },
+  { value: 'docker', label: 'Docker containers', one: 'Docker container' },
+  { value: 'systemd', label: 'systemd services', one: 'systemd service' },
+  { value: 'pm2', label: 'pm2 apps', one: 'pm2 app' },
 ];
+
+export const kindOf = (rule) => KINDS.find((k) => k.value === (rule?.kind || 'docker')) ?? KINDS[0];
 
 const PERCENT = new Set(['cpu', 'memory', 'disk']);
 
@@ -230,7 +232,8 @@ export function checkRule(rule, taken = [], fileName = '') {
   }
   if (!rule.action) out.action = 'Pick what to do.';
   if (needsTargets(rule) && !rule.watch.length) {
-    out.watch = rule.metric === 'container' ? 'Name at least one container to check.' : 'Pick at least one to restart.';
+    const one = kindOf(rule).one;
+    out.watch = rule.metric === 'container' ? `Name at least one ${one} to check.` : `Pick at least one ${one} to restart.`;
   }
   return out;
 }

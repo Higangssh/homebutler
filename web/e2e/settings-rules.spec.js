@@ -123,7 +123,33 @@ test('the watch list offered follows the kind', async ({ page }) => {
   await page.getByText('systemd services').click();
   await expect(page.getByRole('button', { name: 'Add node-exporter' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add plex' })).toHaveCount(0);
+});
+
+// Changing the kind keeps the names picked under the old one, and says so,
+// rather than clearing them.
+test('names picked under another kind are pointed out, not cleared', async ({ page }) => {
+  await page.goto('/#settings/rules');
+  await rule(page, 'container-down').click();
   await expect(page.getByRole('note')).toHaveCount(0);
+  await page.getByText('systemd services').click();
+  await expect(page.getByRole('note')).toContainText('vaultwarden, uptime-kuma were picked as something other than a systemd service');
+  await expect(page.getByRole('button', { name: 'Remove vaultwarden' })).toBeVisible();
+  await page.getByText('Docker containers').click();
+  await expect(page.getByRole('note')).toHaveCount(0);
+
+  // A new rule: plex is on the watch list as a Docker container.
+  await page.getByRole('button', { name: 'All rules' }).click();
+  await page.getByRole('button', { name: 'Add a rule' }).click();
+  await page.getByRole('radio', { name: /Something is down/ }).check();
+  await page.getByRole('button', { name: 'Add plex' }).click();
+  await page.getByText('pm2 apps').click();
+  await expect(page.getByRole('note')).toContainText('plex was picked as something other than a pm2 app');
+  await page.getByRole('button', { name: 'Remove plex' }).click();
+  await nameBox(page).fill('x');
+  await page.getByRole('radio', { name: /Message me/ }).check();
+  await page.getByRole('button', { name: 'All rules' }).click();
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Name at least one pm2 app to check.')).toBeVisible();
 });
 
 test('a rule missing something is stopped in the browser and opened', async ({ page }) => {
@@ -136,7 +162,7 @@ test('a rule missing something is stopped in the browser and opened', async ({ p
   await page.getByRole('button', { name: 'All rules' }).click();
 
   await dock(page).getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Name at least one container to check.')).toBeVisible();
+  await expect(page.getByText('Name at least one Docker container to check.')).toBeVisible();
   expect(bodies).toEqual([]);
 });
 

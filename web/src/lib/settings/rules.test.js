@@ -164,8 +164,11 @@ describe('a rule the browser stops before sending', () => {
   });
 
   it('needs something to check or restart', () => {
-    expect(checkRule({ ...ruleOf(DOWN), watch: [] }, [], 'container-down').watch).toBe('Name at least one container to check.');
-    expect(checkRule({ ...ruleOf(DISK), action: 'restart' }, [], 'disk-full').watch).toBe('Pick at least one to restart.');
+    expect(checkRule({ ...ruleOf(DOWN), watch: [] }, [], 'container-down').watch).toBe('Name at least one Docker container to check.');
+    expect(checkRule({ ...ruleOf(DOWN), kind: 'systemd', watch: [] }, [], 'container-down').watch).toBe(
+      'Name at least one systemd service to check.'
+    );
+    expect(checkRule({ ...ruleOf(DISK), action: 'restart', kind: 'pm2' }, [], 'disk-full').watch).toBe('Pick at least one pm2 app to restart.');
   });
 });
 
