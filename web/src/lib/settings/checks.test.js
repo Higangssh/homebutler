@@ -17,7 +17,7 @@ import {
   tlsMode,
   tlsOverridden,
   tlsValues,
-  trustPrompt,
+  trustSteps,
 } from './checks.js';
 
 const FP = '8A3F910C5BE27D44A1096F3CD822B75E10C49BE3567A2FD1880E63B94E9AC271';
@@ -135,16 +135,39 @@ describe('proxmox TLS', () => {
     ]);
   });
 
-  it('types the pin tail for a new pin, and the endpoint name otherwise', () => {
-    const base = tlsValues([{ name: 'pve', fingerprint: '', ca_file: '', insecure: false, timeout: '' }]);
-    expect(trustPrompt({ 'proxmox[pve].fingerprint': FP_COLONS }, base)).toMatchObject({ kind: 'pin', type: '4E9AC271' });
-    expect(trustPrompt({ 'proxmox[pve].insecure': true }, base)).toMatchObject({ kind: 'name', type: 'pve' });
-    expect(trustPrompt({ 'proxmox[pve].ca_file': '/etc/ca.pem' }, base)).toMatchObject({ kind: 'name', type: 'pve' });
-    expect(trustPrompt({ 'proxmox[pve].timeout': '30s' }, base)).toBeNull();
+  it('asks once per endpoint, each with its own answer and reasons', () => {
+    const base = tlsValues([
+      { name: 'pve', fingerprint: '', ca_file: '', insecure: false, timeout: '' },
+      { name: 'pve2', fingerprint: '', ca_file: '', insecure: false, timeout: '' },
+    ]);
+    const steps = trustSteps(
+      { 'proxmox[pve].fingerprint': FP_COLONS, 'proxmox[pve2].insecure': true, 'proxmox[pve2].timeout': '30s' },
+      base,
+      ['pve: the new fingerprint makes …', 'pve2: insecure: true sends …']
+    );
+    expect(steps).toHaveLength(2);
+    expect(steps[0]).toMatchObject({ kind: 'pin', endpoint: 'pve', type: '4E9AC271', reasons: ['pve: the new fingerprint makes …'] });
+    expect(steps[1]).toMatchObject({ kind: 'name', endpoint: 'pve2', type: 'pve2', reasons: ['pve2: insecure: true sends …'] });
 
-    // Clearing a pin while skip stays on is a name question about skip.
+    // A timeout alone asks nothing.
+    expect(trustSteps({ 'proxmox[pve].timeout': '30s' }, base)).toEqual([]);
+  });
+
+  it('says when a CA file is saved with a new pin', () => {
+    const base = tlsValues([{ name: 'pve' }]);
+    const [step] = trustSteps({ 'proxmox[pve].fingerprint': FP, 'proxmox[pve].ca_file': '/etc/ca.pem' }, base);
+    expect(step).toMatchObject({ kind: 'pin', newCA: '/etc/ca.pem' });
+  });
+
+  it('matches the longest endpoint name a reason starts with', () => {
+    const base = tlsValues([{ name: 'pve' }, { name: 'pve: lab' }]);
+    const steps = trustSteps({ 'proxmox[pve: lab].insecure': true }, base, ['pve: lab: insecure: true sends …']);
+    expect(steps.map((s) => s.endpoint)).toEqual(['pve: lab']);
+  });
+
+  it('a cleared pin with skip still on is a name question about skip', () => {
     const pinned = tlsValues([{ name: 'pve', fingerprint: FP, insecure: true }]);
-    const p = trustPrompt({ 'proxmox[pve].fingerprint': '' }, pinned);
+    const [p] = trustSteps({ 'proxmox[pve].fingerprint': '' }, pinned);
     expect(p).toMatchObject({ kind: 'name', type: 'pve' });
     expect(tlsMode(p.tls)).toBe('skip');
   });

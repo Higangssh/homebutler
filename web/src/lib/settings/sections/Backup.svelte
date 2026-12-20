@@ -28,10 +28,19 @@
     send: (changes, { revision, confirm }) => saveBackupSettings(revision, backupBody(changes), confirm),
     // Moving the folder while retention is on: the next backup deletes in
     // the new folder, so the folder's name is typed back.
-    typed: (changes) => {
+    // What it says is worked out here, once, from what was sent, so an edit
+    // made while the question is up cannot change it.
+    typed: (changes, reasons) => {
       if (!(DIR in changes)) return null;
-      const dir = String(changes[DIR] ?? '');
+      const dir = String(changes[DIR] ?? '').trim();
+      const retention = {
+        max_archives: COUNT in changes ? changes[COUNT] : form.base[COUNT],
+        max_bytes: BYTES in changes ? changes[BYTES] : form.base[BYTES],
+      };
       return {
+        lead: moveLead(dir, retention),
+        body: `The archives in ${ctx.config.backup?.path || 'the current folder'} stay where they are and stop being counted.`,
+        reasons,
         name: folderName(dir),
         label: 'Move backups to another folder',
         title: dir ? `Move backups to ${dir}?` : 'Move backups back to the default folder?',
@@ -46,7 +55,9 @@
   });
 
   const backup = $derived(ctx.config.backup ?? {});
-  const keepAll = $derived(!(Number(form.draft[COUNT]) > 0));
+  // 0 is keep everything. An emptied box is not: it stays an empty,
+  // required box, and nothing is saved until a number is in it.
+  const keepAll = $derived(form.draft[COUNT] === 0);
   const noCap = $derived(String(form.draft[BYTES] ?? '').trim() === '');
   const size = $derived(splitSize(form.draft[BYTES]));
   // A cap written in a unit this form does not offer (KiB, plain bytes) is
@@ -70,7 +81,8 @@
   }
 
   function typedCount(raw) {
-    form.set(COUNT, raw === '' ? '' : Number(raw));
+    if (raw === '') return;
+    form.set(COUNT, Number(raw));
   }
 
   let lastSize = '20GB';
@@ -84,7 +96,10 @@
   }
 
   function typedSize(n, unit) {
-    form.set(BYTES, n === '' ? '' : `${n}${unit}`);
+    // An emptied box is left to the browser's required check; writing ''
+    // here would mean "no cap" and flip the switch under the cursor.
+    if (n === '') return;
+    form.set(BYTES, `${n}${unit}`);
   }
 
   const dirShown = (v) => v || `the default, ${backup.path || '~/.homebutler/backups'}`;
@@ -102,9 +117,9 @@
 
 {#snippet moveDetails()}
   <TrustDetails
-    lead={moveLead(String(form.draft[DIR] ?? ''), { max_archives: form.draft[COUNT], max_bytes: form.draft[BYTES] })}
-    body={`The archives in ${backup.path || 'the current folder'} stay where they are and stop being counted.`}
-    reasons={form.confirming?.reasons ?? []}
+    lead={form.confirming?.typed?.lead ?? ''}
+    body={form.confirming?.typed?.body ?? ''}
+    reasons={form.confirming?.typed?.reasons ?? []}
   />
 {/snippet}
 

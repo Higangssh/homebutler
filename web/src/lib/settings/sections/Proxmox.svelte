@@ -10,6 +10,7 @@
   import SectionConfirm from '../SectionConfirm.svelte';
   import Switch from '../Switch.svelte';
   import TrustDetails from '../TrustDetails.svelte';
+  import ConfirmByName from '../../ConfirmByName.svelte';
   import { SectionForm } from '../form.svelte.js';
   import {
     fingerprintGroups,
@@ -22,7 +23,8 @@
     tlsOverridden,
     tlsSentence,
     tlsValues,
-    trustPrompt,
+    parseTlsKey,
+    trustSteps,
   } from '../checks.js';
 
   // Two ways of saving live here. The endpoint card came over from the
@@ -42,45 +44,59 @@
     ctx,
     values: (config) => tlsValues(config.proxmox),
     send: (changes, { revision, confirm }) => saveProxmox(revision, tlsBody(changes), confirm),
-    typed: (changes) => {
-      const p = trustPrompt(changes, form.base);
-      if (!p) return null;
-      if (p.kind === 'pin') {
-        return {
-          name: p.type,
-          typeLabel: 'the last 8 characters',
-          label: `Trust a new certificate for ${p.endpoint}`,
-          title: `Trust a new certificate for ${p.endpoint}?`,
-          what: '',
-          final: '',
-          keepLabel: "Don't trust it",
-          confirmLabel: 'Trust and save',
-          busyLabel: 'Saving…',
-          children: pinDetails,
-        };
-      }
-      const mode = tlsMode(p.tls);
-      return {
-        name: p.type,
-        label: `Change how ${p.endpoint}'s certificate is checked`,
-        title:
-          mode === 'skip'
-            ? `Stop checking ${p.endpoint}'s certificate?`
-            : mode === 'ca'
-              ? `Trust a new CA for ${p.endpoint}?`
-              : `Change how ${p.endpoint}'s certificate is checked?`,
-        what: '',
-        final: '',
-        keepLabel: 'Keep it as it is',
-        confirmLabel: mode === 'skip' ? 'Stop checking and save' : 'Trust and save',
-        busyLabel: 'Saving…',
-        children: nameDetails,
-      };
+    // One typed question per endpoint whose trust changes, asked in turn.
+    // They are worked out once, when the server asks, so an edit made while
+    // the question is up cannot change what it shows.
+    typed: (changes, reasons) => {
+      const steps = trustSteps(changes, form.base, reasons);
+      return steps.length ? { steps } : null;
     },
   });
 
   const endpoints = $derived(ctx.config.proxmox ?? []);
-  const prompt = $derived(form.confirming ? trustPrompt(form.changes(), form.base) : null);
+
+  // Which of the questions is up. confirm: true is sent only after the last.
+  let step = $state(0);
+  const steps = $derived(form.confirming?.typed?.steps ?? []);
+  const current = $derived(steps[step] ?? null);
+  $effect.pre(() => {
+    // A new question from the server starts at its first endpoint.
+    form.confirming;
+    step = 0;
+  });
+
+  function confirmStep() {
+    if (step < steps.length - 1) step += 1;
+    else form.save(true);
+  }
+
+  function stepProps(p) {
+    const last = step === steps.length - 1;
+    const of = steps.length > 1 ? ` (${step + 1} of ${steps.length})` : '';
+    if (p.kind === 'pin') {
+      return {
+        name: p.type,
+        typeLabel: 'the last 8 characters',
+        label: `Trust a new certificate for ${p.endpoint}`,
+        title: `Trust a new certificate for ${p.endpoint}?${of}`,
+        keepLabel: "Don't trust it",
+        confirmLabel: last ? 'Trust and save' : 'Trust it, next endpoint',
+      };
+    }
+    const mode = tlsMode(p.tls);
+    return {
+      name: p.type,
+      label: `Change how ${p.endpoint}'s certificate is checked`,
+      title:
+        (mode === 'skip'
+          ? `Stop checking ${p.endpoint}'s certificate?`
+          : mode === 'ca'
+            ? `Trust a CA file for ${p.endpoint}?`
+            : `Change how ${p.endpoint}'s certificate is checked?`) + of,
+      keepLabel: 'Keep it as it is',
+      confirmLabel: last ? (mode === 'skip' ? 'Stop checking and save' : 'Trust and save') : 'Yes, next endpoint',
+    };
+  }
 
   function hostOf(name) {
     const e = endpoints.find((x) => x.name === name);
@@ -113,8 +129,27 @@
   // The card's saves move the revision on; the dock's form takes the file
   // as it now is, keeping anything typed here.
   async function cardSaved(_revision, result) {
+    const before = endpoints.map((e) => e.name);
     await ctx.saved(section.id, result);
     await form.reloadKeep();
+    // An endpoint renamed or removed on the card takes its staged TLS edits
+    // with it: to the new name, or away. Left under the old name they would
+    // be a change nobody can see, aimed at an endpoint that is not there.
+    const after = (ctx.config.proxmox ?? []).map((e) => e.name);
+    const gone = before.filter((n) => !after.includes(n));
+    if (!gone.length) return;
+    const added = after.filter((n) => !before.includes(n));
+    const to = gone.length === 1 && added.length === 1 ? added[0] : null;
+    const next = {};
+    for (const [key, value] of Object.entries(form.draft)) {
+      const k = parseTlsKey(key);
+      if (k && gone.includes(k.name)) {
+        if (to) next[tlsKey(to, k.field)] = value;
+        continue;
+      }
+      if (!(key in next)) next[key] = value;
+    }
+    form.draft = next;
   }
 
   const cardSource = $derived(`card:${section.id}`);
@@ -129,17 +164,22 @@
   }
 </script>
 
-{#snippet pinDetails()}
-  <TrustDetails
-    lead="The API token will go to whichever machine holds this certificate."
-    body="Compare it with the fingerprint Proxmox shows for this node before you go on."
-    fingerprint={prompt?.fingerprint ?? ''}
-    reasons={form.confirming?.reasons ?? []}
-  />
-{/snippet}
-
-{#snippet nameDetails()}
-  <TrustDetails lead={prompt ? nameLead(prompt) : ''} reasons={form.confirming?.reasons ?? []} />
+{#snippet stepDetails()}
+  {#if current}
+    <TrustDetails
+      lead={current.kind === 'pin' ? 'The API token will go to whichever machine holds this certificate.' : nameLead(current)}
+      body={[
+        current.kind === 'pin' ? 'Compare it with the fingerprint Proxmox shows for this node before you go on.' : '',
+        current.newCA
+          ? `The CA file ${current.newCA} is saved with it. ${current.kind === 'pin' ? 'It is not used while the pin is set, and decides if the pin is removed.' : ''}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      fingerprint={current.kind === 'pin' ? current.fingerprint : ''}
+      reasons={current.reasons}
+    />
+  {/if}
 {/snippet}
 
 <ResultBanner {section} result={form.result} ondismiss={() => form.dismissResult()} />
@@ -318,7 +358,23 @@
   {/if}
 {/if}
 
-<SectionConfirm {form} />
+{#if current}
+  {#key `${form.confirming?.reasons?.join()}:${step}`}
+    <ConfirmByName
+      {...stepProps(current)}
+      what=""
+      final=""
+      busyLabel="Saving…"
+      busy={form.status === 'saving'}
+      onconfirm={confirmStep}
+      oncancel={() => form.cancelConfirm()}
+    >
+      {@render stepDetails()}
+    </ConfirmByName>
+  {/key}
+{:else}
+  <SectionConfirm {form} />
+{/if}
 
 <style>
   .tls-form {

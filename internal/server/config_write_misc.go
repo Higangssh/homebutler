@@ -3,6 +3,8 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -124,6 +126,15 @@ func (s *Server) handleSaveBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// A folder of somebody else's archives is refused before anything asks
+	// for a confirm, which could not make it acceptable. The save checks it
+	// again against the file it writes.
+	if current, err := os.ReadFile(s.config().Path); err == nil {
+		if err := config.CheckBackupTarget(current, patch.Backup); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	notices, ok := s.confirmAgainstDisk(w, req.Revision, req.Confirm, func(onDisk *config.Config) []string {
 		return backupDirMoves(onDisk, patch.Backup)
 	})
@@ -149,14 +160,22 @@ func (s *Server) handleSaveDoctor(w http.ResponseWriter, r *http.Request) {
 	s.applySave(w, req.Revision, patch, nil)
 }
 
-// proxmoxTrustChanges lists the endpoints a save would have trust a
-// certificate they did not trust before, judged on each endpoint as it will
-// be after the save against cfg, the file as it is on disk: insecure turned
-// on, a fingerprint or CA file that is new, or a pin or CA file cleared while
-// insecure stays on, which leaves nothing checked. Any of them is a way to
-// have the API token accepted by a machine in the middle, so each needs the
-// same confirm=true a guest shutdown does. Turning insecure off, or clearing
-// a pin so the system's CAs decide again, does not.
+// proxmoxTrustChanges lists what a save would have an endpoint trust that it
+// did not trust before, judged on each endpoint as it will be after the save
+// against cfg, the file as it is on disk. It gives one reason per change, so
+// one confirm never covers a change the question did not name:
+//
+//   - insecure turned on;
+//   - a fingerprint or CA file that is new;
+//   - a setting already in the file that starts deciding: the Proxmox client
+//     uses a pin, then a CA file, then insecure (internal/proxmox/client.go),
+//     so removing a pin hands the decision to a CA file or to insecure that
+//     was there all along, and removing a CA file hands it to insecure.
+//
+// Any of them is a way to have the API token accepted by a machine in the
+// middle, so each needs the same confirm=true a guest shutdown does. Turning
+// insecure off, or clearing a pin or CA file so the system's CAs decide
+// again, does not.
 func proxmoxTrustChanges(cfg *config.Config, endpoints []proxmoxEndpointInput) []string {
 	var out []string
 	for _, in := range endpoints {
@@ -179,19 +198,51 @@ func proxmoxTrustChanges(cfg *config.Config, endpoints []proxmoxEndpointInput) [
 		if in.CAFile != nil {
 			after.CAFile = *in.CAFile
 		}
-		unchecked := func(p config.ProxmoxConfig) bool { return p.Insecure && p.Fingerprint == "" && p.CAFile == "" }
-		switch {
-		case after.Insecure && !before.Insecure:
+		newPin := after.Fingerprint != "" && after.Fingerprint != before.Fingerprint
+		newCA := after.CAFile != "" && after.CAFile != before.CAFile
+		if after.Insecure && !before.Insecure {
 			out = append(out, fmt.Sprintf("%s: insecure: true sends the API token to whatever answers at its address, without checking its certificate", in.Name))
-		case after.Fingerprint != "" && after.Fingerprint != before.Fingerprint:
+		}
+		if newPin {
 			out = append(out, fmt.Sprintf("%s: the new fingerprint makes the API token go to whichever machine holds that certificate", in.Name))
-		case after.CAFile != "" && after.CAFile != before.CAFile:
+		}
+		if newCA {
 			out = append(out, fmt.Sprintf("%s: the new ca_file makes the API token go to any machine with a certificate that CA signed", in.Name))
-		case unchecked(after) && !unchecked(before):
-			out = append(out, fmt.Sprintf("%s: with insecure: true still set, removing the pin leaves the certificate unchecked, so the API token goes to whatever answers at its address", in.Name))
+		}
+		was, now := proxmoxTrustMode(before), proxmoxTrustMode(after)
+		if was == now {
+			continue
+		}
+		switch {
+		case now == "ca" && !newCA:
+			out = append(out, fmt.Sprintf("%s: without the pin, the ca_file %s decides, so the API token goes to any machine with a certificate that CA signed", in.Name, after.CAFile))
+		case now == "insecure" && before.Insecure:
+			out = append(out, fmt.Sprintf("%s: with insecure: true still set, removing the %s leaves the certificate unchecked, so the API token goes to whatever answers at its address", in.Name, proxmoxTrustWord(was)))
 		}
 	}
 	return out
+}
+
+// proxmoxTrustMode is which setting decides, in the order the Proxmox client
+// checks them.
+func proxmoxTrustMode(p config.ProxmoxConfig) string {
+	switch {
+	case p.Fingerprint != "":
+		return "pin"
+	case p.CAFile != "":
+		return "ca"
+	case p.Insecure:
+		return "insecure"
+	default:
+		return "system"
+	}
+}
+
+func proxmoxTrustWord(mode string) string {
+	if mode == "ca" {
+		return "ca_file"
+	}
+	return "pin"
 }
 
 // backupDirMoves says what changing the backup folder means while retention
@@ -209,7 +260,8 @@ func backupDirMoves(onDisk *config.Config, p *config.BackupPatch) []string {
 	if p.MaxBytes != nil {
 		after.Backup.Retention.MaxBytes = *p.MaxBytes
 	}
-	if after.ResolveBackupDir() == onDisk.ResolveBackupDir() || after.Backup.Retention.IsZero() {
+	// A trailing slash or a doubled one is the same folder, not a move.
+	if filepath.Clean(after.ResolveBackupDir()) == filepath.Clean(onDisk.ResolveBackupDir()) || after.Backup.Retention.IsZero() {
 		return nil
 	}
 	return []string{fmt.Sprintf("backup.dir: retention is on, so the next backup deletes the oldest archives in %s, and the ones in %s stop being counted", after.ResolveBackupDir(), onDisk.ResolveBackupDir())}

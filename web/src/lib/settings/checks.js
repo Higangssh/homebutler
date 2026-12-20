@@ -46,10 +46,13 @@ export function splitSize(text) {
 export function backupBody(changes) {
   const body = {};
   for (const [key, value] of Object.entries(changes)) {
-    if (key === 'backup.dir') body.dir = value;
+    if (key === 'backup.dir') body.dir = String(value ?? '').trim();
     else if (key.startsWith('backup.retention.')) {
+      const field = key.slice('backup.retention.'.length);
+      // A count is a number or nothing: an empty box is never sent as "".
+      if (field === 'max_archives' && (value === '' || value == null)) continue;
       body.retention ??= {};
-      body.retention[key.slice('backup.retention.'.length)] = value;
+      body.retention[field] = value;
     }
   }
   return body;
@@ -217,22 +220,41 @@ export function shortFingerprint(text) {
   return `${bytes.slice(0, 4).join(':')} … ${bytes.slice(-4).join(':')}`;
 }
 
-// trustPrompt picks what the person types to confirm a trust change: the
-// last eight characters of a new pin, or else the endpoint's name. With more
-// than one endpoint in the save, a new pin is asked about first, since it is
-// the one a typo in would matter for.
-export function trustPrompt(changes, base) {
-  const names = [...new Set(Object.keys(changes).map((k) => parseTlsKey(k)?.name).filter(Boolean))];
+// trustSteps is the questions a trust change asks, one per endpoint, in the
+// order the server's reasons name them: each endpoint's own reasons, and
+// what the person types back for it, the last eight characters of a new pin
+// or else the endpoint's name. One typed answer never stands for another
+// endpoint's change. An endpoint the reasons do not name (a server whose
+// reasons do not start with "name: ") is asked about if its trust settings
+// changed here.
+export function trustSteps(changes, base, reasons = []) {
   const after = { ...base, ...changes };
-  for (const name of names) {
-    const fp = String(after[tlsKey(name, 'fingerprint')] ?? '').trim();
-    if (tlsKey(name, 'fingerprint') in changes && fp && isFingerprint(fp)) {
-      return { kind: 'pin', endpoint: name, fingerprint: fp, type: fingerprintTail(fp) };
+  const changed = [
+    ...new Set(
+      Object.keys(changes)
+        .map((k) => parseTlsKey(k))
+        .filter((k) => k && k.field !== 'timeout')
+        .map((k) => k.name)
+    ),
+  ];
+  const named = [];
+  for (const r of reasons) {
+    const name = changed
+      .filter((n) => String(r).startsWith(`${n}: `))
+      .sort((a, b) => b.length - a.length)[0];
+    if (name && !named.includes(name)) named.push(name);
+  }
+  const names = named.length ? named : changed;
+  return names.map((name) => {
+    const own = reasons.filter((r) => String(r).startsWith(`${name}: `));
+    const tls = tlsOf(after, name);
+    const fpKey = tlsKey(name, 'fingerprint');
+    const caKey = tlsKey(name, 'ca_file');
+    const newPin = fpKey in changes && tls.fingerprint && isFingerprint(tls.fingerprint);
+    const newCA = caKey in changes && tls.ca_file ? tls.ca_file : '';
+    if (newPin) {
+      return { kind: 'pin', endpoint: name, fingerprint: tls.fingerprint, type: fingerprintTail(tls.fingerprint), newCA, reasons: own, tls };
     }
-  }
-  for (const name of names) {
-    const fields = TLS_FIELDS.filter((f) => f !== 'timeout' && tlsKey(name, f) in changes);
-    if (fields.length) return { kind: 'name', endpoint: name, type: name, tls: tlsOf(after, name) };
-  }
-  return null;
+    return { kind: 'name', endpoint: name, type: name, newCA, reasons: own, tls };
+  });
 }

@@ -6,6 +6,7 @@
   import SectionConfirm from '../SectionConfirm.svelte';
   import SettingsIcon from '../SettingsIcon.svelte';
   import { SectionForm } from '../form.svelte.js';
+  import { reportUnsaved } from '../../nav.svelte.js';
   import { cleanCertificate } from '../checks.js';
 
   let { section, ctx } = $props();
@@ -27,6 +28,14 @@
 
   let adding = $state('');
   let addError = $state('');
+
+  // A host typed into the box and not added yet is unsaved too: leaving the
+  // section asks, as it does for anything in the dock.
+  const typedSource = $derived(`typed:${section.id}`);
+  $effect(() => {
+    reportUnsaved(typedSource, section.id, section.title, cleanCertificate(adding) ? 1 : 0);
+  });
+  $effect(() => () => reportUnsaved(typedSource, section.id, section.title, 0));
 
   function add(event) {
     event?.preventDefault();
@@ -81,7 +90,7 @@
       {#snippet children(id)}
         {#if list.length}
           <ul class="items">
-            {#each list as entry, i (entry)}
+            {#each list as entry, i (i)}
               {@const refused = form.errorFor(`${KEY}[${i}]`)}
               <li class:refused>
                 <div class="item">
