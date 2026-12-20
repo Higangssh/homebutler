@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.13.0](https://github.com/Higangssh/homebutler/compare/v1.12.1...v1.13.0) - 2026-12-20
+
+**A dashboard save could move a server's password to the next server added, a drill of every app was never counted by `doctor`, and with a Claude model the chat repeated its own alerts, took back facts it had read correctly and dropped messages whenever the API was busy; now saves are checked against the whole file, the dashboard has a Backup tab, and watch, alert rules, the chat, backups and doctor's checks can be changed from the settings API.**
+
+The dashboard's Backup tab, and `PUT /api/config/watch`, `/alert-rules`, `/chat`, `/backup` and `/doctor`. Rules that run a command and `chat.max_risk` stay in the config file.
+
+Three things to check before upgrading. A second backup, drill or restore in the same folder is now refused while one runs. `on_incident: true` without `notify_on` now sends every incident, where it sent only flapping. And a drill of an app the newest archive does not hold no longer leaves a failure for `doctor` to report.
+
 ### ⚠️ Behavior changes
 
 - **One backup, drill or restore runs at a time in a backup folder, from anywhere.** A second one, from the CLI, cron, `homebutler mcp` or the dashboard, is refused at once and names the one that is running, with its process ID and start time; nothing is queued. Two at once could archive volumes a restore was halfway through writing. The lock is `.homebutler.lock` in the backup folder (a restore locks the archive's folder) and is let go when the job ends or its process dies. A folder the lock cannot be created in, such as a read-only copy, still works, unlocked. Over HTTP a refusal is `409` (#462)
