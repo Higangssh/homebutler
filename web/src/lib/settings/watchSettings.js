@@ -3,14 +3,15 @@
 import { words } from './duration.js';
 
 // notify_on, as internal/watch/notify.go acts on it. "incident" sends a
-// restart that is not part of a loop and nothing once it is one; "all"
-// sends both, a loop as one message that says so. A stopped Proxmox guest is
-// sent under every mode but off.
+// restart that is not part of a loop and nothing once it is one; "flapping"
+// sends every restart that is part of a loop, as a flapping message, and
+// "all" both. Each is held back only by the cooldown, per target and kind of
+// message. A stopped Proxmox guest is sent under every mode but off.
 export const NOTIFY_ON = [
   {
     value: 'all',
     label: 'Every restart, loops included',
-    description: 'A single restart is sent, and so is a restart loop, as one message that says it keeps restarting.',
+    description: 'A single restart is sent, and each restart in a loop is sent as a "keeps restarting" message.',
   },
   {
     value: 'incident',
@@ -20,7 +21,7 @@ export const NOTIFY_ON = [
   {
     value: 'flapping',
     label: 'Only restart loops',
-    description: 'Sent when something keeps restarting, as set below. A single restart is recorded, not sent.',
+    description: 'Each restart in a loop, as set below, is sent as a "keeps restarting" message. A single restart is recorded, not sent.',
     default: true,
   },
   {

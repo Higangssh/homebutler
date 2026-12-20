@@ -6,7 +6,19 @@
   import SectionConfirm from '../SectionConfirm.svelte';
   import SettingsIcon from '../SettingsIcon.svelte';
   import { SectionForm } from '../form.svelte.js';
-  import { blankRule, checkRule, ruleKey, ruleLine, ruleOf, rulePatches, ruleTitle, ruleValues } from '../rules.js';
+  import {
+    NEW_RULE,
+    blankRule,
+    checkRule,
+    isNewKey,
+    ruleKey,
+    ruleLine,
+    ruleOf,
+    rulePatches,
+    ruleTitle,
+    ruleValues,
+    takenNames,
+  } from '../rules.js';
   import RuleEditor from './RuleEditor.svelte';
 
   // The rules watch checks on every round: a list, each rule in words, and
@@ -19,14 +31,15 @@
   // moved into the config file.
   let { section, ctx } = $props();
 
-  const NEW = 'new-rule-';
-
   // svelte-ignore state_referenced_locally
   const form = new SectionForm({
     id: section.id,
     ctx,
     values: (config) => ruleValues(config.alert_rules),
     send: (changes, { revision }) => saveAlertRules(revision, rulePatches(changes, form.base)),
+    // A rule is one value; a reload after a 409 keeps only the fields that
+    // were edited, over the rule as the file now has it.
+    perField: true,
   });
 
   const ar = $derived(ctx.config.alert_rules ?? { source: 'config', path: '', editable: true, rules: [] });
@@ -43,7 +56,7 @@
       out.push({ key: editable ? key : `file:${r.name}`, rule, base: editable ? form.base[key] ?? null : null, file: r, editable });
     }
     for (const key of Object.keys(form.draft)) {
-      if (key.startsWith(NEW)) out.push({ key, rule: form.draft[key], base: null, file: null, editable: true, isNew: true });
+      if (isNewKey(key)) out.push({ key, rule: form.draft[key], base: null, file: null, editable: true, isNew: true });
     }
     return out;
   });
@@ -82,8 +95,8 @@
     if (hit) open = hit.key;
   });
 
-  const others = (row) =>
-    rows.filter((r) => r.key !== row.key && !r.rule.remove).map((r) => r.rule.name);
+  const taken = (row) => takenNames(rows, row);
+  const problemsOf = (row) => checkRule(row.rule, taken(row), row.base?.name ?? '');
 
   let watchList = $state([]);
   onMount(async () => {
@@ -103,7 +116,7 @@
   }
 
   function add() {
-    const key = `${NEW}${next++}`;
+    const key = `${NEW_RULE}${next++}`;
     form.set(key, blankRule());
     tried = false;
     open = key;
@@ -137,12 +150,27 @@
     tried = true;
     for (const row of rows) {
       if (!row.editable || row.rule.remove || !form.isChanged(row.key)) continue;
-      if (Object.keys(checkRule(row.rule, others(row))).length) {
+      if (Object.keys(problemsOf(row)).length) {
         open = row.key;
         return;
       }
     }
+    // Nothing left to send (a deletion of a rule that is already gone from
+    // the file): there is nothing to save, so nothing is sent.
+    if (!rulePatches(form.changes(), form.base).length) {
+      form.discard();
+      return;
+    }
     form.save();
+  }
+
+  // What "Reload and keep my changes" could not keep, in words.
+  function droppedLine(d) {
+    const name = d.key.replace(/^alerts\.rules\[(.*)\]$/, '$1');
+    const gone = !(ar.rules ?? []).some((r) => r.name === name);
+    return gone
+      ? `${name} is no longer in the file, so your ${d.value.remove ? 'deletion of it' : 'changes to it'} were dropped.`
+      : `${name} can no longer be changed here (${(ar.rules ?? []).find((r) => r.name === name)?.lock_reason ?? 'it is locked'}), so your changes to it were dropped.`;
   }
 
   $effect(() => {
@@ -165,6 +193,18 @@
             Move the rules into <code>alerts.rules</code> in the config file to edit them here. Until then, adding the first
             notification channel or removing the last one is refused too, because watch would switch which file it reads.
           </p>
+        </div>
+      </div>
+    {/if}
+
+    {#if form.dropped.length}
+      <div class="dropped" role="alert">
+        <SettingsIcon name="sync" size={18} />
+        <div>
+          <p><strong>Reloaded. Some of your changes could not be kept:</strong></p>
+          <ul>
+            {#each form.dropped as d (d.key)}<li>{droppedLine(d)}</li>{/each}
+          </ul>
         </div>
       </div>
     {/if}
@@ -220,8 +260,9 @@
       rule={current.rule}
       base={current.base}
       file={current.file}
-      readonly={!current.editable}
-      others={others(current)}
+      readonly={!current.editable || Boolean(current.rule.remove)}
+      problems={current.editable && !current.rule.remove ? problemsOf(current) : {}}
+      onDisk={form.onDisk[current.key] ?? null}
       targets={watchList}
       {tried}
       error={errorOf(current)}
@@ -279,6 +320,27 @@
 
   .legacy :global(svg) {
     margin-top: 3px;
+  }
+
+  .dropped {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 14px 16px;
+    border-radius: var(--radius);
+    background: var(--warn-weak);
+    color: var(--warn-text);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .dropped ul {
+    margin-top: 4px;
+    padding-left: 18px;
+  }
+
+  .dropped :global(svg) {
+    margin-top: 2px;
   }
 
   .rows {

@@ -51,6 +51,11 @@ const PERCENT = new Set(['cpu', 'memory', 'disk']);
 export const NAME = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,127}$/;
 
 export const ruleKey = (name) => `alerts.rules[${name}]`;
+
+// A rule being added is held under a key of its own until it is saved; every
+// other key is a rule the file has.
+export const NEW_RULE = 'new-rule-';
+export const isNewKey = (key) => key.startsWith(NEW_RULE);
 export const isPercent = (metric) => PERCENT.has(metric);
 
 // needsTargets says whether a rule names what it watches or restarts.
@@ -121,16 +126,21 @@ export function rulePatch(draft, base) {
   return Object.keys(p).length > 1 ? p : null;
 }
 
-// rulePatches turns the form's changes into the request's list, removals
-// first, so a rule removed and another renamed onto its name in one save
-// does not collide.
+// rulePatches turns the form's changes into the request's list. Only a
+// new-rule key can become an addition: a key for a rule the file no longer
+// has (deleted or locked on disk) is never sent as one.
+//
+// The server reads the request against the file as it was, so a deletion
+// does not free its name within the same save; checkRule stops a rename or
+// an addition onto a name that is still in the file.
 export function rulePatches(changes, base) {
   const out = [];
   for (const [key, draft] of Object.entries(changes)) {
+    if (!base[key] && !isNewKey(key)) continue;
     const p = rulePatch(draft, base[key]);
     if (p) out.push(p);
   }
-  return out.sort((a, b) => Number(Boolean(b.remove)) - Number(Boolean(a.remove)));
+  return out;
 }
 
 function targets(list, joiner) {
@@ -200,11 +210,19 @@ export function rulesSummary(config) {
 // checkRule is what the browser says about a rule before anything is sent,
 // by field: {} when it can go. The server checks the same and more; this is
 // so a half-filled rule is caught beside the field rather than in the dock.
-export function checkRule(rule, otherNames = []) {
+//
+// taken is every name this rule cannot have, as [{ name, why }] from
+// takenNames. fileName is the name the rule has in the file ('' for a new
+// one); a name written by hand is held to NAME only once it is changed.
+export function checkRule(rule, taken = [], fileName = '') {
   const out = {};
+  const changed = rule.name !== fileName;
   if (!rule.name) out.name = 'Give it a name.';
-  else if (!NAME.test(rule.name)) out.name = 'Use letters, digits, - _ and ., not starting with -.';
-  else if (otherNames.includes(rule.name)) out.name = `There is already a rule called ${rule.name}.`;
+  else if (changed && !NAME.test(rule.name)) out.name = 'Use letters, digits, - _ and ., not starting with -.';
+  else if (changed) {
+    const hit = taken.find((t) => t.name === rule.name);
+    if (hit) out.name = hit.why;
+  }
   if (!rule.metric) out.metric = 'Pick what to check.';
   if (isPercent(rule.metric)) {
     const t = rule.threshold;
@@ -213,6 +231,30 @@ export function checkRule(rule, otherNames = []) {
   if (!rule.action) out.action = 'Pick what to do.';
   if (needsTargets(rule) && !rule.watch.length) {
     out.watch = rule.metric === 'container' ? 'Name at least one container to check.' : 'Pick at least one to restart.';
+  }
+  return out;
+}
+
+// takenNames is what checkRule needs for one row: every name the file has
+// now, and every name another rule is being given. The server checks a
+// request against the file as it was before it, so a name stays taken until
+// the save that frees it has gone through: a rule staged for deletion, or
+// one being renamed away, still holds its name in this save. That also
+// rules out swapping two rules' names in one save.
+export function takenNames(rows, self) {
+  const out = [];
+  for (const r of rows) {
+    if (r.key === self.key) continue;
+    const fileName = r.base?.name ?? r.file?.name ?? '';
+    if (fileName) {
+      let why = `There is already a rule called ${fileName}.`;
+      if (r.rule.remove) why = `${fileName} is still in the file until you save its deletion. Save that first, then use the name.`;
+      else if (r.rule.name !== fileName) why = `${fileName} is still that rule's name in the file until its rename is saved. Save that first, then use the name.`;
+      out.push({ name: fileName, why });
+    }
+    if (!r.rule.remove && r.rule.name && r.rule.name !== fileName) {
+      out.push({ name: r.rule.name, why: `Another rule is being given the name ${r.rule.name}.` });
+    }
   }
   return out;
 }

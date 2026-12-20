@@ -229,4 +229,59 @@ describe('SectionForm', () => {
     form.discard();
     expect(form.dirty).toBe(false);
   });
+
+  // A form whose values are items (an alert rule): after a 409, only the
+  // fields that were edited are put back, over the item as the file now has
+  // it. Putting the whole item back would undo a change made on disk to a
+  // field nobody touched here.
+  describe('items, field by field', () => {
+    const rule = (extra = {}) => ({ name: 'down', metric: 'container', cooldown: '', action: 'restart', ...extra });
+    function items(before, after) {
+      const ctx = {
+        config: { revision: 'r1', editable: true, rules: before },
+        reload: vi.fn(async () => {
+          ctx.config = { revision: 'r2', editable: true, rules: after };
+          return true;
+        }),
+        saved: vi.fn(async () => true),
+      };
+      const form = new SectionForm({
+        id: 'rules',
+        ctx,
+        values: (c) => Object.fromEntries(Object.entries(c.rules)),
+        send: vi.fn(),
+        perField: true,
+      });
+      return form;
+    }
+
+    it('keeps the edited field and takes the rest from the file', async () => {
+      const form = items({ a: rule() }, { a: rule({ cooldown: '30m' }) });
+      form.set('a', rule({ action: 'notify' }));
+      await form.reloadKeep();
+      expect(form.draft.a).toEqual(rule({ action: 'notify', cooldown: '30m' }));
+      expect(form.onDisk).toEqual({});
+      expect(form.changes()).toEqual({ a: rule({ action: 'notify', cooldown: '30m' }) });
+    });
+
+    it('says which field moved under an edit', async () => {
+      const form = items({ a: rule() }, { a: rule({ cooldown: '30m' }) });
+      form.set('a', rule({ cooldown: '10m' }));
+      await form.reloadKeep();
+      expect(form.draft.a.cooldown).toBe('10m');
+      expect(form.onDisk).toEqual({ a: { cooldown: '30m' } });
+    });
+
+    // Gone from the file, or locked there: kept, the edit would be sent as
+    // a new rule. It is dropped, and the form says so.
+    it('drops an edit to an item the file no longer has, and keeps new ones', async () => {
+      const form = items({ a: rule(), b: rule({ name: 'b' }) }, { b: rule({ name: 'b' }) });
+      form.set('a', { ...rule(), remove: true });
+      form.set('new-1', rule({ name: 'n' }));
+      await form.reloadKeep();
+      expect(form.dropped).toEqual([{ key: 'a', value: { ...rule(), remove: true } }]);
+      expect('a' in form.draft).toBe(false);
+      expect(form.changes()).toEqual({ 'new-1': rule({ name: 'n' }) });
+    });
+  });
 });

@@ -9,6 +9,7 @@
   import Switch from '../Switch.svelte';
   import { toSeconds, words } from '../duration.js';
   import { SectionForm } from '../form.svelte.js';
+  import { NAME } from '../rules.js';
 
   let { section, ctx } = $props();
 
@@ -63,7 +64,8 @@
     toSeconds(s) === 0 ? 'Every change is reported at once' : `${words(s || SUSTAIN_DEFAULT, ['s', 'm', 'h'])}${s ? '' : ' (default)'}`;
 
   const ignored = $derived(form.draft['alerts.ignore'] ?? []);
-  const nameCheck = (n) => (/\s/.test(n) ? 'A container name has no spaces in it.' : '');
+  // The names watch add accepts, which is what a container name can be.
+  const nameCheck = (n) => (NAME.test(n) ? '' : 'Use letters, digits, - _ and ., not starting with -.');
 
   function submit(event) {
     event.preventDefault();
@@ -111,6 +113,7 @@
       {form}
       name="alerts.sustain"
       label="Only report a level that lasts"
+      labelFor={!immediate}
       readonly={!ctx.editable}
       display={sustainWords(sustain)}
       show={sustainWords}

@@ -6,10 +6,12 @@
   // value the file holds is shown small beside it when "Show config keys" is
   // on. Real radio inputs, so the arrow keys and the browser's required
   // check work as they do anywhere.
-  let { id = '', name, label, choices, value = '', onchange, required = false } = $props();
+  let { name, label, choices, value = '', onchange, required = false } = $props();
+
+  const uid = $props.id();
 </script>
 
-<div class="choices" role="radiogroup" aria-label={label} {id}>
+<div class="choices" role="radiogroup" aria-label={label}>
   {#each choices as c (c.value)}
     <label class="choice" class:on={value === c.value}>
       <input
@@ -18,6 +20,7 @@
         value={c.value}
         checked={value === c.value}
         {required}
+        aria-describedby={c.description ? `${uid}-${c.value}` : undefined}
         onchange={() => onchange?.(c.value)}
       />
       <span class="text">
@@ -25,7 +28,7 @@
           {c.label}
           {#if c.default}<span class="def">Default</span>{/if}
         </span>
-        {#if c.description}<span class="d">{c.description}</span>{/if}
+        {#if c.description}<span class="d" id={`${uid}-${c.value}`}>{c.description}</span>{/if}
       </span>
       {#if prefs.showKeys}<code class="v">{c.value}</code>{/if}
     </label>

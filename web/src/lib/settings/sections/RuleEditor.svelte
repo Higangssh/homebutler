@@ -6,7 +6,7 @@
   import SettingsIcon from '../SettingsIcon.svelte';
   import Switch from '../Switch.svelte';
   import { words } from '../duration.js';
-  import { ACTIONS, KINDS, METRICS, NAME, actionWords, checkRule, isPercent, needsTargets } from '../rules.js';
+  import { ACTIONS, KINDS, METRICS, NAME, isPercent, needsTargets } from '../rules.js';
 
   // One alert rule, opened from the list: its fields to change, or, for a
   // rule the dashboard may not change, the same things as text.
@@ -15,14 +15,17 @@
   // base      what the file holds, or null for a rule being added
   // file      the rule as GET /api/config returned it, for what the form
   //           does not edit (lock_reason, keys watch does not read)
-  // others    every other rule's name, for the duplicate check
+  // problems  what the browser says is missing or wrong, by field
+  // onDisk    { field: value } for an edited field the file also changed,
+  //           after "Reload and keep my changes"
   // error     { field, message } from the last refused save about this rule
   let {
     rule,
     base = null,
     file = null,
     readonly = false,
-    others = [],
+    problems = {},
+    onDisk = null,
     targets = [],
     tried = false,
     error = null,
@@ -36,8 +39,10 @@
 
   const COOLDOWN_DEFAULT = '5m';
 
-  const problems = $derived(readonly ? {} : checkRule(rule, others));
-  const said = (field) => (error && error.field === field ? error.message : '') || (tried ? problems[field] ?? '' : '');
+  // A name that is taken or not usable is said as it is typed; the rest
+  // waits for a Save, so a rule being filled in is not covered in red.
+  const live = (field) => tried || (field === 'name' && rule.name && rule.name !== (base?.name ?? ''));
+  const said = (field) => (error && error.field === field ? error.message : '') || (live(field) ? problems[field] ?? '' : '');
   const removed = $derived(Boolean(rule.remove));
   const kind = $derived(rule.kind || 'docker');
   const picks = $derived(targets.filter((t) => (t.kind || 'docker') === kind).map((t) => t.container));
@@ -80,6 +85,19 @@
   }
 
   const dur = (d) => words(d, ['s', 'm', 'h']) || d;
+
+  // "Also changed on disk" for one field of this rule, in the words the
+  // field is shown in.
+  const show = {
+    name: (v) => v,
+    metric: (v) => label(METRICS, v),
+    threshold: (v) => (v === null || v === undefined ? 'none' : `${v}%`),
+    action: (v) => label(ACTIONS, v),
+    kind: (v) => label(KINDS, v || 'docker'),
+    watch: (v) => (v?.length ? v.join(', ') : 'none'),
+    cooldown: (v) => (v ? dur(v) : 'no wait'),
+  };
+  const disk = (field) => (onDisk && field in onDisk ? `Also changed on disk, to ${show[field](onDisk[field])}. Yours is kept; check it before saving.` : '');
   const nameCheck = (n) => (NAME.test(n) ? '' : 'Use letters, digits, - _ and ., not starting with -.');
 </script>
 
@@ -119,6 +137,7 @@
         configKey="name"
         changed={Boolean(base) && rule.name !== base.name}
         error={said('name')}
+        diskNote={disk('name')}
         hint={base && rule.name !== base.name ? `Renamed from ${base.name}.` : 'Letters, digits, - _ or .'}
       >
         {#snippet children(id)}
@@ -132,6 +151,10 @@
             spellcheck="false"
             value={rule.name}
             oninput={(e) => set({ name: e.currentTarget.value.trim() })}
+            onkeydown={(e) => {
+              // Enter in the name box is not a Save of every rule.
+              if (e.key === 'Enter') e.preventDefault();
+            }}
           />
         {/snippet}
       </Field>
@@ -144,9 +167,11 @@
       display={label(METRICS, rule.metric)}
       changed={Boolean(base) && rule.metric !== base.metric}
       error={said('metric')}
+        diskNote={disk('metric')}
+        labelFor={false}
     >
-      {#snippet children(id)}
-        <ChoiceRows {id} name="metric" label="What to check" choices={METRICS} value={rule.metric} required onchange={pickMetric} />
+      {#snippet children()}
+        <ChoiceRows name="metric" label="What to check" choices={METRICS} value={rule.metric} required onchange={pickMetric} />
       {/snippet}
     </Field>
 
@@ -158,6 +183,7 @@
         display={`${rule.threshold}%`}
         changed={Boolean(base) && rule.threshold !== base.threshold}
         error={said('threshold')}
+        diskNote={disk('threshold')}
         hint={readonly ? '' : '1 to 100. It trips on the first check that reads this much.'}
       >
         {#snippet children(id)}
@@ -187,10 +213,12 @@
       display={rule.action === 'exec' ? 'Runs a command' : label(ACTIONS, rule.action)}
       changed={Boolean(base) && rule.action !== base.action}
       error={said('action')}
+        diskNote={disk('action')}
+        labelFor={false}
       hint={readonly ? '' : 'Rules that run a command are written in config.yaml, not here.'}
     >
-      {#snippet children(id)}
-        <ChoiceRows {id} name="action" label="Then" choices={ACTIONS} value={rule.action} required onchange={(action) => set({ action })} />
+      {#snippet children()}
+        <ChoiceRows name="action" label="Then" choices={ACTIONS} value={rule.action} required onchange={(action) => set({ action })} />
       {/snippet}
     </Field>
     {#if rule.action === 'exec'}
@@ -205,6 +233,8 @@
         display={label(KINDS, kind)}
         changed={Boolean(base) && rule.kind !== base.kind}
         error={said('kind')}
+        diskNote={disk('kind')}
+        labelFor={false}
       >
         {#snippet children()}
           <div class="kinds" role="radiogroup" aria-label="They are">
@@ -240,6 +270,7 @@
         display={rule.watch.join(', ') || 'None'}
         changed={Boolean(base) && JSON.stringify(rule.watch) !== JSON.stringify(base.watch)}
         error={said('watch')}
+        diskNote={disk('watch')}
         hint={readonly ? '' : 'Pick from the watch list, or type a name.'}
       >
         {#snippet children(id)}
@@ -266,6 +297,8 @@
       display={rule.cooldown ? dur(rule.cooldown) : 'No wait: it trips on every check while it lasts'}
       changed={Boolean(base) && rule.cooldown !== base.cooldown}
       error={said('cooldown')}
+        diskNote={disk('cooldown')}
+        labelFor={false}
       hint={readonly || rule.cooldown
         ? ''
         : 'Without a wait it trips, and messages you, on every check while it lasts: every 30 seconds unless watch was started with another --interval.'}
@@ -444,7 +477,7 @@
   .kind {
     display: inline-flex;
     align-items: center;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 14px;
     border-radius: 999px;
     font-size: 15px;
@@ -492,9 +525,4 @@
     color: var(--bad-text);
   }
 
-  @media (pointer: coarse) {
-    .kind {
-      min-height: 44px;
-    }
-  }
 </style>

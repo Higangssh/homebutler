@@ -265,6 +265,148 @@ test('without a token, rules open read-only and there is no Add', async ({ page 
   await expect(page.locator('.rule input')).toHaveCount(0);
 });
 
+// After a 409 a rule is put back field by field: what was edited here over
+// the rule as the file now has it. A field changed only on disk stays as
+// the file has it, and is not sent.
+test('reloading keeps an on-disk change to a field nobody touched here', async ({ page }) => {
+  const bodies = [];
+  let stale = true;
+  await page.route('**/api/config/alert-rules', async route => {
+    bodies.push(route.request().postDataJSON());
+    if (stale) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"stale"}' });
+    await route.fallback();
+  });
+  await page.goto('/#settings/rules');
+  await rule(page, 'container-down').click();
+  await page.getByRole('button', { name: 'Remove uptime-kuma' }).click();
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(dock(page)).toContainText('The config changed since you opened this');
+
+  await configWith(page, body => {
+    body.alert_rules.rules[1].cooldown = '30m';
+  });
+  await dock(page).getByRole('button', { name: 'Reload and keep my changes' }).click();
+  stale = false;
+  await expect(dock(page)).toContainText('1 change, not saved');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(bodies[1]).toEqual({ revision: REVISION, rules: [{ name: 'container-down', watch: ['vaultwarden'] }] });
+});
+
+test('reloading flags a field edited here that also changed on disk', async ({ page }) => {
+  await page.route('**/api/config/alert-rules', route =>
+    route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"stale"}' })
+  );
+  await page.goto('/#settings/rules');
+  await rule(page, 'disk-full').click();
+  await page.getByLabel('At or above').fill('70');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await configWith(page, body => {
+    body.alert_rules.rules[0].threshold = 80;
+  });
+  await dock(page).getByRole('button', { name: 'Reload and keep my changes' }).click();
+  await expect(page.getByLabel('At or above')).toHaveValue('70');
+  await expect(page.getByText('Also changed on disk, to 80%. Yours is kept; check it before saving.')).toBeVisible();
+});
+
+// Deleted (or locked) in the file while edited here: the edit is dropped
+// and said, never sent as a new rule.
+test('reloading drops an edit to a rule the file no longer has, and says so', async ({ page }) => {
+  const bodies = [];
+  await page.route('**/api/config/alert-rules', route => {
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"stale"}' });
+  });
+  await page.goto('/#settings/rules');
+  await rule(page, 'disk-full').click();
+  await page.getByLabel('At or above').fill('70');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await configWith(page, body => {
+    body.alert_rules.rules = body.alert_rules.rules.filter(r => r.name !== 'disk-full');
+  });
+  await dock(page).getByRole('button', { name: 'Reload and keep my changes' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'could not be kept' })).toContainText(
+    'disk-full is no longer in the file, so your changes to it were dropped.'
+  );
+  await expect(dock(page)).toHaveCount(0);
+  await expect(rule(page, 'disk-full')).toHaveCount(0);
+  expect(bodies.length).toBe(1);
+});
+
+// The server reads a save against the file as it was: a deleted rule's name
+// is not free until the deletion is saved.
+test('a name stays taken until its deletion is saved', async ({ page }) => {
+  const bodies = await capture(page);
+  await page.goto('/#settings/rules');
+  await rule(page, 'disk-full').click();
+  await page.getByRole('button', { name: 'Delete this rule' }).click();
+  await page.getByRole('button', { name: 'All rules' }).click();
+  await page.getByRole('button', { name: 'Add a rule' }).click();
+  await nameBox(page).fill('disk-full');
+  await page.getByRole('radio', { name: /CPU/ }).check();
+  await page.getByRole('radio', { name: /Message me/ }).check();
+  await page.getByRole('button', { name: 'All rules' }).click();
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('disk-full is still in the file until you save its deletion.', { exact: false })).toBeVisible();
+  expect(bodies).toEqual([]);
+});
+
+test('two rules cannot swap names in one save', async ({ page }) => {
+  const bodies = await capture(page);
+  await page.goto('/#settings/rules');
+  await rule(page, 'A disk 85%').click();
+  await nameBox(page).fill('container-down');
+  await page.getByRole('button', { name: 'All rules' }).click();
+  await rule(page, 'vaultwarden').click();
+  await nameBox(page).fill('disk-full');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/is still that rule's name in the file until its rename is saved/)).toBeVisible();
+  expect(bodies).toEqual([]);
+});
+
+// A hand-written name with a space in it stays as it is; only a new or
+// changed name is held to the dashboard's characters.
+test('a rule with a hand-written name can be changed without renaming it', async ({ page }) => {
+  const bodies = [];
+  await page.route('**/api/config/alert-rules', async route => {
+    bodies.push(route.request().postDataJSON());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: true, revision: REVISION }) });
+  });
+  await configWith(page, body => {
+    body.alert_rules.rules.push({ name: 'disk warn two', metric: 'disk', threshold: 70, action: 'notify' });
+  });
+  await page.goto('/#settings/rules');
+  await rule(page, 'disk warn two').click();
+  await page.getByLabel('At or above').fill('75');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(bodies).toEqual([{ revision: REVISION, rules: [{ name: 'disk warn two', threshold: 75 }] }]);
+});
+
+// Staged for deletion, the rule's fields are text: a half-typed value in
+// a rule that is going does not stop the save.
+test('a rule staged for deletion does not hold up the save', async ({ page }) => {
+  const bodies = await capture(page);
+  await page.goto('/#settings/rules');
+  await rule(page, 'disk-full').click();
+  await page.getByLabel('At or above').fill('');
+  await page.getByRole('button', { name: 'Delete this rule' }).click();
+  await expect(page.locator('.rule input')).toHaveCount(0);
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(bodies).toEqual([{ revision: REVISION, rules: [{ name: 'disk-full', remove: true }] }]);
+});
+
+test('Enter in the name box does not save every rule', async ({ page }) => {
+  const bodies = await capture(page);
+  await page.goto('/#settings/rules');
+  await rule(page, 'disk-full').click();
+  await nameBox(page).fill('disk-nearly-full');
+  await nameBox(page).press('Enter');
+  await expect(dock(page)).toContainText('1 change, not saved');
+  expect(bodies).toEqual([]);
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -278,5 +420,13 @@ test.describe('on a phone', () => {
     await rule(page, 'container-down').click();
     await expect(nameBox(page)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const small = await page.evaluate(() =>
+      [...document.querySelectorAll('.rule button, .rule input, .rule label.kind, .rule label.choice')]
+        .filter(el => el.type !== 'radio' || el.closest('label.kind') === null)
+        .filter(el => !(el.type === 'radio' && el.closest('label.choice')))
+        .map(el => (el.closest('label.kind') ?? el).getBoundingClientRect())
+        .filter(r => r.width > 1 && r.height < 44).length
+    );
+    expect(small).toBe(0);
   });
 });

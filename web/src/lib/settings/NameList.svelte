@@ -131,7 +131,7 @@
 
   .x {
     min-width: 44px;
-    min-height: 40px;
+    min-height: 44px;
     border: 0;
     background: none;
     color: inherit;
@@ -148,7 +148,7 @@
   }
 
   .pick {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 14px;
     border: 1px dashed var(--field-line);
     border-radius: 999px;
@@ -178,12 +178,5 @@
   .problem {
     font-size: 14px;
     color: var(--bad-text);
-  }
-
-  @media (pointer: coarse) {
-    .x,
-    .pick {
-      min-height: 44px;
-    }
   }
 </style>

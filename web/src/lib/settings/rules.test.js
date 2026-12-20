@@ -10,6 +10,7 @@ import {
   ruleTitle,
   ruleValues,
   rulesSummary,
+  takenNames,
 } from './rules.js';
 import { watchBody, watchSummary } from './watchSettings.js';
 
@@ -83,18 +84,26 @@ describe('what a save sends', () => {
     expect(p).toEqual({ name: 'disk-full', action: 'restart' });
   });
 
-  it('sends a deletion as remove, and deletions first', () => {
+  it('sends a deletion as remove', () => {
     const base = { [ruleKey('disk-full')]: ruleOf(DISK), [ruleKey('container-down')]: ruleOf(DOWN) };
     const changes = {
-      [ruleKey('container-down')]: { ...ruleOf(DOWN), name: 'disk-full' },
       [ruleKey('disk-full')]: { ...ruleOf(DISK), remove: true },
       'new-rule-1': { ...blankRule(), name: 'mem', metric: 'memory', threshold: 80, action: 'notify' },
     };
     expect(rulePatches(changes, base)).toEqual([
       { name: 'disk-full', remove: true },
-      { name: 'container-down', rename: 'disk-full' },
       { name: 'mem', metric: 'memory', threshold: 80, action: 'notify' },
     ]);
+  });
+
+  // After a 409, a rule the file no longer has is not in base. Its draft is
+  // not a new rule, and sending it whole would add it back.
+  it('never turns an edit to a rule the file has lost into an addition', () => {
+    const changes = {
+      [ruleKey('mem-high')]: { ...ruleOf(DISK), name: 'mem-high', threshold: 50 },
+      [ruleKey('gone')]: { ...ruleOf(DISK), name: 'gone', remove: true },
+    };
+    expect(rulePatches(changes, {})).toEqual([]);
   });
 
   // A rule added and then removed before saving was never in the file.
@@ -136,20 +145,66 @@ describe('a rule the browser stops before sending', () => {
       metric: 'Pick what to check.',
       action: 'Pick what to do.',
     });
-    expect(checkRule({ ...ruleOf(DISK), name: '-x' }).name).toMatch(/not starting with -/);
-    expect(checkRule(ruleOf(DISK), ['disk-full']).name).toBe('There is already a rule called disk-full.');
+    expect(checkRule({ ...ruleOf(DISK), name: '-x' }, [], 'disk-full').name).toMatch(/not starting with -/);
+  });
+
+  // A name written by hand is the rule's name; it is only held to the
+  // dashboard's characters once someone changes it.
+  it('lets a hand-written name stand until it is changed', () => {
+    const spaced = { ...ruleOf(DISK), name: 'disk warn two' };
+    expect(checkRule(spaced, [], 'disk warn two')).toEqual({});
+    expect(checkRule({ ...spaced, name: 'disk warn 3' }, [], 'disk warn two').name).toMatch(/Use letters/);
   });
 
   it('needs a percentage for cpu, memory and disk', () => {
-    expect(checkRule({ ...ruleOf(DISK), threshold: 0 }).threshold).toBeTruthy();
-    expect(checkRule({ ...ruleOf(DISK), threshold: 101 }).threshold).toBeTruthy();
-    expect(checkRule({ ...ruleOf(DISK), threshold: null }).threshold).toBeTruthy();
-    expect(checkRule(ruleOf(DISK))).toEqual({});
+    expect(checkRule({ ...ruleOf(DISK), threshold: 0 }, [], 'disk-full').threshold).toBeTruthy();
+    expect(checkRule({ ...ruleOf(DISK), threshold: 101 }, [], 'disk-full').threshold).toBeTruthy();
+    expect(checkRule({ ...ruleOf(DISK), threshold: null }, [], 'disk-full').threshold).toBeTruthy();
+    expect(checkRule(ruleOf(DISK), [], 'disk-full')).toEqual({});
   });
 
   it('needs something to check or restart', () => {
-    expect(checkRule({ ...ruleOf(DOWN), watch: [] }).watch).toBe('Name at least one container to check.');
-    expect(checkRule({ ...ruleOf(DISK), action: 'restart' }).watch).toBe('Pick at least one to restart.');
+    expect(checkRule({ ...ruleOf(DOWN), watch: [] }, [], 'container-down').watch).toBe('Name at least one container to check.');
+    expect(checkRule({ ...ruleOf(DISK), action: 'restart' }, [], 'disk-full').watch).toBe('Pick at least one to restart.');
+  });
+});
+
+// The server reads a request against the file as it was: a name is taken
+// until the save that frees it has gone through.
+describe('names that are taken', () => {
+  const row = (key, rule, base = rule) => ({ key, rule, base });
+  const disk = row(ruleKey('disk-full'), ruleOf(DISK));
+  const down = row(ruleKey('container-down'), ruleOf(DOWN));
+  const fresh = row('new-rule-1', { ...blankRule(), name: 'disk-full', metric: 'cpu', threshold: 90, action: 'notify' }, null);
+
+  it('by another rule in the file', () => {
+    const problems = checkRule(fresh.rule, takenNames([disk, down, fresh], fresh), '');
+    expect(problems.name).toBe('There is already a rule called disk-full.');
+  });
+
+  it('by a rule staged for deletion, until the deletion is saved', () => {
+    const gone = { ...disk, rule: { ...disk.rule, remove: true } };
+    expect(checkRule(fresh.rule, takenNames([gone, down, fresh], fresh), '').name).toBe(
+      'disk-full is still in the file until you save its deletion. Save that first, then use the name.'
+    );
+    const renamed = { ...down, rule: { ...down.rule, name: 'disk-full' } };
+    expect(checkRule(renamed.rule, takenNames([gone, renamed], renamed), 'container-down').name).toMatch(/until you save its deletion/);
+  });
+
+  it('by a rule being renamed away, so two names cannot be swapped in one save', () => {
+    const a = { ...disk, rule: { ...disk.rule, name: 'container-down' } };
+    const b = { ...down, rule: { ...down.rule, name: 'disk-full' } };
+    expect(checkRule(a.rule, takenNames([a, b], a), 'disk-full').name).toMatch(/until its rename is saved/);
+  });
+
+  it('by a name another rule is being given', () => {
+    const a = { ...disk, rule: { ...disk.rule, name: 'web' } };
+    const fresh2 = row('new-rule-2', { ...fresh.rule, name: 'web' }, null);
+    expect(checkRule(fresh2.rule, takenNames([a, fresh2], fresh2), '').name).toBe('Another rule is being given the name web.');
+  });
+
+  it('not by its own name', () => {
+    expect(checkRule(disk.rule, takenNames([disk, down], disk), 'disk-full')).toEqual({});
   });
 });
 

@@ -8,7 +8,7 @@
   import SaveDock from '../SaveDock.svelte';
   import SectionConfirm from '../SectionConfirm.svelte';
   import Switch from '../Switch.svelte';
-  import { words } from '../duration.js';
+  import { toSeconds, words } from '../duration.js';
   import { SectionForm } from '../form.svelte.js';
   import { DEFAULTS, NOTIFY_ON, keepLine, notifyOnLabel, watchBody } from '../watchSettings.js';
 
@@ -71,6 +71,12 @@
   }
 
   const dur = (d, units) => words(d, units) || d;
+
+  // Both windows are checked on their own, so a short window longer than
+  // the long one is not refused; it is almost always the two swapped.
+  const swapped = $derived(
+    toSeconds(v['watch.flapping.short_window']) > toSeconds(v['watch.flapping.long_window'])
+  );
   const restarts = (n) => `${n} ${n === 1 ? 'restart' : 'restarts'}`;
 
   function submit(event) {
@@ -87,6 +93,7 @@
       {form}
       name="watch.notify.enabled"
       label="Send watch messages"
+      labelFor={false}
       readonly={!ctx.editable}
       display={v['watch.notify.enabled'] ? `On. ${channelLine}` : 'Off'}
       show={(x) => (x ? 'on' : 'off')}
@@ -107,14 +114,14 @@
       {form}
       name="watch.notify.notify_on"
       label="What should it message you about?"
+      labelFor={false}
       readonly={!ctx.editable}
       display={notifyOnLabel(v['watch.notify.notify_on'])}
       show={notifyOnLabel}
       hint={ctx.editable ? 'A Proxmox guest that stops is sent under any of the first three.' : ''}
     >
-      {#snippet children(id)}
+      {#snippet children()}
         <ChoiceRows
-          {id}
           name="notify_on"
           label="What should it message you about?"
           choices={NOTIFY_ON}
@@ -153,6 +160,12 @@
       <p>Either one is a restart loop. It decides what "Only restart loops" sends, and a restart rule leaves a target in a loop alone.</p>
     </div>
     {#if ctx.editable}
+    {#if swapped}
+      <p class="warn-note" role="note">
+        The first window is longer than the second. Each is checked on its own, so this works, but the two are usually
+        meant the other way round: a few restarts in a short time, or more over a long one.
+      </p>
+    {/if}
     {#each [['short', 'or'], ['long', '']] as [which, after]}
       <div class="loop">
         <Field
@@ -210,6 +223,7 @@
       {form}
       name="watch.retention.max_incidents"
       label="Restart history"
+      labelFor={false}
       readonly={!ctx.editable}
       display={keepLine(v['watch.retention.max_incidents']) + (kept !== null ? ` · ${kept} kept now` : '')}
       show={keepLine}
@@ -283,6 +297,14 @@
     font-size: 15px;
     font-weight: 600;
     color: var(--text);
+  }
+
+  .warn-note {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--warn-weak);
+    color: var(--warn-text);
+    font-size: 14px;
   }
 
   .or {

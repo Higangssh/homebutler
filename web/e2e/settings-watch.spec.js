@@ -120,6 +120,17 @@ test('a file changed on disk keeps the edits over the new one', async ({ page })
   await expect(dock(page)).toContainText('1 change, not saved');
 });
 
+// Both windows are checked on their own, so this is not refused; it is
+// almost always the two the wrong way round, and the form says so.
+test('a short window longer than the long one is pointed out', async ({ page }) => {
+  await page.goto('/#settings/watch');
+  await expect(page.getByRole('note')).toHaveCount(0);
+  const shortWindow = page.getByRole('group', { name: 'Short window' });
+  await shortWindow.getByRole('radio', { name: 'days' }).click();
+  await shortWindow.getByRole('button', { name: 'More' }).click();
+  await expect(page.getByRole('note')).toContainText('The first window is longer than the second');
+});
+
 test('without a token, the values are text', async ({ page }) => {
   await configWith(page, body => {
     body.editable = false;
@@ -152,6 +163,15 @@ test.describe('thresholds', () => {
     expect(sent).toEqual({ revision: REVISION, ignore: ['watchtower'], sustain: '0s' });
   });
 
+  test('an ignored name is held to what watch add accepts', async ({ page }) => {
+    await page.goto('/#settings/thresholds');
+    const box = page.getByRole('textbox', { name: 'Add to Containers not to report' });
+    await box.fill('-rm');
+    await box.press('Enter');
+    await expect(page.getByText('Use letters, digits, - _ and ., not starting with -.')).toBeVisible();
+    await expect(dock(page)).toHaveCount(0);
+  });
+
   test('an emptied ignore list is sent empty, which removes it', async ({ page }) => {
     let sent = null;
     await page.route('**/api/config/alerts', async route => {
@@ -177,7 +197,7 @@ test.describe('on a phone', () => {
       [...document.querySelectorAll('.watch-settings button, .watch-settings input, .watch-settings label.choice')]
         .filter(el => el.type !== 'radio')
         .map(el => el.getBoundingClientRect())
-        .filter(r => r.width > 0 && r.height < 40).length
+        .filter(r => r.width > 0 && r.height < 44).length
     );
     expect(small).toBe(0);
   });
