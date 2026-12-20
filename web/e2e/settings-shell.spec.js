@@ -414,12 +414,15 @@ test('a token that stops working does not throw the edits away', async ({ page }
 test("a config file that doesn't load is shown read-only with the reason", async ({ page }) => {
   await configWith(page, body => {
     delete body.revision;
-    body.load_error = "failed to parse config: yaml: line 3: did not find expected key";
+    body.load_error = 'line 2: a value is not the kind its key takes\nline 3: a value is not the kind its key takes';
   });
   await page.goto('/#settings/thresholds');
   await expect(page.getByRole('alert').filter({ hasText: "config.yaml doesn't load as it stands" })).toContainText(
-    'did not find expected key'
+    'line 2: a value is not the kind its key takes'
   );
+  // Each line of the reason on its own line.
+  const reason = page.locator('.load-error');
+  expect(await reason.evaluate(el => getComputedStyle(el).whiteSpace)).toBe('pre-line');
   await expect(page.locator('.thresholds input')).toHaveCount(0);
   await expect(page.getByText(/Read-only: to edit settings here/)).toHaveCount(0);
 });

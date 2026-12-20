@@ -173,10 +173,11 @@
           <div class="ro bad" role="alert">
             <SettingsIcon name="warn" size={18} />
             {#if config.load_error}
-              <p>
-                <strong>config.yaml doesn't load as it stands:</strong> {config.load_error}. These are the settings
-                homebutler last loaded. Fix the file and reload this page to change them here.
-              </p>
+              <div>
+                <p><strong>config.yaml doesn't load as it stands:</strong></p>
+                <p class="load-error">{config.load_error}</p>
+                <p>These are the settings homebutler last loaded. Fix the file and reload this page to change them here.</p>
+              </div>
             {:else}
               <p>
                 <strong>There is no config file to save to.</strong> Run <code>homebutler init</code>, then reload this
@@ -323,6 +324,13 @@
     font-size: 14px;
     line-height: 1.55;
     overflow-wrap: anywhere;
+  }
+
+  .load-error {
+    white-space: pre-line;
+    margin: 2px 0;
+    font-family: var(--mono);
+    font-size: 13px;
   }
 
   .ro.bad :global(svg) {

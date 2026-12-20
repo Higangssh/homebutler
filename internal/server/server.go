@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -20,7 +21,6 @@ import (
 	"time"
 
 	"path/filepath"
-	"regexp"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
 	"github.com/Higangssh/homebutler/internal/backup"
@@ -908,21 +908,17 @@ func (s *Server) configForEditing() (cfg *config.Config, revision, loadError str
 	// Values and revision from one read of the file, so they cannot be of
 	// two different versions of it.
 	fresh, rev, err := config.LoadWithRevision(cfg.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Deleted while serve runs: there is no file to save to, which the
+		// page says in its own words, not as a file that fails to load.
+		return cfg, "", ""
+	}
 	if err != nil {
-		return cfg, "", redactQuoted(err.Error())
+		return cfg, "", config.DescribeLoadError(err)
 	}
 	s.cfg.Store(fresh)
 	s.loadedRevision.Store(&rev)
 	return fresh, s.revisionToken(rev), ""
-}
-
-// quotedValue is how the YAML parser quotes a value it could not use:
-// "cannot unmarshal !!str `sk-...` into int". The value can be a credential the
-// API otherwise never returns, so it is not passed on.
-var quotedValue = regexp.MustCompile("`[^`]*`")
-
-func redactQuoted(msg string) string {
-	return quotedValue.ReplaceAllString(msg, "a value")
 }
 
 // watchService is what doctor checks and the dashboard now shows: whether a

@@ -92,6 +92,25 @@ func TestReloadAfterAConflictKeepsTheHandEdit(t *testing.T) {
 	}
 }
 
+// A config file deleted while serve runs has nothing to save to. That is said
+// as no file, not as a file that does not load.
+func TestConfigDeletedWhileServing(t *testing.T) {
+	srv, path := writableServer(t)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Revision  string `json:"revision"`
+		LoadError string `json:"load_error"`
+	}
+	if err := json.Unmarshal(do(t, srv, "GET", "/api/config", "").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Revision != "" || got.LoadError != "" {
+		t.Fatalf("expected neither a revision nor a load_error, got %q / %q", got.Revision, got.LoadError)
+	}
+}
+
 // A file that does not load as it stands gets no revision, so nothing can be
 // saved over a file serve has not read, and the answer says why, without
 // quoting the value the parser choked on: it can be a credential.

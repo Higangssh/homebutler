@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -625,8 +624,8 @@ func LoadWithRevision(path string) (*Config, Revision, error) {
 	if err != nil {
 		return nil, Revision{}, fmt.Errorf("failed to read config: %w", err)
 	}
-	if len(data) == 0 {
-		return nil, Revision{}, errors.New("the config file is empty")
+	if holdsNothing(data) {
+		return nil, Revision{}, ErrEmptyConfig
 	}
 	cfg, err := parse(data, path, true)
 	if err != nil {
@@ -651,7 +650,7 @@ func parse(data []byte, path string, refuseOpenPermissions bool) (*Config, error
 
 	// Refuse unsafe config permissions when plaintext secrets are present.
 	if perm, tooOpen := PermissionProblem(path, cfg); refuseOpenPermissions && tooOpen {
-		return nil, fmt.Errorf("config file %s contains plaintext secrets but permissions are too open (%04o); run: chmod 600 %s", path, perm, path)
+		return nil, openPermissionsError{fmt.Sprintf("config file %s contains plaintext secrets but permissions are too open (%04o); run: chmod 600 %s", path, perm, path)}
 	}
 
 	return cfg, nil

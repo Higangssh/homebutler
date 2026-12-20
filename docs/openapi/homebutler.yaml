@@ -4994,7 +4994,7 @@ components:
           description: Send this back with a save. Present only when `editable` is `true` and the config file exists and loads; absent when there is no config file, or when it doesn't load as it stands (see `load_error`). It is valid until the file changes or the server restarts.
         load_error:
           type: string
-          description: Present only when `editable` is `true` and the config file is there but doesn't load as it stands (broken YAML, open permissions with secrets in it, or empty while an editor writes it). Why, with any value the parser quoted left out. There is no `revision` then, and the values are the ones the server last loaded.
+          description: Present only when `editable` is `true` and the config file is there but doesn't load as it stands (broken YAML, open permissions with secrets in it, or holding no settings, as while an editor writes it). Why, one line per problem, as line numbers and fixed descriptions only: nothing of the file's values is repeated, since they can be credentials. A file deleted while the server runs has neither `revision` nor `load_error`. There is no `revision` then, and the values are the ones the server last loaded.
     ConfigChat:
       type: object
       description: The Telegram chat. The API key is never returned.
