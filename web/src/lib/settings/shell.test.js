@@ -134,7 +134,7 @@ describe('the section list', () => {
   // The follow-ups add their own rows. Until a section exists, its row does
   // not: a row that opens onto nothing is a promise the screen cannot keep.
   it('lists only the sections that exist, and no empty group', () => {
-    expect(SECTIONS.map((s) => s.id)).toEqual(['thresholds', 'notifications', 'chat', 'servers', 'wake', 'proxmox', 'backup', 'certificates', 'images']);
+    expect(SECTIONS.map((s) => s.id)).toEqual(['watch', 'rules', 'thresholds', 'notifications', 'chat', 'servers', 'wake', 'proxmox', 'backup', 'certificates', 'images']);
     for (const s of SECTIONS) {
       expect(GROUPS.map((g) => g.id)).toContain(s.group);
       expect(typeof s.summary).toBe('function');
@@ -165,6 +165,9 @@ describe('the section list', () => {
   it('finds the section that owns a config key', () => {
     expect(sectionFor('notify.telegram.bot_token')).toBe('notifications');
     expect(sectionFor('alerts.cpu')).toBe('thresholds');
+    expect(sectionFor('alerts.sustain')).toBe('thresholds');
+    expect(sectionFor('alerts.rules[disk-full].threshold')).toBe('rules');
+    expect(sectionFor('watch.notify.cooldown')).toBe('watch');
     expect(sectionFor('servers[1].host')).toBe('servers');
     expect(sectionFor('chat.allowed_users')).toBe('chat');
   });

@@ -1,0 +1,218 @@
+// Alert rules as the Settings screen edits them, and the words a row and an
+// edit screen use for one. What a rule does is internal/alerts/watcher.go's
+// evaluateRules and playbook.go's ExecuteAction:
+//
+// - cpu, memory and disk trip at or above the threshold, on the first check
+//   that reads it; disk is the fullest disk.
+// - container trips when a named Docker container is not running or is not
+//   found. The check asks Docker whatever the rule's kind says.
+// - notify sends a message; restart restarts the rule's watch names as its
+//   kind says (docker, systemd, pm2) and also sends one. Every message goes
+//   to every channel set up in Notifications: a rule's own notify key is
+//   not read.
+// - cooldown keeps a rule from tripping again for that long. Without one, it
+//   trips on every check while the condition holds.
+//
+// duration and max_retries are accepted in the file and not read by watch,
+// so the form does not offer them.
+import { words } from './duration.js';
+
+export const METRICS = [
+  { value: 'cpu', label: 'CPU', description: 'How busy the processor is, in percent.' },
+  { value: 'memory', label: 'Memory', description: 'Memory in use, in percent.' },
+  { value: 'disk', label: 'Disk', description: 'The fullest disk, in percent full.' },
+  {
+    value: 'container',
+    label: 'Something is down',
+    description: 'A Docker container you name is not running, or not there at all.',
+  },
+];
+
+export const ACTIONS = [
+  { value: 'notify', label: 'Message me', description: 'Through every channel set up in Notifications.' },
+  {
+    value: 'restart',
+    label: 'Restart something',
+    description: 'Restarts what you pick below and messages you how it went. One already restarting in a loop is left alone.',
+  },
+];
+
+export const KINDS = [
+  { value: 'docker', label: 'Docker containers' },
+  { value: 'systemd', label: 'systemd services' },
+  { value: 'pm2', label: 'pm2 apps' },
+];
+
+const PERCENT = new Set(['cpu', 'memory', 'disk']);
+
+// The names watch add accepts, which the server holds a rule's watch names
+// to; a rule's own name is held to the same here, so it reads back in an
+// error key ("alerts.rules[name].threshold") without brackets in it.
+export const NAME = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,127}$/;
+
+export const ruleKey = (name) => `alerts.rules[${name}]`;
+export const isPercent = (metric) => PERCENT.has(metric);
+
+// needsTargets says whether a rule names what it watches or restarts.
+export function needsTargets(rule) {
+  return rule?.metric === 'container' || rule?.action === 'restart';
+}
+
+// ruleOf is a rule as the form holds it. The key order is fixed, since two
+// rules are compared as JSON.
+export function ruleOf(r) {
+  return {
+    name: r.name ?? '',
+    metric: r.metric ?? '',
+    threshold: r.threshold ?? null,
+    watch: [...(r.watch ?? [])],
+    kind: r.kind ?? '',
+    action: r.action ?? '',
+    cooldown: r.cooldown ?? '',
+  };
+}
+
+export function blankRule() {
+  return ruleOf({});
+}
+
+// ruleValues is what the form edits: every rule the dashboard may change,
+// keyed by the name it has in the file. Locked rules and rules from the old
+// alerts.yaml are shown and never sent.
+export function ruleValues(alertRules) {
+  const out = {};
+  if (!alertRules?.editable || alertRules.source !== 'config') return out;
+  for (const r of alertRules.rules ?? []) {
+    if (r.locked) continue;
+    out[ruleKey(r.name)] = ruleOf(r);
+  }
+  return out;
+}
+
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+// rulePatch is one entry of PUT /api/config/alert-rules: the fields of
+// `draft` that differ from `base` (all of them for a new rule), or a
+// removal. Null when nothing differs.
+export function rulePatch(draft, base) {
+  if (!draft) return null;
+  if (draft.remove) return base ? { name: base.name, remove: true } : null;
+
+  if (!base) {
+    const p = { name: draft.name, metric: draft.metric };
+    if (isPercent(draft.metric)) p.threshold = draft.threshold;
+    if (needsTargets(draft)) {
+      p.watch = draft.watch;
+      if (draft.kind) p.kind = draft.kind;
+    }
+    p.action = draft.action;
+    if (draft.cooldown) p.cooldown = draft.cooldown;
+    return p;
+  }
+
+  const p = { name: base.name };
+  if (draft.name !== base.name) p.rename = draft.name;
+  for (const key of ['metric', 'threshold', 'watch', 'kind', 'action', 'cooldown']) {
+    if (!same(draft[key], base[key])) p[key] = draft[key];
+  }
+  // A threshold left over from a percent metric means nothing to a
+  // container rule; it is not sent, and not counted.
+  if (!isPercent(draft.metric)) delete p.threshold;
+  return Object.keys(p).length > 1 ? p : null;
+}
+
+// rulePatches turns the form's changes into the request's list, removals
+// first, so a rule removed and another renamed onto its name in one save
+// does not collide.
+export function rulePatches(changes, base) {
+  const out = [];
+  for (const [key, draft] of Object.entries(changes)) {
+    const p = rulePatch(draft, base[key]);
+    if (p) out.push(p);
+  }
+  return out.sort((a, b) => Number(Boolean(b.remove)) - Number(Boolean(a.remove)));
+}
+
+function targets(list, joiner) {
+  if (!list?.length) return 'nothing yet';
+  if (list.length <= 3) {
+    return list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} ${joiner} ${list[list.length - 1]}`;
+  }
+  return `${list.slice(0, 2).join(', ')} ${joiner} ${list.length - 2} more`;
+}
+
+// ruleTitle is what a rule checks, in words: the first line of its row.
+export function ruleTitle(rule) {
+  const t = rule.threshold ?? '?';
+  switch (rule.metric) {
+    case 'cpu':
+      return `CPU at ${t}% or more`;
+    case 'memory':
+      return `Memory at ${t}% or more`;
+    case 'disk':
+      return `A disk ${t}% full or more`;
+    case 'container':
+      return rule.watch?.length === 1 ? `${rule.watch[0]} is down` : `${targets(rule.watch, 'or')} is down`;
+    default:
+      return rule.metric ? `Checks ${rule.metric}` : 'Checks nothing yet';
+  }
+}
+
+// actionWords is what a rule does when it trips.
+export function actionWords(rule) {
+  switch (rule.action) {
+    case 'notify':
+      return 'Message me';
+    case 'restart': {
+      if (rule.metric === 'container' && rule.watch?.length) return rule.watch.length === 1 ? 'Restart it' : 'Restart them';
+      return `Restart ${targets(rule.watch, 'and')}`;
+    }
+    case 'exec':
+      return 'Runs a command';
+    default:
+      return 'Does nothing yet';
+  }
+}
+
+export function cooldownWords(rule) {
+  return rule.cooldown ? `no repeat within ${words(rule.cooldown, ['s', 'm', 'h'])}` : 'repeats every check';
+}
+
+// ruleLine is a row's second line: the rule's name, what it does, and how
+// often. A locked rule says why instead of how often.
+export function ruleLine(rule) {
+  const parts = [rule.name, actionWords(rule)];
+  if (rule.action !== 'exec') parts.push(cooldownWords(rule));
+  return parts.join(' · ');
+}
+
+// rulesSummary is the Alert rules row in the section list.
+export function rulesSummary(config) {
+  const ar = config?.alert_rules;
+  const rules = ar?.rules ?? [];
+  if (!rules.length) return 'None';
+  const count = `${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}`;
+  if (ar.source === 'legacy') return `${count} in alerts.yaml · read-only`;
+  const locked = rules.filter((r) => r.locked).length;
+  return locked ? `${count} · ${locked} locked` : count;
+}
+
+// checkRule is what the browser says about a rule before anything is sent,
+// by field: {} when it can go. The server checks the same and more; this is
+// so a half-filled rule is caught beside the field rather than in the dock.
+export function checkRule(rule, otherNames = []) {
+  const out = {};
+  if (!rule.name) out.name = 'Give it a name.';
+  else if (!NAME.test(rule.name)) out.name = 'Use letters, digits, - _ and ., not starting with -.';
+  else if (otherNames.includes(rule.name)) out.name = `There is already a rule called ${rule.name}.`;
+  if (!rule.metric) out.metric = 'Pick what to check.';
+  if (isPercent(rule.metric)) {
+    const t = rule.threshold;
+    if (typeof t !== 'number' || !(t > 0 && t <= 100)) out.threshold = 'A percentage from 1 to 100.';
+  }
+  if (!rule.action) out.action = 'Pick what to do.';
+  if (needsTargets(rule) && !rule.watch.length) {
+    out.watch = rule.metric === 'container' ? 'Name at least one container to check.' : 'Pick at least one to restart.';
+  }
+  return out;
+}
