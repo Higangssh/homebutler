@@ -252,9 +252,10 @@ export function trustSteps(changes, base, reasons = []) {
     const caKey = tlsKey(name, 'ca_file');
     const newPin = fpKey in changes && tls.fingerprint && isFingerprint(tls.fingerprint);
     const newCA = caKey in changes && tls.ca_file ? tls.ca_file : '';
+    const newSkip = tlsKey(name, 'insecure') in changes && tls.insecure;
     if (newPin) {
-      return { kind: 'pin', endpoint: name, fingerprint: tls.fingerprint, type: fingerprintTail(tls.fingerprint), newCA, reasons: own, tls };
+      return { kind: 'pin', endpoint: name, fingerprint: tls.fingerprint, type: fingerprintTail(tls.fingerprint), newCA, newSkip, reasons: own, tls };
     }
-    return { kind: 'name', endpoint: name, type: name, newCA, reasons: own, tls };
+    return { kind: 'name', endpoint: name, type: name, newCA, newSkip, reasons: own, tls };
   });
 }

@@ -76,13 +76,27 @@
   }
 
   function stepCount(by) {
+    countHint = '';
     const n = Math.max(1, (Number(form.draft[COUNT]) || 0) + by);
     form.set(COUNT, n);
   }
 
+  // Only the switch turns keeping everything on. A 0 typed on the way to
+  // another number (deleting the 1 of 10) is not that: the box keeps it,
+  // marked, and nothing is saved until it is 1 or more.
+  let countHint = $state('');
   function typedCount(raw) {
-    if (raw === '') return;
-    form.set(COUNT, Number(raw));
+    if (raw === '') {
+      countHint = '';
+      return;
+    }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1) {
+      countHint = 'At least 1. To keep every archive, turn on Keep everything.';
+      return;
+    }
+    countHint = '';
+    form.set(COUNT, n);
   }
 
   let lastSize = '20GB';
@@ -191,6 +205,7 @@
             </span>
             <span class="lbl">newest archives</span>
           </span>
+          {#if countHint}<p class="count-hint" role="alert">{countHint}</p>{/if}
         {/if}
       {/snippet}
     </Field>
@@ -370,6 +385,11 @@
     color: var(--accent-text);
     text-decoration: none;
     font-weight: 600;
+  }
+
+  .count-hint {
+    font-size: 14px;
+    color: var(--bad-text);
   }
 
   .legacy p {

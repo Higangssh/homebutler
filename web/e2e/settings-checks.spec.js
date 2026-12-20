@@ -606,3 +606,59 @@ test.describe('numbers that are not there yet', () => {
     expect(sent).toEqual([]);
   });
 });
+
+test('an edit made while the first save is out is not carried by the confirmed one', async ({ page }) => {
+  await configWith(page, body => {
+    body.proxmox.push({
+      name: 'pve2', host: '192.168.1.101', port: 8006, token_id: 'root@pam!hb', token_set: true,
+      fingerprint: FP2, ca_file: '', insecure: true, timeout: '',
+    });
+  });
+  const sent = [];
+  let first = true;
+  await page.route('**/api/config/proxmox', async route => {
+    sent.push(route.request().postDataJSON());
+    if (first) {
+      first = false;
+      await new Promise(resolve => setTimeout(resolve, 800));
+    }
+    await route.fallback();
+  });
+  await page.goto('/#settings/proxmox');
+  await tls(page, 'pve').getByLabel('Pinned certificate').fill(FP);
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  // While the first request is out: remove pve2's pin, with skip on in the file.
+  await tls(page, 'pve2').getByRole('button', { name: 'Remove' }).first().click();
+
+  const q = sheet(page);
+  await expect(q.getByRole('heading', { name: 'Trust a new certificate for pve?' })).toBeVisible();
+  await q.getByLabel(/Type the last 8 characters 4E9AC271/).fill('4E9AC271');
+  await q.getByRole('button', { name: 'Trust and save' }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+
+  expect(sent.at(-1)).toEqual({ revision: REVISION, endpoints: [{ name: 'pve', fingerprint: FP }], confirm: true });
+  // pve2's removal is still staged, to be asked about on its own.
+  await expect(dock(page)).toContainText('1 change, not saved');
+});
+
+test('a pin question says when skip is turned on with it', async ({ page }) => {
+  await page.goto('/#settings/proxmox');
+  await page.getByLabel('Pinned certificate').fill(FP);
+  await page.getByRole('switch', { name: /Accept any certificate/ }).click();
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(sheet(page)).toContainText('Skip the certificate check is turned on with it. It is not used while the pin is set.');
+  await expect(sheet(page)).toContainText('pve: insecure: true');
+});
+
+test('a 0 typed into the archive count is not keep everything', async ({ page }) => {
+  const sent = await record(page, '/api/config/backup');
+  await page.goto('/#settings/backup');
+  await page.getByLabel('Archives to keep').fill('10');
+  await page.getByLabel('Archives to keep').fill('0');
+  await expect(page.getByRole('switch', { name: /Keep everything/ })).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByLabel('Archives to keep')).toHaveValue('0');
+  await expect(page.getByText('At least 1. To keep every archive, turn on Keep everything.')).toBeVisible();
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await page.waitForTimeout(300);
+  expect(sent).toEqual([]);
+});

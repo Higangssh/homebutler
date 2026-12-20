@@ -173,6 +173,9 @@
         current.newCA
           ? `The CA file ${current.newCA} is saved with it. ${current.kind === 'pin' ? 'It is not used while the pin is set, and decides if the pin is removed.' : ''}`
           : '',
+        current.kind === 'pin' && current.newSkip
+          ? 'Skip the certificate check is turned on with it. It is not used while the pin is set.'
+          : '',
       ]
         .filter(Boolean)
         .join(' ')}
