@@ -114,17 +114,16 @@ test('a container rule names what it checks, picked from the watch list', async 
   expect(bodies[0].rules).toEqual([{ name: 'plex-down', metric: 'container', watch: ['plex'], action: 'restart' }]);
 });
 
-// The down check asks Docker whatever the kind says, so a systemd name in a
-// container rule is never found. The form says so rather than letting it
-// trip on every check unexplained.
-test('a container rule of systemd names says the check asks Docker', async ({ page }) => {
+// The kind decides what the names are, so the watch list offers the targets
+// of that kind.
+test('the watch list offered follows the kind', async ({ page }) => {
   await page.goto('/#settings/rules');
   await rule(page, 'container-down').click();
+  await expect(page.getByRole('button', { name: 'Add plex' })).toBeVisible();
   await page.getByText('systemd services').click();
-  await expect(page.getByRole('note')).toContainText('The down check asks Docker');
-  // The watch list's systemd target is offered for systemd, not plex.
   await expect(page.getByRole('button', { name: 'Add node-exporter' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add plex' })).toHaveCount(0);
+  await expect(page.getByRole('note')).toHaveCount(0);
 });
 
 test('a rule missing something is stopped in the browser and opened', async ({ page }) => {

@@ -4,8 +4,8 @@
 //
 // - cpu, memory and disk trip at or above the threshold, on the first check
 //   that reads it; disk is the fullest disk.
-// - container trips when a named Docker container is not running or is not
-//   found. The check asks Docker whatever the rule's kind says.
+// - container trips when a named target is not running or is not found,
+//   asked of docker, systemd or pm2 as the rule's kind says (#468).
 // - notify sends a message; restart restarts the rule's watch names as its
 //   kind says (docker, systemd, pm2) and also sends one. Every message goes
 //   to every channel set up in Notifications: a rule's own notify key is
@@ -24,7 +24,7 @@ export const METRICS = [
   {
     value: 'container',
     label: 'Something is down',
-    description: 'A Docker container you name is not running, or not there at all.',
+    description: 'A container, service or app you name is not running, or not there at all.',
   },
 ];
 

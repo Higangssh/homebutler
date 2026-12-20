@@ -253,15 +253,6 @@
           </div>
         {/snippet}
       </Field>
-      {#if rule.metric === 'container' && kind !== 'docker'}
-        <p class="warn-note" role="note">
-          <SettingsIcon name="warn" size={16} />
-          <span>
-            The down check asks Docker, whatever this says. A systemd service or pm2 app is never found there, so this rule
-            trips on every check.
-          </span>
-        </p>
-      {/if}
 
       <Field
         label={rule.metric === 'container' ? 'Which ones' : 'What to restart'}
@@ -417,8 +408,7 @@
     min-height: 44px;
   }
 
-  .item-error,
-  .warn-note {
+  .item-error {
     display: flex;
     gap: 6px;
     align-items: flex-start;
@@ -430,15 +420,7 @@
     color: var(--bad-text);
   }
 
-  .warn-note {
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--warn-weak);
-    color: var(--warn-text);
-  }
-
-  .item-error :global(svg),
-  .warn-note :global(svg) {
+  .item-error :global(svg) {
     margin-top: 2px;
   }
 
