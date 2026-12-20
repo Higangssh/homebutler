@@ -264,6 +264,17 @@ export function saveProxmox(revision, endpoints) {
   });
 }
 
+// The chat. max_risk is never in the body: the server refuses any request
+// that carries it. confirm is sent only once the person has said yes to the
+// reasons the server gave.
+export function saveChat(revision, changes, confirm = false) {
+  return fetchJSON('/api/config/chat', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision, ...changes, ...(confirm ? { confirm: true } : {}) }),
+  });
+}
+
 // The comparison, without saving one: a dashboard that polls must not turn
 // into a snapshot every fifteen seconds and prune the baseline somebody
 // wanted.

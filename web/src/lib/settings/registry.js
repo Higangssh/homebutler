@@ -57,6 +57,8 @@ import NotificationsSection from './sections/Notifications.svelte';
 import ServersSection from './sections/Servers.svelte';
 import WakeSection from './sections/Wake.svelte';
 import ProxmoxSection from './sections/Proxmox.svelte';
+import ChatSection from './sections/Chat.svelte';
+import { chatBadge, chatSummary } from './chat.js';
 
 export const GROUPS = [
   { id: 'alerts', title: 'Alerts & messages' },
@@ -109,6 +111,18 @@ export const SECTIONS = [
         'None set up'
       ),
     component: NotificationsSection,
+  },
+  {
+    id: 'chat',
+    group: 'alerts',
+    title: 'Chat',
+    lede: 'Ask homebutler about this machine from Telegram.',
+    icon: 'chat',
+    keys: ['chat'],
+    restarts: ['watch', 'chat'],
+    summary: (c) => chatSummary(c.chat),
+    badge: (c) => chatBadge(c.chat),
+    component: ChatSection,
   },
   {
     id: 'servers',

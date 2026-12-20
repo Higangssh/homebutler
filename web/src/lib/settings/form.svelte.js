@@ -178,16 +178,18 @@ export class SectionForm {
     }
 
     // Saved. The shell reads the config again; base is what it now says, and
-    // anything typed while the request was out stays typed.
-    const typedMeanwhile = {};
-    for (const k of this.keys) {
-      const sent = k in changes ? changes[k] : this.base[k];
-      if (!same(this.draft[k], sent)) typedMeanwhile[k] = this.draft[k];
-    }
+    // anything typed while the request was out, or while the config was
+    // being read again, stays typed.
     this.result = { notices: result?.notices ?? [], restartNeeded: result?.restart_needed ?? [] };
     this.status = 'idle';
     this.onDisk = {};
+    const sentBase = { ...this.base };
     const reread = await this.#ctx.saved(this.#id, result);
+    const typedMeanwhile = {};
+    for (const k of this.keys) {
+      const sent = k in changes ? changes[k] : sentBase[k];
+      if (!same(this.draft[k], sent)) typedMeanwhile[k] = this.draft[k];
+    }
     if (reread !== false && this.#ctx.config) {
       this.base = { ...this.#values(this.#ctx.config) };
       this.revision = this.#ctx.config.revision ?? result?.revision ?? '';

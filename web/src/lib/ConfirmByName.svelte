@@ -23,12 +23,16 @@
     confirmLabel = '',
     busyLabel = 'Removing…',
     keepLabel = 'Keep it',
+    // The server's own reasons, when it gave some, listed as it said them.
+    reasons = [],
+    // How what was typed is compared with name; exact by default.
+    same = (typed, name) => typed === name,
     onconfirm,
     oncancel,
   } = $props();
 
   let typed = $state('');
-  const matches = $derived(typed === name);
+  const matches = $derived(same(typed, name));
 
   function submit(event) {
     event.preventDefault();
@@ -43,6 +47,12 @@
     <h3 class="dialog-title">{title || `Remove ${name} for good?`}</h3>
     <p class="dialog-body">{what}</p>
     <p class="dialog-body final">{final}</p>
+    {#if reasons.length}
+      <p class="said">homebutler asks first, because:</p>
+      <ul class="reasons">
+        {#each reasons as reason}<li>{reason}</li>{/each}
+      </ul>
+    {/if}
     <label class="label typed" for="confirm-{name}">Type <strong>{name}</strong> to confirm</label>
     <!-- svelte-ignore a11y_autofocus -->
     <input
@@ -71,6 +81,30 @@
   .final {
     font-weight: 600;
     color: var(--bad-text);
+  }
+
+  .said {
+    margin-top: 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-2);
+  }
+
+  .reasons {
+    list-style: none;
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .reasons li {
+    padding: 10px 12px;
+    border-radius: var(--radius-s);
+    background: var(--bg);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
   }
 
   .typed {
