@@ -454,7 +454,7 @@ select {
 .icon-tile.warn { background: var(--warn-weak); color: var(--warn-text); }
 
 /* ---- Settings tiles ---------------------------------------------------
-   The Config tab's servers, channels, devices and endpoints: one grey tile
+   The Settings tab's servers, channels, devices and endpoints: one grey tile
    each inside the white card, the form in the tile. Inputs inside a tile take
    the card's colour, or they would vanish into it. */
 
@@ -734,6 +734,27 @@ table.list td {
 table.list th:last-child,
 table.list td:last-child {
   padding-right: 0;
+}
+
+/* ---- Settings sections ----------------------------------------------
+   One question per white block inside a settings section: a heading in
+   plain words (Field.svelte), its control, and what the last save said about
+   it. A section is a column of these with the save dock at the foot. */
+
+.settings-block {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+@media (max-width: 600px) {
+  .settings-block {
+    padding: 16px;
+  }
 }
 
 /* ---- Touch and motion ------------------------------------------------- */

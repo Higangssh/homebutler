@@ -68,7 +68,11 @@ The header has six tabs and, on the Dashboard and Report tabs, a server picker l
 | **Watch** | What went down, and why | **Watched** targets and **Incidents**, with the logs captured at the time. |
 | **Apps** | Which apps are installed | The app catalog with install, uninstall and purge. |
 | **Backup** | Whether there is a backup that restores | The last archive, the last drill whatever ran it, and how close the folder is to its retention limit, then the archives with create, drill and restore. |
-| **Config** | How homebutler is set up | **Servers**, **Alert thresholds**, **Proxmox**, **Notifications** and **Wake-on-LAN devices**. |
+| **Settings** | How homebutler is set up | A list of sections, each with its current value in words: **Thresholds** and **Notifications** under Alerts & messages, **Servers**, **Wake targets** and **Proxmox** under Machines. A wide screen shows the list and the open section side by side; a phone shows the list and opens a section over it. |
+
+The open tab and settings section are in the address (`#settings/servers`), so a reload or the browser's Back lands on the same one. An old `#config` link opens Settings.
+
+In Settings, a section that saves as a whole (Thresholds) shows a bar at its foot once something has changed, with how many changes, **Discard** and **Save**; only the changed values are sent. Leaving the section, the tab or the page with unsaved changes asks first. If the config file changed on disk since the page read it, or `serve` restarted, the save is refused and **Reload and keep my changes** reads the file again and keeps your edits over it, marking any you changed that also changed on disk. A save that `watch` only reads when it starts says **Not running yet** with the restart command for your install, and the section's row says **Saved · not running yet**; when the dashboard cannot see the restart, press **I restarted it**, which is remembered only in that browser. **Show config keys** adds each setting's key in `config.yaml` under its label. Servers, Notifications, Wake targets and Proxmox still save one item at a time.
 
 The Dashboard tab's cards show:
 
@@ -118,7 +122,7 @@ HTTP/1.1 404 Not Found
 {"error":"no such endpoint"}
 ```
 
-The **Config** tab is read-only in that case too. `GET /api/config` reports whether settings can be edited in its `editable` field, which is `false` without a token and `true` with one.
+The **Settings** tab is read-only in that case too. `GET /api/config` reports whether settings can be edited in its `editable` field, which is `false` without a token and `true` with one.
 
 ### The three action tiers
 

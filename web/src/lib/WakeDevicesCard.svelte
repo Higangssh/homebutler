@@ -5,7 +5,7 @@
   // Same arrangement as the channels above: the revision is shared with every
   // other form on this screen, so a save hands the new one back rather than
   // keeping a copy that the next save would be refused for.
-  let { targets = [], revision = '', editable = false, onsaved, onreload } = $props();
+  let { targets = [], revision = '', editable = false, onsaved, onreload, ondirty } = $props();
 
   // Only what has been typed is kept, and the input falls back to what the
   // file holds. Seeding a box per target would mean having one ready for a
@@ -45,7 +45,7 @@
     stale = false;
     try {
       const result = await saveWake(revision, [target]);
-      onsaved?.(result.revision);
+      onsaved?.(result.revision, result);
       if (atSection) notice = { ok: true, text: done };
       else message = { [key]: { ok: true, text: done } };
       return true;
@@ -87,12 +87,19 @@
       adding = false;
     }
   }
+  // Whether anything here is typed and not saved, for the settings screen's
+  // leave-without-saving question.
+  const dirty = $derived(
+    targets.some(changed) || (adding && Boolean(added.name || added.mac || added.broadcast))
+  );
+  $effect(() => {
+    ondirty?.(dirty);
+  });
 </script>
 
 <div class="card section">
   <div class="card-header">
-    <h2>Wake-on-LAN devices</h2>
-    <span class="sub">{targets.length}</span>
+    <span class="sub">{targets.length} {targets.length === 1 ? 'device' : 'devices'}</span>
     {#if editable && !adding}
       <button type="button" class="btn add end" onclick={() => (adding = true)}>Add a device</button>
     {/if}

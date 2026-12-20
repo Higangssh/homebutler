@@ -2,11 +2,11 @@
   import { saveNotify, testNotify, StaleConfigError } from './api.js';
   import ReadOnlyHint from './ReadOnlyHint.svelte';
 
-  // revision is shared with the thresholds form above: both write the same
-  // file, so a save through either one hands back the revision the other must
-  // use next. Reporting it upward rather than keeping a copy is what stops the
-  // second form from being refused as stale after the first one saved.
-  let { channels = [], revision = '', editable = false, onsaved, onreload } = $props();
+  // revision is shared with every other settings section: they all write the
+  // same file, so a save through one hands back the revision the next must
+  // use. Reporting it upward rather than keeping a copy is what stops the
+  // next save from being refused as stale after this one went through.
+  let { channels = [], revision = '', editable = false, onsaved, onreload, ondirty } = $props();
 
   // What has been typed, per channel, kept beside the loaded data rather than
   // in it: a refused save leaves the typing on screen instead of reverting it.
@@ -81,7 +81,7 @@
     stale = false;
     try {
       const result = await saveNotify(revision, { [channel]: patch });
-      onsaved?.(result.revision);
+      onsaved?.(result.revision, result);
       message = { [channel]: { ok: true, text: done } };
       for (const key of Object.keys(clearing)) {
         if (key.startsWith(`${channel}.`)) clearing[key] = false;
@@ -130,12 +130,17 @@
   }
 
   const configured = $derived(channels.filter(c => c.configured).length);
+  // Whether anything here is typed and not saved, for the settings screen's
+  // leave-without-saving question.
+  const dirty = $derived(channels.some(c => Object.keys(patchFor(c)).length > 0));
+  $effect(() => {
+    ondirty?.(dirty);
+  });
 </script>
 
 <div class="card section">
   <div class="card-header">
-    <h2>Notifications</h2>
-    <span class="sub">{configured} of {channels.length}</span>
+    <span class="sub">{configured} of {channels.length} set up</span>
     {#if editable}
       <button type="button" class="btn test end" onclick={runTest} disabled={testing || configured === 0}>
         {testing ? 'Sending…' : 'Send test'}

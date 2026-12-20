@@ -19,9 +19,8 @@ test('the dashboard sends a magic packet from its own card', async ({ page }) =>
 
 test.describe('the settings form', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Config' }).click();
-    await page.getByRole('heading', { name: 'Wake-on-LAN Devices' }).waitFor();
+    await page.goto('/#settings/wake');
+    await page.getByRole('heading', { name: 'Wake targets' }).waitFor();
   });
 
   // Nothing answers a magic packet, so an address with a missing octet is only

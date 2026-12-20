@@ -1,0 +1,339 @@
+import { expect, test } from './fixtures.js';
+
+// The Settings shell: the section list, the URL, the save dock and what it
+// says when a save does not simply work. Thresholds is the section that saves
+// through the dock, so it stands in for the sections the follow-ups add.
+
+const cpu = page => page.locator('form.thresholds input[type="number"]').first();
+const dock = page => page.getByRole('region', { name: 'Unsaved changes' });
+const rows = page => page.getByRole('navigation', { name: 'Settings sections' });
+
+// GET /api/config with some of it replaced, the rest as the demo answers.
+async function configWith(page, change) {
+  await page.route('**/api/config', async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const body = await res.json();
+    change(body);
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+}
+
+test('the old Config address opens Settings', async ({ page }) => {
+  await page.goto('/#config');
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#settings$/);
+
+  await page.goto('/#config/wake');
+  await expect(page.getByRole('heading', { name: 'Wake targets' })).toBeVisible();
+  await expect(page).toHaveURL(/#settings\/wake$/);
+});
+
+test('the open section is in the address, so reload lands on it', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await rows(page).getByRole('link', { name: /Wake targets/ }).click();
+  await expect(page).toHaveURL(/#settings\/wake$/);
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Wake targets' })).toBeVisible();
+  await expect(rows(page).getByRole('link', { name: /Wake targets/ })).toHaveAttribute('aria-current', 'page');
+});
+
+// Only the sections that exist have a row. The follow-ups add theirs.
+test('the list has a row for each section and says what each holds', async ({ page }) => {
+  await page.goto('/#settings');
+  const links = rows(page).getByRole('link');
+  await expect(links).toHaveCount(5);
+  await expect(rows(page).getByRole('link', { name: /Thresholds/ })).toContainText('Critical at 90% CPU, 85% memory, 90% disk');
+  await expect(rows(page).getByRole('link', { name: /Servers/ })).toContainText('mac-mini, nas-box, raspberry-pi');
+  await expect(rows(page).getByRole('link', { name: /Notifications/ })).toContainText('ntfy, Gotify');
+  await expect(page.getByText('Backups & checks')).toHaveCount(0);
+});
+
+test('the dock appears only once something changed, and sends only that', async ({ page }) => {
+  let sent = null;
+  await page.route('**/api/config/alerts', async route => {
+    sent = route.request().postDataJSON();
+    await route.fallback();
+  });
+
+  await page.goto('/#settings/thresholds');
+  await expect(dock(page)).toHaveCount(0);
+
+  await cpu(page).fill('75');
+  await expect(dock(page)).toContainText('1 change, not saved');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(sent).toEqual({ revision: '0'.repeat(64), cpu: 75 });
+  await expect(dock(page)).toHaveCount(0);
+});
+
+test('discard puts the file back', async ({ page }) => {
+  await page.goto('/#settings/thresholds');
+  await cpu(page).fill('75');
+  await dock(page).getByRole('button', { name: 'Discard' }).click();
+  await expect(cpu(page)).toHaveValue('90');
+  await expect(dock(page)).toHaveCount(0);
+});
+
+test.describe('leaving with unsaved changes', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/#settings/thresholds');
+    await cpu(page).fill('75');
+  });
+
+  test('another section asks first, and staying keeps the edit', async ({ page }) => {
+    await rows(page).getByRole('link', { name: /Servers/ }).click();
+    const sheet = page.getByRole('alertdialog', { name: 'Leave Thresholds without saving?' });
+    await expect(sheet).toContainText('Your 1 change to Thresholds will be lost.');
+    // Staying is the default.
+    await expect(sheet.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+
+    await sheet.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(page).toHaveURL(/#settings\/thresholds$/);
+    await expect(cpu(page)).toHaveValue('75');
+  });
+
+  test('another tab asks first, and leaving goes there', async ({ page }) => {
+    await page.getByRole('button', { name: 'Report' }).click();
+    const sheet = page.getByRole('alertdialog', { name: 'Leave Thresholds without saving?' });
+    await sheet.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(page).toHaveURL(/#report$/);
+  });
+
+});
+
+test("the browser's Back asks too", async ({ page }) => {
+  await page.goto('/#settings/servers');
+  await rows(page).getByRole('link', { name: /Thresholds/ }).click();
+  await cpu(page).fill('75');
+
+  await page.goBack();
+  await expect(page.getByRole('alertdialog', { name: 'Leave Thresholds without saving?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page).toHaveURL(/#settings\/thresholds$/);
+  await expect(cpu(page)).toHaveValue('75');
+
+  await page.goBack();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page.getByRole('heading', { name: 'Servers' })).toBeVisible();
+});
+
+// The per-item cards do not count their edits, so the question does not.
+test('a card section asks without a count', async ({ page }) => {
+  await page.goto('/#settings/wake');
+  await page.locator('input[name="gaming-pc.mac"]').fill('AA:BB:CC:DD:EE:00');
+  await rows(page).getByRole('link', { name: /Servers/ }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('What you changed in Wake targets and did not save will be lost.');
+});
+
+test('a save that never reached the server keeps the edits', async ({ page }) => {
+  await page.route('**/api/config/alerts', route => route.abort('connectionrefused'));
+  await page.goto('/#settings/thresholds');
+  await cpu(page).fill('75');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+
+  await expect(dock(page)).toContainText("Couldn't reach homebutler");
+  await expect(dock(page)).toContainText('Your 1 change is still here');
+  await expect(cpu(page)).toHaveValue('75');
+  await expect(dock(page).getByRole('button', { name: 'Try again' })).toBeVisible();
+});
+
+test('a refusal that names a field is said beside it', async ({ page }) => {
+  await page.route('**/api/config/alerts', route =>
+    route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'alerts.cpu: must be at most 100' }) })
+  );
+  await page.goto('/#settings/thresholds');
+  await cpu(page).fill('75');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+
+  await expect(page.getByRole('alert').filter({ hasText: 'alerts.cpu: must be at most 100' })).toBeVisible();
+  await expect(dock(page)).toContainText("Can't save yet");
+});
+
+// 409: the file moved on. Reloading keeps what was typed, and a field that
+// also changed on disk is flagged before it is saved over.
+test('reload and keep my changes', async ({ page }) => {
+  await page.route('**/api/config/alerts', route =>
+    route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'stale' }) })
+  );
+  await page.goto('/#settings/thresholds');
+  await cpu(page).fill('75');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await expect(dock(page)).toContainText('The file was changed on disk, or serve restarted. Nothing was saved.');
+
+  await configWith(page, body => {
+    body.alerts.cpu = 80;
+    body.alerts.memory = 70;
+  });
+  await dock(page).getByRole('button', { name: 'Reload and keep my changes' }).click();
+
+  await expect(cpu(page)).toHaveValue('75');
+  await expect(page.locator('form.thresholds input[type="number"]').nth(1)).toHaveValue('70');
+  await expect(page.getByText('Also changed on disk, to 80%. Yours (75%) is kept; check it before saving.')).toBeVisible();
+  await expect(dock(page)).toContainText('1 change, not saved');
+});
+
+// The plain confirm tier: the server's reasons as a list, one press to send
+// the same change again with confirm: true, and cancelling keeps it staged.
+test('a save the server wants confirmed asks with its reasons', async ({ page }) => {
+  const bodies = [];
+  await page.route('**/api/config/alerts', async route => {
+    const body = route.request().postDataJSON();
+    bodies.push(body);
+    if (body.confirm === true) {
+      // Thresholds never need confirming, so the demo's real route does not
+      // take the key; it is sent on without it for the real answer.
+      const { confirm: _, ...rest } = body;
+      return route.continue({ postData: JSON.stringify(rest) });
+    }
+    await route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'it does one thing; and another. Send confirm=true to say that is what you meant' }),
+    });
+  });
+
+  await page.goto('/#settings/thresholds');
+  await cpu(page).fill('75');
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+
+  const sheet = page.getByRole('alertdialog');
+  await expect(sheet.getByRole('listitem')).toHaveText(['it does one thing', 'and another']);
+  await expect(sheet.getByRole('button', { name: "Don't save" })).toBeFocused();
+
+  await sheet.getByRole('button', { name: "Don't save" }).click();
+  await expect(dock(page)).toContainText('1 change, not saved');
+
+  await dock(page).getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Save it' }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(bodies.at(-1)).toMatchObject({ cpu: 75, confirm: true });
+});
+
+test.describe('not running yet', () => {
+  // No watch service in the demo, and no answer from the server: the state is
+  // this browser's, and "I restarted it" clears it.
+  test('without the server knowing, this browser remembers until told', async ({ page }) => {
+    await page.goto('/#settings/thresholds');
+    await cpu(page).fill('75');
+    await dock(page).getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText('Not running yet', { exact: true })).toBeVisible();
+    await expect(rows(page).getByRole('link', { name: /Thresholds/ })).toContainText('Saved · not running yet');
+    await expect(page.getByText('No watch service is installed here.')).toBeVisible();
+
+    // A reload keeps it: the file has the change and watch still does not.
+    await page.reload();
+    await expect(rows(page).getByRole('link', { name: /Thresholds/ })).toContainText('Saved · not running yet');
+
+    await page.getByRole('button', { name: 'I restarted it' }).click();
+    await expect(page.getByText('Saved · not running yet')).toHaveCount(0);
+  });
+
+  test('under systemd the server says, and the button is not offered', async ({ page }) => {
+    let pending = true;
+    await page.route('**/api/watch', route =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          targets: [],
+          retention: { kept: 0, max: 50 },
+          service: {
+            installed: true,
+            unit: '/home/pi/.config/systemd/user/dev.homebutler.watch.service',
+            restart_pending: pending,
+          },
+        }),
+      })
+    );
+
+    await page.goto('/#settings/thresholds');
+    await cpu(page).fill('75');
+    await dock(page).getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText('systemctl --user restart dev.homebutler.watch.service')).toBeVisible();
+    await expect(page.getByText('This goes away by itself once watch has restarted.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'I restarted it' })).toHaveCount(0);
+
+    pending = false;
+    await page.reload();
+    await expect(page.getByText('Saved · not running yet')).toHaveCount(0);
+  });
+});
+
+test('read-only shows values as text and says how to edit', async ({ page }) => {
+  await configWith(page, body => {
+    body.editable = false;
+    delete body.revision;
+  });
+  await page.goto('/#settings/thresholds');
+
+  await expect(page.getByText(/Read-only: to edit settings here/)).toBeVisible();
+  await expect(page.locator('form.thresholds input')).toHaveCount(0);
+  await expect(page.locator('form.thresholds').getByText('90%').first()).toBeVisible();
+  await expect(dock(page)).toHaveCount(0);
+});
+
+test('show config keys puts the key under each label and is remembered', async ({ page }) => {
+  await page.goto('/#settings/thresholds');
+  await expect(page.getByText('alerts.cpu', { exact: true })).toHaveCount(0);
+
+  await page.getByRole('switch', { name: /Show config keys/ }).click();
+  await expect(page.getByText('alerts.cpu', { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('alerts.cpu', { exact: true })).toBeVisible();
+});
+
+test('a chat problem is at the top of the list and links to the fix', async ({ page }) => {
+  await configWith(page, body => {
+    body.chat.problems = [
+      {
+        severity: 'error',
+        field: 'notify.telegram.bot_token',
+        message: 'Chat is enabled but there is no notify.telegram.bot_token for it to answer through.',
+        hint: 'The chat uses the bot notify.telegram already sends alerts with.',
+      },
+    ];
+  });
+  await page.goto('/#settings/thresholds');
+
+  // One line while another section is open.
+  await expect(page.getByText("Chat won't start")).toBeVisible();
+  await page.getByRole('link', { name: 'Fix' }).click();
+  await expect(page).toHaveURL(/#settings\/notifications$/);
+  // Hidden while its own section is open.
+  await expect(page.getByText("Chat won't start")).toHaveCount(0);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('the list first, a section pushed over it, and back', async ({ page }) => {
+    await page.goto('/#settings');
+    await expect(rows(page)).toBeVisible();
+
+    await rows(page).getByRole('link', { name: /Servers/ }).click();
+    await expect(page.getByRole('heading', { name: 'Servers' })).toBeVisible();
+    await expect(rows(page)).toHaveCount(0);
+
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await expect(rows(page)).toBeVisible();
+    await expect(page).toHaveURL(/#settings$/);
+  });
+
+  test('nothing scrolls sideways and every tab is on screen', async ({ page }) => {
+    await page.goto('/#settings/thresholds');
+    await cpu(page).fill('75');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    for (const name of ['Dashboard', 'Settings']) {
+      const box = await page.getByRole('button', { name }).boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    }
+  });
+});

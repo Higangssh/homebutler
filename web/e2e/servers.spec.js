@@ -4,8 +4,7 @@ const server = (page, name) =>
   page.locator('.server').filter({ has: page.locator('.server-name', { hasText: new RegExp(`^${name}$`) }) });
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Config' }).click();
+  await page.goto('/#settings/servers');
   await page.getByRole('heading', { name: 'Servers' }).waitFor();
 });
 
@@ -108,6 +107,11 @@ test('the local machine is not an editable server', async ({ page }) => {
 
 test.describe('proxmox', () => {
   const endpoint = page => page.locator('.endpoint').filter({ has: page.locator('.endpoint-name', { hasText: /^pve$/ }) });
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/#settings/proxmox');
+    await page.getByRole('heading', { name: 'Proxmox' }).waitFor();
+  });
 
   test('the token is reported as set and never sent to the page', async ({ page }) => {
     const pve = endpoint(page);

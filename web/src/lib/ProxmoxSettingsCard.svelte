@@ -2,7 +2,7 @@
   import { saveProxmox, StaleConfigError } from './api.js';
   import ReadOnlyHint from './ReadOnlyHint.svelte';
 
-  let { endpoints = [], revision = '', editable = false, onsaved, onreload } = $props();
+  let { endpoints = [], revision = '', editable = false, onsaved, onreload, ondirty } = $props();
 
   let edits = $state({});
   let clearing = $state({});
@@ -70,7 +70,7 @@
     stale = false;
     try {
       const result = await saveProxmox(revision, list);
-      onsaved?.(result.revision);
+      onsaved?.(result.revision, result);
       if (atSection) notice = { ok: true, text: done };
       else message = { [key]: { ok: true, text: done } };
       return true;
@@ -113,12 +113,20 @@
     if (added.token) endpoint.token = { value: added.token };
     if (await send('new', [endpoint], `Added ${added.name}.`, true)) added = null;
   }
+  // Whether anything here is typed and not saved, for the settings screen's
+  // leave-without-saving question.
+  const dirty = $derived(
+    endpoints.some(e => Object.keys(patchFor(e)).length > 1) ||
+      Boolean(added && (added.name || added.host || added.port || added.token_id || added.token))
+  );
+  $effect(() => {
+    ondirty?.(dirty);
+  });
 </script>
 
 <div class="card section">
   <div class="card-header">
-    <h2>Proxmox</h2>
-    <span class="sub">{endpoints.length}</span>
+    <span class="sub">{endpoints.length} {endpoints.length === 1 ? 'endpoint' : 'endpoints'}</span>
     {#if editable && !added}
       <button type="button" class="btn add end" onclick={() => (added = { name: '', host: '', port: '', token_id: '', token: '' })}>
         Add an endpoint

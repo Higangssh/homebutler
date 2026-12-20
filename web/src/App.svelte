@@ -19,7 +19,10 @@
   import AlertCard from './lib/AlertCard.svelte';
   import PortsCard from './lib/PortsCard.svelte';
   import WakeCard from './lib/WakeCard.svelte';
-  import ConfigCard from './lib/ConfigCard.svelte';
+  import Settings from './lib/settings/Settings.svelte';
+  import LeaveSheet from './lib/settings/LeaveSheet.svelte';
+  import { go, nav, startRouting } from './lib/nav.svelte.js';
+  import { hashFor, parseHash } from './lib/route.js';
   import ReportCard from './lib/ReportCard.svelte';
   import WatchCard from './lib/WatchCard.svelte';
   import AppsCard from './lib/AppsCard.svelte';
@@ -34,7 +37,7 @@
     { id: 'watch', label: 'Watch' },
     { id: 'apps', label: 'Apps' },
     { id: 'backup', label: 'Backup' },
-    { id: 'config', label: 'Config' },
+    { id: 'settings', label: 'Settings' },
   ];
 
   // On a phone the tabs scroll sideways. The one that was picked is brought
@@ -48,7 +51,10 @@
   let servers = $state([]);
   let selectedServer = $state('');
   let version = $state('dev');
-  let activeTab = $state('dashboard');
+  // The tab, and in Settings the section, come from the URL hash, so a
+  // reload or the browser's Back lands where the person was.
+  const route = $derived(parseHash(nav.hash));
+  const activeTab = $derived(route.tab);
 
   // 'checking' until one request has answered. Nothing that fetches is mounted
   // before then, so a dashboard that needs a token says so once instead of
@@ -60,7 +66,7 @@
   // action routes are not registered, so a button would 404 rather than 401 —
   // the screen cannot tell that apart from a missing feature by status code,
   // and finding out by calling is the wrong way round. /api/config already
-  // answers it, and reading the same flag the Config tab reads keeps there
+  // answers it, and reading the same flag the Settings tab reads keeps there
   // from being a second copy to disagree with.
   let canAct = $state(false);
 
@@ -115,13 +121,15 @@
     rejected = true;
   }
 
-  onMount(async () => {
+  onMount(() => {
+    const stopRouting = startRouting();
     // A token can stop being valid while the page is open — the server gets
     // restarted under a different one — so any 401 comes back here.
     onUnauthorized(() => {
       auth = 'token-required';
     });
-    if (await checkAuth()) await Promise.all([loadServers(), loadCapabilities()]);
+    checkAuth().then((ok) => ok && Promise.all([loadServers(), loadCapabilities()]));
+    return stopRouting;
   });
 </script>
 
@@ -143,7 +151,7 @@
             class="tab"
             class:active={activeTab === tab.id}
             aria-current={activeTab === tab.id ? 'page' : undefined}
-            onclick={() => (activeTab = tab.id)}
+            onclick={() => go(hashFor(tab.id))}
             use:reveal={activeTab === tab.id}
           >{tab.label}</button>
         {/each}
@@ -181,9 +189,11 @@
     {:else if activeTab === 'backup'}
       <BackupCard {canAct} />
     {:else}
-      <ConfigCard />
+      <Settings section={route.section} />
     {/if}
   </main>
+
+  <LeaveSheet />
 
   <footer>
     <span>homebutler {version} · powered by Go</span>
@@ -380,6 +390,19 @@
       flex: 1 1 0;
       display: flex;
       justify-content: flex-end;
+    }
+  }
+
+  /* Six tabs fit across a 390px phone at this size, so none is scrolled out
+     of sight on the phones most people have. A narrower screen still scrolls. */
+  @media (max-width: 430px) {
+    .tabs {
+      gap: 0;
+    }
+
+    .tab {
+      padding: 8px 6px;
+      font-size: 13px;
     }
   }
 
