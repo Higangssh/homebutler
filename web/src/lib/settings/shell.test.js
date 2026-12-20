@@ -134,7 +134,7 @@ describe('the section list', () => {
   // The follow-ups add their own rows. Until a section exists, its row does
   // not: a row that opens onto nothing is a promise the screen cannot keep.
   it('lists only the sections that exist, and no empty group', () => {
-    expect(SECTIONS.map((s) => s.id)).toEqual(['thresholds', 'notifications', 'chat', 'servers', 'wake', 'proxmox']);
+    expect(SECTIONS.map((s) => s.id)).toEqual(['thresholds', 'notifications', 'chat', 'servers', 'wake', 'proxmox', 'backup', 'certificates', 'images']);
     for (const s of SECTIONS) {
       expect(GROUPS.map((g) => g.id)).toContain(s.group);
       expect(typeof s.summary).toBe('function');

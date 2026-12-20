@@ -59,6 +59,10 @@ import WakeSection from './sections/Wake.svelte';
 import ProxmoxSection from './sections/Proxmox.svelte';
 import ChatSection from './sections/Chat.svelte';
 import { chatBadge, chatSummary } from './chat.js';
+import BackupSection from './sections/Backup.svelte';
+import CertificatesSection from './sections/Certificates.svelte';
+import ImageUpdatesSection from './sections/ImageUpdates.svelte';
+import { backupSummary, certificatesSummary, imageUpdatesSummary, insecureInUse } from './checks.js';
 
 export const GROUPS = [
   { id: 'alerts', title: 'Alerts & messages' },
@@ -154,7 +158,43 @@ export const SECTIONS = [
     keys: ['proxmox'],
     restarts: ['watch'],
     summary: (c) => names((c.proxmox ?? []).map((e) => e.name), 'Not set up'),
+    // Only where nothing is checked: insecure beside a pin or a CA file is
+    // overridden by them, and the section says so.
+    badge: (c) => ((c.proxmox ?? []).some(insecureInUse) ? { tone: 'warn', text: 'Certificate not checked' } : null),
     component: ProxmoxSection,
+  },
+  {
+    id: 'backup',
+    group: 'checks',
+    title: 'Backup',
+    lede: 'Where archives go and how many to keep.',
+    icon: 'archive',
+    keys: ['backup'],
+    restarts: [],
+    summary: (c) => backupSummary(c.backup),
+    component: BackupSection,
+  },
+  {
+    id: 'certificates',
+    group: 'checks',
+    title: 'Certificates',
+    lede: 'The hosts whose TLS certificate doctor reads, to warn before one expires.',
+    icon: 'shield',
+    keys: ['certificates'],
+    restarts: [],
+    summary: (c) => certificatesSummary(c),
+    component: CertificatesSection,
+  },
+  {
+    id: 'images',
+    group: 'checks',
+    title: 'Image update checks',
+    lede: 'Whether doctor asks the registries if a running image has a newer version.',
+    icon: 'refresh',
+    keys: ['doctor.image_updates'],
+    restarts: [],
+    summary: (c) => imageUpdatesSummary(c.doctor),
+    component: ImageUpdatesSection,
   },
 ];
 

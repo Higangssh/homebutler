@@ -49,11 +49,11 @@ test('the open section is in the address, so reload lands on it', async ({ page 
 test('the list has a row for each section and says what each holds', async ({ page }) => {
   await page.goto('/#settings');
   const links = rows(page).getByRole('link');
-  await expect(links).toHaveCount(6);
+  await expect(links).toHaveCount(9);
   await expect(rows(page).getByRole('link', { name: /Thresholds/ })).toContainText('Critical at 90% CPU, 85% memory, 90% disk');
   await expect(rows(page).getByRole('link', { name: /Servers/ })).toContainText('mac-mini, nas-box, raspberry-pi');
   await expect(rows(page).getByRole('link', { name: /Notifications/ })).toContainText('ntfy, Gotify');
-  await expect(page.getByText('Backups & checks')).toHaveCount(0);
+  await expect(rows(page).getByRole('link', { name: /Backup/ })).toContainText('~/.homebutler/backups · keeps 14 or 20GB');
 });
 
 test('the dock appears only once something changed, and sends only that', async ({ page }) => {

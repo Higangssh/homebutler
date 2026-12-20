@@ -27,6 +27,11 @@
     reasons = [],
     // How what was typed is compared with name; exact by default.
     same = (typed, name) => typed === name,
+    // What to call the thing typed back, when it is not a name: "the last 8
+    // characters". children is anything the person should read first, such
+    // as the server's reasons.
+    typeLabel = '',
+    children,
     onconfirm,
     oncancel,
   } = $props();
@@ -45,15 +50,16 @@
 <Sheet label={label || `Permanently remove ${name}`} {busy} {oncancel}>
   <form onsubmit={submit}>
     <h3 class="dialog-title">{title || `Remove ${name} for good?`}</h3>
-    <p class="dialog-body">{what}</p>
-    <p class="dialog-body final">{final}</p>
+    {#if what}<p class="dialog-body">{what}</p>{/if}
+    {#if final}<p class="dialog-body final">{final}</p>{/if}
     {#if reasons.length}
       <p class="said">homebutler asks first, because:</p>
       <ul class="reasons">
         {#each reasons as reason}<li>{reason}</li>{/each}
       </ul>
     {/if}
-    <label class="label typed" for="confirm-{name}">Type <strong>{name}</strong> to confirm</label>
+    {@render children?.()}
+    <label class="label typed" for="confirm-{name}">Type {typeLabel ? `${typeLabel} ` : ''}<strong>{name}</strong> to confirm</label>
     <!-- svelte-ignore a11y_autofocus -->
     <input
       id="confirm-{name}"
