@@ -134,7 +134,7 @@ describe('the section list', () => {
   // The follow-ups add their own rows. Until a section exists, its row does
   // not: a row that opens onto nothing is a promise the screen cannot keep.
   it('lists only the sections that exist, and no empty group', () => {
-    expect(SECTIONS.map((s) => s.id)).toEqual(['thresholds', 'notifications', 'servers', 'wake', 'proxmox']);
+    expect(SECTIONS.map((s) => s.id)).toEqual(['thresholds', 'notifications', 'chat', 'servers', 'wake', 'proxmox']);
     for (const s of SECTIONS) {
       expect(GROUPS.map((g) => g.id)).toContain(s.group);
       expect(typeof s.summary).toBe('function');
@@ -166,12 +166,14 @@ describe('the section list', () => {
     expect(sectionFor('notify.telegram.bot_token')).toBe('notifications');
     expect(sectionFor('alerts.cpu')).toBe('thresholds');
     expect(sectionFor('servers[1].host')).toBe('servers');
-    expect(sectionFor('chat.allowed_users')).toBeNull();
+    expect(sectionFor('chat.allowed_users')).toBe('chat');
   });
 });
 
 describe('the attention card', () => {
-  it('says each chat problem, linked to the section that fixes it', () => {
+  // A missing bot token is a Notifications key, but it is fixed from Chat,
+  // which sends the person to Notifications and brings them back.
+  it('says each chat problem, linked to Chat', () => {
     const items = attentionItems(
       {
         chat: {
@@ -186,8 +188,8 @@ describe('the attention card', () => {
       (key) => sectionFor(key)
     );
     expect(items.map((i) => [i.title, i.message, i.section])).toEqual([
-      ["Chat won't start", 'No bot token.', 'notifications'],
-      ["Chat won't start", 'Nobody may use it.', null],
+      ["Chat won't start", 'No bot token.', 'chat'],
+      ["Chat won't start", 'Nobody may use it.', 'chat'],
       ['The token crosses the network in the clear', 'Plain HTTP.', null],
     ]);
   });

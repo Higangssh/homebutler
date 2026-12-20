@@ -15,6 +15,8 @@
     <path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 20a2 2 0 0 0 4 0" />
   {:else if name === 'chat'}
     <path d="M4 5h16v11H9l-5 4z" />
+  {:else if name === 'user'}
+    <circle cx="12" cy="8" r="4" /><path d="M4 20a8 8 0 0 1 16 0" />
   {:else if name === 'servers'}
     <rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" />
   {:else if name === 'power'}

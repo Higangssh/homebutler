@@ -49,7 +49,7 @@ test('the open section is in the address, so reload lands on it', async ({ page 
 test('the list has a row for each section and says what each holds', async ({ page }) => {
   await page.goto('/#settings');
   const links = rows(page).getByRole('link');
-  await expect(links).toHaveCount(5);
+  await expect(links).toHaveCount(6);
   await expect(rows(page).getByRole('link', { name: /Thresholds/ })).toContainText('Critical at 90% CPU, 85% memory, 90% disk');
   await expect(rows(page).getByRole('link', { name: /Servers/ })).toContainText('mac-mini, nas-box, raspberry-pi');
   await expect(rows(page).getByRole('link', { name: /Notifications/ })).toContainText('ntfy, Gotify');
@@ -330,7 +330,7 @@ test('a chat problem is at the top of the list and links to the fix', async ({ p
   // One line while another section is open.
   await expect(page.getByText("Chat won't start")).toBeVisible();
   await page.getByRole('link', { name: 'Fix' }).click();
-  await expect(page).toHaveURL(/#settings\/notifications$/);
+  await expect(page).toHaveURL(/#settings\/chat$/);
   // Hidden while its own section is open.
   await expect(page.getByText("Chat won't start")).toHaveCount(0);
 });

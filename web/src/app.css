@@ -321,7 +321,10 @@ code.command {
   color: var(--card);
 }
 
+/* Hovered, it stays filled: the plain danger hover above would turn it pale
+   pink under white text. */
 .btn.solid.danger:hover:not(:disabled) {
+  background: var(--bad-text);
   filter: brightness(1.05);
 }
 

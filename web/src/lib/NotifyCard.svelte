@@ -95,7 +95,7 @@
     try {
       const result = await saveNotify(revision, { [channel]: patch });
       justSaved.add(channel);
-      onsaved?.(result.revision, result);
+      onsaved?.(result.revision, result, channel);
       message = { [channel]: { ok: true, text: done } };
       for (const key of Object.keys(clearing)) {
         if (key.startsWith(`${channel}.`)) clearing[key] = false;
