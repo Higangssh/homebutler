@@ -327,13 +327,13 @@ func (s *Server) applySave(w http.ResponseWriter, revision string, patch config.
 		writeError(w, http.StatusInternalServerError, "saved, but the file could not be read back")
 		return false
 	}
-	s.cfg.Store(reloaded)
-
 	next, err := config.ReadRevision(path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "saved, but the file could not be read back")
 		return false
 	}
+	s.cfg.Store(reloaded)
+	s.loadedRevision.Store(&next)
 
 	writeJSON(w, saveResponse{Saved: true, Revision: s.revisionToken(next), RestartNeeded: restart, Notices: notices})
 	return true

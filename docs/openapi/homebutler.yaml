@@ -2182,7 +2182,7 @@ paths:
         - Config
       operationId: getConfig
       summary: Get config
-      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds and rules, watch settings, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save.'
+      description: 'Returns the settings the dashboard shows: servers, Proxmox endpoints, alert thresholds and rules, watch settings, wake targets and notification channels. Secrets are never returned. A credential appears as a `set` flag, and a notification field that is not a secret appears with its `value`. When the server has a token, the response carries a `revision` to send back with a save, and the values are read from the config file as it is now, so they always match that revision. A file that does not load as it stands gets no `revision`.'
       x-protection: none
       responses:
         '200':
@@ -3042,6 +3042,14 @@ components:
         error:
           type: string
           description: A sentence that says what went wrong.
+        confirm_reasons:
+          type: array
+          items:
+            type: string
+          description: >-
+            Only on a settings save refused because it needs `confirm: true`.
+            The same reasons the `error` sentence joins with `; `, as a list, so
+            a reason that quotes a path or URL containing `; ` stays whole.
     CPUInfo:
       type: object
       required:

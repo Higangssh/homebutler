@@ -70,6 +70,10 @@ type Server struct {
 	serverMu     sync.RWMutex
 	serverCache  map[string]serverSnapshot
 
+	// loadedRevision is the revision of the file cfg was loaded from, when
+	// that is known, so GET /api/config can tell a file edited by hand since.
+	loadedRevision atomic.Pointer[config.Revision]
+
 	// The demo's backup folder, held in memory so an archive created from the
 	// dashboard is in the list that follows. See demo_backup.go.
 	// backupJob is the backup create, drill or restore running now, if
@@ -761,7 +765,7 @@ func (s *Server) handleWakeSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := s.config()
+	cfg, revision := s.configForEditing()
 	servers := make([]map[string]any, len(cfg.Servers))
 	for i, srv := range cfg.Servers {
 		auth := srv.AuthMode
@@ -856,13 +860,57 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	// made in an editor meanwhile is not silently overwritten. A dashboard
 	// that cannot write has nothing to send it back with, so it does not get
 	// one — a digest of the file is not something to hand out for no reason.
-	if editable {
-		if rev, err := config.ReadRevision(cfg.Path); err == nil {
-			body["revision"] = s.revisionToken(rev)
-		}
+	if editable && revision != "" {
+		body["revision"] = revision
 	}
 
 	writeJSON(w, body)
+}
+
+// configForEditing is the config GET /api/config answers with, and the
+// revision that describes it.
+//
+// The two have to be of the same file. serve holds the config it loaded at
+// start (or after its own last save), while the revision is read from disk;
+// a file edited by hand in between used to come back as the old values with
+// the new revision, so the page's next save went through the staleness check
+// and wrote its old view over the hand edit. When the file has moved on, it
+// is read again here, under the same lock a save takes.
+//
+// A file that cannot be loaded as it stands (broken YAML mid-edit, open
+// permissions) gets no revision: the page shows what serve last loaded and
+// cannot save over a file it has not seen.
+func (s *Server) configForEditing() (*config.Config, string) {
+	cfg := s.config()
+	if s.token == "" || cfg.Path == "" {
+		return cfg, ""
+	}
+
+	saveMu.Lock()
+	defer saveMu.Unlock()
+
+	cfg = s.config()
+	before, err := config.ReadRevision(cfg.Path)
+	if err != nil || !before.Exists() {
+		return cfg, ""
+	}
+	if loaded := s.loadedRevision.Load(); loaded != nil && *loaded == before {
+		return cfg, s.revisionToken(before)
+	}
+
+	fresh, err := config.Load(cfg.Path)
+	if err != nil {
+		return cfg, ""
+	}
+	after, err := config.ReadRevision(cfg.Path)
+	if err != nil || after != before {
+		// Written to again while it was being read: neither copy can be
+		// trusted to match a revision, so none is handed out this time.
+		return cfg, ""
+	}
+	s.cfg.Store(fresh)
+	s.loadedRevision.Store(&before)
+	return fresh, s.revisionToken(before)
 }
 
 // watchService is what doctor checks and the dashboard now shows: whether a

@@ -234,7 +234,7 @@ func (s *Server) demoSaveBackup(w http.ResponseWriter, r *http.Request) {
 	// The demo folder has retention on, so moving it needs the confirm a
 	// real one would.
 	if req.Dir != nil && !req.Confirm && req.Revision == demoRevision {
-		writeError(w, http.StatusBadRequest, "backup.dir: retention is on, so the next backup deletes the oldest archives in the new folder. Send confirm=true to say that is what you meant")
+		writeConfirmNeeded(w, []string{"backup.dir: retention is on, so the next backup deletes the oldest archives in the new folder"})
 		return
 	}
 	s.demoValidate(w, req.Revision, config.Patch{Backup: req.patch()})

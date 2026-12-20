@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/hmac"
+	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
@@ -46,8 +47,21 @@ func (s *Server) confirmAgainstDisk(w http.ResponseWriter, revision string, conf
 	}
 	reasons = check(&onDisk)
 	if len(reasons) > 0 && !confirm {
-		writeError(w, http.StatusBadRequest, strings.Join(reasons, "; ")+". Send confirm=true to say that is what you meant")
+		writeConfirmNeeded(w, reasons)
 		return nil, false
 	}
 	return reasons, true
+}
+
+// writeConfirmNeeded refuses a save that needs confirm=true. The sentence is
+// the reasons joined with "; ", as it always was; confirm_reasons carries the
+// same reasons as a list, because a reason can quote a path or a URL that has
+// "; " in it, and splitting the sentence back apart would cut it in two.
+func writeConfirmNeeded(w http.ResponseWriter, reasons []string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error":           strings.Join(reasons, "; ") + ". Send confirm=true to say that is what you meant",
+		"confirm_reasons": reasons,
+	})
 }
