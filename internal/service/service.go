@@ -325,6 +325,105 @@ func Running(kind Kind, u Unit) (running bool, since time.Time, known bool) {
 	return false, time.Time{}, false
 }
 
+// State is what the supervisor says about a unit, for the dashboard's
+// question of whether a running watch has read the last save.
+type State struct {
+	Running bool
+	// Since is when the running unit started. Zero when it is not running or
+	// the supervisor did not say.
+	Since time.Time
+	// Precise is true when Since carries microseconds. When it does not, a
+	// change in the same second as the start cannot be ordered against it.
+	Precise bool
+	// Known is false when the supervisor could not be asked at all.
+	Known bool
+}
+
+// Started is Running with as exact a start time as the supervisor gives, and
+// one under launchd as well. It is kept apart from Running so watch list
+// prints what it always has.
+func Started(kind Kind, u Unit) State {
+	switch kind {
+	case Systemd:
+		// us+utc (systemd 248+) is the one form with microseconds and no
+		// zone abbreviation to misread. Older systemd falls back to Running,
+		// whose times are whole seconds.
+		name := u.Label + ".service"
+		out, err := exec.Command("systemctl", "--user", "show", name, "--timestamp=us+utc", "--property=ActiveState,ActiveEnterTimestamp").Output()
+		if err == nil {
+			if st, ok := parseRunningPrecise(string(out)); ok {
+				return st
+			}
+		}
+		running, since, known := Running(kind, u)
+		if !running {
+			since = time.Time{}
+		}
+		return State{Running: running, Since: since, Known: known}
+	case Launchd:
+		out, err := exec.Command("launchctl", "print", "gui/"+fmt.Sprint(os.Getuid())+"/"+u.Label).Output()
+		if err != nil {
+			return State{Known: true} // not loaded
+		}
+		running, pid := parseLaunchdPrint(string(out))
+		if !running || pid <= 0 {
+			return State{Running: running, Known: true}
+		}
+		// launchctl names the pid but not when it started; the kernel does,
+		// to the microsecond and with no locale or zone in the way.
+		since := processStart(pid)
+		return State{Running: true, Since: since, Precise: !since.IsZero(), Known: true}
+	}
+	return State{}
+}
+
+// parseLaunchdPrint reads the service's own state and pid. Only the first,
+// tab-indented level is the service: nested blocks have states of their own.
+func parseLaunchdPrint(out string) (running bool, pid int) {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "\t\t") {
+			continue
+		}
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "state = "); ok {
+			running = v == "running"
+		}
+		if v, ok := strings.CutPrefix(line, "pid = "); ok {
+			pid, _ = strconv.Atoi(v)
+		}
+	}
+	return running, pid
+}
+
+// parseRunningPrecise reads systemctl show with --timestamp=us+utc. ok is
+// false when the output is not in that form, so the caller can fall back.
+func parseRunningPrecise(show string) (State, bool) {
+	var state, stamp string
+	for _, line := range strings.Split(show, "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "ActiveState="); ok {
+			state = v
+		}
+		if v, ok := strings.CutPrefix(line, "ActiveEnterTimestamp="); ok {
+			stamp = v
+		}
+	}
+	if state == "" {
+		return State{}, false
+	}
+	if state != "active" {
+		return State{Known: true}, true
+	}
+	if !strings.HasSuffix(stamp, " UTC") {
+		return State{}, false
+	}
+	since, err := time.Parse("Mon 2006-01-02 15:04:05.000000 MST", stamp)
+	if err != nil {
+		return State{}, false
+	}
+	return State{Running: true, Since: since, Precise: true, Known: true}, true
+}
+
 func parseRunning(show string) (bool, time.Time, bool) {
 	var state string
 	var since time.Time

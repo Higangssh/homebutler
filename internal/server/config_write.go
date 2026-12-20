@@ -307,7 +307,9 @@ func (s *Server) applySave(w http.ResponseWriter, revision string, patch config.
 		return false
 	}
 
-	switch err := config.Save(path, rev, patch); {
+	before, _ := readFileState(path)
+	written, err := config.SaveRevision(path, rev, patch)
+	switch {
 	case err == nil:
 	case errors.Is(err, config.ErrStale):
 		writeError(w, http.StatusConflict, "the config file changed on disk since this page loaded it; reload before saving")
@@ -319,6 +321,9 @@ func (s *Server) applySave(w http.ResponseWriter, revision string, patch config.
 		writeError(w, http.StatusBadRequest, err.Error())
 		return false
 	}
+
+	afterMtime, _ := fileTimes(path)
+	s.restarts.saved(before, written.String(), afterMtime, needsWatchRestart(restart))
 
 	// serve owns the file it just wrote, so it reads it back rather than
 	// carrying a copy that no longer matches.

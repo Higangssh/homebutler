@@ -342,6 +342,7 @@ func (s *Server) demoConfig(w http.ResponseWriter, r *http.Request) {
 		// editing surface is the one being exercised.
 		"editable":          editable,
 		"transport_warning": s.transportWarning(),
+		"restart_pending":   s.restartPending(""),
 	}
 	if editable {
 		body["revision"] = demoRevision

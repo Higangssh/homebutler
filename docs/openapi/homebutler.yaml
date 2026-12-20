@@ -966,8 +966,10 @@ paths:
                     unit: flaky
                     added_at: '2026-10-25T11:58:28.036439838-07:00'
                 service:
-                  installed: false
+                  installed: true
                   unit: /home/you/.config/systemd/user/dev.homebutler.watch.service
+                  running: true
+                  since: '2026-12-19T08:00:00Z'
                 retention:
                   kept: 0
                   max: 200
@@ -2288,6 +2290,7 @@ paths:
                     port: 0
                     user: admin
                 transport_warning: ''
+                restart_pending: false
                 watch:
                   notify:
                     enabled: true
@@ -3781,6 +3784,13 @@ components:
             unit:
               type: string
               description: The path of the unit file.
+            running:
+              type: [boolean, 'null']
+              description: '`true` when systemd or launchd says the service is running. `null` when no unit is installed or the supervisor could not be asked, as on Windows.'
+            since:
+              type: [string, 'null']
+              format: date-time
+              description: 'When the running service started, in UTC. systemd 248 and later and launchd give it to the microsecond; an older systemd gives whole seconds. Under launchd it is the start time of the process launchd names. `null` when the service is not running or the start time is unknown.'
         retention:
           type: object
           required:
@@ -4989,6 +4999,20 @@ components:
         transport_warning:
           type: string
           description: A warning when the token travels over plain HTTP on a public address. Empty otherwise.
+        restart_pending:
+          type: [boolean, 'null']
+          description: |-
+            Whether the running watch service started before the last change to this file that it has to restart for, so a save that answered `restart_needed` is not live yet.
+
+            What counts as a change: a save from this server that answered `restart_needed`, and anything else in the file, because nothing says what it changed: an edit, a copy put in place, a save made before this server last started, and this server's own content put back after an edit. A save that answered no `restart_needed` (wake targets, backup, doctor) does not count. The file is this server's own write while it holds what this server wrote and keeps the modification time it had then, so a `chmod` of it does not count. The time of any other change is the later of the file's modification and status-change times when this server first reads it, so a copy that keeps its old modification time (`cp -p`, `rsync -a`, Syncthing) still counts, and a `chmod`, hard link or extended attribute after that does not move it.
+
+            The start time is compared to the microsecond under systemd 248 and later and launchd. With an older systemd it is whole seconds, and a change in the same second as the start counts as pending.
+
+            It can be wrong both ways. A save that needed no restart reads `true` after this server restarts, until watch restarts, and so does a `chmod` made after watch restarted but before this server first read the file. A config file that is a symlink re-pointed at an older file, a `cp -p` copy of an earlier version of the file restored over a later edit, or an outside change in the same microsecond as the start, can read `false` while the change is not live.
+
+            `null` when the server cannot tell: no watch service installed, one that is not running, a supervisor that gave no start time, Windows, or a config file other than `~/.config/homebutler/config.yaml`, which is the one the service reads. The dashboard then keeps its own note of the save.
+
+            In demo mode it is always `null`: the demo shows no watch service installed.
         revision:
           type: string
           description: Send this back with a save. Present only when `editable` is `true` and the config file exists and loads; absent when there is no config file, or when it doesn't load as it stands (see `load_error`). It is valid until the file changes or the server restarts.
