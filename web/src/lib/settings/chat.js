@@ -25,54 +25,94 @@ export const LOCAL_CHOICES = [
   { id: 'no', value: false, label: 'No' },
 ];
 
-// ipv4 reads a dotted quad, or null.
-function ipv4(host) {
-  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!m) return null;
-  const parts = m.slice(1).map(Number);
-  return parts.every((n) => n <= 255) ? parts : null;
+// ipv4 reads a dotted quad the way Go's net.ParseIP does: four decimal
+// octets, none above 255 and none with a leading zero. What a browser also
+// takes for an address (127.1, 0x7f.0.0.1, 2130706433) is not one to Go, so
+// it is not one here either.
+function ipv4(text) {
+  const parts = text.split('.');
+  if (parts.length !== 4) return null;
+  const out = [];
+  for (const p of parts) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(p)) return null;
+    const n = Number(p);
+    if (n > 255) return null;
+    out.push(n);
+  }
+  return out;
 }
 
-// isLocalAddress is config.LocalAddress: localhost, or a loopback, private
-// or link-local IP address. Any other host name is not local, because what
-// it resolves to can change after this was decided.
-export function isLocalAddress(raw) {
-  let url;
-  try {
-    url = new URL(String(raw || ''));
-  } catch {
-    return false;
+// ipv6 reads an IPv6 address as 16 bytes, or null: hex groups of one to
+// four digits, at most one "::", and an optional dotted quad at the end. No
+// zone: Go's ParseIP refuses one.
+function ipv6(text) {
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const groups = (half) => (half === '' ? [] : half.split(':'));
+  const read = (list, last) => {
+    const out = [];
+    for (const [i, g] of list.entries()) {
+      if (last && i === list.length - 1 && g.includes('.')) {
+        const v4 = ipv4(g);
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else if (/^[0-9a-f]{1,4}$/i.test(g)) {
+        out.push(parseInt(g, 16));
+      } else {
+        return null;
+      }
+    }
+    return out;
+  };
+  const head = read(groups(halves[0]), halves.length === 1);
+  const tail = halves.length === 2 ? read(groups(halves[1]), true) : [];
+  if (!head || !tail) return null;
+  let words;
+  if (halves.length === 1) {
+    if (head.length !== 8) return null;
+    words = head;
+  } else {
+    const fill = 8 - head.length - tail.length;
+    if (fill < 1) return null;
+    words = [...head, ...Array(fill).fill(0), ...tail];
   }
-  let host = url.hostname.toLowerCase();
-  if (!host) return false;
-  if (host === 'localhost') return true;
-  const v4 = ipv4(host);
-  if (v4) {
-    const [a, b] = v4;
-    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-  }
-  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
-  if (!host.includes(':')) return false;
-  if (host === '::1') return true;
+  return words.flatMap((w) => [w >> 8, w & 255]);
+}
+
+function localV4([a, b]) {
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+function localV6(bytes) {
+  const zero = (from, to) => bytes.slice(from, to).every((x) => x === 0);
   // An IPv4-mapped address is judged as the IPv4 address it carries.
-  const mapped = host.match(/^::ffff:(.+)$/);
-  if (mapped) {
-    const inner = mapped[1].includes('.') ? mapped[1] : hexPair(mapped[1]);
-    return inner ? isLocalAddress(`http://${inner}/`) : false;
-  }
-  const first = parseInt(host.split(':')[0] || '0', 16);
+  if (zero(0, 10) && bytes[10] === 255 && bytes[11] === 255) return localV4(bytes.slice(12));
+  if (zero(0, 15) && bytes[15] === 1) return true;
   // fc00::/7 is private, fe80::/10 link-local.
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  return (bytes[0] & 0xfe) === 0xfc || (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80);
 }
 
-// hexPair turns the "7f00:1" a URL parser writes for ::ffff:127.0.0.1 back
-// into a dotted quad.
-function hexPair(text) {
-  const parts = text.split(':');
-  if (parts.length !== 2) return null;
-  const [hi, lo] = parts.map((p) => parseInt(p, 16));
-  if (Number.isNaN(hi) || Number.isNaN(lo)) return null;
-  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+// The host of a URL as written, split where Go's url.Parse splits it, with
+// none of the normalising a browser's URL parser does.
+const URL_SHAPE = /^(?:[a-z][a-z0-9+.-]*:)?\/\/(?:[^/?#]*@)?(\[[^\]/?#]*\]|[^/?#:[\]]*)(?::[0-9]*)?(?:[/?#].*)?$/i;
+
+// isLocalAddress is config.LocalAddress for an address typed into the form:
+// localhost, or a loopback, private or link-local IP address written the one
+// way Go reads it. Any other host is not local, because what it resolves to
+// can change after this was decided. Whatever Go might read differently from
+// a browser counts as hosted here; once saved, the section shows what the
+// server decided.
+export function isLocalAddress(raw) {
+  const m = String(raw ?? '').match(URL_SHAPE);
+  if (!m || !m[1]) return false;
+  const host = m[1];
+  if (host.startsWith('[')) {
+    const bytes = ipv6(host.slice(1, -1));
+    return bytes ? localV6(bytes) : false;
+  }
+  if (host.toLowerCase() === 'localhost') return true;
+  const v4 = ipv4(host);
+  return v4 ? localV4(v4) : false;
 }
 
 // isLocalModel is ChatModelConfig.IsLocal: local when it is set, otherwise
@@ -220,35 +260,83 @@ export function chatBody(changes) {
   return body;
 }
 
-// keyMustResend says the saved api_key has to be typed again before this can
-// be sent: the server refuses to carry a saved key to a new provider or
-// address by itself (config.checkChatDestination).
-export function keyMustResend(keySet, base, draft) {
+// destinationMoved says the draft sends the model to a provider or address
+// the file does not have, while a key is saved there. The server refuses to
+// carry that key along by itself (config.checkChatDestination), so the form
+// asks for it, or for its removal, before anything is sent.
+export function destinationMoved(keySet, base, draft) {
   if (!keySet || draft['chat.model.remove']) return false;
-  if (draft['chat.model.api_key']) return false;
   return draft['chat.model.provider'] !== base['chat.model.provider'] || draft['chat.model.base_url'] !== base['chat.model.base_url'];
 }
 
-// typedConfirm is the ConfirmByName props for a save that lets someone new in
-// while max_risk is above read, or null for the plain sheet.
-export function typedConfirm(changes, reasons, base, maxRisk) {
-  if (!('chat.allowed_users' in changes)) return null;
-  const added = newUsers(base['chat.allowed_users'], changes['chat.allowed_users']);
-  if (!added.length) return null;
+// keyRequired is whether the key box has to be filled before a save: the
+// destination moved and the key is neither typed again nor being removed.
+export function keyRequired(keySet, base, draft) {
+  const key = draft['chat.model.api_key'];
+  return destinationMoved(keySet, base, draft) && !key?.value && !key?.clear;
+}
+
+// shownLocal is whether the model counts as local, as the section says it.
+// Untouched, it is the server's own answer (model.is_local). Edited, it is
+// worked out here, and only an address written the way Go reads one can make
+// it local; the server says what it decided once the change is saved.
+export function shownLocal(model, base, draft) {
+  const keys = ['chat.model.provider', 'chat.model.base_url', 'chat.model.local'];
+  if (model && keys.every((k) => draft[k] === base[k])) return Boolean(model.is_local);
+  return isLocalModel({
+    provider: draft['chat.model.provider'],
+    base_url: draft['chat.model.base_url'],
+    local: draft['chat.model.local'],
+  });
+}
+
+// sameIDs compares what was typed with the IDs asked about: the same IDs,
+// in any order, with any spaces.
+export function sameIDs(typed, name) {
+  const ids = (text) =>
+    String(text ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .sort();
+  const a = ids(typed);
+  const b = ids(name);
+  return a.length > 0 && a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+const USER_REASON = /^chat\.allowed_users: Telegram user (\d+) can then use the chat, up to max_risk (\S+)/;
+
+// typedConfirm is the ConfirmByName props for a save the server says lets
+// someone new in while max_risk is above read, or null for the plain sheet.
+// It goes by the server's reasons, not by comparing lists here: the server
+// judges against the file on disk, and its IDs are as written, never
+// rounded to what a JavaScript number can hold.
+export function typedConfirm(reasons, fallbackRisk) {
+  const users = (reasons ?? []).map((r) => r.match(USER_REASON)).filter(Boolean);
+  if (!users.length) return null;
+  const maxRisk = users[0][2] || fallbackRisk;
   if (!maxRisk || maxRisk === 'read') return null;
+  const added = users.map((m) => m[1]);
   const name = added.join(',');
-  const who = added.length === 1 ? String(added[0]) : 'each of them';
-  const title =
-    added.length === 1 ? `Let ${added[0]} change things on this machine?` : `Let ${added.length} people change things on this machine?`;
+  const one = added.length === 1;
+  const title = one ? `Let ${added[0]} change things on this machine?` : `Let ${added.length} people change things on this machine?`;
   return {
     name,
     title,
     label: title,
     what: `This chat's max_risk is ${maxRisk}. ${ID_ADVICE}`,
-    final: riskWords(maxRisk, who.charAt(0).toUpperCase() + who.slice(1)),
+    final: riskWords(maxRisk, one ? added[0] : 'Each of them'),
     reasons,
+    same: sameIDs,
     keepLabel: "Don't add",
     confirmLabel: 'Add and save',
     busyLabel: 'Saving…',
   };
+}
+
+// unsafeIDs are IDs in the file a JavaScript number cannot hold exactly.
+// GET /api/config sends them as JSON numbers, so they arrive rounded, and a
+// list saved from here would write the rounded ID back.
+export function unsafeIDs(list) {
+  return (list ?? []).filter((id) => !Number.isSafeInteger(id));
 }

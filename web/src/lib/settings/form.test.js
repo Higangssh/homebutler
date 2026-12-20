@@ -90,6 +90,30 @@ describe('SectionForm', () => {
     expect(form.changed).toEqual(['alerts.memory']);
   });
 
+  // "Saved" shows as soon as the PUT answers, while the config is still
+  // being read again; a switch flipped in that moment was lost.
+  it('keeps what was typed while the config was read again after the save', async () => {
+    const { form, ctx } = setup({ after: { ...START, revision: 'r2', alerts: { cpu: 70, memory: 85 } } });
+    let reread;
+    ctx.saved = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          reread = () => {
+            ctx.config = { ...START, revision: 'r2', alerts: { cpu: 70, memory: 85 } };
+            resolve(true);
+          };
+        })
+    );
+    form.set('alerts.cpu', 70);
+    const saving = form.save();
+    await vi.waitFor(() => expect(reread).toBeTypeOf('function'));
+    form.set('alerts.memory', 60);
+    reread();
+    await saving;
+    expect(form.draft).toEqual({ 'alerts.cpu': 70, 'alerts.memory': 60 });
+    expect(form.changed).toEqual(['alerts.memory']);
+  });
+
   it('says no answer came back, and keeps the edits, when the request got none', async () => {
     const { form } = setup({ send: vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))) });
     form.set('alerts.cpu', 75);

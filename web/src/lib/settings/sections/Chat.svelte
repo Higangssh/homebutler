@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { saveChat } from '../../api.js';
-  import { go } from '../../nav.svelte.js';
+  import { go, nav } from '../../nav.svelte.js';
   import { hashFor } from '../../route.js';
   import Field from '../Field.svelte';
   import ResultBanner from '../ResultBanner.svelte';
@@ -18,12 +18,14 @@
     PROVIDERS,
     chatBody,
     chatValues,
-    isLocalModel,
-    keyMustResend,
+    destinationMoved,
+    keyRequired,
     localWords,
     parseUserID,
     riskWords,
+    shownLocal as localFor,
     typedConfirm,
+    unsafeIDs,
   } from '../chat.js';
 
   // The Telegram chat: who may use it, the model that answers in plain
@@ -41,7 +43,7 @@
     ctx,
     values: chatValues,
     send: (changes, { revision, confirm }) => saveChat(revision, chatBody(changes), confirm),
-    typed: (changes, reasons) => typedConfirm(changes, reasons, form.base, ctx.config.chat?.max_risk),
+    typed: (_changes, reasons) => typedConfirm(reasons, ctx.config.chat?.max_risk),
   });
 
   const chat = $derived(ctx.config.chat ?? {});
@@ -57,9 +59,17 @@
   const hasModel = $derived(Boolean(model) || adding);
   const provider = $derived(d['chat.model.provider']);
   const hosted = $derived(provider === 'anthropic' || provider === 'openai');
-  const local = $derived(isLocalModel({ provider, base_url: d['chat.model.base_url'], local: d['chat.model.local'] }));
-  const mustResend = $derived(keyMustResend(keySet, form.base, d));
+  const local = $derived(localFor(model, form.base, d));
+  // The provider or address moved while a key is saved: the key is asked for
+  // again, or removed, before anything is sent. The box stays on screen for
+  // as long as that is true, typed in or not.
+  const moved = $derived(destinationMoved(keySet, form.base, d));
+  const required = $derived(keyRequired(keySet, form.base, d));
   const clearing = $derived(Boolean(d[KEY]?.clear));
+  // IDs in the file a JavaScript number cannot hold arrive rounded, so the
+  // list is not edited from here while it has one.
+  const unsafe = $derived(unsafeIDs(chat.allowed_users));
+  const usersEditable = $derived(ctx.editable && unsafe.length === 0);
 
   onMount(() => {
     // Back from Notifications, or never left: no trip is under way.
@@ -112,6 +122,7 @@
 
   function typeKey(value) {
     keyText = value;
+    keyDropped = false;
     form.set(KEY, value === '' ? undefined : { value });
   }
 
@@ -130,6 +141,26 @@
     form.set(KEY, undefined);
   }
 
+  // A key typed for one provider and address is not sent to another. When
+  // the file's provider or address changes under a typed key (the config
+  // was changed on disk and read again with the edits kept), the key is
+  // dropped and the section says so.
+  let keyDropped = $state(false);
+  let lastDestination = $state(destinationOf(form.base));
+  function destinationOf(base) {
+    return `${base['chat.model.provider']}\u0000${base['chat.model.base_url']}`;
+  }
+  $effect(() => {
+    const now = destinationOf(form.base);
+    if (now === lastDestination) return;
+    lastDestination = now;
+    if (form.draft[KEY]?.value) {
+      form.set(KEY, undefined);
+      keyText = '';
+      keyDropped = true;
+    }
+  });
+
   // A discard or a save puts the draft back; the box follows it.
   $effect(() => {
     if (d[KEY] === undefined && keyText !== '') keyText = '';
@@ -139,6 +170,31 @@
   });
 
   const MODEL_KEYS = ['chat.model.provider', 'chat.model.model', 'chat.model.base_url', 'chat.model.local', KEY];
+
+  // A model name belongs to its provider. Moving to another provider clears
+  // the name the file has, so the form asks for one that provider knows;
+  // moving back puts it back.
+  function pickProvider(id) {
+    const baseProvider = form.base['chat.model.provider'];
+    const baseModel = form.base['chat.model.model'];
+    form.set('chat.model.provider', id);
+    if (!model) return;
+    if (id !== baseProvider && d['chat.model.model'] === baseModel) form.set('chat.model.model', '');
+    else if (id === baseProvider && d['chat.model.model'] === '') form.set('chat.model.model', baseModel);
+  }
+
+  // Arrow keys move between the options of a radio group, as they do
+  // between radio buttons, and pick the one they land on.
+  function arrows(event, list, current, pick) {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const at = list.findIndex((x) => x === current);
+    const next = list[(at + step + list.length) % list.length];
+    pick(next);
+    const group = event.currentTarget;
+    queueMicrotask(() => group.querySelector('[aria-checked="true"]')?.focus());
+  }
 
   function addModel() {
     form.set('chat.model.provider', 'anthropic');
@@ -159,10 +215,22 @@
     form.set(REMOVE, undefined);
   }
 
+  // The trip to Notifications is armed before going, since Notifications
+  // reads it as it opens. When going asks about unsaved changes first and
+  // the answer is to stay, the trip is called off.
+  const TRIP = hashFor('settings', 'notifications');
+  let tripAsked = $state(false);
   function addToken() {
     startHandoff({ from: section.id, fromTitle: section.title, to: 'notifications', channel: 'telegram' });
-    go(hashFor('settings', 'notifications'));
+    go(TRIP);
+    if (nav.asking === TRIP) tripAsked = true;
   }
+  $effect(() => {
+    if (!tripAsked || nav.asking !== null) return;
+    tripAsked = false;
+    // Leaving sets the address at once; staying leaves it where it was.
+    if (location.hash !== TRIP) endHandoff();
+  });
 
   // The plain confirm sheet, worded for what is being asked about. The
   // typed tier (someone new while max_risk is above read) is typedConfirm.
@@ -196,7 +264,7 @@
 
   const providerName = (id) => PROVIDERS.find((p) => p.id === id)?.label ?? id ?? '';
   const localLabel = (v) => LOCAL_CHOICES.find((c) => c.value === v)?.label ?? 'Automatic';
-  const shownLocal = (v) => (v === null || v === undefined ? 'Automatic' : localLabel(v));
+  const shownLocalChoice = (v) => (v === null || v === undefined ? 'Automatic' : localLabel(v));
 
   function submit(event) {
     event.preventDefault();
@@ -262,8 +330,11 @@
       {form}
       name={USERS}
       label="Who can use it"
-      readonly={!ctx.editable}
+      readonly={!usersEditable}
       display={(chat.allowed_users ?? []).join(', ') || 'Nobody'}
+      hint={ctx.editable && unsafe.length
+        ? 'An ID in the file is longer than this page can hold exactly, so the list is changed in config.yaml, not here.'
+        : ''}
       show={(v) => (v ?? []).join(', ') || 'nobody'}
     >
       {#snippet children(id)}
@@ -329,7 +400,7 @@
         {#if model.base_url || model.provider === 'openai-compatible'}
           <Field label="Address" readonly display={model.base_url || 'Not set'} />
         {/if}
-        <Field label="On your network?" readonly display={shownLocal(model.local)} />
+        <Field label="On your network?" readonly display={shownLocalChoice(model.local)} />
         <Field label="API key" readonly display={model.api_key_set ? 'Saved' : 'Not set'} />
         <p class="hint">{localWords(model.is_local)}</p>
       {:else}
@@ -344,15 +415,22 @@
       <p class="plain">No model, so the chat answers commands only. With one, it answers questions in plain words by calling homebutler's tools, and a change it suggests still waits for Approve.</p>
       <button type="button" class="btn add self-start" onclick={addModel}>Add a model</button>
     {:else}
-      <div class="opts" role="radiogroup" aria-label="Who runs the model">
+      <div
+        class="opts"
+        role="radiogroup"
+        aria-label="Who runs the model"
+        tabindex="-1"
+        onkeydown={(e) => arrows(e, PROVIDERS.map((p) => p.id), provider, pickProvider)}
+      >
         {#each PROVIDERS as p (p.id)}
           <button
             type="button"
             role="radio"
             aria-checked={provider === p.id}
+            tabindex={provider === p.id || (!PROVIDERS.some((x) => x.id === provider) && p.id === PROVIDERS[0].id) ? 0 : -1}
             class="opt"
             class:on={provider === p.id}
-            onclick={() => form.set('chat.model.provider', p.id)}
+            onclick={() => pickProvider(p.id)}
           >
             <span class="radio" aria-hidden="true"></span>
             <span class="opt-text">
@@ -367,7 +445,14 @@
       </div>
       {#if form.fieldErrors['chat.model.provider']}<p class="field-error" role="alert">{form.fieldErrors['chat.model.provider']}</p>{/if}
 
-      <Field {form} name="chat.model.model" label="Model name">
+      <Field
+        {form}
+        name="chat.model.model"
+        label="Model name"
+        hint={model && form.isChanged('chat.model.provider') && d['chat.model.model'] === ''
+          ? `${form.base['chat.model.model']} was a name ${providerName(form.base['chat.model.provider'])} knows. Name the model ${providerName(provider)} should answer with.`
+          : ''}
+      >
         {#snippet children(id)}
           <input
             {id}
@@ -405,13 +490,20 @@
         {/snippet}
       </Field>
 
-      <Field {form} name="chat.model.local" label="On your network?" show={shownLocal}>
+      <Field {form} name="chat.model.local" label="On your network?" show={shownLocalChoice}>
         {#snippet children()}
-          <span class="units" role="radiogroup" aria-label="On your network?">
+          <span
+            class="units"
+            role="radiogroup"
+            aria-label="On your network?"
+            tabindex="-1"
+            onkeydown={(e) => arrows(e, LOCAL_CHOICES.map((c) => c.value), d['chat.model.local'], (v) => form.set('chat.model.local', v))}
+          >
             {#each LOCAL_CHOICES as c (c.id)}
               <button
                 type="button"
                 role="radio"
+                tabindex={d['chat.model.local'] === c.value ? 0 : -1}
                 aria-checked={d['chat.model.local'] === c.value}
                 class:on={d['chat.model.local'] === c.value}
                 onclick={() => form.set('chat.model.local', c.value)}
@@ -432,7 +524,7 @@
               <span class="pill warn">Removed when you save</span>
               <button type="button" class="btn" onclick={keepKey}>Keep the key</button>
             </div>
-          {:else if keySet && !replacing && !mustResend}
+          {:else if keySet && !replacing && !moved}
             <div class="key-row">
               <span class="pill ok"><SettingsIcon name="check" size={14} />Saved</span>
               <button type="button" class="btn" onclick={() => (replacing = true)}>Replace</button>
@@ -440,7 +532,7 @@
             </div>
             <p class="hint">The key is never shown. Replace and Remove wait for Save like any other change.</p>
           {:else}
-            {#if mustResend}
+            {#if moved}
               <div class="key-row">
                 <span class="pill warn">Must be sent again</span>
               </div>
@@ -453,20 +545,20 @@
                 type="password"
                 autocomplete="new-password"
                 spellcheck="false"
-                required={mustResend}
+                {required}
                 autofocus={replacing}
                 placeholder={keySet ? 'The new key' : 'Paste the key'}
                 value={keyText}
                 oninput={(e) => typeKey(e.currentTarget.value)}
               />
-              {#if keySet && !mustResend}
+              {#if keySet && !moved}
                 <button type="button" class="btn text" onclick={cancelReplace}>Keep the saved one</button>
               {/if}
               {#if keySet}
                 <button type="button" class="btn danger" onclick={clearKey}>Remove it</button>
               {/if}
             </div>
-            {#if mustResend}
+            {#if moved}
               <p class="hint warn-hint">
                 A saved key is never sent to a new provider or address by itself. Type it again to send it there, or
                 remove it.
@@ -477,6 +569,12 @@
                 never shown again once saved.
               </p>
             {/if}
+          {/if}
+          {#if keyDropped}
+            <p class="hint warn-hint" role="status">
+              The provider or address changed in the file, so the key you typed was not kept. Type it again if it is
+              meant for the model as it is now.
+            </p>
           {/if}
         {/snippet}
       </Field>
@@ -869,7 +967,7 @@
 
   .units button {
     min-width: 44px;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 14px;
     border: 0;
     border-radius: 999px;
@@ -949,9 +1047,4 @@
     color: var(--text);
   }
 
-  @media (pointer: coarse) {
-    .units button {
-      min-height: 44px;
-    }
-  }
 </style>

@@ -25,12 +25,14 @@
     keepLabel = 'Keep it',
     // The server's own reasons, when it gave some, listed as it said them.
     reasons = [],
+    // How what was typed is compared with name; exact by default.
+    same = (typed, name) => typed === name,
     onconfirm,
     oncancel,
   } = $props();
 
   let typed = $state('');
-  const matches = $derived(typed === name);
+  const matches = $derived(same(typed, name));
 
   function submit(event) {
     event.preventDefault();
