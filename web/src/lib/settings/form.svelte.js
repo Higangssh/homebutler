@@ -79,7 +79,8 @@ export class SectionForm {
   onDisk = $state({});
   // The last successful save's answer, for the result banner.
   result = $state(null);
-  // { reasons, typed } while a save waits on the person to confirm it.
+  // { reasons, changes, typed } while a save waits on the person to confirm
+  // it. changes is what was sent and is what a confirm resends.
   confirming = $state(null);
   // The revision base was read with. Saved with this, never with whatever
   // the shell's config says now, so a base that is out of date cannot ride a
@@ -163,7 +164,10 @@ export class SectionForm {
 
   async save(confirm = false) {
     if (this.status === 'saving' || !this.dirty) return;
-    const changes = this.changes();
+    // A confirmed resend sends exactly what the question was about. Anything
+    // typed since the first request went out is not part of what was
+    // confirmed; it stays staged, like anything else typed during a save.
+    const changes = confirm && this.confirming?.changes ? this.confirming.changes : this.changes();
     this.status = 'saving';
     this.error = '';
     this.errorKey = '';
@@ -231,7 +235,7 @@ export class SectionForm {
     const reasons = err.status === 400 ? confirmReasons(err.message, err.confirmReasons) : null;
     if (reasons) {
       this.status = 'idle';
-      this.confirming = { reasons, typed: this.#typed?.(changes, reasons) ?? null };
+      this.confirming = { reasons, changes, typed: this.#typed?.(changes, reasons) ?? null };
       return;
     }
     this.status = 'error';

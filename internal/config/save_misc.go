@@ -114,6 +114,15 @@ func validateProxmoxTLS(p ProxmoxPatch) error {
 	return nil
 }
 
+// CheckBackupTarget is checkBackupTarget for a caller that has to refuse
+// before asking for a confirm: current is the config file as it is on disk.
+func CheckBackupTarget(current []byte, p *BackupPatch) error {
+	if p == nil {
+		return nil
+	}
+	return checkBackupTarget(current, p)
+}
+
 // checkBackupTarget refuses a backup directory that retention would empty of
 // files homebutler did not write.
 //

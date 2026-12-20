@@ -256,11 +256,32 @@ export function saveServers(revision, servers) {
   });
 }
 
-export function saveProxmox(revision, endpoints) {
+// confirm is sent only when the person has said yes to the server's reasons:
+// a change that has the token trust a certificate it did not trust before.
+export function saveProxmox(revision, endpoints, confirm = false) {
   return fetchJSON('/api/config/proxmox', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revision, endpoints }),
+    body: JSON.stringify(confirm ? { revision, endpoints, confirm: true } : { revision, endpoints }),
+  });
+}
+
+// Where backups go and how many are kept. Moving the folder while retention
+// is on needs confirm, because the next backup prunes the new folder.
+export function saveBackupSettings(revision, body, confirm = false) {
+  return fetchJSON('/api/config/backup', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(confirm ? { revision, ...body, confirm: true } : { revision, ...body }),
+  });
+}
+
+// doctor's image update check and the certificates it reads.
+export function saveDoctorSettings(revision, body) {
+  return fetchJSON('/api/config/doctor', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision, ...body }),
   });
 }
 

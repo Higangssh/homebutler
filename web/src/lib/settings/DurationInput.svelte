@@ -1,5 +1,5 @@
 <script>
-  import { UNITS, format, split, toSeconds } from './duration.js';
+  import { UNITS, format, split, toSeconds, words } from './duration.js';
 
   // A Go duration as a number you can type, a −/+ stepper, and a unit. Only
   // the units that fit the field are offered: a cooldown measured in days is
@@ -27,11 +27,33 @@
   let text = $state('');
   let unit = $state('');
   let focused = $state(false);
+  // What is wrong with what is in the box, or ''. A number outside the range
+  // is not sent, and it is not quietly put back either: it stays in the box,
+  // marked, and the form will not submit until it is fixed.
+  let invalid = $state('');
+  let input = $state(null);
+  let shownFor = '';
   $effect.pre(() => {
     const p = parts;
+    const key = `${p.n}${p.unit}`;
     if (focused) return;
+    // The value did not move and the box holds something it refused: keep
+    // it, so the person sees what is wrong rather than the old value.
+    if (invalid && key === shownFor) return;
     text = String(p.n);
     unit = p.unit;
+    invalid = '';
+    shownFor = key;
+  });
+  $effect(() => {
+    input?.setCustomValidity(invalid);
+  });
+
+  const rangeWords = $derived.by(() => {
+    const all = Object.keys(UNITS);
+    const lo = words(`${min}s`, all);
+    const hi = Number.isFinite(max) ? words(`${max}s`, all) : '';
+    return hi ? `From ${lo} to ${hi}.` : `At least ${lo}.`;
   });
 
   function seconds(n, u) {
@@ -48,19 +70,32 @@
   function typed(event) {
     text = event.currentTarget.value;
     const n = Number(text);
-    if (text !== '' && Number.isFinite(n) && n > 0) emit(n, unit);
+    if (text === '' || !Number.isFinite(n) || n <= 0) {
+      invalid = `Enter a number. ${rangeWords}`;
+      return;
+    }
+    invalid = emit(n, unit) ? '' : rangeWords;
   }
 
   function step(by) {
     const n = Math.max(0, Number(text) || 0) + by;
     if (n <= 0) return;
-    if (emit(n, unit)) text = String(n);
+    if (emit(n, unit)) {
+      text = String(n);
+      invalid = '';
+    }
   }
 
   function pick(u) {
     if (u === unit) return;
     const n = Number(text) || 1;
-    if (emit(n, u)) unit = u;
+    if (emit(n, u)) {
+      unit = u;
+      invalid = '';
+    } else {
+      unit = u;
+      invalid = rangeWords;
+    }
   }
 
   // A unit whose single step is already past the field's maximum is not
@@ -73,6 +108,9 @@
     <button type="button" class="step" aria-label="Less" onclick={() => step(-1)}>−</button>
     <input
       {id}
+      bind:this={input}
+      aria-invalid={invalid ? 'true' : undefined}
+      aria-describedby={invalid && id ? `${id}-invalid` : undefined}
       class="num-in"
       inputmode="decimal"
       autocomplete="off"
@@ -91,9 +129,18 @@
       </button>
     {/each}
   </span>
+  {#if invalid}
+    <p class="invalid" id={id ? `${id}-invalid` : undefined} role="alert">{invalid}</p>
+  {/if}
 </div>
 
 <style>
+  .invalid {
+    flex: 1 1 100%;
+    font-size: 14px;
+    color: var(--bad-text);
+  }
+
   .duration {
     display: inline-flex;
     align-items: center;

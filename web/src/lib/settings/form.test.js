@@ -168,6 +168,31 @@ describe('SectionForm', () => {
     expect(send).toHaveBeenLastCalledWith({ 'alerts.cpu': 75 }, { revision: 'r1', confirm: true });
   });
 
+  // What was typed while the first request was out was never asked about,
+  // so the confirmed resend does not carry it; it stays staged.
+  it('a confirm resends what was asked about, not what was typed since', async () => {
+    const e = err('it does a thing. Send confirm=true to say that is what you meant', 400, {
+      confirmReasons: ['it does a thing'],
+    });
+    let answer;
+    const send = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => (answer = () => reject(e))))
+      .mockResolvedValueOnce({ saved: true, revision: 'r2' });
+    const { form } = setup({ send });
+    form.set('alerts.cpu', 75);
+    const first = form.save();
+    form.set('alerts.memory', 70);
+    answer();
+    await first;
+    expect(form.confirming.changes).toEqual({ 'alerts.cpu': 75 });
+
+    await form.save(true);
+    expect(send).toHaveBeenLastCalledWith({ 'alerts.cpu': 75 }, { revision: 'r1', confirm: true });
+    expect(form.draft['alerts.memory']).toBe(70);
+    expect(form.isChanged('alerts.memory')).toBe(true);
+  });
+
   // 409: reload, keep every edit over the new file, and flag an edited field
   // that also changed on disk.
   it('reloads and keeps the edits after a conflict', async () => {

@@ -407,11 +407,15 @@
           <span class="stat-meta">This server does not say. See <code>backup.retention</code> in its config.</span>
         {:else if retention.off}
           <span class="stat-value">Keep all</span>
-          <span class="stat-meta">Nothing is pruned. Set <code>backup.retention</code> in the config to cap it.</span>
+          <span class="stat-meta">Nothing is pruned.</span>
         {:else}
           <span class="stat-value num">{retention.value}</span>
           <div class="bar" role="presentation"><i style="width: {Math.round(retention.fill * 100)}%"></i></div>
           <span class="stat-meta">{retention.policy}</span>
+        {/if}
+        {#if settings}
+          <!-- Where the folder and the retention are changed. -->
+          <a class="stat-link" href="#settings/backup">Change the folder or retention in Settings</a>
         {/if}
       </div>
     </div>
@@ -657,6 +661,17 @@
     font-size: 13px;
     line-height: 1.45;
     color: var(--text-3);
+  }
+
+  .stat-link {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--accent-text);
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 600;
   }
 
   .stat code {
