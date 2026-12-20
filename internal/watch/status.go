@@ -2,77 +2,109 @@ package watch
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
-// TargetStatus is whether a systemd unit or pm2 app is running right now.
+// TargetStatus is the state of a systemd unit or pm2 app right now.
+//
+// A target is one of three things: Running; Down, which is stopped with
+// nothing bringing it back; or neither, which is between states, starting,
+// stopping, or waiting out a restart delay, with its supervisor acting on it.
 type TargetStatus struct {
 	Name    string
 	Running bool
-	// State is what systemd or pm2 calls it: "failed", "inactive",
-	// "stopped", "errored", or "not found" for an app pm2 does not list.
+	// Down is systemd's failed or inactive, pm2's stopped or errored, or a
+	// unit or app that neither knows.
+	Down bool
+	// State is what systemd or pm2 calls it, or "not found".
 	State string
+	// Err is why the state could not be read. Running and Down are false.
+	// A target whose state nobody could read is not a target that is down.
+	Err error
 }
 
-// Status reads, once, whether each named systemd unit or pm2 app is running.
-// It asks the same commands the monitors poll, systemctl show and pm2 jlist.
+// Status reads, once, the state of each named systemd unit or pm2 app, with
+// the same commands the monitors poll: systemctl show and pm2 jlist. It reads
+// system units, not --user ones.
 //
-// An error means the state could not be read, because the command is missing
-// or answered with something that is not a state. That is not a target that
-// is down, and callers must not report it as one.
-//
-// Docker is not a kind here: its status comes from the container list. A nil
-// run uses the real command runner.
+// Each target is judged on its own, so one that cannot be read leaves the
+// others readable. The error is only for a kind Status cannot read; docker's
+// status comes from the container list. A nil run uses the real runner.
 func Status(kind string, names []string, run CommandRunner) ([]TargetStatus, error) {
 	if run == nil {
 		run = util.RunCmd
 	}
 	switch kind {
 	case KindSystemd:
-		return systemdStatus(names, run)
+		return systemdStatus(names, run), nil
 	case KindPM2:
-		return pm2Status(names, run)
+		return pm2Status(names, run), nil
 	default:
 		return nil, fmt.Errorf("cannot read the status of %q targets", kind)
 	}
 }
 
-func systemdStatus(units []string, run CommandRunner) ([]TargetStatus, error) {
+// checkableName refuses names systemctl would read as an option or a
+// pattern, which would report on something other than the one target named.
+// It is not ValidName: unit names hold @, as in getty@tty1.
+func checkableName(name string) error {
+	switch {
+	case strings.TrimSpace(name) == "":
+		return errors.New("empty name")
+	case strings.HasPrefix(name, "-"):
+		return errors.New("a name cannot start with -")
+	case strings.ContainsAny(name, "*?["):
+		return errors.New("a name cannot hold *, ? or [")
+	}
+	return nil
+}
+
+func systemdStatus(units []string, run CommandRunner) []TargetStatus {
 	var sm SystemdMonitor
 	results := make([]TargetStatus, 0, len(units))
 	for _, unit := range units {
+		st := TargetStatus{Name: unit}
+		if err := checkableName(unit); err != nil {
+			st.Err = err
+			results = append(results, st)
+			continue
+		}
 		out, err := systemdShow(run, unit)
-		if err != nil {
-			return nil, fmt.Errorf("systemctl show %s: %w", unit, err)
-		}
 		s := sm.parseState(out)
-		if s.ActiveState == "" {
-			return nil, fmt.Errorf("systemctl show %s reported no ActiveState", unit)
+		switch {
+		case err != nil:
+			st.Err = fmt.Errorf("systemctl show: %w", err)
+		case s.ActiveState == "":
+			st.Err = errors.New("systemctl show reported no ActiveState")
+		case s.LoadState == "not-found":
+			// systemctl show answers for a unit it does not know, as
+			// inactive, which would read as a unit that stopped.
+			st.State, st.Down = "not found", true
+		default:
+			st.State = s.ActiveState
+			// active and reloading are the states with the main process
+			// running, as in startedRunDied.
+			st.Running = s.ActiveState == "active" || s.ActiveState == "reloading"
+			st.Down = s.ActiveState == "failed" || s.ActiveState == "inactive"
 		}
-		// active and reloading are the states with the main process running,
-		// as in startedRunDied. activating is a unit on its way up, or
-		// waiting out RestartSec after a crash, and is not running yet.
-		results = append(results, TargetStatus{
-			Name:    unit,
-			Running: s.ActiveState == "active" || s.ActiveState == "reloading",
-			State:   s.ActiveState,
-		})
+		results = append(results, st)
 	}
-	return results, nil
+	return results
 }
 
-func pm2Status(apps []string, run CommandRunner) ([]TargetStatus, error) {
+func pm2Status(apps []string, run CommandRunner) []TargetStatus {
+	results := make([]TargetStatus, 0, len(apps))
 	out, err := run("pm2", "jlist")
-	if err != nil {
-		return nil, fmt.Errorf("pm2 jlist: %w", err)
-	}
-	// Not parseProcesses: it reads unparseable output as no processes, which
-	// here would report every app as not found.
 	var procs []pm2Process
-	if err := json.Unmarshal([]byte(out), &procs); err != nil {
-		return nil, fmt.Errorf("pm2 jlist: %w", err)
+	if err == nil {
+		procs, err = parsePM2List(out)
+	}
+	if err != nil {
+		err = fmt.Errorf("pm2 jlist: %w", err)
 	}
 	// An app in cluster mode is listed once per instance. It is running if
 	// any instance is online.
@@ -82,13 +114,38 @@ func pm2Status(apps []string, run CommandRunner) ([]TargetStatus, error) {
 			status[p.Name] = p.PM2Env.Status
 		}
 	}
-	results := make([]TargetStatus, 0, len(apps))
 	for _, app := range apps {
-		state, found := status[app]
-		if !found {
-			state = "not found"
+		st := TargetStatus{Name: app}
+		if nameErr := checkableName(app); nameErr != nil {
+			st.Err = nameErr
+		} else if err != nil {
+			st.Err = err
+		} else if state, found := status[app]; !found {
+			st.State, st.Down = "not found", true
+		} else {
+			st.State = state
+			st.Running = state == "online"
+			st.Down = state == "stopped" || state == "errored"
 		}
-		results = append(results, TargetStatus{Name: app, Running: state == "online", State: state})
+		results = append(results, st)
 	}
-	return results, nil
+	return results
+}
+
+// parsePM2List finds the process list in pm2 jlist's output. pm2 can print a
+// banner such as "[PM2] Spawning PM2 daemon" around it, and the output is
+// read with stderr mixed in, so the list is the first [ that decodes as one.
+func parsePM2List(out string) ([]pm2Process, error) {
+	for i := strings.IndexByte(out, '['); i >= 0; {
+		var procs []pm2Process
+		if err := json.NewDecoder(strings.NewReader(out[i:])).Decode(&procs); err == nil {
+			return procs, nil
+		}
+		next := strings.IndexByte(out[i+1:], '[')
+		if next < 0 {
+			break
+		}
+		i += next + 1
+	}
+	return nil, errors.New("no process list in its output")
 }

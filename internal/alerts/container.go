@@ -13,18 +13,26 @@ type ContainerStatus struct {
 	Name    string `json:"name"`
 	Running bool   `json:"running"`
 	State   string `json:"state"`
+	// Transitional is a systemd unit or pm2 app between states: starting,
+	// stopping, or waiting out a restart delay. Its supervisor is acting on
+	// it, so it is not restarted. Never set for a container.
+	Transitional bool `json:"-"`
+	// Unread is why this target's state could not be read. It is neither
+	// running nor down.
+	Unread string `json:"-"`
 }
 
-// statusRunner runs systemctl and pm2 for CheckTargets. Nil is the real
-// runner; tests replace it.
+// statusRunner runs systemctl and pm2, for CheckTargets and for restarting
+// a systemd or pm2 target. Nil is the real runner; tests replace it.
 var statusRunner watch.CommandRunner
 
 // CheckTargets checks whether each named target of the given kind is running:
 // docker containers from the container list, systemd units and pm2 apps from
-// systemctl and pm2, as the watch monitors read them. An empty kind is docker.
+// systemctl show and pm2 jlist, the commands the watch monitors poll. An
+// empty kind is docker.
 //
-// An error means the states could not be read, not that the targets are
-// down.
+// An error means no state could be read, not that the targets are down. A
+// systemd or pm2 target that alone could not be read has Unread set.
 func CheckTargets(kind string, names []string) ([]ContainerStatus, error) {
 	if kind == "" || kind == watch.KindDocker {
 		return CheckContainers(names)
@@ -35,7 +43,13 @@ func CheckTargets(kind string, names []string) ([]ContainerStatus, error) {
 	}
 	results := make([]ContainerStatus, 0, len(statuses))
 	for _, s := range statuses {
-		results = append(results, ContainerStatus{Name: s.Name, Running: s.Running, State: s.State})
+		cs := ContainerStatus{Name: s.Name, Running: s.Running, State: s.State}
+		if s.Err != nil {
+			cs.Unread = s.Err.Error()
+		} else if !s.Running && !s.Down {
+			cs.Transitional = true
+		}
+		results = append(results, cs)
 	}
 	return results, nil
 }

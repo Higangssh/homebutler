@@ -5,13 +5,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Higangssh/homebutler/internal/system"
 	"github.com/Higangssh/homebutler/internal/watch"
 )
 
-// fakeRunner answers systemctl show and pm2 jlist the way the real commands
-// do, and records every command it was asked to run.
+// fakeRunner answers systemctl and pm2 the way the real commands do, and
+// records every command it was asked to run.
 type fakeRunner struct {
-	systemd map[string]string // unit -> ActiveState
+	systemd map[string]string // unit -> ActiveState; a unit not here is unknown to systemd
+	unitErr map[string]error  // systemctl show fails for these units
 	pm2     string            // pm2 jlist output
 	err     error             // returned for every command when set
 	calls   []string
@@ -25,31 +27,74 @@ func (f *fakeRunner) run(name string, args ...string) (string, error) {
 	switch name {
 	case "systemctl":
 		if len(args) >= 2 && args[0] == "show" {
+			if err := f.unitErr[args[1]]; err != nil {
+				return "", err
+			}
 			state, ok := f.systemd[args[1]]
 			if !ok {
-				// systemctl show answers for a unit that does not exist.
-				state = "inactive"
+				// systemctl show answers for a unit it does not know.
+				return "LoadState=not-found\nActiveState=inactive\nSubState=dead\n", nil
 			}
-			return "ActiveState=" + state + "\nSubState=dead\n", nil
+			return "LoadState=loaded\nActiveState=" + state + "\nSubState=x\n", nil
+		}
+		if len(args) == 2 && args[0] == "restart" {
+			return "", nil
 		}
 	case "pm2":
-		return f.pm2, nil
+		if len(args) == 1 && args[0] == "jlist" {
+			return f.pm2, nil
+		}
+		if len(args) == 2 && args[0] == "restart" {
+			return "", nil
+		}
 	}
 	return "", errors.New("unexpected command " + name)
+}
+
+func (f *fakeRunner) ran(cmd string) bool {
+	for _, c := range f.calls {
+		if c == cmd {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeRunner) restarts() []string {
+	var out []string
+	for _, c := range f.calls {
+		if strings.Contains(c, "restart") {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func useRunner(t *testing.T, f *fakeRunner) {
 	t.Helper()
 	prev := statusRunner
 	statusRunner = f.run
-	t.Cleanup(func() { statusRunner = prev })
+	prevStatus := ruleSystemStatus
+	ruleSystemStatus = func() (*system.StatusInfo, error) { return &system.StatusInfo{}, nil }
+	t.Cleanup(func() { statusRunner, ruleSystemStatus = prev, prevStatus })
 	// RecordHistory writes under the home directory.
 	t.Setenv("HOME", t.TempDir())
 }
 
-func evaluateOnce(rule Rule) string {
+// checks runs evaluateRules repeatedly with the memory a running watch keeps.
+type checks struct {
+	cfg       *AlertsConfig
+	cooldowns *cooldownTracker
+	mem       *ruleMemory
+}
+
+func newChecks(rules ...Rule) *checks {
+	return &checks{cfg: &AlertsConfig{Rules: rules}, cooldowns: newCooldownTracker(), mem: newRuleMemory()}
+}
+
+func (c *checks) once() string {
 	ch := make(chan string, 64)
-	evaluateRules(&AlertsConfig{Rules: []Rule{rule}}, newCooldownTracker(), ch, nil)
+	evaluateRules(c.cfg, c.cooldowns, c.mem, ch, nil)
 	close(ch)
 	var lines []string
 	for l := range ch {
@@ -58,40 +103,56 @@ func evaluateOnce(rule Rule) string {
 	return strings.Join(lines, "\n")
 }
 
+func evaluateOnce(rule Rule) string { return newChecks(rule).once() }
+
+const pm2List = `[
+	{"name":"api","pm2_env":{"status":"online"}},
+	{"name":"worker","pm2_env":{"status":"stopped"}},
+	{"name":"crashy","pm2_env":{"status":"errored"}},
+	{"name":"boot","pm2_env":{"status":"launching"}},
+	{"name":"backoff","pm2_env":{"status":"waiting restart"}},
+	{"name":"web","pm2_env":{"status":"errored"}},
+	{"name":"web","pm2_env":{"status":"online"}}
+]`
+
 func TestContainerRuleChecksTheRulesKind(t *testing.T) {
-	const pm2List = `[
-		{"name":"api","pm2_env":{"status":"online"}},
-		{"name":"worker","pm2_env":{"status":"stopped"}},
-		{"name":"web","pm2_env":{"status":"errored"}},
-		{"name":"web","pm2_env":{"status":"online"}}
-	]`
 	tests := []struct {
 		name    string
 		kind    string
 		watch   []string
 		systemd map[string]string
+		pm2     string
 		want    string // "" means the rule must not trip
 	}{
 		{name: "systemd unit active", kind: watch.KindSystemd, watch: []string{"nginx"}, systemd: map[string]string{"nginx": "active"}},
 		{name: "systemd unit reloading", kind: watch.KindSystemd, watch: []string{"nginx"}, systemd: map[string]string{"nginx": "reloading"}},
 		{name: "systemd unit failed", kind: watch.KindSystemd, watch: []string{"nginx", "sshd"}, systemd: map[string]string{"nginx": "active", "sshd": "failed"}, want: "sshd is failed"},
-		{name: "systemd unit waiting to restart", kind: watch.KindSystemd, watch: []string{"nginx"}, systemd: map[string]string{"nginx": "activating"}, want: "nginx is activating"},
-		{name: "systemd unit unknown", kind: watch.KindSystemd, watch: []string{"nope"}, want: "nope is inactive"},
+		{name: "systemd unit stopped", kind: watch.KindSystemd, watch: []string{"nginx"}, systemd: map[string]string{"nginx": "inactive"}, want: "nginx is inactive"},
+		{name: "systemd unit unknown", kind: watch.KindSystemd, watch: []string{"nope"}, want: "nope is not found"},
+		{name: "systemd unit starting, first check", kind: watch.KindSystemd, watch: []string{"nginx"}, systemd: map[string]string{"nginx": "activating"}},
+		{name: "systemd template unit", kind: watch.KindSystemd, watch: []string{"getty@tty1"}, systemd: map[string]string{"getty@tty1": "active"}},
 		{name: "pm2 app online", kind: watch.KindPM2, watch: []string{"api"}},
 		{name: "pm2 app online in one cluster instance", kind: watch.KindPM2, watch: []string{"web"}},
 		{name: "pm2 app stopped", kind: watch.KindPM2, watch: []string{"api", "worker"}, want: "worker is stopped"},
+		{name: "pm2 app errored", kind: watch.KindPM2, watch: []string{"crashy"}, want: "crashy is errored"},
 		{name: "pm2 app not listed", kind: watch.KindPM2, watch: []string{"ghost"}, want: "ghost is not found"},
+		{name: "pm2 app launching, first check", kind: watch.KindPM2, watch: []string{"boot"}},
+		{name: "pm2 list behind a daemon banner", kind: watch.KindPM2, watch: []string{"api"}, pm2: "[PM2] Spawning PM2 daemon with pm2_home=/root/.pm2\n[PM2] PM2 Successfully daemonized\n" + pm2List},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &fakeRunner{systemd: tt.systemd, pm2: pm2List}
+			list := tt.pm2
+			if list == "" {
+				list = pm2List
+			}
+			f := &fakeRunner{systemd: tt.systemd, pm2: list}
 			useRunner(t, f)
 
 			out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: tt.kind, Watch: tt.watch, Action: "notify"})
 
 			if tt.want == "" {
-				if strings.Contains(out, "triggered") {
-					t.Fatalf("rule tripped on a running target:\n%s", out)
+				if strings.Contains(out, "triggered") || strings.Contains(out, "not checked") {
+					t.Fatalf("rule tripped on a target that is up or on its way:\n%s", out)
 				}
 			} else if !strings.Contains(out, "svc triggered ("+tt.want+")") {
 				t.Fatalf("want trigger %q, got:\n%s", tt.want, out)
@@ -103,25 +164,154 @@ func TestContainerRuleChecksTheRulesKind(t *testing.T) {
 	}
 }
 
-// A state nobody could read is not a target that is down. Tripping on it
-// would run the rule's action on every cooldown on a host without systemctl.
-func TestContainerRuleDoesNotTripWhenTheStateCannotBeRead(t *testing.T) {
+// A unit waiting out RestartSec, a Type=notify unit still starting, or a pm2
+// app in its restart delay has a supervisor bringing it up. Restarting it
+// kills that start and resets the supervisor's backoff.
+func TestRestartRuleLeavesTargetsBetweenStatesToTheirSupervisor(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		kind string
-		f    *fakeRunner
+		kind, target string
+		systemd      map[string]string
 	}{
-		{name: "systemctl missing", kind: watch.KindSystemd, f: &fakeRunner{err: errors.New(`exec: "systemctl": executable file not found in $PATH`)}},
-		{name: "pm2 missing", kind: watch.KindPM2, f: &fakeRunner{err: errors.New(`exec: "pm2": executable file not found in $PATH`)}},
-		{name: "pm2 answers garbage", kind: watch.KindPM2, f: &fakeRunner{pm2: "[PM2] Spawning PM2 daemon"}},
+		{watch.KindSystemd, "nginx", map[string]string{"nginx": "activating"}},
+		{watch.KindSystemd, "nginx", map[string]string{"nginx": "deactivating"}},
+		{watch.KindPM2, "boot", nil},
+		{watch.KindPM2, "backoff", nil},
+	} {
+		t.Run(tc.kind+"/"+tc.target, func(t *testing.T) {
+			f := &fakeRunner{systemd: tc.systemd, pm2: pm2List}
+			useRunner(t, f)
+			c := newChecks(Rule{Name: "svc", Metric: "container", Kind: tc.kind, Watch: []string{tc.target}, Action: "restart"})
+			for i := 0; i < 4; i++ {
+				if out := c.once(); strings.Contains(out, "triggered") {
+					t.Fatalf("check %d tripped a restart rule:\n%s", i+1, out)
+				}
+			}
+			if r := f.restarts(); len(r) > 0 {
+				t.Fatalf("restarted a target its supervisor was starting: %v", r)
+			}
+		})
+	}
+}
+
+// A notify rule says a target is between states only when it still is on the
+// next check, so a restart someone made, which passes within a check, is not
+// reported.
+func TestNotifyRuleReportsATargetStuckBetweenStatesOnTheSecondCheck(t *testing.T) {
+	f := &fakeRunner{systemd: map[string]string{"nginx": "activating"}}
+	useRunner(t, f)
+	c := newChecks(Rule{Name: "svc", Metric: "container", Kind: watch.KindSystemd, Watch: []string{"nginx"}, Action: "notify"})
+
+	if out := c.once(); strings.Contains(out, "triggered") {
+		t.Fatalf("first check tripped:\n%s", out)
+	}
+	if out := c.once(); !strings.Contains(out, "svc triggered (nginx is activating)") {
+		t.Fatalf("second check did not trip:\n%s", out)
+	}
+
+	// Running in between starts the count again.
+	f.systemd["nginx"] = "active"
+	c.once()
+	f.systemd["nginx"] = "activating"
+	if out := c.once(); strings.Contains(out, "triggered") {
+		t.Fatalf("tripped on the first check after running:\n%s", out)
+	}
+}
+
+func TestRestartRuleRestartsOnlyTheTargetsThatAreDown(t *testing.T) {
+	f := &fakeRunner{systemd: map[string]string{"a": "failed", "b": "activating", "c": "active"}}
+	useRunner(t, f)
+	out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindSystemd, Watch: []string{"a", "b", "c"}, Action: "restart"})
+	if !strings.Contains(out, "svc triggered (a is failed)") {
+		t.Fatalf("rule did not trip:\n%s", out)
+	}
+	if r := f.restarts(); len(r) != 1 || r[0] != "systemctl restart a" {
+		t.Fatalf("restarted %v, want only systemctl restart a\n%s", r, out)
+	}
+	if !strings.Contains(out, "Executing: systemctl restart a\n") {
+		t.Fatalf("executing line does not name what was restarted:\n%s", out)
+	}
+}
+
+// A state nobody could read is not a target that is down. Tripping on it
+// would run the rule's action on every cooldown on a host without systemctl,
+// and calling the check all clear would claim targets nobody looked at.
+func TestUnreadableStateIsSaidAndNotJudged(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, reason string
+		f                  *fakeRunner
+	}{
+		{name: "systemctl missing", kind: watch.KindSystemd, reason: "systemctl show: exec", f: &fakeRunner{err: errors.New(`exec: "systemctl": executable file not found in $PATH`)}},
+		{name: "pm2 missing", kind: watch.KindPM2, reason: "pm2 jlist: exec", f: &fakeRunner{err: errors.New(`exec: "pm2": executable file not found in $PATH`)}},
+		{name: "pm2 answers no list", kind: watch.KindPM2, reason: "pm2 jlist: no process list", f: &fakeRunner{pm2: "[PM2] Spawning PM2 daemon"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useRunner(t, tc.f)
-			out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: tc.kind, Watch: []string{"nginx"}, Action: "notify"})
+			c := newChecks(Rule{Name: "svc", Metric: "container", Kind: tc.kind, Watch: []string{"nginx"}, Action: "restart"})
+
+			out := c.once()
 			if strings.Contains(out, "triggered") {
 				t.Fatalf("rule acted on a state it could not read:\n%s", out)
 			}
+			if !strings.Contains(out, "svc: nginx not checked ("+tc.reason) {
+				t.Fatalf("first check did not say the target was not checked:\n%s", out)
+			}
+			if !strings.Contains(out, "All clear") || !strings.Contains(out, "not checked: svc") {
+				t.Fatalf("all clear line does not leave the rule out:\n%s", out)
+			}
+
+			out = c.once()
+			if strings.Contains(out, "svc: nginx not checked") {
+				t.Fatalf("the same reason was said again on the next check:\n%s", out)
+			}
+			if !strings.Contains(out, "not checked: svc") {
+				t.Fatalf("second check called the rule clear:\n%s", out)
+			}
+
+			*tc.f = fakeRunner{systemd: map[string]string{"nginx": "active"}, pm2: `[{"name":"nginx","pm2_env":{"status":"online"}}]`}
+			out = c.once()
+			if !strings.Contains(out, "svc: nginx checked again") || strings.Contains(out, "not checked") {
+				t.Fatalf("readable again was not said:\n%s", out)
+			}
 		})
+	}
+}
+
+// One target that cannot be read leaves the rule's other targets judged.
+func TestOneUnreadableTargetDoesNotBlindTheRule(t *testing.T) {
+	f := &fakeRunner{
+		systemd: map[string]string{"nginx": "failed"},
+		unitErr: map[string]error{"flaky": errors.New("exit status 1")},
+	}
+	useRunner(t, f)
+	out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindSystemd, Watch: []string{"flaky", "nginx"}, Action: "notify"})
+	if !strings.Contains(out, "svc: flaky not checked (systemctl show: exit status 1)") {
+		t.Fatalf("unreadable unit not said:\n%s", out)
+	}
+	if !strings.Contains(out, "svc triggered (nginx is failed)") {
+		t.Fatalf("readable failed unit was not judged:\n%s", out)
+	}
+}
+
+// systemctl reads a name starting with - as an option and one with a glob
+// character as a pattern, and would answer about something else.
+func TestNamesSystemctlWouldMisreadAreRefused(t *testing.T) {
+	for _, kind := range []string{watch.KindSystemd, watch.KindPM2} {
+		for _, name := range []string{"--all", "-h", "nginx*", "ngin?", "web[12]", ""} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				f := &fakeRunner{systemd: map[string]string{"ok": "failed"}, pm2: `[{"name":"ok","pm2_env":{"status":"stopped"}}]`}
+				useRunner(t, f)
+				out := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: kind, Watch: []string{name, "ok"}, Action: "notify"})
+				if !strings.Contains(out, "svc: "+name+" not checked (") {
+					t.Fatalf("name %q was not refused:\n%s", name, out)
+				}
+				if !strings.Contains(out, "svc triggered (ok is ") {
+					t.Fatalf("the rule's other target was not judged:\n%s", out)
+				}
+				if f.ran("systemctl show "+name+" --timestamp=unix --property=LoadState,ActiveState,SubState,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainStatus") || (name != "" && strings.Contains(strings.Join(f.calls, "\n"), " "+name+" ")) {
+					t.Fatalf("name %q was passed to a command: %v", name, f.calls)
+				}
+			})
+		}
 	}
 }
 

@@ -293,9 +293,10 @@ func WatchRules(ctx context.Context, interval time.Duration, rulesCfg *AlertsCon
 	go func() {
 		defer close(ch)
 		cooldowns := newCooldownTracker()
+		mem := newRuleMemory()
 
 		// Check immediately
-		evaluateRules(rulesCfg, cooldowns, ch, flap)
+		evaluateRules(rulesCfg, cooldowns, mem, ch, flap)
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -305,7 +306,7 @@ func WatchRules(ctx context.Context, interval time.Duration, rulesCfg *AlertsCon
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				evaluateRules(rulesCfg, cooldowns, ch, flap)
+				evaluateRules(rulesCfg, cooldowns, mem, ch, flap)
 			}
 		}
 	}()
@@ -313,12 +314,34 @@ func WatchRules(ctx context.Context, interval time.Duration, rulesCfg *AlertsCon
 	return ch
 }
 
-func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, ch chan<- string, flap FlapChecker) {
+// ruleMemory is what evaluateRules carries from one check to the next besides
+// cooldowns, keyed by rule and target: how many checks in a row a target has
+// been between states, and why a target could not be read, so that is said
+// when it starts and when it changes rather than on every check.
+type ruleMemory struct {
+	pending map[string]int
+	unread  map[string]string
+}
+
+func newRuleMemory() *ruleMemory {
+	return &ruleMemory{pending: map[string]int{}, unread: map[string]string{}}
+}
+
+// unreadAll is every target of a rule whose states could not be read at all.
+func unreadAll(names []string, err error) []ContainerStatus {
+	out := make([]ContainerStatus, 0, len(names))
+	for _, n := range names {
+		out = append(out, ContainerStatus{Name: n, Unread: err.Error()})
+	}
+	return out
+}
+
+func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *ruleMemory, ch chan<- string, flap FlapChecker) {
 	now := time.Now()
 	ts := now.Format("15:04:05")
 
 	// Gather system metrics once
-	info, sysErr := system.Status()
+	info, sysErr := ruleSystemStatus()
 	var cpuPct, memPct, diskPct float64
 	if sysErr == nil {
 		cpuPct = info.CPU.UsagePercent
@@ -333,6 +356,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, ch chan<-
 	}
 
 	triggered := false
+	var unchecked []string
 	for _, rule := range rulesCfg.Rules {
 		if cooldowns.InCooldown(rule.Name, rule.CooldownDuration()) {
 			continue
@@ -340,6 +364,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, ch chan<-
 
 		var ruleTriggered bool
 		var details string
+		var downTargets []string
 
 		switch rule.Metric {
 		case "cpu":
@@ -367,21 +392,53 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, ch chan<-
 				details = fmt.Sprintf("disk %.1f%% >= %.0f%%", diskPct, rule.Threshold)
 			}
 		case "container":
-			// An error is a state that could not be read, such as a
-			// systemd rule on a host without systemctl. The rule is not
-			// judged on it: a target nobody could see is not a target
-			// that is down, and tripping would run the action every
-			// cooldown.
 			statuses, err := CheckTargets(rule.Kind, rule.Watch)
 			if err != nil {
-				continue
+				statuses = unreadAll(rule.Watch, err)
 			}
+			var down, pending string
 			for _, s := range statuses {
-				if !s.Running {
-					ruleTriggered = true
-					details = fmt.Sprintf("%s is %s", s.Name, s.State)
-					break
+				key := rule.Name + "\x00" + s.Name
+				if s.Unread != "" {
+					// Not judged: a target nobody could read is not one
+					// that is down, and tripping on it would run the
+					// action every cooldown.
+					unchecked = append(unchecked, rule.Name)
+					delete(mem.pending, key)
+					if mem.unread[key] != s.Unread {
+						mem.unread[key] = s.Unread
+						ch <- fmt.Sprintf("  ⏱️  %s  ⚠️  %s: %s not checked (%s)", ts, rule.Name, s.Name, s.Unread)
+					}
+					continue
 				}
+				if _, was := mem.unread[key]; was {
+					delete(mem.unread, key)
+					ch <- fmt.Sprintf("  ⏱️  %s  %s: %s checked again", ts, rule.Name, s.Name)
+				}
+				switch {
+				case s.Running:
+					delete(mem.pending, key)
+				case s.Transitional:
+					// systemd or pm2 is bringing it up or down. A notify
+					// rule says so once it is still that way on the next
+					// check; a rule that acts leaves it to its supervisor.
+					mem.pending[key]++
+					if pending == "" && mem.pending[key] >= 2 {
+						pending = fmt.Sprintf("%s is %s", s.Name, s.State)
+					}
+				default:
+					delete(mem.pending, key)
+					if down == "" {
+						down = fmt.Sprintf("%s is %s", s.Name, s.State)
+					}
+					downTargets = append(downTargets, s.Name)
+				}
+			}
+			switch {
+			case down != "":
+				ruleTriggered, details = true, down
+			case pending != "" && rule.Action == "notify":
+				ruleTriggered, details = true, pending
 			}
 		}
 
@@ -399,15 +456,22 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, ch chan<-
 		}
 		ch <- fmt.Sprintf("  ⏱️  %s  %s  %s triggered (%s)", ts, icon, rule.Name, details)
 
-		// Execute action
-		result := ExecuteAction(rule, flap)
+		// Execute action. A systemd or pm2 restart restarts the targets
+		// that are down, not the rule's others: those are running, or their
+		// supervisor is already starting or stopping them. Docker restarts
+		// every target, as it always has.
+		acted := rule
+		if rule.Metric == "container" && rule.Action == "restart" && rule.EffectiveKind() != watch.KindDocker {
+			acted.Watch = downTargets
+		}
+		result := ExecuteAction(acted, flap)
 		resultStatus := "success"
 		if !result.Success {
 			resultStatus = "failed"
 		}
 
 		if rule.Action != "notify" {
-			ch <- fmt.Sprintf("                 → Executing: %s", actionDescription(rule))
+			ch <- fmt.Sprintf("                 → Executing: %s", actionDescription(acted))
 			if result.Success {
 				ch <- fmt.Sprintf("                 → ✅ %s", result.Output)
 			} else {
@@ -444,8 +508,14 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, ch chan<-
 	}
 
 	if !triggered {
-		ch <- fmt.Sprintf("  ⏱️  %s  ✅ All clear (cpu %.0f%%, mem %.0f%%, disk %.0f%%)",
-			ts, cpuPct, memPct, diskPct)
+		// A rule with a target that could not be read is not clear, only
+		// unjudged, and the line says which.
+		suffix := ""
+		if unchecked = slices.Compact(unchecked); len(unchecked) > 0 {
+			suffix = ", not checked: " + strings.Join(unchecked, ", ")
+		}
+		ch <- fmt.Sprintf("  ⏱️  %s  ✅ All clear (cpu %.0f%%, mem %.0f%%, disk %.0f%%)%s",
+			ts, cpuPct, memPct, diskPct, suffix)
 	}
 }
 
@@ -583,3 +653,7 @@ var lastRun = func(name string) (started, finished time.Time, ok bool) {
 	}
 	return started, finished, true
 }
+
+// ruleSystemStatus is system.Status for evaluateRules. Tests of container
+// rules replace it, since reading the CPU takes a second.
+var ruleSystemStatus = system.Status

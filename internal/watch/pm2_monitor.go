@@ -2,7 +2,6 @@ package watch
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,8 +49,8 @@ func (e pm2Env) started() time.Time {
 }
 
 func (pm *PM2Monitor) parseProcesses(output string) []pm2Process {
-	var procs []pm2Process
-	if err := json.Unmarshal([]byte(output), &procs); err != nil {
+	procs, err := parsePM2List(output)
+	if err != nil {
 		return nil
 	}
 	return procs
