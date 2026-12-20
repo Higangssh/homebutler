@@ -165,8 +165,11 @@ func sendTelegram(cfg *TelegramConfig, event Event) error {
 
 func sendSlack(cfg *SlackConfig, event Event) error {
 	color := "#ff0000"
-	if event.Result == "success" {
+	switch event.Result {
+	case "success":
 		color = "#36a64f"
+	case "skipped":
+		color = "#e08a00"
 	}
 
 	payload := map[string]interface{}{
@@ -191,8 +194,11 @@ func sendSlack(cfg *SlackConfig, event Event) error {
 
 func sendDiscord(cfg *DiscordConfig, event Event) error {
 	color := 0xff0000
-	if event.Result == "success" {
+	switch event.Result {
+	case "success":
 		color = 0x36a64f
+	case "skipped":
+		color = 0xe08a00
 	}
 
 	payload := map[string]interface{}{

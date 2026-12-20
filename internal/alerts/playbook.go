@@ -136,7 +136,7 @@ func executeRestart(rule Rule, flap FlapChecker) PlaybookResult {
 		if kind == watch.KindDocker {
 			_, err = docker.Restart(name)
 		} else {
-			_, err = watch.Restart(kind, name, nil)
+			_, err = watch.Restart(kind, name, statusRunner)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", name, err))

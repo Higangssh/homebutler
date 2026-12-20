@@ -392,7 +392,24 @@ restarting a host service is something you asked for in the config. It also
 means every rule written before `kind` existed keeps meaning exactly what it
 meant.
 
-Two things worth knowing before using it:
+Five things worth knowing before using it:
+
+**A rule acts on a target that is down, not one on its way up.** systemd's
+`failed` and `inactive`, pm2's `stopped` and `errored`, and a unit or app that
+systemd or pm2 does not know (`not found`) trip the rule on the check that sees
+them. A unit that is `activating` or `deactivating`, or a pm2 app that is
+`launching` or `waiting restart`, is being started or stopped by its supervisor.
+It trips the rule only when it is still that way on the next check, and then
+the rule logs, notifies and records it, but does not restart it or run its
+`exec`: the log says it was left to systemd or pm2. A restart restarts the
+rule's targets that are down and known, not the others.
+
+**Rules see system units, not `systemctl --user` ones.**
+
+**A target whose state cannot be read is not judged.** Such as a systemd rule on
+a host without `systemctl`. The log says `<rule>: "<target>" not checked
+(<reason>)` when that starts and when the reason changes, and leaves the rule
+out of `All clear`.
 
 **`systemctl restart` needs root or a polkit rule.** Running homebutler
 unprivileged, a systemd restart will be refused, reported as failed, and

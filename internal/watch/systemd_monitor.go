@@ -29,7 +29,10 @@ type SystemdMonitor struct {
 type systemdState struct {
 	// ExitStatus is the unit's last exit status, nil when systemd did not
 	// report one. Zero is a real status, so it cannot be the missing value.
-	ExitStatus  *int
+	ExitStatus *int
+	// LoadState is "not-found" for a unit systemd does not know, which it
+	// still reports as inactive.
+	LoadState   string
 	ActiveState string
 	SubState    string
 	// StartTS is systemd's text, compared as-is to notice a restart; Started
@@ -58,7 +61,7 @@ func (s systemdState) startedRunDied() bool {
 // systemd prints as @1790772404, and falls back to the default format on a
 // systemd older than 248 that does not know --timestamp.
 func systemdShow(run CommandRunner, unit string) (string, error) {
-	const props = "--property=ActiveState,SubState,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainStatus"
+	const props = "--property=LoadState,ActiveState,SubState,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainStatus"
 	out, err := run("systemctl", "show", unit, "--timestamp=unix", props)
 	if err != nil {
 		out, err = run("systemctl", "show", unit, props)
@@ -70,7 +73,9 @@ func (sm *SystemdMonitor) parseState(output string) systemdState {
 	s := systemdState{}
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "ActiveState=") {
+		if strings.HasPrefix(line, "LoadState=") {
+			s.LoadState = strings.TrimPrefix(line, "LoadState=")
+		} else if strings.HasPrefix(line, "ActiveState=") {
 			s.ActiveState = strings.TrimPrefix(line, "ActiveState=")
 		} else if strings.HasPrefix(line, "SubState=") {
 			s.SubState = strings.TrimPrefix(line, "SubState=")

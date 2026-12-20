@@ -105,6 +105,41 @@ func TestPM2Monitor_DetectRestart(t *testing.T) {
 	}
 }
 
+// pm2 prints a banner before the list when it has just started its daemon,
+// and the output is read with stderr mixed in. A poll that reads that as no
+// processes misses the restart it was polling for.
+func TestPM2Monitor_DetectRestartBehindABanner(t *testing.T) {
+	callCount := 0
+	runner := func(name string, args ...string) (string, error) {
+		callCount++
+		procs := []pm2Process{{Name: "my-api", PM2Env: pm2Env{RestartTime: callCount, Status: "online"}}}
+		data, _ := json.Marshal(procs)
+		return "[PM2] Spawning PM2 daemon with pm2_home=/root/.pm2\n[PM2] PM2 Successfully daemonized\n" + string(data), nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	incCh := make(chan Incident, 10)
+	pm := &PM2Monitor{
+		Run:      runner,
+		Interval: 100 * time.Millisecond,
+		ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist },
+	}
+	go func() {
+		_ = pm.Watch(ctx, []Target{{Container: "my-api", Kind: "pm2", Unit: "my-api"}}, incCh)
+	}()
+
+	select {
+	case inc := <-incCh:
+		if inc.Container != "my-api" {
+			t.Errorf("expected my-api, got %s", inc.Container)
+		}
+	case <-ctx.Done():
+		t.Fatal("no incident: the list behind the banner was not read")
+	}
+}
+
 func TestPM2Monitor_NoTargets(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
