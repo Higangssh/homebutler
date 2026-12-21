@@ -3,6 +3,7 @@ package alerts
 import (
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -117,6 +118,37 @@ const pm2List = `[
 	{"name":"web","pm2_env":{"status":"errored"}},
 	{"name":"web","pm2_env":{"status":"online"}}
 ]`
+
+// pm2 keeps one daemon per user and PM2_HOME, and jlist starts an empty one
+// when that user has none. An app running under another user is then not
+// found on every check, which is true of the daemon read but not of the app.
+// An empty list says so; a list with other apps in it does not.
+func TestPM2RuleSaysWhenPM2ListsNoAppsAtAll(t *testing.T) {
+	t.Setenv("PM2_HOME", "")
+	u, err := user.Current()
+	if err != nil {
+		t.Skipf("no current user: %v", err)
+	}
+	for _, out := range []string{"[]", "[PM2] Spawning PM2 daemon with pm2_home=/root/.pm2\n[PM2] PM2 Successfully daemonized\n[]"} {
+		useRunner(t, &fakeRunner{pm2: out})
+		got := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindPM2, Watch: []string{"api"}, Action: "notify"})
+		want := "svc triggered (api is not found, and pm2 lists no apps at all for user " + u.Username + ": an app run by another user or PM2_HOME is in a different pm2)"
+		if !strings.Contains(got, want) {
+			t.Fatalf("empty list did not say what is likely wrong, for %q:\n%s", out, got)
+		}
+	}
+
+	t.Setenv("PM2_HOME", "/srv/pm2")
+	useRunner(t, &fakeRunner{pm2: "[]"})
+	if got := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindPM2, Watch: []string{"api"}, Action: "notify"}); !strings.Contains(got, "for user "+u.Username+" with PM2_HOME=/srv/pm2:") {
+		t.Fatalf("PM2_HOME homebutler passes to pm2 was not named:\n%s", got)
+	}
+
+	useRunner(t, &fakeRunner{pm2: pm2List})
+	if got := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindPM2, Watch: []string{"ghost"}, Action: "notify"}); !strings.Contains(got, "svc triggered (ghost is not found)") {
+		t.Fatalf("an app missing from a list of others got the empty-list hint:\n%s", got)
+	}
+}
 
 func TestContainerRuleChecksTheRulesKind(t *testing.T) {
 	tests := []struct {
@@ -344,10 +376,6 @@ func TestUnreadableStateIsSaidAndNotJudged(t *testing.T) {
 		{name: "systemctl missing", kind: watch.KindSystemd, reason: "systemctl show: exec", f: &fakeRunner{err: errors.New(`exec: "systemctl": executable file not found in $PATH`)}},
 		{name: "pm2 missing", kind: watch.KindPM2, reason: "pm2 jlist: exec", f: &fakeRunner{err: errors.New(`exec: "pm2": executable file not found in $PATH`)}},
 		{name: "pm2 answers no list", kind: watch.KindPM2, reason: "pm2 jlist: no process list", f: &fakeRunner{pm2: "[PM2] Spawning PM2 daemon"}},
-		// pm2 jlist starts a daemon when none answers, as for another user
-		// or PM2_HOME, and that new daemon lists nothing. Its empty list says
-		// nothing about the apps, and restarting them there would fail.
-		{name: "pm2 started an empty daemon to answer", kind: watch.KindPM2, reason: "pm2 jlist: no pm2 daemon was running", f: &fakeRunner{pm2: "[PM2] Spawning PM2 daemon with pm2_home=/root/.pm2\n[PM2] PM2 Successfully daemonized\n[]\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useRunner(t, tc.f)

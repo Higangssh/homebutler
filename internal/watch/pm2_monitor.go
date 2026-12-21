@@ -49,7 +49,7 @@ func (e pm2Env) started() time.Time {
 }
 
 func (pm *PM2Monitor) parseProcesses(output string) []pm2Process {
-	procs, _, err := parsePM2List(output)
+	procs, err := parsePM2List(output)
 	if err != nil {
 		return nil
 	}

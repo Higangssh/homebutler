@@ -458,6 +458,9 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 					down = true
 					if downDetails == "" {
 						downDetails = fmt.Sprintf("%s is %s", s.Name, s.State)
+						if s.Note != "" {
+							downDetails += ", and " + s.Note
+						}
 					}
 					if kind != watch.KindDocker && s.State == "not found" {
 						// Nothing to restart: systemctl or pm2 would only

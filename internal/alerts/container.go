@@ -20,6 +20,9 @@ type ContainerStatus struct {
 	// Unread is why this target's state could not be read. It is neither
 	// running nor down.
 	Unread string `json:"-"`
+	// Note says what is likely wrong when State alone would mislead, as a
+	// pm2 that lists no apps at all.
+	Note string `json:"-"`
 }
 
 // statusRunner runs systemctl and pm2, for CheckTargets and for restarting
@@ -43,7 +46,7 @@ func CheckTargets(kind string, names []string) ([]ContainerStatus, error) {
 	}
 	results := make([]ContainerStatus, 0, len(statuses))
 	for _, s := range statuses {
-		cs := ContainerStatus{Name: s.Name, Running: s.Running, State: s.State}
+		cs := ContainerStatus{Name: s.Name, Running: s.Running, State: s.State, Note: s.Note}
 		if s.Err != nil {
 			cs.Unread = s.Err.Error()
 		} else if !s.Running && !s.Down {

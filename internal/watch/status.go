@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/user"
 	"strings"
 
 	"github.com/Higangssh/homebutler/internal/util"
@@ -25,6 +27,24 @@ type TargetStatus struct {
 	// Err is why the state could not be read. Running and Down are false.
 	// A target whose state nobody could read is not a target that is down.
 	Err error
+	// Note says what is likely wrong when the state alone would mislead.
+	Note string
+}
+
+// emptyPM2Note says why an app may be missing from a pm2 list with no apps
+// at all. pm2 keeps one daemon per user and PM2_HOME, and jlist starts an
+// empty one for a user that has none, so an app run by another user is
+// missing on every check while it runs.
+func emptyPM2Note() string {
+	who := "the user homebutler runs as"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		who = "user " + u.Username
+	}
+	// pm2 inherits homebutler's environment, so this is the PM2_HOME it read.
+	if home := os.Getenv("PM2_HOME"); home != "" {
+		who += " with PM2_HOME=" + home
+	}
+	return "pm2 lists no apps at all for " + who + ": an app run by another user or PM2_HOME is in a different pm2"
 }
 
 // Status reads, once, the state of each named systemd unit or pm2 app, with
@@ -100,9 +120,8 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 	results := make([]TargetStatus, 0, len(apps))
 	out, err := run("pm2", "jlist")
 	var procs []pm2Process
-	var spawned bool
 	if err == nil {
-		procs, spawned, err = parsePM2List(out)
+		procs, err = parsePM2List(out)
 	}
 	if err != nil {
 		err = fmt.Errorf("pm2 jlist: %w", err)
@@ -121,13 +140,11 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 			st.Err = nameErr
 		} else if err != nil {
 			st.Err = err
-		} else if state, found := status[app]; !found && spawned {
-			// The daemon that runs the apps did not answer, as for another
-			// user or PM2_HOME, and jlist started a new one. An app missing
-			// from a daemon started a moment ago is not an app that is gone.
-			st.Err = errors.New("pm2 jlist: no pm2 daemon was running, so it started a new one that knows no apps")
-		} else if !found {
+		} else if state, found := status[app]; !found {
 			st.State, st.Down = "not found", true
+			if len(procs) == 0 {
+				st.Note = emptyPM2Note()
+			}
 		} else {
 			st.State = state
 			st.Running = state == "online"
@@ -146,20 +163,14 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 // JSON array and nothing else. Any [ that decodes would accept an empty array
 // inside a truncated list, or a [] in a banner, and read every app as not
 // found, which a restart rule would act on.
-//
-// spawned is whether a banner before the list says pm2 had to start its
-// daemon to answer.
-func parsePM2List(out string) (procs []pm2Process, spawned bool, err error) {
+func parsePM2List(out string) ([]pm2Process, error) {
 	for start := 0; start < len(out); {
 		line := strings.TrimLeft(out[start:], " \t\r")
 		if strings.HasPrefix(line, "[") {
-			if json.Unmarshal([]byte(line), &procs) == nil {
-				return procs, spawned, nil
+			var procs []pm2Process
+			if err := json.Unmarshal([]byte(line), &procs); err == nil {
+				return procs, nil
 			}
-			procs = nil
-		}
-		if strings.HasPrefix(line, "[PM2] Spawning PM2 daemon") {
-			spawned = true
 		}
 		nl := strings.IndexByte(out[start:], '\n')
 		if nl < 0 {
@@ -167,5 +178,5 @@ func parsePM2List(out string) (procs []pm2Process, spawned bool, err error) {
 		}
 		start += nl + 1
 	}
-	return nil, false, errors.New("no process list in its output")
+	return nil, errors.New("no process list in its output")
 }

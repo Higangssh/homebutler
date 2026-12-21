@@ -6,12 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Fixes
 
-- A pm2 rule called every app `not found` when `pm2 jlist` found no daemon running, as for a different user or `PM2_HOME`, and started an empty one to answer. An app missing from a daemon started a moment ago now reads as not checked, with the log saying no pm2 daemon was running; an app listed there is judged as before
+- A pm2 rule for an app run by another user, or under another `PM2_HOME`, said only `<app> is not found` on every check, with nothing pointing at the cause: pm2 keeps a daemon per user and `PM2_HOME`, and `pm2 jlist` starts an empty one for a user that has none. When pm2 lists no apps at all, the trigger line, the notification and the history now say `<app> is not found, and pm2 lists no apps at all for user <name>: an app run by another user or PM2_HOME is in a different pm2`, naming `PM2_HOME` too when homebutler has one set. The app is still `not found`, so a pm2 daemon that died with every app is still reported
 - The page `serve` shows when the binary was built without the dashboard scrolled sideways on a phone, and without a viewport was drawn at desktop width and shrunk. The install command now scrolls inside its own box
 
 ### 📝 Documentation
 
 - The alert rule docs and the README say to give a `restart` rule a `cooldown`: there is none by default, so a target that stays down is restarted on every interval
+- The Watch page said a rule looked every name up among Docker containers whatever its `kind`, which 1.14.0 changed. It now says how each kind is read, and that `pm2 jlist` runs as the user homebutler runs as
 
 ## [1.14.0](https://github.com/Higangssh/homebutler/compare/v1.13.0...v1.14.0) - 2026-12-21
 
