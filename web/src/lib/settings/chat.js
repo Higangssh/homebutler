@@ -92,20 +92,44 @@ function localV6(bytes) {
   return (bytes[0] & 0xfe) === 0xfc || (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80);
 }
 
-// The host of a URL as written, split where Go's url.Parse splits it, with
-// none of the normalising a browser's URL parser does.
-const URL_SHAPE = /^(?:[a-z][a-z0-9+.-]*:)?\/\/(?:[^/?#]*@)?(\[[^\]/?#]*\]|[^/?#:[\]]*)(?::[0-9]*)?(?:[/?#].*)?$/i;
+// A URL as written, split where Go's url.Parse splits it, with none of the
+// normalising a browser's URL parser does: userinfo up to the last "@", the
+// host, an optional port, and the rest.
+const URL_SHAPE = /^(?:[a-z][a-z0-9+.-]*:)?\/\/(?:([^/?#]*)@)?(\[[^\]/?#]*\]|[^/?#:[\]]*)(?::[0-9]*)?([/?#].*)?$/is;
+
+// What url.Parse refuses outright, so the address has no host to Go: an
+// ASCII control character before the first "#" (Go cuts the fragment off
+// first, so one after it is kept), userinfo with a character outside the
+// few validUserinfo allows (a backslash, a space, a quote, anything not
+// ASCII), and a "%" that is not followed by two hex digits in the userinfo,
+// the path or the fragment. The query is kept as written and never checked.
+const CONTROL = /[\x00-\x1f\x7f]/;
+const USERINFO = /^(?:[a-z0-9\-._:~!$&'()*+,;=@]|%[0-9a-f]{2})*$/i;
+const ESCAPED = /^(?:[^%]|%[0-9a-f]{2})*$/is;
+
+function goRefuses(userinfo, rest) {
+  if (userinfo !== undefined && !USERINFO.test(userinfo)) return true;
+  const hash = rest.indexOf('#');
+  const fragment = hash === -1 ? '' : rest.slice(hash + 1);
+  const beforeHash = hash === -1 ? rest : rest.slice(0, hash);
+  const path = beforeHash.split('?')[0];
+  return !ESCAPED.test(path) || !ESCAPED.test(fragment);
+}
 
 // isLocalAddress is config.LocalAddress for an address typed into the form:
 // localhost, or a loopback, private or link-local IP address written the one
 // way Go reads it. Any other host is not local, because what it resolves to
-// can change after this was decided. Whatever Go might read differently from
-// a browser counts as hosted here; once saved, the section shows what the
-// server decided.
+// can change after this was decided. An address Go refuses to parse is not
+// local either, however a browser would read it. Both are held to
+// local-addresses.json; once saved, the section shows what the server
+// decided.
 export function isLocalAddress(raw) {
-  const m = String(raw ?? '').match(URL_SHAPE);
-  if (!m || !m[1]) return false;
-  const host = m[1];
+  const text = String(raw ?? '');
+  if (CONTROL.test(text.split('#')[0])) return false;
+  const m = text.match(URL_SHAPE);
+  if (!m || !m[2]) return false;
+  if (goRefuses(m[1], m[3] ?? '')) return false;
+  const host = m[2];
   if (host.startsWith('[')) {
     const bytes = ipv6(host.slice(1, -1));
     return bytes ? localV6(bytes) : false;
@@ -339,4 +363,10 @@ export function typedConfirm(reasons, fallbackRisk) {
 // list saved from here would write the rounded ID back.
 export function unsafeIDs(list) {
   return (list ?? []).filter((id) => !Number.isSafeInteger(id));
+}
+
+// usersText is the list as the file has it, for reading: allowed_users_text,
+// which the server sends as strings so no ID arrives rounded.
+export function usersText(chat) {
+  return (chat?.allowed_users_text ?? chat?.allowed_users ?? []).join(', ');
 }

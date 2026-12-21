@@ -207,7 +207,7 @@ test.describe('a saved API key', () => {
   test('changing the provider asks for the key before anything is sent, and takes all of it', async ({ page }) => {
     const sent = recordSaves(page);
     await page.goto('/#settings/chat');
-    await page.getByRole('radio', { name: /^OpenAI Hosted by OpenAI/ }).click();
+    await page.getByRole('radio', { name: 'OpenAI', exact: true }).click();
     await expect(page.getByText('Must be sent again')).toBeVisible();
     // The model name was Anthropic's; it is asked for again.
     const name = page.getByLabel('Model name');
@@ -244,7 +244,7 @@ test.describe('a saved API key', () => {
   test('changing the provider can remove the key instead', async ({ page }) => {
     const sent = recordSaves(page);
     await page.goto('/#settings/chat');
-    await page.getByRole('radio', { name: /^OpenAI Hosted by OpenAI/ }).click();
+    await page.getByRole('radio', { name: 'OpenAI', exact: true }).click();
     await page.getByLabel('Model name').fill('gpt-4o-mini');
     await page.getByRole('button', { name: 'Remove it' }).click();
     await dock(page).getByRole('button', { name: 'Save' }).click();
@@ -259,8 +259,8 @@ test.describe('a saved API key', () => {
 
   test('going back to the provider in the file puts its model name back', async ({ page }) => {
     await page.goto('/#settings/chat');
-    await page.getByRole('radio', { name: /^OpenAI Hosted by OpenAI/ }).click();
-    await page.getByRole('radio', { name: /^Anthropic/ }).click();
+    await page.getByRole('radio', { name: 'OpenAI', exact: true }).click();
+    await page.getByRole('radio', { name: 'Anthropic', exact: true }).click();
     await expect(page.getByLabel('Model name')).toHaveValue('claude-haiku-4-5');
     await expect(dock(page)).toHaveCount(0);
   });
@@ -466,18 +466,40 @@ test("the typed tier follows the server's max_risk, not the page's", async ({ pa
   await expect(page.getByRole('alertdialog', { name: 'Let 5550123 change things on this machine?' })).toBeVisible();
 });
 
-test('an ID too long for the page keeps the list read-only', async ({ page }) => {
+// The demo's list with an ID above 2^53 added, written into the response by
+// hand: JSON.stringify would round it before the page saw it.
+async function withLongID(page, { editable = true } = {}) {
   await page.route('**/api/config', async route => {
     if (route.request().method() !== 'GET') return route.fallback();
     const res = await route.fetch();
-    // Written by hand: JSON.stringify would round it before the page saw it.
-    const text = (await res.text()).replace('"allowed_users":[123456789]', '"allowed_users":[123456789,9007199254740993]');
+    let text = (await res.text())
+      .replace('"allowed_users":[123456789]', '"allowed_users":[123456789,9007199254740993]')
+      .replace('"allowed_users_text":["123456789"]', '"allowed_users_text":["123456789","9007199254740993"]');
+    // Every "editable", the page's own and the ones inside sections.
+    if (!editable) text = text.replaceAll('"editable":true', '"editable":false');
     await route.fulfill({ status: 200, contentType: 'application/json', body: text });
   });
-  await page.goto('/#settings/chat');
-  await expect(page.getByText(/longer than this page can hold exactly/)).toBeVisible();
-  await expect(page.getByPlaceholder('Telegram user ID')).toHaveCount(0);
-  await expect(page.getByRole('list', { name: 'Telegram user IDs' })).toHaveCount(0);
+}
+
+test.describe('an ID too long for the page', () => {
+  test('keeps the list read-only, and shows the ID exactly', async ({ page }) => {
+    await withLongID(page);
+    await page.goto('/#settings/chat');
+    await expect(page.getByText(/longer than this page can hold exactly/)).toBeVisible();
+    await expect(page.getByPlaceholder('Telegram user ID')).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'Telegram user IDs' })).toHaveCount(0);
+    await expect(page.locator('.chat').getByText('123456789, 9007199254740993')).toBeVisible();
+  });
+
+  test('is shown exactly on a read-only page', async ({ page }) => {
+    await withLongID(page, { editable: false });
+    await page.goto('/#settings/chat');
+    const pane = page.locator('.chat');
+    await expect(pane.getByText('123456789, 9007199254740993')).toBeVisible();
+    await expect(pane.locator('input')).toHaveCount(0);
+    await expect(pane.getByText(/longer than this page can hold exactly/)).toHaveCount(0);
+    await expect(pane.getByText(/9007199254740992/)).toHaveCount(0);
+  });
 });
 
 // Untouched, the section says what the server decided. Edited, an address
@@ -492,6 +514,10 @@ test("whether the model is local is the server's answer, and an edit is judged t
   await expect(page.getByText(/^Counts as hosted/)).toBeVisible();
   await page.getByLabel('Address').fill('http://127.0.0.1:11434/v1');
   await expect(page.getByText(/^Counts as local/)).toBeVisible();
+  // Go refuses a backslash before the "@", so to the server this has no
+  // host at all, and it is hosted here too.
+  await page.getByLabel('Address').fill('http://evil.com\\@127.0.0.1:11434/v1');
+  await expect(page.getByText(/^Counts as hosted/)).toBeVisible();
 });
 
 test('declining a confirm puts focus back on Save', async ({ page }) => {
@@ -504,12 +530,23 @@ test('declining a confirm puts focus back on Save', async ({ page }) => {
   await expect(dock(page).getByRole('button', { name: 'Save' })).toBeFocused();
 });
 
+test('a provider is named by its label, with the line under it as its description', async ({ page }) => {
+  await page.goto('/#settings/chat');
+  const openai = page.getByRole('radio', { name: 'OpenAI', exact: true });
+  await expect(openai).toHaveAccessibleName('OpenAI');
+  await expect(openai).toHaveAccessibleDescription('Hosted by OpenAI.');
+  // The one in the file says so once another is picked.
+  await openai.click();
+  const was = page.getByRole('radio', { name: 'Another OpenAI-style server', exact: true });
+  await expect(was).toHaveAccessibleDescription(/^Was Such as Ollama/);
+});
+
 test('the arrow keys move between the options of a group', async ({ page }) => {
   await page.goto('/#settings/chat');
-  await page.getByRole('radio', { name: /^Another OpenAI-style server/ }).focus();
+  await page.getByRole('radio', { name: 'Another OpenAI-style server', exact: true }).focus();
   await page.keyboard.press('ArrowUp');
-  await expect(page.getByRole('radio', { name: /^OpenAI Hosted/ })).toBeFocused();
-  await expect(page.getByRole('radio', { name: /^OpenAI Hosted/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('radio', { name: 'OpenAI', exact: true })).toBeFocused();
+  await expect(page.getByRole('radio', { name: 'OpenAI', exact: true })).toHaveAttribute('aria-checked', 'true');
 
   await page.getByRole('radio', { name: 'Automatic' }).focus();
   await page.keyboard.press('ArrowRight');

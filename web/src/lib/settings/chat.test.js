@@ -16,6 +16,7 @@ import {
   shownLocal,
   typedConfirm,
   unsafeIDs,
+  usersText,
 } from './chat.js';
 import table from './local-addresses.json';
 
@@ -216,5 +217,12 @@ describe('adding people', () => {
   it('finds IDs a JavaScript number cannot hold exactly', () => {
     expect(unsafeIDs([1, 2 ** 53 + 2, 5])).toEqual([2 ** 53 + 2]);
     expect(unsafeIDs([41720034])).toEqual([]);
+  });
+
+  it('shows the IDs as the server wrote them, not as rounded numbers', () => {
+    const chat = JSON.parse('{"allowed_users":[1,9007199254740993],"allowed_users_text":["1","9007199254740993"]}');
+    expect(chat.allowed_users[1]).toBe(9007199254740992);
+    expect(usersText(chat)).toBe('1, 9007199254740993');
+    expect(usersText({ allowed_users: [], allowed_users_text: [] })).toBe('');
   });
 });

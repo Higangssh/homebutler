@@ -11,8 +11,13 @@
   const uid = $props.id();
 </script>
 
+<!-- The whole row is the click target, but the radio is named by its label
+     alone: the line under it, and whether it is the default, are its
+     description, read after the name instead of run into it. Ids go by
+     position, since a value can hold anything an id can't. -->
 <div class="choices" role="radiogroup" aria-label={label}>
-  {#each choices as c (c.value)}
+  {#each choices as c, i (c.value)}
+    {@const described = [c.default && `${uid}-${i}-def`, c.description && `${uid}-${i}-d`].filter(Boolean).join(' ')}
     <label class="choice" class:on={value === c.value}>
       <input
         type="radio"
@@ -20,15 +25,16 @@
         value={c.value}
         checked={value === c.value}
         {required}
-        aria-describedby={c.description ? `${uid}-${c.value}` : undefined}
+        aria-labelledby={`${uid}-${i}-t`}
+        aria-describedby={described || undefined}
         onchange={() => onchange?.(c.value)}
       />
       <span class="text">
         <span class="t">
-          {c.label}
-          {#if c.default}<span class="def">Default</span>{/if}
+          <span id={`${uid}-${i}-t`}>{c.label}</span>
+          {#if c.default}<span class="def" id={`${uid}-${i}-def`}>Default</span>{/if}
         </span>
-        {#if c.description}<span class="d" id={`${uid}-${c.value}`}>{c.description}</span>{/if}
+        {#if c.description}<span class="d" id={`${uid}-${i}-d`}>{c.description}</span>{/if}
       </span>
       {#if prefs.showKeys}<code class="v">{c.value}</code>{/if}
     </label>

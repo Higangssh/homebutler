@@ -26,6 +26,7 @@
     shownLocal as localFor,
     typedConfirm,
     unsafeIDs,
+    usersText,
   } from '../chat.js';
 
   // The Telegram chat: who may use it, the model that answers in plain
@@ -36,6 +37,7 @@
   const USERS = 'chat.allowed_users';
   const KEY = 'chat.model.api_key';
   const REMOVE = 'chat.model.remove';
+  const uid = $props.id();
 
   // svelte-ignore state_referenced_locally
   const form = new SectionForm({
@@ -331,7 +333,7 @@
       name={USERS}
       label="Who can use it"
       readonly={!usersEditable}
-      display={(chat.allowed_users ?? []).join(', ') || 'Nobody'}
+      display={usersText(chat) || 'Nobody'}
       hint={ctx.editable && unsafe.length
         ? 'An ID in the file is longer than this page can hold exactly, so the list is changed in config.yaml, not here.'
         : ''}
@@ -423,6 +425,7 @@
         onkeydown={(e) => arrows(e, PROVIDERS.map((p) => p.id), provider, pickProvider)}
       >
         {#each PROVIDERS as p (p.id)}
+          {@const was = Boolean(model) && form.isChanged('chat.model.provider') && form.base['chat.model.provider'] === p.id}
           <button
             type="button"
             role="radio"
@@ -430,15 +433,17 @@
             tabindex={provider === p.id || (!PROVIDERS.some((x) => x.id === provider) && p.id === PROVIDERS[0].id) ? 0 : -1}
             class="opt"
             class:on={provider === p.id}
+            aria-labelledby={`${uid}-${p.id}`}
+            aria-describedby={was ? `${uid}-${p.id}-was ${uid}-${p.id}-what` : `${uid}-${p.id}-what`}
             onclick={() => pickProvider(p.id)}
           >
             <span class="radio" aria-hidden="true"></span>
             <span class="opt-text">
               <span class="opt-label">
-                {p.label}
-                {#if model && form.isChanged('chat.model.provider') && form.base['chat.model.provider'] === p.id}<span class="pill">Was</span>{/if}
+                <span id={`${uid}-${p.id}`}>{p.label}</span>
+                {#if was}<span class="pill" id={`${uid}-${p.id}-was`}>Was</span>{/if}
               </span>
-              <span class="opt-what">{p.what}</span>
+              <span class="opt-what" id={`${uid}-${p.id}-what`}>{p.what}</span>
             </span>
           </button>
         {/each}

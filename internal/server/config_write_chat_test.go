@@ -340,3 +340,21 @@ func TestCreatingAChatModelNeedsConfirm(t *testing.T) {
 		t.Fatalf("with confirm: got %d %s", w.Code, w.Body)
 	}
 }
+
+// A Telegram ID above 2^53 is rounded by any browser that reads it as a JSON
+// number, so the list also goes out as strings, digit for digit.
+func TestChatSendsAllowedUsersAsText(t *testing.T) {
+	_, path := chatServer(t, "")
+	edited := strings.Replace(chatConfigFile, "allowed_users: [111]", "allowed_users: [111, 9007199254740993]", 1)
+	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, raw := getChat(t, New(cfg, "127.0.0.1", 8080))
+	if !strings.Contains(raw, `"allowed_users_text":["111","9007199254740993"]`) {
+		t.Fatalf("allowed_users_text missing or not exact in %s", raw)
+	}
+}
