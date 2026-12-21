@@ -361,6 +361,20 @@ func TestFrontendFallback(t *testing.T) {
 	}
 }
 
+// On a phone the install command is wider than the screen. Without a
+// viewport the browser lays the page out at desktop width and shrinks it, and
+// without overflow on the command's box the whole page scrolls sideways.
+func TestFrontendFallbackFitsAPhone(t *testing.T) {
+	if !strings.Contains(fallbackHTML, `<meta name="viewport" content="width=device-width, initial-scale=1">`) {
+		t.Fatal("fallback page sets no viewport, so phones lay it out at desktop width")
+	}
+	for _, pre := range strings.Split(fallbackHTML, "<pre")[1:] {
+		if !strings.Contains(pre[:strings.Index(pre, ">")], "overflow-x:auto") {
+			t.Fatalf("a command box does not scroll on its own, so the page does: <pre%s", pre[:strings.Index(pre, ">")+1])
+		}
+	}
+}
+
 func TestPortsEndpointReturnsJSON(t *testing.T) {
 	stubPortsRead(t)
 	srv := testServer()

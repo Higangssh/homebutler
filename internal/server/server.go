@@ -1247,15 +1247,15 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 
 const fallbackHTML = `<!DOCTYPE html>
 <html>
-<head><title>homebutler</title></head>
-<body style="background:#0d1117;color:#c9d1d9;font-family:monospace;display:flex;justify-content:center;align-items:center;height:100vh;margin:0">
-<div style="text-align:center">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>homebutler</title></head>
+<body style="background:#0d1117;color:#c9d1d9;font-family:monospace;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:0 16px;box-sizing:border-box">
+<div style="text-align:center;min-width:0;max-width:100%">
 <h1 style="color:#58a6ff">homebutler</h1>
 <p>This binary was built without the web dashboard.</p>
 <p>Installed with <code>go install</code>? The <a href="https://github.com/Higangssh/homebutler/releases" style="color:#58a6ff">release binaries</a> ship it:</p>
-<pre style="background:#161b22;padding:1em;border-radius:6px">curl -fsSL https://raw.githubusercontent.com/Higangssh/homebutler/main/install.sh | sh</pre>
+<pre style="background:#161b22;padding:1em;border-radius:6px;overflow-x:auto;text-align:left">curl -fsSL https://raw.githubusercontent.com/Higangssh/homebutler/main/install.sh | sh</pre>
 <p>Building from a checkout? Compile the dashboard in and rebuild:</p>
-<pre style="background:#161b22;padding:1em;border-radius:6px">make build-all</pre>
+<pre style="background:#161b22;padding:1em;border-radius:6px;overflow-x:auto">make build-all</pre>
 </div>
 </body>
 </html>`
