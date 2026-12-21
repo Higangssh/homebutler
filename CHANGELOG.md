@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.14.1](https://github.com/Higangssh/homebutler/compare/v1.14.0...v1.14.1) - 2026-12-21
+
+**A pm2 rule said only `not found` when homebutler was reading a pm2 with no apps in it, and the Chat section could call a model address local that the server would refuse.**
+
 ### 🐛 Fixes
 
 - A pm2 rule said only `<app> is not found` when pm2 listed no apps at all, with nothing pointing at the cause: pm2 lost its apps, as after a reboot without `pm2 startup` and `pm2 save`, a `pm2 kill` or a `pm2 delete all`, or the app runs under another user or `PM2_HOME`, whose daemon homebutler does not read. When pm2 lists no apps at all, the trigger line, the notification and the history now say `<app> is not found, and pm2 lists no apps at all for user <name>: pm2 lost its apps, as after a reboot without pm2 startup and pm2 save, or the app runs under another user or PM2_HOME`, naming `PM2_HOME` too when homebutler has one set. The app is still `not found`, so a pm2 daemon that died with every app is still reported
