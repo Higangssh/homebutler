@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/user"
 	"strings"
 
 	"github.com/Higangssh/homebutler/internal/util"
@@ -25,6 +27,25 @@ type TargetStatus struct {
 	// Err is why the state could not be read. Running and Down are false.
 	// A target whose state nobody could read is not a target that is down.
 	Err error
+	// Note says what is likely wrong when the state alone would mislead.
+	Note string
+}
+
+// emptyPM2Note says why an app may be missing from a pm2 list with no apps
+// at all. Either pm2 lost them, as after a reboot without pm2 startup and
+// pm2 save, a pm2 kill or a pm2 delete all, which is an outage; or the app
+// runs under another user or PM2_HOME: pm2 keeps a daemon for each, and jlist
+// starts an empty one for a user that has none.
+func emptyPM2Note() string {
+	who := "the user homebutler runs as"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		who = "user " + u.Username
+	}
+	// pm2 inherits homebutler's environment, so this is the PM2_HOME it read.
+	if home := os.Getenv("PM2_HOME"); home != "" {
+		who += " with PM2_HOME=" + home
+	}
+	return "pm2 lists no apps at all for " + who + ": pm2 lost its apps, as after a reboot without pm2 startup and pm2 save, or the app runs under another user or PM2_HOME"
 }
 
 // Status reads, once, the state of each named systemd unit or pm2 app, with
@@ -122,6 +143,9 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 			st.Err = err
 		} else if state, found := status[app]; !found {
 			st.State, st.Down = "not found", true
+			if len(procs) == 0 {
+				st.Note = emptyPM2Note()
+			}
 		} else {
 			st.State = state
 			st.Running = state == "online"

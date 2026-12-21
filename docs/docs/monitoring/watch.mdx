@@ -248,7 +248,7 @@ With the [Telegram chat](/monitoring/chat#alerts) enabled, the same incidents al
 
 ## Restart targets with alert rules
 
-An alert rule under `alerts.rules` can restart a target when it stops. A rule with `metric: container` fires when a named target isn't running, and `action: restart` restarts it. `kind` says what the names are: `docker` (the default), `systemd` or `pm2`. The trigger looks each name up among Docker containers whatever the `kind`, and a name that isn't a running container counts as down. The `kind` decides only which command restarts it.
+An alert rule under `alerts.rules` can restart a target when it stops. A rule with `metric: container` fires when a named target isn't running, and `action: restart` restarts it. `kind` says what the names are: `docker` (the default), `systemd` or `pm2`. A Docker name is looked up among the containers, a systemd unit with `systemctl show` and a PM2 app with `pm2 jlist`, and `kind` also decides which command restarts it. `pm2 jlist` runs as the user homebutler runs as, with its `PM2_HOME`, so an app run by another user is `not found`. When pm2 lists no apps at all, the rule says that pm2 lost its apps, as after a reboot without `pm2 startup` and `pm2 save`, or that the app runs under another user or `PM2_HOME`.
 
 ```yaml
 alerts:

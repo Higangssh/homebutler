@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 🐛 Fixes
+
+- A pm2 rule said only `<app> is not found` when pm2 listed no apps at all, with nothing pointing at the cause: pm2 lost its apps, as after a reboot without `pm2 startup` and `pm2 save`, a `pm2 kill` or a `pm2 delete all`, or the app runs under another user or `PM2_HOME`, whose daemon homebutler does not read. When pm2 lists no apps at all, the trigger line, the notification and the history now say `<app> is not found, and pm2 lists no apps at all for user <name>: pm2 lost its apps, as after a reboot without pm2 startup and pm2 save, or the app runs under another user or PM2_HOME`, naming `PM2_HOME` too when homebutler has one set. The app is still `not found`, so a pm2 daemon that died with every app is still reported
+- The page `serve` shows when the binary was built without the dashboard scrolled sideways on a phone, and without a viewport was drawn at desktop width and shrunk. The install command now scrolls inside its own box
+
+### 📝 Documentation
+
+- The alert rule docs and the README say to give a `restart` rule a `cooldown`: there is none by default, so a target that stays down is restarted on every interval
+- The Watch page said a rule looked every name up among Docker containers whatever its `kind`, which 1.14.0 changed. It now says how each kind is read, and that `pm2 jlist` runs as the user homebutler runs as
+
 ## [1.14.0](https://github.com/Higangssh/homebutler/compare/v1.13.0...v1.14.0) - 2026-12-21
 
 **Most of what homebutler does could only be changed by editing `config.yaml` by hand, and an alert rule for a systemd or pm2 service fired on every check; now the dashboard's Settings tab changes watch messages, alert rules, the chat, backups, doctor's checks and Proxmox TLS, says when a change is saved but not yet running, and asks for a typed answer before trusting a certificate or letting someone new into the chat.**
