@@ -108,6 +108,14 @@ func LocalAddress(raw string) bool {
 		return false
 	}
 	host := u.Hostname()
+	// ASCII only: EqualFold folds ſ (U+017F) to s and K (U+212A) to k, so
+	// "localhoſt" would otherwise pass, while a resolver treats it as some
+	// other name.
+	for i := 0; i < len(host); i++ {
+		if host[i] >= 0x80 {
+			return false
+		}
+	}
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}

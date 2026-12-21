@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/Higangssh/homebutler/internal/config"
 )
@@ -17,6 +18,10 @@ import (
 type chatSettings struct {
 	Enabled      bool    `json:"enabled"`
 	AllowedUsers []int64 `json:"allowed_users"`
+	// AllowedUsersText is allowed_users again as decimal strings. A browser
+	// reads a JSON number above 2^53 rounded, and a Telegram ID can be one,
+	// so the dashboard shows these.
+	AllowedUsersText []string `json:"allowed_users_text"`
 	// MaxRisk is the value in effect, read for a dashboard that shows it
 	// and changed only in the config file.
 	MaxRisk         string `json:"max_risk"`
@@ -61,6 +66,7 @@ func chatSettingsOf(cfg *config.Config) chatSettings {
 	if out.AllowedUsers == nil {
 		out.AllowedUsers = []int64{}
 	}
+	out.AllowedUsersText = idsText(out.AllowedUsers)
 	if out.Problems == nil {
 		out.Problems = []config.Finding{}
 	}
@@ -252,15 +258,26 @@ func (s *Server) handleSaveChat(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// idsText is each ID as a decimal string.
+func idsText(ids []int64) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strconv.FormatInt(id, 10)
+	}
+	return out
+}
+
 func demoChatSettings() chatSettings {
+	users := []int64{123456789}
 	return chatSettings{
-		Enabled:      true,
-		AllowedUsers: []int64{123456789},
-		MaxRisk:      "read",
-		AuditLogPath: "~/.homebutler/chat/audit.jsonl",
-		Model:        &chatModelSettings{Provider: "openai-compatible", Model: "llama3.1:8b", BaseURL: "http://127.0.0.1:11434/v1", IsLocal: true},
-		Digest:       &chatDigestSettings{At: "08:00"},
-		Problems:     []config.Finding{},
+		Enabled:          true,
+		AllowedUsers:     users,
+		AllowedUsersText: idsText(users),
+		MaxRisk:          "read",
+		AuditLogPath:     "~/.homebutler/chat/audit.jsonl",
+		Model:            &chatModelSettings{Provider: "openai-compatible", Model: "llama3.1:8b", BaseURL: "http://127.0.0.1:11434/v1", IsLocal: true},
+		Digest:           &chatDigestSettings{At: "08:00"},
+		Problems:         []config.Finding{},
 	}
 }
 

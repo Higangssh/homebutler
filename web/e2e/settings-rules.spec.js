@@ -77,6 +77,19 @@ test('a changed rule sends only what changed, under the name in the file', async
   await expect(rows(page).getByRole('link', { name: /Alert rules/ })).toContainText('Saved · not running yet');
 });
 
+// A choice is named by its label alone; the line under it is its
+// description, read after the name rather than as part of it.
+test('each choice is named by its label, with the line under it as its description', async ({ page }) => {
+  await page.goto('/#settings/rules');
+  await page.getByRole('button', { name: 'Add a rule' }).click();
+  const memory = page.getByRole('radio', { name: 'Memory', exact: true });
+  await expect(memory).toHaveAccessibleName('Memory');
+  await expect(memory).toHaveAccessibleDescription('Memory in use, in percent.');
+  const restart = page.getByRole('radio', { name: 'Restart something', exact: true });
+  await expect(restart).toHaveAccessibleName('Restart something');
+  await expect(restart).toHaveAccessibleDescription(/^Restarts what you pick below/);
+});
+
 test('a new rule asks for a threshold once a metric needs one, and never offers a command', async ({ page }) => {
   const bodies = await capture(page);
   await page.goto('/#settings/rules');

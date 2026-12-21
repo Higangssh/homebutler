@@ -29,6 +29,19 @@ test('the row says what watch sends, in the words the section uses', async ({ pa
   await expect(page.getByRole('radio', { name: /Every restart, loops included/ })).toBeChecked();
 });
 
+test('each choice is named by its label, with the line under it as its description', async ({ page }) => {
+  await page.goto('/#settings/watch');
+  const all = page.getByRole('radio', { name: 'Every restart, loops included', exact: true });
+  await expect(all).toHaveAccessibleName('Every restart, loops included');
+  await expect(all).toHaveAccessibleDescription(
+    'A single restart is sent, and each restart in a loop is sent as a "keeps restarting" message.',
+  );
+  // The default says so after the name, not inside it.
+  const loops = page.getByRole('radio', { name: 'Only restart loops', exact: true });
+  await expect(loops).toHaveAccessibleName('Only restart loops');
+  await expect(loops).toHaveAccessibleDescription(/^Default Each restart in a loop/);
+});
+
 test('a save sends only what changed, nested the way the API takes it', async ({ page }) => {
   let sent = null;
   await page.route('**/api/config/watch', async route => {

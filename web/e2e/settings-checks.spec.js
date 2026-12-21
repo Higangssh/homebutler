@@ -507,7 +507,11 @@ test.describe('an endpoint renamed or removed on the card', () => {
     await page.getByRole('group', { name: 'Give up after' }).getByRole('button', { name: 'More' }).click();
     await page.locator('input[name="pve.rename"]').fill('pve-main');
     await page.locator('.tile.endpoint').getByRole('button', { name: 'Save' }).click();
-    await expect(page.locator('.tls[data-endpoint="pve-main"]')).toBeVisible();
+    // The new name shows up as soon as the file is read again, and the dock
+    // said "1 change" before the rename too; neither means the edit has moved.
+    // It has once pve-main's own timeout is the staged one.
+    await expect(tls(page, 'pve-main').getByRole('button', { name: /^Use the default/ })).toBeVisible();
+    await expect(tls(page, 'pve')).toHaveCount(0);
     await expect(dock(page)).toContainText('1 change, not saved');
     await dock(page).getByRole('button', { name: 'Save' }).click();
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();

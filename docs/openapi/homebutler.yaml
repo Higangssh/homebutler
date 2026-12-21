@@ -5031,6 +5031,11 @@ components:
             type: integer
             format: int64
           description: Telegram user IDs that may use the chat.
+        allowed_users_text:
+          type: array
+          items:
+            type: string
+          description: The same IDs in the same order, as decimal strings. A JSON number above 2^53 arrives rounded in a browser, and a Telegram ID can be that long, so a client that shows or compares IDs reads these.
         max_risk:
           type: string
           enum: [read, write, destructive]
