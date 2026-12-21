@@ -32,9 +32,10 @@ type TargetStatus struct {
 }
 
 // emptyPM2Note says why an app may be missing from a pm2 list with no apps
-// at all. pm2 keeps one daemon per user and PM2_HOME, and jlist starts an
-// empty one for a user that has none, so an app run by another user is
-// missing on every check while it runs.
+// at all. Either pm2 lost them, as after a reboot without pm2 startup and
+// pm2 save, a pm2 kill or a pm2 delete all, which is an outage; or the app
+// runs under another user or PM2_HOME: pm2 keeps a daemon for each, and jlist
+// starts an empty one for a user that has none.
 func emptyPM2Note() string {
 	who := "the user homebutler runs as"
 	if u, err := user.Current(); err == nil && u.Username != "" {
@@ -44,7 +45,7 @@ func emptyPM2Note() string {
 	if home := os.Getenv("PM2_HOME"); home != "" {
 		who += " with PM2_HOME=" + home
 	}
-	return "pm2 lists no apps at all for " + who + ": an app run by another user or PM2_HOME is in a different pm2"
+	return "pm2 lists no apps at all for " + who + ": pm2 lost its apps, as after a reboot without pm2 startup and pm2 save, or the app runs under another user or PM2_HOME"
 }
 
 // Status reads, once, the state of each named systemd unit or pm2 app, with

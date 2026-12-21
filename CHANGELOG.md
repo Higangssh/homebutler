@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Fixes
 
-- A pm2 rule for an app run by another user, or under another `PM2_HOME`, said only `<app> is not found` on every check, with nothing pointing at the cause: pm2 keeps a daemon per user and `PM2_HOME`, and `pm2 jlist` starts an empty one for a user that has none. When pm2 lists no apps at all, the trigger line, the notification and the history now say `<app> is not found, and pm2 lists no apps at all for user <name>: an app run by another user or PM2_HOME is in a different pm2`, naming `PM2_HOME` too when homebutler has one set. The app is still `not found`, so a pm2 daemon that died with every app is still reported
+- A pm2 rule said only `<app> is not found` when pm2 listed no apps at all, with nothing pointing at the cause: pm2 lost its apps, as after a reboot without `pm2 startup` and `pm2 save`, a `pm2 kill` or a `pm2 delete all`, or the app runs under another user or `PM2_HOME`, whose daemon homebutler does not read. When pm2 lists no apps at all, the trigger line, the notification and the history now say `<app> is not found, and pm2 lists no apps at all for user <name>: pm2 lost its apps, as after a reboot without pm2 startup and pm2 save, or the app runs under another user or PM2_HOME`, naming `PM2_HOME` too when homebutler has one set. The app is still `not found`, so a pm2 daemon that died with every app is still reported
 - The page `serve` shows when the binary was built without the dashboard scrolled sideways on a phone, and without a viewport was drawn at desktop width and shrunk. The install command now scrolls inside its own box
 
 ### 📝 Documentation

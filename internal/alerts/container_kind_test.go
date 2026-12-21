@@ -119,10 +119,10 @@ const pm2List = `[
 	{"name":"web","pm2_env":{"status":"online"}}
 ]`
 
-// pm2 keeps one daemon per user and PM2_HOME, and jlist starts an empty one
-// when that user has none. An app running under another user is then not
-// found on every check, which is true of the daemon read but not of the app.
-// An empty list says so; a list with other apps in it does not.
+// pm2 lists no apps at all when it lost them, as after a reboot without pm2
+// save, and when the app runs under another user or PM2_HOME, whose daemon
+// homebutler does not read. An empty list names both; a list with other apps
+// in it does not.
 func TestPM2RuleSaysWhenPM2ListsNoAppsAtAll(t *testing.T) {
 	t.Setenv("PM2_HOME", "")
 	u, err := user.Current()
@@ -132,7 +132,7 @@ func TestPM2RuleSaysWhenPM2ListsNoAppsAtAll(t *testing.T) {
 	for _, out := range []string{"[]", "[PM2] Spawning PM2 daemon with pm2_home=/root/.pm2\n[PM2] PM2 Successfully daemonized\n[]"} {
 		useRunner(t, &fakeRunner{pm2: out})
 		got := evaluateOnce(Rule{Name: "svc", Metric: "container", Kind: watch.KindPM2, Watch: []string{"api"}, Action: "notify"})
-		want := "svc triggered (api is not found, and pm2 lists no apps at all for user " + u.Username + ": an app run by another user or PM2_HOME is in a different pm2)"
+		want := "svc triggered (api is not found, and pm2 lists no apps at all for user " + u.Username + ": pm2 lost its apps, as after a reboot without pm2 startup and pm2 save, or the app runs under another user or PM2_HOME)"
 		if !strings.Contains(got, want) {
 			t.Fatalf("empty list did not say what is likely wrong, for %q:\n%s", out, got)
 		}
