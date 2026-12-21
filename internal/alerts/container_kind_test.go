@@ -344,6 +344,10 @@ func TestUnreadableStateIsSaidAndNotJudged(t *testing.T) {
 		{name: "systemctl missing", kind: watch.KindSystemd, reason: "systemctl show: exec", f: &fakeRunner{err: errors.New(`exec: "systemctl": executable file not found in $PATH`)}},
 		{name: "pm2 missing", kind: watch.KindPM2, reason: "pm2 jlist: exec", f: &fakeRunner{err: errors.New(`exec: "pm2": executable file not found in $PATH`)}},
 		{name: "pm2 answers no list", kind: watch.KindPM2, reason: "pm2 jlist: no process list", f: &fakeRunner{pm2: "[PM2] Spawning PM2 daemon"}},
+		// pm2 jlist starts a daemon when none answers, as for another user
+		// or PM2_HOME, and that new daemon lists nothing. Its empty list says
+		// nothing about the apps, and restarting them there would fail.
+		{name: "pm2 started an empty daemon to answer", kind: watch.KindPM2, reason: "pm2 jlist: no pm2 daemon was running", f: &fakeRunner{pm2: "[PM2] Spawning PM2 daemon with pm2_home=/root/.pm2\n[PM2] PM2 Successfully daemonized\n[]\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useRunner(t, tc.f)

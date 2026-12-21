@@ -100,8 +100,9 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 	results := make([]TargetStatus, 0, len(apps))
 	out, err := run("pm2", "jlist")
 	var procs []pm2Process
+	var spawned bool
 	if err == nil {
-		procs, err = parsePM2List(out)
+		procs, spawned, err = parsePM2List(out)
 	}
 	if err != nil {
 		err = fmt.Errorf("pm2 jlist: %w", err)
@@ -120,7 +121,12 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 			st.Err = nameErr
 		} else if err != nil {
 			st.Err = err
-		} else if state, found := status[app]; !found {
+		} else if state, found := status[app]; !found && spawned {
+			// The daemon that runs the apps did not answer, as for another
+			// user or PM2_HOME, and jlist started a new one. An app missing
+			// from a daemon started a moment ago is not an app that is gone.
+			st.Err = errors.New("pm2 jlist: no pm2 daemon was running, so it started a new one that knows no apps")
+		} else if !found {
 			st.State, st.Down = "not found", true
 		} else {
 			st.State = state
@@ -140,14 +146,20 @@ func pm2Status(apps []string, run CommandRunner) []TargetStatus {
 // JSON array and nothing else. Any [ that decodes would accept an empty array
 // inside a truncated list, or a [] in a banner, and read every app as not
 // found, which a restart rule would act on.
-func parsePM2List(out string) ([]pm2Process, error) {
+//
+// spawned is whether a banner before the list says pm2 had to start its
+// daemon to answer.
+func parsePM2List(out string) (procs []pm2Process, spawned bool, err error) {
 	for start := 0; start < len(out); {
 		line := strings.TrimLeft(out[start:], " \t\r")
 		if strings.HasPrefix(line, "[") {
-			var procs []pm2Process
-			if err := json.Unmarshal([]byte(line), &procs); err == nil {
-				return procs, nil
+			if json.Unmarshal([]byte(line), &procs) == nil {
+				return procs, spawned, nil
 			}
+			procs = nil
+		}
+		if strings.HasPrefix(line, "[PM2] Spawning PM2 daemon") {
+			spawned = true
 		}
 		nl := strings.IndexByte(out[start:], '\n')
 		if nl < 0 {
@@ -155,5 +167,5 @@ func parsePM2List(out string) ([]pm2Process, error) {
 		}
 		start += nl + 1
 	}
-	return nil, errors.New("no process list in its output")
+	return nil, false, errors.New("no process list in its output")
 }
