@@ -28,10 +28,10 @@ jobs:
 
       # Before anything is built, let alone published: v0.41.3 found at its last
       # step that npm refused its token, with the binaries, the image and the
-      # tap already out. The Credentials workflow runs the same check by hand.
+      # tap already out. npm no longer uses a stored token, so what is left to
+      # check is the tap's. The Credentials workflow runs the same check by hand.
       - name: Check the release credentials
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: scripts/check-credentials.sh
 
@@ -216,32 +216,26 @@ jobs:
           git commit -m "chore: update homebutler to ${TAG}" || exit 0
           git push
 
-      # Trusted publishing (#318) needs npm 11.5.1 or later, and Node 22's npm
-      # is 10.x. With a trusted publisher set for this workflow on npmjs.com,
-      # npm signs in through the job's OIDC token, which is why `id-token:
-      # write` is above, and attaches provenance; NPM_TOKEN stays only as the
-      # fallback until a release has published that way. Pinned for the same
-      # reason as golangci-lint in ci.yml.
+      # Trusted publishing needs npm 11.5.1 or later, and Node 22's npm is
+      # 10.x. Pinned for the same reason as golangci-lint in ci.yml.
       - name: Install an npm that can publish through OIDC
         run: npm install -g npm@11.21.3
 
+      # npm signs in with the job's OIDC token, which is why `id-token: write`
+      # is above, as the trusted publisher npmjs.com has on record for this
+      # repository and release.yml. No npm token is stored anywhere, so there
+      # is nothing to expire and nothing to fall back to: if the trusted
+      # publisher is removed or this file is renamed, the publish fails here,
+      # and the MCP Registry step after it does not run. npm attaches
+      # provenance to every trusted publish on its own, so --provenance is not
+      # passed.
       - name: Publish npm wrapper
         id: npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN not set, skipping npm publish"
-            echo "published=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           TAG=${GITHUB_REF#refs/tags/v}
           cd npm
           npm version "$TAG" --no-git-tag-version --allow-same-version
-          echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
           npm publish --access public
-          rm .npmrc
           echo "published=true" >> "$GITHUB_OUTPUT"
 
       # The registry stores metadata only. It verifies ownership by reading the

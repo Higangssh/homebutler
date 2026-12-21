@@ -9,6 +9,9 @@
 # a tag cannot be published twice. A dead token is cheap to find at the start
 # and expensive to find at the end.
 #
+# npm now publishes through trusted publishing (#318), with no stored token,
+# so the one credential left to check is HOMEBREW_TAP_TOKEN.
+#
 # The release runs this first. .github/workflows/credentials.yml runs it on
 # demand, so a replaced secret can be checked without cutting a tag.
 #
@@ -17,22 +20,6 @@
 set -euo pipefail
 
 failed=0
-
-if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-  echo "npm: NPM_TOKEN not set, the release will skip npm"
-else
-  # Outside the checkout: the release refuses to build from a dirty tree.
-  npmrc="$(mktemp)"
-  trap 'rm -f "$npmrc"' EXIT
-  echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > "$npmrc"
-  # One line: an ::error:: annotation shows only the first.
-  if user="$(npm whoami --registry https://registry.npmjs.org/ --userconfig "$npmrc" 2>&1 | grep -v 'complete log' | tr '\n' ' ' | sed 's/ *$//'; exit "${PIPESTATUS[0]}")"; then
-    echo "npm: token works, signed in as ${user}"
-  else
-    echo "::error::npm: NPM_TOKEN was refused (${user}); it may have expired or been revoked. Replace the secret and run the Credentials workflow."
-    failed=1
-  fi
-fi
 
 if [ -z "${TAP_TOKEN:-}" ]; then
   echo "homebrew: HOMEBREW_TAP_TOKEN not set, the release will skip the tap"
