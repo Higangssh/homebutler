@@ -392,7 +392,7 @@ restarting a host service is something you asked for in the config. It also
 means every rule written before `kind` existed keeps meaning exactly what it
 meant.
 
-Five things worth knowing before using it:
+Six things worth knowing before using it:
 
 **A rule acts on a target that is down, not one on its way up.** systemd's
 `failed` and `inactive`, pm2's `stopped` and `errored`, and a unit or app that
@@ -422,6 +422,10 @@ in a restart loop feeds the loop, and most systemd units carry
 The thresholds are the `watch.flapping` ones above, and the skip is reported
 rather than counted as either success or failure. This applies to Docker
 targets too.
+
+**Give a restart rule a `cooldown`.** There is none by default, so a target
+that stays down after its restart is restarted again on every interval. While
+the cooldown runs, none of the rule's targets are checked.
 
 Legacy `~/.homebutler/watch/config.json` is still read as a fallback for watch-specific settings, and legacy `alerts.yaml` notify/webhook provider settings are still accepted for older setups.
 

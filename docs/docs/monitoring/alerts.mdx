@@ -128,7 +128,7 @@ alerts:
 The three actions:
 
 - **`notify`:** sends the event to your channels and records it.
-- **`restart`:** restarts each name in `watch`, using `docker restart`, `systemctl restart` or `pm2 restart` by `kind`. A target that is currently flapping is skipped, because restarting a loop feeds it, and the output says `skipped while flapping`. See [Watch](/monitoring/watch#detect-restart-loops).
+- **`restart`:** restarts each name in `watch`, using `docker restart`, `systemctl restart` or `pm2 restart` by `kind`. A target that is currently flapping is skipped, because restarting a loop feeds it, and the output says `skipped while flapping`. See [Watch](/monitoring/watch#detect-restart-loops). Give a `restart` rule a `cooldown`: there is none by default, so a target that stays down after its restart is restarted again on every interval, and while the cooldown runs none of the rule's targets are checked.
 - **`exec`:** runs the command and records its output. A command containing a destructive pattern such as `rm -rf /`, `mkfs`, `dd if=`, `shutdown` or `reboot` is refused.
 
 This run used three rules with low thresholds so each action fired:

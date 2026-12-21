@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 🐛 Fixes
+
+- A pm2 rule called every app `not found` when `pm2 jlist` found no daemon running, as for a different user or `PM2_HOME`, and started an empty one to answer. An app missing from a daemon started a moment ago now reads as not checked, with the log saying no pm2 daemon was running; an app listed there is judged as before
+- The page `serve` shows when the binary was built without the dashboard scrolled sideways on a phone, and without a viewport was drawn at desktop width and shrunk. The install command now scrolls inside its own box
+
+### 📝 Documentation
+
+- The alert rule docs and the README say to give a `restart` rule a `cooldown`: there is none by default, so a target that stays down is restarted on every interval
+
 ## [1.14.0](https://github.com/Higangssh/homebutler/compare/v1.13.0...v1.14.0) - 2026-12-21
 
 **Most of what homebutler does could only be changed by editing `config.yaml` by hand, and an alert rule for a systemd or pm2 service fired on every check; now the dashboard's Settings tab changes watch messages, alert rules, the chat, backups, doctor's checks and Proxmox TLS, says when a change is saved but not yet running, and asks for a typed answer before trusting a certificate or letting someone new into the chat.**
