@@ -32,8 +32,10 @@ type askRig struct {
 	mu   sync.Mutex
 	mono time.Duration
 	// hook answers a request itself when it returns true.
-	hook func(method string, w http.ResponseWriter, r *http.Request) bool
+	hook askHook
 }
+
+type askHook func(method string, w http.ResponseWriter, r *http.Request) bool
 
 func newAskRig(t *testing.T) *askRig {
 	t.Helper()
@@ -56,7 +58,7 @@ func newAskRig(t *testing.T) *askRig {
 	return r
 }
 
-func (r *askRig) onRequest(hook func(method string, w http.ResponseWriter, r *http.Request) bool) {
+func (r *askRig) onRequest(hook askHook) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.hook = hook
@@ -121,8 +123,12 @@ func ask(t *testing.T, ctx context.Context, a *Asker, q Question) *asked {
 		r.ap, r.err = a.Ask(ctx, q)
 	}()
 	t.Cleanup(func() { // the edits after an approval use the fake
-		if r.ap != nil {
-			<-r.ap.shown
+		select {
+		case <-r.done:
+			if r.ap != nil {
+				<-r.ap.shown
+			}
+		default: // the test failed while it was open
 		}
 	})
 	return r
@@ -251,9 +257,9 @@ Restart a Docker container by name.
 Runs on: pi (192.168.0.4), asked from macmini
 Risk: write
 It calls itself "claude-ai 0.1.0". homebutler cannot check that name.
-The same call ran at 13:58.
+The same call ran at 13:58 UTC.
 Demo: nothing real will change.
-Answer by 14:05. After that these buttons do nothing.`
+Answer within 5 minutes, by 14:05 UTC. After that these buttons do nothing.`
 	if m.Text != want || m.ChatID != alice {
 		t.Errorf("sent to %d:\n%s", m.ChatID, m.Text)
 	}
@@ -272,9 +278,9 @@ Answer by 14:05. After that these buttons do nothing.`
 		t.Errorf("handed over %+v, %v", call, err)
 	}
 	<-ap.shown
-	r.over("Approved 14:00. Running now. If this line does not change, check homebutler actions.")
+	r.over("Approved 14:00 UTC. Running now. If this line does not change, check homebutler actions.")
 	ap.Finished("", nil)
-	r.over("Approved 14:00. It ran.")
+	r.over("Approved 14:00 UTC. It ran.")
 	ap.Finished("rolled_back", nil)
 	r.over("It ended: rolled_back.")
 	ap.Finished("what docker said", nil)
@@ -393,7 +399,7 @@ func TestAPressIsNotUsedTwice(t *testing.T) {
 	waitFor(t, func() bool { return len(r.tg.callbackAnswers()) > 6 })
 	r.press(m2, "decline:"+nonce2)
 	next.not(AskDeclined, "")
-	r.over("Declined 14:00. Nothing was run.")
+	r.over("Declined 14:00 UTC. Nothing was run.")
 }
 
 func TestWhatRunsIsWhatWasShown(t *testing.T) {
@@ -444,17 +450,21 @@ func TestAskingFailsClosed(t *testing.T) {
 			}
 		}
 	}
-	answers := func(method string, code int, description string, retryAfter int) func(r *askRig) {
-		return func(r *askRig) {
-			r.onRequest(func(m string, w http.ResponseWriter, _ *http.Request) bool {
-				return m == method && refuse(w, code, description, retryAfter)
-			})
+	refusal := func(method string, code int, description string, retryAfter int) askHook {
+		return func(m string, w http.ResponseWriter, _ *http.Request) bool {
+			return m == method && refuse(w, code, description, retryAfter)
 		}
+	}
+	answers := func(method string, code int, description string, retryAfter int) func(r *askRig) {
+		return func(r *askRig) { r.onRequest(refusal(method, code, description, retryAfter)) }
+	}
+	later := func(code int, description string) func(r *askRig) askHook {
+		return func(*askRig) askHook { return refusal("getUpdates", code, description, 0) }
 	}
 	for _, c := range []struct {
 		what   string
-		before func(r *askRig) // breaks it before the question
-		after  func(r *askRig) // or once it is on the phone, before Approve
+		before func(r *askRig)         // breaks it before the question
+		after  func(r *askRig) askHook // or once it is on the phone, before Approve
 		rang   bool
 		reason string
 		audit  string
@@ -479,11 +489,11 @@ func TestAskingFailsClosed(t *testing.T) {
 			}
 		}, nil, notRang, "is not a count of questions", ""},
 
-		{"401 later", nil, answers("getUpdates", 401, "Unauthorized", 0), rang, "does not recognise mcp.approval.bot_token", "proposed refused"},
-		{"another reader", nil, answers("getUpdates", 409, "Conflict: terminated by other getUpdates request", 0), rang,
+		{"401 later", nil, later(401, "Unauthorized"), rang, "does not recognise mcp.approval.bot_token", "proposed refused"},
+		{"another reader", nil, later(409, "Conflict: terminated by other getUpdates request"), rang,
 			"has to be a bot that nothing else uses", "proposed refused"},
-		{"no network", nil, func(r *askRig) {
-			r.onRequest(func(method string, w http.ResponseWriter, _ *http.Request) bool {
+		{"no network", nil, func(r *askRig) askHook {
+			return func(method string, w http.ResponseWriter, _ *http.Request) bool {
 				if method != "getUpdates" {
 					return false
 				}
@@ -493,9 +503,9 @@ func TestAskingFailsClosed(t *testing.T) {
 					_ = conn.Close()
 				}
 				return true
-			})
+			}
 		}, rang, "the owner's answer could not be read", "proposed refused"},
-		{"the audit file later", nil, func(r *askRig) { r.breakAudit() }, rang, "the owner's approval could not be recorded", ""},
+		{"the audit file later", nil, func(r *askRig) askHook { r.breakAudit(); return nil }, rang, "the owner's approval could not be recorded", ""},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			r := newAskRig(t)
@@ -505,8 +515,19 @@ func TestAskingFailsClosed(t *testing.T) {
 			res := ask(t, t.Context(), r.asker(), restart("plex"))
 			if c.after != nil {
 				m, nonce := r.question(1)
-				c.after(r)
-				r.press(m, "approve:"+nonce)
+				if hook := c.after(r); hook == nil {
+					r.press(m, "approve:"+nonce)
+				} else {
+					// Pressed only once the hook is in the way: a poll that got
+					// past it earlier would read the press.
+					var once sync.Once
+					r.onRequest(func(method string, w http.ResponseWriter, req *http.Request) bool {
+						if method == "getUpdates" {
+							once.Do(func() { r.press(m, "approve:"+nonce) })
+						}
+						return hook(method, w, req)
+					})
+				}
 			}
 			res.not(AskUnavailable, c.reason)
 			if got := r.questions() > 0; got != c.rang {
@@ -697,7 +718,7 @@ func TestAnApprovalDoesNotStartLate(t *testing.T) {
 			t.Errorf("late %v: %+v %v", late, call, err)
 		}
 		if late {
-			waitFor(t, func() bool { return len(r.tg.editedMessages()) == 2 })
+			ap.Finished("", nil)
 			r.over("It could not start within 1 minute, so nothing was run.")
 			if _, err := ap.Start(); err == nil {
 				t.Error("started at the second try")
@@ -805,7 +826,7 @@ func TestTheLastEditIsTriedAgain(t *testing.T) {
 	})
 	r.press(m, "decline:"+nonce)
 	res.not(AskDeclined, "")
-	r.over("Declined 14:00. Nothing was run.")
+	r.over("Declined 14:00 UTC. Nothing was run.")
 }
 
 func TestOneQuestionAtATime(t *testing.T) {
@@ -872,16 +893,16 @@ func TestThreeWithoutAnApprovePauseEveryProcess(t *testing.T) {
 
 	decline(a, 4)
 	decline(b, 5)
-	r.over("Declined 14:00. Nothing was run.")
+	r.over("Declined 14:00 UTC. Nothing was run.")
 	res = ask(t, t.Context(), a, restart("web"))
 	r.question(6)
 	r.advance(answerWithin)
 	res.not(AskExpired, "")
-	r.over("Expired. Nothing was run. That was 3 in a row without an Approve, so nothing more is asked until 14:20.")
+	r.over("Expired. Nothing was run. That was 3 in a row without an Approve, so nothing more is asked until 14:20 UTC.")
 
 	r.advance(pauseFor - time.Second)
 	for _, asker := range []*Asker{a, b} {
-		no := ask(t, t.Context(), asker, restart("web")).not(AskBusy, "3 questions in a row were not approved")
+		no := ask(t, t.Context(), asker, restart("web")).not(AskBusy, "3 questions in a row are counted as not approved, so nothing is asked until 14:20 UTC")
 		if !no.Until.Equal(time.Date(2026, 12, 22, 14, 20, 0, 0, time.UTC)) {
 			t.Errorf("until %s", no.Until)
 		}
@@ -1127,6 +1148,9 @@ func TestNewAskerNeedsATokenAndAPerson(t *testing.T) {
 		says   string
 	}{
 		{func(o *AskOptions) { o.Token = "" }, "mcp.approval.bot_token"},
+		{func(o *AskOptions) { o.Token = "123456:AAH secret" + testToken }, "mcp.approval.bot_token is not a bot token"},
+		{func(o *AskOptions) { o.Token = testToken + "\n" }, "mcp.approval.bot_token is not a bot token"},
+		{func(o *AskOptions) { o.Token = "changeme" }, "mcp.approval.bot_token is not a bot token"},
 		{func(o *AskOptions) { o.Approver = 0 }, "mcp.approval.approver"},
 		{func(o *AskOptions) { o.Approver = group }, "mcp.approval.approver"},
 		{func(o *AskOptions) { o.Dir = "" }, "directory"},
@@ -1135,9 +1159,289 @@ func TestNewAskerNeedsATokenAndAPerson(t *testing.T) {
 		c.change(&o)
 		if _, err := NewAsker(o); err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("want an error naming %s, got %v", c.says, err)
+		} else {
+			assertNoToken(t, err.Error())
 		}
 	}
 	if _, err := NewAsker(good); err != nil {
 		t.Error(err)
+	}
+}
+
+// inOneBatch makes Telegram hand over all of these at once, as it does after
+// polls that failed.
+func (r *askRig) inOneBatch(m sentMessage, data ...string) {
+	var once sync.Once
+	r.onRequest(func(method string, _ http.ResponseWriter, _ *http.Request) bool {
+		if method == "getUpdates" {
+			once.Do(func() {
+				for _, d := range data {
+					r.press(m, d)
+				}
+			})
+		}
+		return false
+	})
+}
+
+// Both were pressed before either was read. The person changed their mind, and
+// the call has not run.
+func TestADeclineBesideAnApproveWins(t *testing.T) {
+	for _, c := range []struct {
+		q    Question
+		data []string
+	}{
+		{restart("plex"), []string{"approve:", "decline:"}},
+		{restart("plex"), []string{"decline:", "approve:"}},
+		{stop("plex"), []string{"approve:", "confirm:", "decline:"}},
+	} {
+		r := newAskRig(t)
+		res := ask(t, t.Context(), r.asker(), c.q)
+		m, nonce := r.question(1)
+		for i := range c.data {
+			c.data[i] += nonce
+		}
+		r.inOneBatch(m, c.data...)
+		res.not(AskDeclined, "")
+		r.over("Declined 14:00 UTC. Nothing was run.")
+		if got := r.decisions(); got != "proposed declined" {
+			t.Errorf("%v: on record: %s", c.data, got)
+		}
+	}
+
+	// Only one that counts does.
+	r := newAskRig(t)
+	res := ask(t, t.Context(), r.asker(), restart("plex"))
+	m, nonce := r.question(1)
+	var once sync.Once
+	r.onRequest(func(method string, _ http.ResponseWriter, _ *http.Request) bool {
+		if method == "getUpdates" {
+			once.Do(func() {
+				r.press(m, "approve:"+nonce)
+				r.press(m, "decline:of-another-question")
+				r.tg.push(press(alice, aliceDM, m.MessageID+1, "decline:"+nonce))
+				r.tg.push(press(alice, group, m.MessageID, "decline:"+nonce))
+				r.tg.push(press(stranger, aliceDM, m.MessageID, "decline:"+nonce))
+			})
+		}
+		return false
+	})
+	res.approved()
+}
+
+// A second reader that takes some of the polls may have taken the answer.
+func TestAQuestionSomethingElseReadIsNotCalledExpired(t *testing.T) {
+	r := newAskRig(t)
+	polls := 0 // the asker polls one at a time
+	r.onRequest(func(method string, w http.ResponseWriter, _ *http.Request) bool {
+		if method != "getUpdates" || r.questions() == 0 {
+			return false
+		}
+		r.advance(20 * time.Second)
+		polls++
+		return polls%2 == 0 && refuse(w, 409, "Conflict: terminated by other getUpdates request", 0)
+	})
+	ask(t, t.Context(), r.asker(), restart("plex")).not(AskUnavailable, "mcp.approval.bot_token has to be a bot that nothing else uses")
+	r.over("Nothing was run: ")
+}
+
+// Only a call that says it is a write is approved by one press.
+func TestEveryRiskButWriteTakesTwoPresses(t *testing.T) {
+	for _, risk := range []capability.Risk{"", "read", "Write", "write ", "unheard of", capability.RiskDestructive} {
+		r := newAskRig(t)
+		q := restart("plex")
+		q.Call.Risk = risk
+		res := ask(t, t.Context(), r.asker(), q)
+		m, nonce := r.question(1)
+		r.press(m, "approve:"+nonce)
+		r.read(r.tg.push(press(alice, aliceDM, m.MessageID, "approve:"+nonce)))
+		if got := r.decisions(); got != "proposed" {
+			t.Fatalf("risk %q: %s after Approve alone", risk, got)
+		}
+		r.press(m, "confirm:"+nonce)
+		res.approved()
+	}
+}
+
+// Approved while the directory takes no new file, as on a full disk. The count
+// still starts again.
+func TestAnApprovalResetsTheCountWithoutRoomForAFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot write")
+	}
+	r := newAskRig(t)
+	a := r.asker()
+	for n := 1; n < maxUnapproved; n++ {
+		res := ask(t, t.Context(), a, restart("web"))
+		m, nonce := r.question(n)
+		r.press(m, "decline:"+nonce)
+		res.not(AskDeclined, "")
+	}
+	res := ask(t, t.Context(), a, restart("web"))
+	m, nonce := r.question(maxUnapproved)
+	t.Cleanup(func() { _ = os.Chmod(r.dir, 0o700) })
+	if err := os.Chmod(r.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	r.press(m, "approve:"+nonce)
+	res.approved()
+	if err := os.Chmod(r.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.state(); st != (askState{}) {
+		t.Errorf("the count after an approval: %+v", st)
+	}
+	res = ask(t, t.Context(), a, restart("web"))
+	m, nonce = r.question(maxUnapproved + 1)
+	r.press(m, "decline:"+nonce)
+	res.not(AskDeclined, "")
+}
+
+// The end of the third question cannot be written: the phone gives the time that
+// is on file, which is the one that holds.
+func TestThePauseThePhoneNamesIsTheOneThatHolds(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot write")
+	}
+	r := newAskRig(t)
+	a := r.asker()
+	t.Cleanup(func() { _ = os.Chmod(r.dir, 0o700) })
+	for n := 1; n <= maxUnapproved; n++ {
+		res := ask(t, t.Context(), a, restart("web"))
+		m, nonce := r.question(n)
+		if n == maxUnapproved {
+			if err := os.Chmod(r.dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.press(m, "decline:"+nonce)
+		res.not(AskDeclined, "")
+	}
+	r.over("so nothing more is asked until 14:20 UTC.")
+	ask(t, t.Context(), a, restart("web")).not(AskBusy, "until 14:20 UTC")
+}
+
+// overwriteState changes a file only from what it is known to hold, and only to
+// something that fits.
+func TestOverwriteStateOnlyReplacesWhatItKnows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	for _, c := range []struct{ held, old, data, want string }{
+		{"{\"n\":12}\n", `{"n":12}`, `{"n":0}`, "{\"n\":0} \n"},
+		{"{\"n\":0} \n", `{"n":0}`, `{"n":1}`, "{\"n\":1} \n"},
+		{"{\"n\":3}\n", `{"n":2}`, `{"n":0}`, ""},
+		{"{\"n\":3}\n", `{"n":3}`, `{"n":10}`, ""},
+	} {
+		if err := os.WriteFile(path, []byte(c.held), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := overwriteState(path, []byte(c.old), []byte(c.data))
+		if (err != nil) != (c.want == "") {
+			t.Errorf("%q: %v", c.held, err)
+		}
+		if c.want == "" {
+			c.want = c.held
+		}
+		if got := mustRead(t, path); got != c.want {
+			t.Errorf("%q became %q", c.held, got)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	link := path + ".link"
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := overwriteState(link, []byte(`{"n":3}`), []byte(`{"n":0}`)); err == nil {
+		t.Error("wrote through a symbolic link")
+	}
+}
+
+// An approval that did not become a run is never shown as one, whatever its
+// caller does with it.
+func TestAnApprovalThatDidNotRunIsNotCalledRun(t *testing.T) {
+	approve := func(r *askRig) *Approval {
+		res := ask(t, t.Context(), r.asker(), restart("plex"))
+		m, nonce := r.question(1)
+		r.press(m, "approve:"+nonce)
+		return res.approved()
+	}
+
+	r := newAskRig(t)
+	ap := approve(r)
+	r.clock.Advance(-time.Hour)
+	r.mu.Lock()
+	r.mono += startWithin
+	r.mu.Unlock()
+	if _, err := ap.Start(); err == nil {
+		t.Fatal("started late")
+	}
+	ap.Finished("", nil)
+	r.over("Approved 14:00 UTC. It could not start within 1 minute, so nothing was run.")
+
+	r = newAskRig(t)
+	ap = approve(r)
+	ap.Finished("", nil)
+	r.over("Approved 14:00 UTC. It was not started, so nothing was run.")
+	if call, err := ap.Start(); err == nil || call.Tool != "" {
+		t.Errorf("started after the phone said that it was not: %+v", call)
+	}
+}
+
+// Three declined: the pause counts from the last answer, and not from when the
+// question could have ended.
+func TestThePauseCountsFromTheAnswer(t *testing.T) {
+	r := newAskRig(t)
+	a := r.asker()
+	for n := 1; n <= maxUnapproved; n++ {
+		res := ask(t, t.Context(), a, restart("web"))
+		m, nonce := r.question(n)
+		if n == maxUnapproved {
+			r.advance(time.Minute)
+		}
+		r.press(m, "decline:"+nonce)
+		res.not(AskDeclined, "")
+	}
+	r.over("so nothing more is asked until 14:16 UTC.")
+	r.advance(pauseFor - time.Second)
+	no := ask(t, t.Context(), a, restart("web")).not(AskBusy, "until 14:16 UTC")
+	if !no.Until.Equal(time.Date(2026, 12, 22, 14, 16, 0, 0, time.UTC)) {
+		t.Errorf("until %s", no.Until)
+	}
+	r.advance(time.Second)
+	res := ask(t, t.Context(), a, restart("web"))
+	m, nonce := r.question(maxUnapproved + 1)
+	r.press(m, "approve:"+nonce)
+	res.approved()
+}
+
+// A proxy that quotes the request path with its colon escaped: the client's own
+// redaction looks for the token as it is written.
+func TestAnEscapedTokenIsHidden(t *testing.T) {
+	quoted := "no such path /bot" + strings.Replace(testToken, ":", "%3A", 1) + "/x"
+	for _, broken := range []string{"getUpdates", "sendMessage", "answerCallbackQuery"} {
+		r := newAskRig(t)
+		r.onRequest(func(method string, w http.ResponseWriter, _ *http.Request) bool {
+			return method == broken && refuse(w, 400, quoted, 0)
+		})
+		res := ask(t, t.Context(), r.asker(), restart("plex"))
+		if broken == "answerCallbackQuery" {
+			m, nonce := r.question(1)
+			r.press(m, "decline:"+nonce)
+			res.not(AskDeclined, "")
+			assertNoToken(t, r.log.String())
+			if !strings.Contains(r.log.String(), "[bot token]") {
+				t.Errorf("nothing was logged: %q", r.log.String())
+			}
+			continue
+		}
+		res.not(AskUnavailable, "[bot token]") // and not the token
+		if broken == "sendMessage" {
+			audit := mustRead(t, r.audit)
+			assertNoToken(t, audit)
+			if !strings.Contains(audit, "[bot token]") {
+				t.Errorf("the reason is not on record: %s", audit)
+			}
+		}
 	}
 }

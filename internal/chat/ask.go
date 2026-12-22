@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -133,6 +134,7 @@ func (u *Unapproved) Error() string {
 type Asker struct {
 	api      *client
 	approver int64
+	secret   string // the part of the token that hide looks for
 	dir      string
 	host     string
 	log      io.Writer
@@ -150,11 +152,20 @@ type Asker struct {
 	syncAudit func(*os.File) error
 }
 
+// botToken is a bot token as Telegram writes one: the bot's ID, which is not a
+// secret, and the part that is. None of its characters is changed by going
+// through a URL, so text that quotes a request still holds that part as it is.
+var botToken = regexp.MustCompile(`^[0-9]+:([A-Za-z0-9_-]{10,})$`)
+
 // NewAsker checks the options. It does not touch the files or Telegram: what
 // is wrong with those is said to each call that needs them.
 func NewAsker(opts AskOptions) (*Asker, error) {
 	if opts.Token == "" {
 		return nil, errors.New("asking for approval needs " + askTokenKey)
+	}
+	token := botToken.FindStringSubmatch(opts.Token)
+	if token == nil {
+		return nil, errors.New(askTokenKey + " is not a bot token: that is a number, a colon, and letters, digits, _ or -")
 	}
 	if opts.Approver <= 0 {
 		return nil, errors.New("mcp.approval.approver must be one Telegram user ID")
@@ -171,6 +182,7 @@ func NewAsker(opts AskOptions) (*Asker, error) {
 	began := time.Now()
 	a := &Asker{
 		approver: opts.Approver,
+		secret:   token[1],
 		dir:      opts.Dir,
 		host:     opts.Host,
 		log:      opts.Log,
@@ -202,12 +214,17 @@ func (a *Asker) since(m mark) time.Duration {
 	return max(n.wall.Sub(m.wall), n.mono-m.mono)
 }
 
-func (a *Asker) clock() string { return a.now().Format("15:04") }
+// clock is t as this computer's clock shows it, with its zone: the phone it is
+// read on can be in another one.
+func (a *Asker) clock(t time.Time) string {
+	return t.In(a.now().Location()).Format("15:04 MST")
+}
 
 // hide takes the token out of text about to leave this process. The client's
-// errors have been through redact already.
+// errors have been through redact, which misses a token whose colon came back
+// from a server as %3A.
 func (a *Asker) hide(s string) string {
-	return strings.ReplaceAll(s, a.api.token, "[bot token]")
+	return strings.ReplaceAll(s, a.secret, "[bot token]")
 }
 
 func (a *Asker) logf(format string, args ...any) {
@@ -340,6 +357,22 @@ func (a *Asker) saveState(st askState) error {
 	return writeState(filepath.Join(a.dir, askStateFile), ".state-*.json", data)
 }
 
+// putBack replaces a count that was written before its question turned out not
+// to be one more without an Approve. On a full disk there is no room for a new
+// file, and the lower count fits where the higher one is.
+func (a *Asker) putBack(from, to askState) error {
+	err := a.saveState(to)
+	if err == nil {
+		return nil
+	}
+	old, oerr := json.Marshal(from)
+	data, derr := json.Marshal(to)
+	if oerr != nil || derr != nil || overwriteState(filepath.Join(a.dir, askStateFile), old, data) != nil {
+		return err
+	}
+	return nil
+}
+
 // next is the state to write before asking one more question, or when the
 // pause that forbids it ends.
 func (a *Asker) next(st askState) (askState, time.Time, error) {
@@ -399,8 +432,8 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 		return nil, a.unavailable(err)
 	}
 	if !until.IsZero() {
-		no := a.unapproved(AskBusy, fmt.Sprintf("%d questions in a row were not approved, so nothing is asked until %s",
-			maxUnapproved, until.Local().Format("15:04")))
+		no := a.unapproved(AskBusy, fmt.Sprintf("%d questions in a row are counted as not approved, so nothing is asked until %s",
+			maxUnapproved, a.clock(until)))
 		no.Until = until
 		return nil, no
 	}
@@ -467,7 +500,7 @@ func (e *apiError) refusal() bool { return e.Code >= 400 && e.Code < 500 }
 
 // takeBack puts the count back for a question that nobody was shown.
 func (p *question) takeBack(before askState) {
-	if err := p.saveState(before); err != nil {
+	if err := p.putBack(p.state, before); err != nil {
 		p.logf("a question that was not sent still counts as not approved: %v", err)
 	}
 }
@@ -526,12 +559,12 @@ func (a *Asker) questionText(q Question, by time.Time) htmlText {
 		h.line(esc("It did not say what it is."))
 	}
 	if !q.RanAt.IsZero() {
-		h.line(esc("The same call ran at " + q.RanAt.Format("15:04") + "."))
+		h.line(esc("The same call ran at " + a.clock(q.RanAt) + "."))
 	}
 	if q.Demo {
 		h.line(esc("Demo: nothing real will change."))
 	}
-	h.line(italic("Answer by " + by.Format("15:04") + ". After that these buttons do nothing."))
+	h.line(italic("Answer within " + humanDuration(answerWithin) + ", by " + a.clock(by) + ". After that these buttons do nothing."))
 	return h.String()
 }
 
@@ -558,7 +591,8 @@ func (p *question) nap(ctx context.Context, d time.Duration) {
 // wait reads presses until the question ends.
 func (p *question) wait(ctx context.Context) (*Approval, error) {
 	backoff, clashes := p.retry, 0
-	var failing error
+	var failing error // the last poll, if it failed
+	var clashed error // any poll that lost to another reader
 	for {
 		if ctx.Err() != nil {
 			return nil, p.end(ctx, AskWithdrawn, "", "")
@@ -568,6 +602,11 @@ func (p *question) wait(ctx context.Context) (*Approval, error) {
 			if failing != nil {
 				// They may have answered. Nobody can say that they did not.
 				return nil, p.end(ctx, AskUnavailable, fmt.Sprintf("the owner's answer could not be read (%v)", failing), "")
+			}
+			if clashed != nil {
+				// The other reader got the presses of some polls, and this one
+				// was not told which.
+				return nil, p.end(ctx, AskUnavailable, fmt.Sprintf("something else may have taken the owner's answer (%v)", clashed), "")
 			}
 			return nil, p.end(ctx, AskExpired, "", "")
 		}
@@ -590,7 +629,9 @@ func (p *question) wait(ctx context.Context) (*Approval, error) {
 				case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 					return nil, p.end(ctx, AskUnavailable, failing.Error(), "")
 				case http.StatusConflict:
-					// One is another reader's old poll. Two is that it is there.
+					// One can be another reader that has gone. Two is that it
+					// is there.
+					clashed = failing
 					if clashes++; clashes == 2 {
 						return nil, p.end(ctx, AskUnavailable, failing.Error(), "")
 					}
@@ -603,11 +644,7 @@ func (p *question) wait(ctx context.Context) (*Approval, error) {
 		}
 		backoff, clashes, failing = p.retry, 0, nil
 
-		for _, raw := range raws {
-			var u tgUpdate
-			if json.Unmarshal(raw, &u) != nil || u.CallbackQuery == nil {
-				continue
-			}
+		for _, u := range p.declineFirst(raws) {
 			if ok, err := p.press(ctx, u.CallbackQuery, u.UpdateID, read); ok != nil || err != nil {
 				return ok, err
 			}
@@ -625,16 +662,51 @@ func (p *question) wait(ctx context.Context) (*Approval, error) {
 	}
 }
 
+// declineFirst is the presses among raws, with a Decline of this question
+// before the rest. Presses pile up while Telegram cannot be reached, and a
+// person who pressed Approve and then Decline meant the second.
+func (p *question) declineFirst(raws []json.RawMessage) []tgUpdate {
+	var declines, others []tgUpdate
+	for _, raw := range raws {
+		var u tgUpdate
+		if json.Unmarshal(raw, &u) != nil || u.CallbackQuery == nil {
+			continue
+		}
+		if p.byApprover(u.CallbackQuery) && p.onThis(u.CallbackQuery) == actionDecline {
+			declines = append(declines, u)
+		} else {
+			others = append(others, u)
+		}
+	}
+	return append(declines, others...)
+}
+
+// byApprover is whether the approver pressed it, in their own chat.
+func (p *question) byApprover(q *tgCallbackQuery) bool {
+	m := q.Message
+	return q.From.ID == p.approver && m != nil && m.Chat.Type == chatPrivate && m.Chat.ID == p.approver
+}
+
+// onThis is which button of this question it was, and empty for a button of
+// another one.
+func (p *question) onThis(q *tgCallbackQuery) string {
+	action, nonce, _ := strings.Cut(q.Data, ":")
+	if q.Message.MessageID != p.messageID || nonce != p.nonce {
+		return ""
+	}
+	return action
+}
+
 // press is one press of a button, read from Telegram at read. It returns an
 // Approval, or an error when the question ended another way, or neither while
 // it is still open.
 func (p *question) press(ctx context.Context, q *tgCallbackQuery, update int64, read mark) (*Approval, error) {
 	// Telegram says who pressed. Nobody else is answered, or told anything.
-	if m := q.Message; q.From.ID != p.approver || m == nil || m.Chat.Type != chatPrivate || m.Chat.ID != p.approver {
+	if !p.byApprover(q) {
 		return nil, nil
 	}
-	action, nonce, _ := strings.Cut(q.Data, ":")
-	if q.Message.MessageID != p.messageID || nonce != p.nonce {
+	action := p.onThis(q)
+	if action == "" {
 		p.answerPress(ctx, q.ID, "This question is over. Its buttons do nothing.")
 		return nil, nil
 	}
@@ -680,11 +752,11 @@ func (p *question) approve(ctx context.Context, press string, update int64, read
 	if err := p.audit.writeSynced(e); err != nil {
 		return nil, p.end(ctx, AskUnavailable, fmt.Sprintf("the owner's approval could not be recorded (%v)", err), press)
 	}
-	if err := p.saveState(askState{}); err != nil {
+	if err := p.putBack(p.state, askState{}); err != nil {
 		p.logf("an approved question still counts as not approved: %v", err)
 	}
 	ap := &Approval{asker: p.Asker, call: p.call, messageID: p.messageID, pressed: read,
-		text: p.text + "\n\n" + esc("Approved "+read.wall.Format("15:04")+". "), shown: make(chan struct{})}
+		text: p.text + "\n\n" + esc("Approved "+p.clock(read.wall)+". "), shown: make(chan struct{})}
 	go func() {
 		defer close(ap.shown)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleWithin)
@@ -705,7 +777,7 @@ func (p *question) end(ctx context.Context, status AskStatus, reason, press stri
 	case p.messageID == 0:
 		said = "An agent asked to run " + p.call.Tool + ". If the question is above, its buttons do nothing. Nothing was run."
 	case status == AskDeclined:
-		decision, said = DecisionDeclined, "Declined "+p.clock()+". Nothing was run."
+		decision, said = DecisionDeclined, "Declined "+p.clock(p.now())+". Nothing was run."
 	case status == AskExpired:
 		decision, said = DecisionExpired, "Expired. Nothing was run."
 	case status == AskWithdrawn:
@@ -715,12 +787,15 @@ func (p *question) end(ctx context.Context, status AskStatus, reason, press stri
 		p.logf("%v", err)
 	}
 	if p.state.Unapproved >= maxUnapproved {
-		p.state.PausedUntil = p.now().Add(pauseFor).Round(0)
-		if err := p.saveState(p.state); err != nil {
-			p.logf("%v", err)
+		ended := p.state
+		ended.PausedUntil = p.now().Add(pauseFor).Round(0)
+		if err := p.saveState(ended); err != nil {
+			p.logf("%v", err) // the time written before it was sent holds
+		} else {
+			p.state = ended
 		}
 		said += fmt.Sprintf(" That was %d in a row without an Approve, so nothing more is asked until %s.",
-			maxUnapproved, p.state.PausedUntil.Format("15:04"))
+			maxUnapproved, p.clock(p.state.PausedUntil))
 	}
 
 	within := callWithin
@@ -773,28 +848,41 @@ func (a *Asker) edit(ctx context.Context, messageID int64, text htmlText, kb *tg
 	}
 }
 
-// Approval is one approved call. It is good for one start, soon.
+// Approval is one approved call. It is good for one start, soon. Whoever holds
+// it calls Finished when they are done with it, whether or not it started, or
+// the phone goes on saying that the call is running.
 type Approval struct {
 	asker     *Asker
 	call      mcp.Call
 	messageID int64
 	text      htmlText
 	pressed   mark
-	started   atomic.Bool
+	use       atomic.Int32
 	// shown is closed once the phone says that the call is running, or that
 	// could not be shown.
 	shown chan struct{}
 }
 
+// What became of an Approval. It leaves approvalUnused once.
+const (
+	approvalUnused int32 = iota
+	approvalStarted
+	approvalLate
+	approvalDropped // finished without a start
+)
+
 // Start returns the call to run, exactly as it was shown. It does so once, and
 // not when the press is too long ago: a computer that slept in between would
 // otherwise run it hours later.
 func (ap *Approval) Start() (mcp.Call, error) {
-	if !ap.started.CompareAndSwap(false, true) {
+	use := approvalStarted
+	if ap.asker.since(ap.pressed) >= startWithin {
+		use = approvalLate
+	}
+	if !ap.use.CompareAndSwap(approvalUnused, use) {
 		return mcp.Call{}, ap.asker.unapproved(AskUnavailable, "this approval was used already")
 	}
-	if ap.asker.since(ap.pressed) >= startWithin {
-		go ap.say("It could not start within " + humanDuration(startWithin) + ", so nothing was run.")
+	if use == approvalLate {
 		return mcp.Call{}, ap.asker.unapproved(AskUnavailable,
 			"the owner approved it, but it could not start within "+humanDuration(startWithin)+" of that")
 	}
@@ -803,9 +891,17 @@ func (ap *Approval) Start() (mcp.Call, error) {
 
 // Finished says on the phone how the call ended, in our words only: an error
 // or a result can quote anything. status is the result's own, and empty when
-// it has none worth telling. It waits for Telegram, for a while.
+// it has none worth telling. An approval that Start did not turn into a call is
+// said not to have run, whatever the arguments, and cannot start after that.
+// It waits for Telegram, for a while.
 func (ap *Approval) Finished(status string, err error) {
+	ap.use.CompareAndSwap(approvalUnused, approvalDropped)
+	use := ap.use.Load()
 	switch {
+	case use == approvalLate:
+		ap.say("It could not start within " + humanDuration(startWithin) + ", so nothing was run.")
+	case use != approvalStarted:
+		ap.say("It was not started, so nothing was run.")
 	case err != nil:
 		ap.say("It failed. The agent was told why.")
 	case plainName(status) && len(status) <= 40:

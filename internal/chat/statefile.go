@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,4 +61,28 @@ func writeState(path, pattern string, data []byte) error {
 		_ = os.Remove(tmp)
 	}
 	return werr
+}
+
+// overwriteState writes data over old inside the file at path, for when
+// writeState has no room or no right to make a file. It takes no more space
+// than old did, and changes nothing if the file holds anything else. Spaces
+// fill what is left, so that it is one write and the file stays JSON.
+func overwriteState(path string, old, data []byte) error {
+	f, err := appendfile.OpenNoFollow(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	held, err := io.ReadAll(io.LimitReader(f, stateMax))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(bytes.TrimRight(held, " \n"), old) || len(data) > len(old) {
+		return errors.New("it holds something else")
+	}
+	line := append(bytes.Clone(data), bytes.Repeat([]byte(" "), len(old)-len(data))...)
+	if _, err := f.WriteAt(line, 0); err != nil {
+		return err
+	}
+	return f.Sync()
 }
