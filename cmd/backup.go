@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/install"
@@ -17,6 +18,7 @@ func newBackupCmd() *cobra.Command {
 	var backupTo string
 	var exclude []string
 	var noPause bool
+	var maxPause time.Duration
 
 	cmd := &cobra.Command{
 		Use:   "backup",
@@ -24,8 +26,9 @@ func newBackupCmd() *cobra.Command {
 		Long: `Backup Docker service volumes to a tar archive, stopped services included.
 
 The containers that write to a project's data are paused while it is copied, so
-that its files come from one moment, and resumed right after. --no-pause copies
-them while the apps go on writing.
+that its files come from one moment, and resumed right after. What would take
+longer than --max-pause is copied while the apps go on writing, and named in a
+warning; --no-pause copies everything like that.
 
 Use --service to backup a specific service only.
 Use --to to specify a custom backup destination.`,
@@ -35,6 +38,13 @@ Use --to to specify a custom backup destination.`,
 			}
 			if handled, err := maybeRouteRemote(cmd); handled {
 				return err
+			}
+
+			if maxPause < 0 {
+				return fmt.Errorf("--max-pause %s is less than nothing; 0 means no limit, and --no-pause pauses nothing", maxPause)
+			}
+			if !cmd.Flags().Changed("max-pause") {
+				maxPause = cfg.BackupMaxPause()
 			}
 
 			backupDir := backupTo
@@ -51,6 +61,7 @@ Use --to to specify a custom backup destination.`,
 				Exclude:   exclude,
 				Retention: cfg.ResolveBackupRetention(),
 				NoPause:   noPause || !cfg.BackupPauses(),
+				MaxPause:  maxPause,
 			})
 			done(err == nil)
 			// The archive can be there and something after it have failed.
@@ -70,6 +81,8 @@ Use --to to specify a custom backup destination.`,
 
 	cmd.Flags().BoolVar(&noPause, "no-pause", false,
 		"Copy the data while the apps go on writing to it. A database can then be archived damaged. backup.pause: false in the config does the same")
+	cmd.Flags().DurationVar(&maxPause, "max-pause", 0,
+		"How long the containers of an app are paused at most, such as 5m, or 0 for as long as the copy takes (default backup.max_pause in the config, or 1m)")
 
 	cmd.AddCommand(newBackupListCmd())
 	cmd.AddCommand(newDrillCmd())

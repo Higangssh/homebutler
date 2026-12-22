@@ -53,6 +53,7 @@ alerts:
 # Backup directory (optional)
 # backup_dir: /mnt/nas/backups/homebutler
 # backup:
+#   max_pause: 1m  # an app is paused this long at most for its copy; 0 has no limit
 #   pause: false   # copy the data while the apps write to it; a database can be archived damaged
 
 # Web dashboard

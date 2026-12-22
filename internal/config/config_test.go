@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"gopkg.in/yaml.v3"
@@ -797,6 +798,23 @@ func TestABackupPausesUnlessTheConfigSaysNo(t *testing.T) {
 		if cfg.BackupPauses() != want {
 			t.Errorf("%q: pauses %v, want %v", text, !want, want)
 		}
+	}
+}
+
+func TestAnAppIsPausedForAMinuteUnlessTheConfigSaysOtherwise(t *testing.T) {
+	for limit, want := range map[string]time.Duration{"": time.Minute, "10m": 10 * time.Minute, "0": 0, "0s": 0, "ten minutes": time.Minute, "-5m": time.Minute} {
+		cfg := &Config{Backup: BackupConfig{MaxPause: limit}}
+		if got := cfg.BackupMaxPause(); got != want {
+			t.Errorf("max_pause %q: %v, want %v", limit, got, want)
+		}
+		r := &ValidationResult{}
+		r.checkBackupPause(cfg)
+		if bad := limit == "ten minutes" || limit == "-5m"; (len(r.Findings) != 0) != bad {
+			t.Errorf("max_pause %q: findings %+v", limit, r.Findings)
+		}
+	}
+	if (*Config)(nil).BackupMaxPause() != time.Minute {
+		t.Error("without a config there is no limit")
 	}
 }
 

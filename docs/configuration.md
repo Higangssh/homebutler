@@ -277,7 +277,9 @@ Run `homebutler config validate` after changing this — a mistyped key here is
 dropped silently, and backups keep going to the default location.
 
 `backup.pause: false` copies the data while the apps go on writing to it, instead
-of pausing them for the copy. See [docs/backup.md](backup.md#apps-stand-still-while-they-are-copied).
+of pausing them for the copy. `backup.max_pause` is how long an app is paused at most,
+one minute (`1m`) by default: what would take longer to copy is copied while the app
+runs. `0` means no limit. See [docs/backup.md](backup.md#apps-stand-still-while-they-are-copied).
 
 ## Certificates
 

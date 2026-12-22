@@ -294,6 +294,21 @@ type BackupConfig struct {
 	// Pause is whether containers are paused while their data is copied. Unset
 	// is yes.
 	Pause *bool `yaml:"pause,omitempty"`
+	// MaxPause is how long the containers of an app are paused at most, as a
+	// duration. Unset is backup.DefaultMaxPause, and 0 has no limit.
+	MaxPause string `yaml:"max_pause,omitempty"`
+}
+
+// BackupMaxPause is how long a backup may pause the containers of an app, or 0
+// for as long as it takes. What cannot be read counts as not set: validate says
+// so, and a backup that fails for it every night helps nobody.
+func (c *Config) BackupMaxPause() time.Duration {
+	if c != nil {
+		if d, err := time.ParseDuration(strings.TrimSpace(c.Backup.MaxPause)); err == nil && d >= 0 {
+			return d
+		}
+	}
+	return backup.DefaultMaxPause
 }
 
 // BackupPauses reports whether a backup pauses containers while it copies their

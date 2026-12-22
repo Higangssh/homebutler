@@ -51,6 +51,9 @@ docker run --rm \
   alpine tar czf /backup/my_volume.tar.gz -C /source .
 ```
 
+While an app is paused for the copy, it is `tar cf`, and homebutler compresses the
+result once the app goes on.
+
 The temporary container is removed immediately after (`--rm`), and ends by itself when homebutler is killed. The volume is mounted read-only (`:ro`), so **your data is never modified**.
 
 **Bind mounts** are backed up directly from the host filesystem using `tar`. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file.
@@ -139,7 +142,8 @@ A `manifest.json` is created with full metadata:
 ```
 
 `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A
-service that was stopped has `"stopped": true`, a mount that was left out has the
+service that was stopped has `"stopped": true`, a mount that was copied while
+containers could write to it has `"live": true`, a mount that was left out has the
 reason under `left_out`, and a mount whose file under `volumes/` is not the one
 its name gives, because two mounts came down to the same file name, has it under
 `payload`. `image_digest` and `image_id` say which build of the image wrote the data,
@@ -620,7 +624,7 @@ some of its files, or some parts of one file, are older than others. That is
 PostgreSQL, MySQL and MongoDB, and also the SQLite file inside many apps, such as
 Vaultwarden, Uptime Kuma and Gitea. So `backup` pauses the containers that can
 write to a project's data (`docker pause`), copies it, and resumes them. All of a
-project's writers stand still until the last of its mounts is copied, because the
+project's writers stand still until the last of these mounts is copied, because the
 rows of a database and the uploaded files they name belong together. A container
 that writes to the same data from another project, or from none, is paused with
 them, and two projects that write to each other's data are copied as one.
@@ -633,13 +637,51 @@ dump made with the database's own tool stays the most reliable:
 docker exec postgres pg_dump -U myuser mydb > dump.sql
 ```
 
-**A paused app does not answer.** Requests wait, and may time out. How long is up
-to the size of the data, because it is compressed as it is read: between 16 and
-33 seconds for each GB on the two-core arm64 virtual machine this was measured
-on. The output says how long each container stood still. To make it shorter, leave
-out what is large and not a database with `--exclude`, back up one `--service`, or
-mount a media library read-only (`:ro`) in the apps that only read it: what no
-container can write to is copied while everything runs.
+**A paused app does not answer**, and requests wait until it goes on. So nothing
+but copying is done in the pause: the data goes uncompressed into the backup's work
+folder, the app goes on, and then it is compressed. That took about one second for
+each GB on the two-core arm64 virtual machine with an SSD this was measured on, and
+takes as long as the disk needs on a slower one. The output says how long each
+container stood still.
+
+**An app is paused for a minute at most, and what would take longer is copied while
+it runs.** Before it pauses anything, `backup` measures the data and, when there is
+enough of it to matter, copies a little of it to see how fast that goes. Then, for
+each project:
+
+1. The mounts that fit into the minute are copied in the pause, those with a
+   database in them first (by the names of the files, such as `PG_VERSION`,
+   `ibdata1`, `*.db` and `*.sqlite3`), then the smallest.
+2. The app goes on, and the mounts that did not fit are copied. The files that a
+   database's rows name are then there, since they are copied after it.
+
+A mount copied while the app runs is not of one moment: a file that was written to
+meanwhile, a database above all, may be damaged in the archive. `backup` names every
+such mount in a warning, with the reason, and in `warnings` in `--json`. The
+manifest marks it with `"live": true`, and a drill says it again. The same goes when
+the copy turns out to be slower than expected: the app goes on when the minute is
+up, and the copy is finished while it runs.
+
+Choose the limit with `--max-pause 10m`, or in the config file. `0` means no limit,
+so that everything is of one moment however long it takes:
+
+```yaml
+backup:
+  max_pause: 10m
+```
+
+A database in one mount with hundreds of GB of media is where this matters. Give
+the media a mount of its own, leave them out with `--exclude`, allow a longer pause,
+or make a dump with the database's own tool.
+
+The uncompressed copy needs room in the backup folder: a little over twice the size
+of the data that is copied in the pause. With less than that free, the data is
+compressed in the pause, as it is read, which took 17 to 20 seconds for each GB on
+the same machine. The limit holds then too, and a warning says why the pause was
+longer.
+
+What no container can write to is copied while everything runs, so mounting a media
+library read-only (`:ro`) in the apps that only read it takes it out of the pause.
 
 `--no-pause` copies the data while the apps go on writing, as 1.15.0 and earlier
 did, and so does this in the config file:
@@ -660,7 +702,7 @@ What cannot be paused is copied while it runs, and named under `warnings`:
 A container you had paused yourself stays paused.
 
 The containers go on when the backup fails, on Ctrl-C, `SIGTERM` and a closed
-terminal, and when a copy makes no progress for two minutes. Where Docker does not
+terminal, when the time is up, and when a copy makes no progress for two minutes. Where Docker does not
 answer at that moment, because it is being restarted, homebutler goes on trying for
 five minutes, and then exits with an error that has the command. When homebutler is
 killed with `kill -9`, a small process it started resumes them two seconds later.

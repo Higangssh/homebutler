@@ -885,6 +885,7 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 				Exclude:   stringSliceArg(args, "exclude"),
 				Retention: s.cfg.ResolveBackupRetention(),
 				NoPause:   boolArg(args, "no_pause") || !s.cfg.BackupPauses(),
+				MaxPause:  s.cfg.BackupMaxPause(),
 			})
 		})
 	case "backup_list":

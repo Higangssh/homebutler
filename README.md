@@ -493,7 +493,7 @@ homebutler restore ./backup.tar.gz         # restore
 
 A restore stops the containers that use the data, replaces it with what the archive holds, starts them again, and keeps the old data until you delete it.
 
-The containers that write to a project's data are paused while it is copied, so that its files come from one moment, and resumed right after. The app does not answer for that long: the output says which stood still and for how many seconds, and `--no-pause` turns it off. The copy is what a power cut would leave, and a database recovers from that; a dump made with the database's own tool stays the most reliable.
+The containers that write to a project's data are paused while it is copied, so that its files come from one moment, and resumed right after. The app does not answer for that long, about a second for each GB on an SSD and a minute at most: what would take longer is copied while it runs, and named in a warning. The output says which stood still and for how many seconds, `--max-pause` sets the limit, and `--no-pause` turns it off. The copy is what a power cut would leave, and a database recovers from that; a dump made with the database's own tool stays the most reliable.
 
 📖 **[Full backup documentation →](docs/backup.md)** — how it works, archive structure, security notes.
 

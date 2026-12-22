@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +51,11 @@ type still struct {
 	// unsure are containers that docker may not have paused: it did not say.
 	unsure []string
 	saved  func() // tells the resumer that it is not needed
+
+	// max is how long they may be held, or 0. late is set when it passed first.
+	max   time.Duration
+	timer *time.Timer
+	late  bool
 }
 
 type heldContainer struct {
@@ -81,6 +85,14 @@ func (s *still) pause(users []dataUser) (live map[string]string) {
 	})
 	var spare func(id string)
 	spare, s.saved = startResumer(pairs)
+	if s.max > 0 {
+		s.timer = time.AfterFunc(s.max, func() {
+			s.mu.Lock()
+			s.late = !s.over
+			s.mu.Unlock()
+			s.resume()
+		})
+	}
 
 	held := make([]*heldContainer, len(users))
 	why := make([]string, len(users))
@@ -140,6 +152,9 @@ func (s *still) resume() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.over = true
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 	if s.saved == nil {
 		return
 	}
@@ -181,6 +196,20 @@ func (s *still) resume() {
 	s.saved = nil
 }
 
+// waiting is whether any container is held, and ranOut whether they were resumed
+// because the time was up.
+func (s *still) waiting() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.held) > 0
+}
+
+func (s *still) ranOut() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.late
+}
+
 // resumePatience is how long a backup goes on trying to resume a container. What
 // keeps it from doing so is mostly a Docker that is being restarted. resumePause
 // is between two tries.
@@ -208,6 +237,8 @@ func resumeOne(id string, patience time.Duration) (others bool, err error) {
 type stillCopy struct {
 	*job
 	volDir   string
+	maxPause time.Duration
+	room     int64 // free where volDir is, or -1 when the system did not say
 	paused   []PausedContainer
 	warnings []string
 	// stuck says which containers could not be resumed. The archive is good
@@ -217,89 +248,24 @@ type stillCopy struct {
 	mustRun func(dataUser) string // why a container must not be paused
 }
 
-// beforePausing does what would otherwise be done while the apps wait, or fail
-// after they have.
-func beforePausing(j *job, backupDir string, opts Options, containers []container, order []*mountCopy) error {
-	if slices.ContainsFunc(order, func(mc *mountCopy) bool { return mc.mount.Type == "volume" }) {
-		if _, err := execDocker(j.ctx, nil, "image", "inspect", "--format", "{{.Id}}", helperImage); err != nil {
-			if _, err := execDocker(j.ctx, nil, "pull", helperImage); err != nil {
-				return fmt.Errorf("volumes are copied through the image %s, which could not be pulled: %w", helperImage, err)
-			}
-		}
-	}
-	// The copies and the archive made of them need room at the same time, each
-	// about as much as the archive. With less than one of them free it can only
-	// fail, unless the data has shrunk by half.
-	if len(opts.Exclude) > 0 {
-		return nil // which may be the answer to a disk that was too small
-	}
-	last, ok := lastOf(backupDir, containers)
-	if !ok {
+// beforePausing gets what the copy needs, which would otherwise be done while the
+// apps wait, or fail after they have.
+func (j *job) beforePausing(order []*mountCopy) error {
+	if !slices.ContainsFunc(order, func(mc *mountCopy) bool { return mc.mount.Type == "volume" }) {
 		return nil
 	}
-	free, err := freeBytes(backupDir)
-	if err != nil || free >= last.Size() {
+	if _, err := execDocker(j.ctx, nil, "image", "inspect", "--format", "{{.Id}}", helperImage); err == nil {
 		return nil
 	}
-	return fmt.Errorf("%s has %s free, and the last backup of the same services took %s and needs as much again while it is made; free some space there, so that no app is paused for a backup that cannot finish. --no-pause tries it all the same", backupDir, FormatSize(free), FormatSize(last.Size()))
-}
-
-// lastOf is the newest whole archive in dir of exactly the services that these
-// containers are.
-func lastOf(dir string, containers []container) (os.FileInfo, bool) {
-	archives, err := List(dir)
-	if err != nil {
-		return nil, false
+	if _, err := execDocker(j.ctx, nil, "pull", helperImage); err != nil {
+		return fmt.Errorf("volumes are copied through the image %s, which could not be pulled: %w", helperImage, err)
 	}
-	i := len(archives) - 1 // in the order of their names, which have the time
-	for i >= 0 && archives[i].Incomplete {
-		i--
-	}
-	if i < 0 {
-		return nil, false
-	}
-	apps, err := ArchiveApps(archives[i].Path)
-	if err != nil {
-		return nil, false
-	}
-	set := func(names []string) []string {
-		names = slices.Clone(names)
-		slices.Sort(names)
-		return slices.Compact(names)
-	}
-	var names []string
-	for _, c := range containers {
-		names = append(names, c.Name)
-	}
-	if !slices.Equal(set(names), set(apps)) {
-		return nil, false
-	}
-	info, err := os.Stat(archives[i].Path)
-	return info, err == nil
-}
-
-// freeBytes is the room a folder's disk has for this user. df is asked because
-// every system this runs on but Windows has it, and says it in one form with -P.
-func freeBytes(dir string) (int64, error) {
-	out, err := util.RunCmdContext(context.Background(), cleanupTimeout, "df", "-Pk", dir)
-	if err != nil {
-		return 0, err
-	}
-	lines := strings.Split(out.Stdout, "\n")
-	// The device's name can have spaces in it. The numbers come after it, the
-	// free one before the percentage.
-	col := strings.Fields(lines[len(lines)-1])
-	at := slices.IndexFunc(col, func(s string) bool { return strings.HasSuffix(s, "%") })
-	if at < 1 {
-		return 0, errors.New("df gave no answer that can be read")
-	}
-	kb, err := strconv.ParseInt(col[at-1], 10, 64)
-	return kb * 1024, err
+	return nil
 }
 
 // copyStill is copyMounts with the containers that can write to the data paused.
-func (j *job) copyStill(order []*mountCopy, volDir string) (*stillCopy, error) {
-	c := &stillCopy{job: j, volDir: volDir}
+func (j *job) copyStill(order []*mountCopy, volDir string, maxPause time.Duration) (*stillCopy, error) {
+	c := &stillCopy{job: j, volDir: volDir, maxPause: maxPause}
 	groups, quiet, err := c.group(order)
 	if err != nil {
 		if j.interrupted() {
@@ -307,6 +273,7 @@ func (j *job) copyStill(order []*mountCopy, volDir string) (*stillCopy, error) {
 		}
 		c.warn("homebutler could not ask Docker which containers write to the data (%v), so nothing was paused and it was copied while the apps ran. A database among it may be damaged in this backup", err)
 		groups, quiet = nil, order
+		markLive(order)
 	}
 	// What nothing writes to needs nobody to wait for it. A folder that is not
 	// there is among these, so the backup fails on it before it pauses anything.
@@ -315,22 +282,20 @@ func (j *job) copyStill(order []*mountCopy, volDir string) (*stillCopy, error) {
 			return c, err
 		}
 	}
-	if len(groups) == 0 {
-		return c, nil
-	}
-
-	// From here on a signal may not end the process: containers wait for it.
-	letGo := catchSignals(suspendSignals, func() {
-		fmt.Fprintln(os.Stderr, "Interrupted: the backup is resuming the containers it paused. Please wait.")
-		j.cancel(ErrInterrupted)
-	})
-	defer letGo()
 	for _, g := range groups {
 		if err := c.copyGroup(g); err != nil {
 			return c, err
 		}
 	}
 	return c, nil
+}
+
+// markLive notes for the manifest which mounts containers may have written to
+// while they were copied.
+func markLive(mounts []*mountCopy) {
+	for _, mc := range mounts {
+		mc.mount.Live = mc.mount.Live || mc.written
+	}
 }
 
 func (c *stillCopy) warn(format string, args ...any) {
@@ -369,10 +334,7 @@ func systemFile(p string) bool {
 
 // group is a set of mounts that has to come from one moment: a project's, or
 // that of the projects that write to each other's data.
-type group struct {
-	mounts []*mountCopy
-	places []place
-}
+type group struct{ parts []*part }
 
 // group sorts the mounts into such sets, and those that no running container can
 // write to.
@@ -437,14 +399,56 @@ func (c *stillCopy) group(order []*mountCopy) (groups []*group, quiet []*mountCo
 			at[root(turn[mc])] = g
 			groups = append(groups, g)
 		}
-		g.mounts, g.places = append(g.mounts, mc), append(g.places, places[i])
+		g.parts = append(g.parts, &part{mountCopy: mc, place: places[i]})
 	}
 	return groups, quiet, nil
 }
 
-// copyGroup copies mounts with everything that can write to them paused.
+// copyGroup copies a group's mounts, with everything that can write to them paused
+// for as many of them as there is time for.
 func (c *stillCopy) copyGroup(g *group) error {
-	s := &still{job: c.job}
+	still, later := c.plan(g)
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
+	if len(still) > 0 {
+		if err := c.copyPaused(still); err != nil {
+			return err
+		}
+	}
+	for _, p := range still {
+		if err := c.compress(p.mountCopy); err != nil {
+			return err
+		}
+	}
+	if len(later) == 0 {
+		return nil
+	}
+	took := time.Duration(0)
+	for _, p := range g.parts {
+		took += p.took // of all of them, as it would have been
+	}
+	for _, p := range later {
+		if err := copyOne(c.job, p.mountCopy, c.volDir); err != nil {
+			return err
+		}
+	}
+	about := "about " + shortly(took.Round(time.Second))
+	if took > 2*time.Hour {
+		about = "hours"
+	}
+	c.sayLive(later, fmt.Sprintf("the app would have been paused for %s, and %s is the most it is paused for", about, shortly(c.maxPause)))
+	return nil
+}
+
+func (c *stillCopy) copyPaused(parts []*part) error {
+	// From here on a signal may not end the process: containers wait for it.
+	letGo := catchSignals(suspendSignals, func() {
+		fmt.Fprintln(os.Stderr, "Interrupted: the backup is resuming the containers it paused. Please wait.")
+		c.cancel(ErrInterrupted)
+	})
+	defer letGo()
+	s := &still{job: c.job, max: c.maxPause}
 	// The containers go on as soon as the copy is given up, and not once
 	// everything has been cleared away. A read that hangs in the kernel does
 	// not even end.
@@ -455,10 +459,20 @@ func (c *stillCopy) copyGroup(g *group) error {
 		c.add(s)
 	}()
 
-	known, others := c.hold(s, g.places)
-	for _, mc := range g.mounts {
-		if err := c.copyUnlessStuck(s, mc); err != nil {
+	said := len(c.warnings)
+	var places []place
+	for _, p := range parts {
+		places = append(places, p.place)
+	}
+	begun := time.Now()
+	known, others := c.hold(s, places)
+	var late []*part
+	for _, p := range parts {
+		if err := c.copyPart(s, p); err != nil {
 			return err
+		}
+		if s.ranOut() {
+			late = append(late, p)
 		}
 	}
 	if c.interrupted() {
@@ -476,10 +490,23 @@ func (c *stillCopy) copyGroup(g *group) error {
 	stop()
 	s.resume()
 	if known != nil {
-		c.lookForNew(g.places, known)
+		c.lookForNew(places, known)
+	}
+	if len(c.warnings) > said || len(s.broken)+len(s.unsure) > 0 {
+		for _, p := range parts {
+			markLive([]*mountCopy{p.mountCopy})
+		}
+	}
+	if len(late) > 0 {
+		c.sayLive(late, fmt.Sprintf("copying took longer than the %s an app is paused for at most, and the app was resumed in the middle", shortly(c.maxPause)))
+	} else if took := time.Since(begun); took > longPause && slices.ContainsFunc(parts, (*part).squeezed) {
+		c.warn("the pause was longer than it has to be, because the data was compressed in it: %s", c.noRoom())
 	}
 	return nil
 }
+
+// longPause is one that is worth a word about why.
+const longPause = 5 * time.Second
 
 // hold pauses what can write to the places, and warns of what it could not. It
 // returns the containers it looked at, by ID, and the ones that somebody else had
@@ -542,13 +569,10 @@ func sortedKeys[V any](m map[string]V) []string {
 // copyUnlessStuck copies one mount, and gives the whole backup up when the copy
 // makes no progress while containers wait for it.
 func (c *stillCopy) copyUnlessStuck(s *still, mc *mountCopy) error {
-	s.mu.Lock()
-	waiting := len(s.held) > 0
-	s.mu.Unlock()
-	if !waiting {
+	if !s.waiting() {
 		return copyOne(c.job, mc, c.volDir)
 	}
-	limit, payload := stall, mountArchivePath(mc.mount, c.volDir)
+	limit, payload := stall, payloadPath(mc, c.volDir)
 	stuck := fmt.Errorf("the copy of %s made no progress for %s", mountTarget(mc.mount), limit)
 	done := make(chan struct{})
 	defer close(done)
@@ -568,7 +592,7 @@ func (c *stillCopy) copyUnlessStuck(s *still, mc *mountCopy) error {
 			}
 			if now != size {
 				size, since = now, time.Now()
-			} else if time.Since(since) >= limit {
+			} else if time.Since(since) >= limit && s.waiting() {
 				c.cancel(stuck)
 				return
 			}

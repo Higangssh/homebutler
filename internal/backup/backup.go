@@ -35,10 +35,16 @@ type Mount struct {
 	// for that: a socket, or a folder a stopped service no longer has.
 	LeftOut string `json:"left_out,omitempty"`
 
+	// Live says that containers which can write to the mount ran while it was
+	// copied, so that a database in it may be damaged.
+	Live bool `json:"live,omitempty"`
+
 	// Payload is the mount's file under volumes/, when it is not the one its
 	// name gives. Two mounts can come down to the same file name, and then
 	// neither uses it. Read it through mountArchivePath only.
 	Payload string `json:"payload,omitempty"`
+
+	writable bool // by the container it was read from
 }
 
 // ServiceInfo holds container and mount info for a compose service.
@@ -65,6 +71,9 @@ type Options struct {
 	Retention RetentionConfig
 	// NoPause copies the data while the apps go on writing to it.
 	NoPause bool
+	// MaxPause is how long the containers of an app may stand still, and 0 for as
+	// long as it takes. Data that takes longer is copied while they run.
+	MaxPause time.Duration
 }
 
 // Manifest describes a backup archive.
@@ -343,10 +352,11 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	recordImages(ctx, containers)
 	var paused []PausedContainer
 	if opts.NoPause {
+		markLive(order)
 		err = copyMounts(j, order, volDir)
-	} else if err = beforePausing(j, backupDir, opts, containers, order); err == nil {
+	} else if err = j.beforePausing(order); err == nil {
 		var still *stillCopy
-		still, err = j.copyStill(order, volDir)
+		still, err = j.copyStill(order, volDir, opts.MaxPause)
 		paused, stuck = still.paused, still.stuck
 		warnings = append(warnings, still.warnings...)
 	}
@@ -567,6 +577,7 @@ type dockerInspectResult struct {
 		Name        string `json:"Name"`
 		Source      string `json:"Source"`
 		Destination string `json:"Destination"`
+		RW          bool   `json:"RW"`
 	} `json:"Mounts"`
 }
 
@@ -599,6 +610,7 @@ func inspectContainer(ctx context.Context, containerID string) (*container, erro
 			Type:        m.Type,
 			Source:      m.Source,
 			Destination: m.Destination,
+			writable:    m.RW,
 		}
 		if m.Type == "volume" {
 			mt.Name = m.Name

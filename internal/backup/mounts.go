@@ -73,6 +73,28 @@ type mountCopy struct {
 	half bool
 	// users are the containers that have it.
 	users []container
+	// written is whether a running one of them can write to it.
+	written bool
+	// plain leaves the copy uncompressed; see payloadPath.
+	plain bool
+}
+
+// payloadPath is where a mount is copied to. A name that does not end in .gz is
+// what makes the copy an uncompressed one, and compress makes the payload of it.
+func payloadPath(mc *mountCopy, volDir string) string {
+	payload := mountArchivePath(mc.mount, volDir)
+	if mc.plain {
+		return strings.TrimSuffix(payload, ".gz")
+	}
+	return payload
+}
+
+// tarFlags are what tar needs to write such a file.
+func tarFlags(payload string) string {
+	if strings.HasSuffix(payload, ".gz") {
+		return "czf"
+	}
+	return "cf"
 }
 
 // planCopies lists each distinct mount once, in the order it is met. Two
@@ -86,10 +108,11 @@ func planCopies(containers []container) map[string]*mountCopy {
 			key := mountKey(m)
 			if have, ok := copies[key]; ok {
 				have.running = have.running || c.running
+				have.written = have.written || (c.running && m.writable)
 				have.users = append(have.users, c)
 				continue
 			}
-			mc := &mountCopy{mount: m, running: c.running, users: []container{c}}
+			mc := &mountCopy{mount: m, running: c.running, written: c.running && m.writable, users: []container{c}}
 			copies[key] = mc
 			// Compared without case: the backup folder can be on a disk where
 			// Data.tar.gz and data.tar.gz are one file.
@@ -165,7 +188,7 @@ func copyOne(j *job, mc *mountCopy, volDir string) error {
 
 // copyMount archives one mount, or records in mc why it did not.
 func copyMount(j *job, mc *mountCopy, volDir string) error {
-	payload := mountArchivePath(mc.mount, volDir)
+	payload := payloadPath(mc, volDir)
 	var err error
 	switch mc.mount.Type {
 	case "volume":
@@ -244,14 +267,16 @@ func topOfTar(ctx context.Context) string {
 	return "./"
 }
 
-// copyScript archives /source as $1, and prints the folders it leaves out.
+// copyScript archives /source as $2, with the tar flags in $1, and prints the
+// folders it leaves out.
 //
 // It does not begin on a volume with the staging of a restore in it that is not
-// named after $1: it prints "asks", and the names, and leaves it to the host to
+// named after $2: it prints "asks", and the names, and leaves it to the host to
 // say whether that restore is running; see stageScript. A tar that fails prints
 // the same, for a restore that began meanwhile.
 var copyScript = helperWatchdog + stagingFunc + `cd /source || exit 1
-to=/backup/$1
+how=$1
+to=/backup/$2
 dead=" $* "
 set --
 asks=
@@ -266,7 +291,7 @@ for d in ` + stagingGlob + " " + strings.Join(insideGlobs, " ") + `; do
   set -- "$@" --exclude "./$d"
 done
 if [ -n "$asks" ]; then echo asks; exit 0; fi
-tar czf "$to" "$@" . &
+tar "$how" "$to" "$@" . &
 wait $! && exit 0
 for d in ` + stagingGlob + `; do if [ -d "$d" ]; then echo "$d"; fi; done
 exit 1
@@ -275,7 +300,7 @@ exit 1
 // copyVolume archives a named volume through a container, since the host
 // cannot be relied on to reach Docker's own folders.
 func copyVolume(j *job, mc *mountCopy, payload string) error {
-	args := []string{filepath.Base(payload)}
+	args := []string{tarFlags(payload), filepath.Base(payload)}
 	for {
 		out, err := j.helper(helperRun{
 			mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"},
@@ -294,7 +319,7 @@ func copyVolume(j *job, mc *mountCopy, payload string) error {
 			mc.half = slices.Contains(strings.Split(out, "\n"), "half")
 			return nil
 		}
-		if len(args) > 1 {
+		if len(args) > 2 {
 			return errRestoring // another one since, and that is no accident
 		}
 		args = append(args, names...)
@@ -328,7 +353,7 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 	}
 	switch mode := info.Mode(); {
 	case mode.IsDir():
-		args := []string{"czf", payload}
+		args := []string{tarFlags(payload), payload}
 		mc.ours = ourFolders(source)
 		for _, name := range mc.ours {
 			if restoreRuns(name) {

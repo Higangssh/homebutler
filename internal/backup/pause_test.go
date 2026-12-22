@@ -24,6 +24,15 @@ type stillTest struct {
 	// copying is asked in the middle of it.
 	during  map[string]string
 	copying func(volume string) error
+	// size is what measuring a volume says, 1024 bytes and no database unless
+	// it is in here, and measured is which were.
+	size     map[string]string
+	measured []string
+	order    []string // of the copies
+	maxPause time.Duration
+	// copied is what the last copy was asked for, and dir where it went.
+	copied []*mountCopy
+	dir    string
 }
 
 func newStillTest(t *testing.T, containers ...*fakeContainer) *stillTest {
@@ -36,19 +45,43 @@ func newStillTest(t *testing.T, containers ...*fakeContainer) *stillTest {
 	s := &stillTest{fakeDocker: useDocker(t, containers...), t: t, during: map[string]string{}}
 	s.job = newJob(context.Background(), "backup", t.TempDir())
 	s.on["run"] = func(args []string) error {
-		var name string
+		var name, to string
 		for _, a := range args {
+			if v, ok := strings.CutSuffix(a, ":/data:ro"); ok {
+				s.measured = append(s.measured, v)
+				return nil
+			}
 			if v, ok := strings.CutSuffix(a, ":/source:ro"); ok {
 				name = v
 			}
+			if v, ok := strings.CutSuffix(a, ":/backup"); ok {
+				to = v
+			}
 		}
 		s.during[name] = s.paused()
+		s.order = append(s.order, name)
 		if s.copying != nil {
-			return s.copying(name)
+			if err := s.copying(name); err != nil {
+				return err
+			}
 		}
-		return nil
+		return os.WriteFile(filepath.Join(to, args[len(args)-1]), []byte("the data of "+name), 0o644)
+	}
+	s.says = func(args []string) string {
+		if args[0] != "run" || !strings.Contains(strings.Join(args, " "), ":/data:ro") {
+			return ""
+		}
+		if said := s.size[s.measured[len(s.measured)-1]]; said != "" {
+			return said
+		}
+		return "1024 0"
 	}
 	return s
+}
+
+// copies tells the helper that copies a volume from the one that measures it.
+func copies(args []string) bool {
+	return args[0] == "run" && strings.Contains(strings.Join(args, " "), ":/source:ro")
 }
 
 func (s *stillTest) paused() string {
@@ -73,12 +106,18 @@ func (s *stillTest) copy() (*stillCopy, error) {
 		one := container{ServiceInfo: ServiceInfo{Name: c.name, Container: c.id}, project: project, running: true}
 		for _, m := range c.mounts {
 			if m["Type"] == "volume" {
-				one.Mounts = append(one.Mounts, volume(m["Name"].(string), "/data"))
+				mount := volume(m["Name"].(string), "/data")
+				mount.writable = m["RW"] == true
+				one.Mounts = append(one.Mounts, mount)
 			}
 		}
 		list = append(list, one)
 	}
-	return s.job.copyStill(copyOrder(list, planCopies(list)), s.t.TempDir())
+	s.copied, s.dir = copyOrder(list, planCopies(list)), filepath.Join(s.t.TempDir(), "volumes")
+	if err := os.Mkdir(s.dir, 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	return s.job.copyStill(s.copied, s.dir, s.maxPause)
 }
 
 // wantAllRunning fails when something is still paused, or said to be.
@@ -182,7 +221,7 @@ func TestCancellingResumesTheContainersWhileTheCopyStillHangs(t *testing.T) {
 	s := newStillTest(t, app("shop", "db", "tables"))
 	real, hanging, end := execDocker, make(chan struct{}), make(chan struct{})
 	execDocker = func(ctx context.Context, in io.Reader, args ...string) (string, error) {
-		if args[0] == "run" {
+		if copies(args) {
 			close(hanging)
 			<-end
 			return "", ctx.Err()
@@ -219,7 +258,7 @@ func TestACopyThatMakesNoProgressIsGivenUp(t *testing.T) {
 	s := newStillTest(t, app("shop", "db", "tables"))
 	real := execDocker
 	execDocker = func(ctx context.Context, in io.Reader, args ...string) (string, error) {
-		if args[0] == "run" {
+		if copies(args) {
 			<-ctx.Done()
 			return "", ctx.Err()
 		}
@@ -504,44 +543,6 @@ func TestSystemFilesAreNobodysData(t *testing.T) {
 		if systemFile(p) != want {
 			t.Errorf("systemFile(%s) = %v", p, !want)
 		}
-	}
-}
-
-func TestABackupThatCannotFitFailsBeforeItPausesAnything(t *testing.T) {
-	vols := composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{volume("data", "/data")}})
-	writeFile(t, filepath.Join(vols, "data", "f"), "hello")
-	root, dir := filepath.Dir(vols), t.TempDir()
-	res, err := Run(dir, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pauses, err := os.ReadFile(filepath.Join(root, "pauses"))
-	if err != nil || !strings.HasPrefix(string(pauses), "pause c0 \nunpause c0 ") {
-		t.Fatalf("pauses %q, %v", pauses, err)
-	}
-	if len(res.Paused) != 1 || res.Paused[0].Container != "app-web" {
-		t.Errorf("reported %v paused", res.Paused)
-	}
-
-	// df says there is nothing left.
-	writeFile(t, filepath.Join(root, "df"), "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho '/dev/a b 100 100 0 100% /'\n")
-	if err := os.Chmod(filepath.Join(root, "df"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(root, "pauses")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Run(dir, Options{}); err == nil || !strings.Contains(err.Error(), "free") {
-		t.Errorf("err = %v, want one about the disk", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "pauses")); err == nil {
-		t.Error("an app was paused for a backup that could not fit")
-	}
-	if res, err := Run(dir, Options{NoPause: true}); err != nil || len(res.Paused) != 0 {
-		t.Errorf("--no-pause: %v, %v", res, err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "pauses")); err == nil {
-		t.Error("--no-pause paused")
 	}
 }
 

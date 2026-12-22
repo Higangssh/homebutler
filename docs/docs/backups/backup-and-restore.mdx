@@ -32,18 +32,32 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
 | `--service` | A Compose service name | Backs up only services with that name. The name is matched in every project, so two projects that both have a service called `web` are both backed up. |
 | `--to` | A folder | Writes the archive there instead of the backup folder. The folder is created if it doesn't exist. |
 | `--exclude` | A host path | Leaves out bind mounts at or under that path. Repeat the flag for more paths. |
+| `--max-pause` | Duration, such as `10m` | How long an app is [paused at most](#apps-are-paused-while-they-are-copied). What takes longer is copied while it runs. `0` means no limit. Defaults to `backup.max_pause` in the config, or `1m`. |
 | `--no-pause` | None | Copies the data while the apps go on writing to it. A database can then be archived damaged. |
 | `--json` | None | Prints the result as JSON. |
 
 Without `--service`, `backup` covers every service in every project.
 
-With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, or a container could not be paused. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
+With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, a container could not be paused, or copying took longer than an app may be paused. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
 
 ### Apps are paused while they are copied
 
 A database that is written to while its files are copied is archived damaged. This goes for PostgreSQL, MySQL and MongoDB, and for the SQLite file inside many apps. So `backup` pauses the containers that can write to a project's data, copies it, and resumes them. All of a project's writers stand still until the last of its mounts is copied, so that a database and the files its rows name are of one moment. A container that writes to the same data from another project is paused with them. Containers that keep no data, or only read it, run on.
 
-**A paused app doesn't answer.** Requests wait, and may time out. The data is compressed as it is read, which took 16 to 33 seconds for each GB on a two-core arm64 virtual machine. To make it shorter, leave out what is large and not a database with `--exclude`, back up one `--service`, or mount a media library read-only (`:ro`) in the apps that only read it.
+**A paused app doesn't answer**, and requests wait until it goes on. So only copying is done in the pause. The data goes uncompressed into the backup's work folder, the app goes on, and then the copy is compressed. That took about one second for each GB on a two-core arm64 virtual machine with an SSD, and takes as long as the disk needs on a slower one.
+
+**An app is paused for a minute at most, and what would take longer is copied while it runs.** `backup` measures the data first, and tries out how fast it can be copied when there is enough of it to matter. Mounts with a database in them, told by file names such as `PG_VERSION` and `*.db`, are copied first, then the smallest ones. What doesn't fit is copied after the app goes on, so the files a database's rows name are there.
+
+A mount that is copied while the app runs isn't from one moment, and a file that was written to meanwhile, a database above all, may be damaged in the archive. `backup` names each one in a warning, and a [drill](/backups/drill) says so again. The same goes when a copy is slower than expected and the minute is over in the middle of it. To allow a longer pause, pass `--max-pause 10m`, or set it in the config file. `0` means no limit:
+
+```yaml
+backup:
+  max_pause: 10m
+```
+
+A database that shares one mount with hundreds of GB of media is where this matters. Give the media a mount of its own, leave them out with `--exclude`, mount them read-only (`:ro`) in the apps that only read them, or allow the longer pause.
+
+The uncompressed copy needs a little over twice the size of the data free in the backup folder. With less, the data is compressed in the pause, which took 17 to 20 seconds for each GB on the same machine. The limit still holds, and a warning says why the pause was longer.
 
 To copy the data while the apps go on writing, as 1.15.0 and earlier did, pass `--no-pause`, or set it in the config file:
 
@@ -54,7 +68,7 @@ backup:
 
 What can't be paused is copied while it runs and named in a warning: the container homebutler runs in, one whose network it uses, a socket proxy it reaches Docker through, a container Docker refuses to pause, such as a rootless one without cgroup v2, and one that another backup, into another folder, has paused at that moment. A container you had paused yourself stays paused.
 
-The containers go on when the backup fails or is interrupted, and when a copy makes no progress for two minutes. If Docker doesn't answer at that moment, because it is being restarted, homebutler goes on trying for five minutes, and then exits with an error that has the `docker unpause` command. After a `kill -9`, a small process that homebutler started resumes them two seconds later. Where that was killed too, as `systemd` does with a whole unit, the next `backup` or `watch check` resumes them, and so does a running `watch start`. `doctor` names them with the `docker unpause` command. These have to run as the user the backup ran as.
+The containers go on when the backup fails or is interrupted, when the time is up, and when a copy makes no progress for two minutes. If Docker doesn't answer at that moment, because it is being restarted, homebutler goes on trying for five minutes, and then exits with an error that has the `docker unpause` command. After a `kill -9`, a small process that homebutler started resumes them two seconds later. Where that was killed too, as `systemd` does with a whole unit, the next `backup` or `watch check` resumes them, and so does a running `watch start`. `doctor` names them with the `docker unpause` command. These have to run as the user the backup ran as.
 
 `watch` and the [alert rules](/monitoring/alerts) take a pause by a backup for neither a crash nor a stop, as long as they run as the same user. A rule with `action: restart` that runs as another user can restart a paused container in the middle of the copy, and the backup then says so in a warning.
 
@@ -116,7 +130,7 @@ The manifest for the run above:
 }
 ```
 
-In the manifest, a mount's `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A service that wasn't running has `"stopped": true`. `image_digest` and `image_id` name the build of the image that wrote the data, which is the one a [drill](/backups/drill#which-image-runs) starts. An image built on this machine has no digest.
+In the manifest, a mount's `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A service that wasn't running has `"stopped": true`, and a mount that was copied while containers could write to it has `"live": true`. `image_digest` and `image_id` name the build of the image that wrote the data, which is the one a [drill](/backups/drill#which-image-runs) starts. An image built on this machine has no digest.
 
 <Warning title="Compose files from other projects">
 `compose/` has a folder per project with its compose files and `.env` file. With `--service`, that includes every running project and not only the one the service is in. Treat the archive as holding the secrets of every project. Archives from 1.14.1 and earlier have one `compose/` folder without project names, so of two projects' `docker-compose.yml` or `.env` only the last copied is in there.

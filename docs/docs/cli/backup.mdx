@@ -11,7 +11,7 @@ Services are found through `docker compose ls --all`, so only containers created
 
 Archives go to `backup.dir` or `backup_dir` in your config, and to `~/.homebutler/backups` when neither is set.
 
-The containers that write to a project's data are [paused while it is copied](/backups/backup-and-restore#apps-are-paused-while-they-are-copied) and resumed right after.
+The containers that write to a project's data are [paused while it is copied](/backups/backup-and-restore#apps-are-paused-while-they-are-copied) and resumed right after, for a minute at most unless `--max-pause` says otherwise.
 
 For what a backup contains and how to schedule one, see [Backup and restore](/backups/backup-and-restore) and [Scheduled backups](/backups/scheduled).
 
@@ -30,6 +30,7 @@ homebutler backup [command]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--exclude` | string, repeatable | - | Host path to leave out. Repeat for several paths. Excludes bind mounts at or under the path, and records them in the archive. A path that matches no mount is reported. |
+| `--max-pause` | duration | `1m` | How long the containers of an app are paused at most, such as `10m`. What would take longer is copied while they run, and named in a warning. `0` means no limit. Without the flag, `backup.max_pause` in the config counts. |
 | `--no-pause` | boolean | `false` | Copy the data while the apps go on writing to it. A database can then be archived damaged. `backup.pause: false` in the config does the same. |
 | `--service` | string | - | Back up this Compose service only. The name is the service name in the Compose file. |
 | `--to` | string | - | Directory to write the archive to, instead of the configured backup directory. |

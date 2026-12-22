@@ -36,6 +36,35 @@ func TestBackupPausesUnlessToldNotTo(t *testing.T) {
 	}
 }
 
+func TestMaxPauseIsTakenFromTheFlagThenTheConfig(t *testing.T) {
+	pauses := testhome.OneAppDocker(t)
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.yaml")
+	for _, tc := range []struct {
+		config string
+		flags  []string
+		paused bool
+	}{
+		{"backup:\n  max_pause: 1ns\n", nil, false},
+		{"backup:\n  max_pause: 1ns\n", []string{"--max-pause", "1m"}, true},
+		{"backup:\n  max_pause: 1ns\n", []string{"--max-pause", "0"}, true},
+		{"", []string{"--max-pause", "1ns"}, false},
+	} {
+		writeFile(t, config, tc.config)
+		args := append([]string{"backup", "--to", dir}, tc.flags...)
+		out, err := oneApp(t, config, args...)
+		if err != nil || strings.Contains(out, "not copied from one moment") == tc.paused {
+			t.Errorf("config %q, flags %q: %v\n%s", tc.config, tc.flags, err, out)
+		}
+		if got := pauses(); (got != "") != tc.paused {
+			t.Errorf("config %q, flags %q: docker was told %q", tc.config, tc.flags, got)
+		}
+	}
+	if out, err := oneApp(t, config, "backup", "--to", dir, "--max-pause", "-1m"); err == nil || !strings.Contains(out, "less than nothing") {
+		t.Errorf("a negative limit: %v\n%s", err, out)
+	}
+}
+
 func TestWatchCheckResumesWhatAKilledBackupLeftPaused(t *testing.T) {
 	pauses := testhome.OneAppDocker(t)
 	home := t.TempDir()

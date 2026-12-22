@@ -80,6 +80,7 @@ func (s *Server) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 		Exclude:   bodyStrings(r, "exclude"),
 		Retention: cfg.ResolveBackupRetention(),
 		NoPause:   noPause || !cfg.BackupPauses(),
+		MaxPause:  cfg.BackupMaxPause(),
 	})
 	done(err == nil)
 	if err != nil {

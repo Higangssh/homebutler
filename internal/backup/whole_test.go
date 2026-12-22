@@ -125,14 +125,16 @@ case "$1 $2" in
 	if [ -e "$root/broken-$2" ]; then echo '[{"Env":["DB_PASSWORD=hunter2"]}]'; echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
 	cat "$root/inspect-$2" ;;
 "run --rm")
-	while [ $# -gt 1 ]; do
+	measured=
+	while [ $# -gt 2 ]; do
 		case $1 in
 		--name) helper=$2 ;;
 		--label) echo "$2" >>"$root/labels" ;;
-		-v) case $2 in *:/source:ro) name=${2%%:*} ;; *:/backup) dest=${2%:/backup} ;; esac ;;
+		-v) case $2 in *:/source:ro) name=${2%%:*} ;; *:/data:ro) measured=${2%%:*} ;; *:/backup) dest=${2%:/backup} ;; esac ;;
 		esac
 		shift
 	done
+	if [ -n "$measured" ]; then cat "$root/size-$measured" 2>/dev/null || echo 1024 0; exit; fi
 	echo run >>"$root/runs"
 	if [ -e "$root/hang" ]; then echo "$helper" >"$root/hanging"; exec sleep 60; fi
 	if [ ! -d "$root/vol/$name" ]; then
@@ -141,7 +143,7 @@ case "$1 $2" in
 		echo "Run 'docker run --help' for more information" >&2
 		exit 125
 	fi
-	exec tar czf "$dest/$1" -C "$root/vol/$name" . ;;
+	exec tar "$1" "$dest/$2" -C "$root/vol/$name" . ;;
 "ps -a") echo "$*" >"$root/listed"; cat "$root/leftovers" ;;
 "rm -f")
 	ps -o pgid= -p $$ >"$root/rm-group"

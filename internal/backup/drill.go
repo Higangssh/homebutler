@@ -532,6 +532,7 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 		volumeArgs = append(volumeArgs, "-v", mountPoint+":"+m.Destination)
 	}
 
+	iso.warnLive(svc.Mounts)
 	if err := iso.checkDatabases(); err != nil {
 		return err
 	}
@@ -557,6 +558,20 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 		return fmt.Errorf("docker run failed: %w", err)
 	}
 	return nil
+}
+
+// warnLive names what the backup did not copy from one moment. A pass says little
+// about a database in that.
+func (iso *drillIsolation) warnLive(mounts []Mount) {
+	var names []string
+	for _, m := range mounts {
+		if m.Live && m.LeftOut == "" && !m.Excluded {
+			names = append(names, mountTarget(m))
+		}
+	}
+	if len(names) > 0 {
+		iso.warn("%s: copied while the app ran, so a file in there that it was writing to may be damaged in this archive. A drill finds that in an SQLite database, and not in others", strings.Join(names, ", "))
+	}
 }
 
 func waitForContainer(containerName string, timeout time.Duration) error {

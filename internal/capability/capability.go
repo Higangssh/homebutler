@@ -889,7 +889,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Method: "POST", Path: "/api/backup", Protection: ProtectionToken},
 		Tool: Definition{
 			Name:        "backup_create",
-			Description: "Create a Docker compose backup archive for all services or one service. The containers that write to a project's data are paused while it is copied, so an app stands still for as long as its data takes to copy, and paused in the answer says which and for how long. warnings names a container that could not be paused, whose database may be damaged in the archive; an archive is not evidence it restores, which is what backup_drill answers",
+			Description: "Create a Docker compose backup archive for all services or one service. The containers that write to a project's data are paused while it is copied, so an app stands still for as long as its data takes to copy, for backup.max_pause in the config at most (1m by default), and paused in the answer says which and for how long. warnings names what was copied while the app ran, because that would have taken longer or a container could not be paused, and a database in it may be damaged in the archive; an archive is not evidence it restores, which is what backup_drill answers",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{

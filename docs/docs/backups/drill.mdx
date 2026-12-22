@@ -205,7 +205,7 @@ With `--json`, the output holds `results`, one entry per app in the shape above,
 
 A passing drill proves four things: the archive can be read, the SQLite databases in the app's data are sound, the app's image starts with that data mounted, and the app answers its health check the way it does when it works. Where a warning says that a database wasn't checked, or that another image ran, that part isn't proven.
 
-Databases of other kinds, such as PostgreSQL and MariaDB, aren't checked.
+Databases of other kinds, such as PostgreSQL and MariaDB, aren't checked. When the backup [copied a mount while the app ran](/backups/backup-and-restore#apps-are-paused-while-they-are-copied), a warning names it, because a database like that in it may be damaged even though the drill passes.
 
 It doesn't prove that your data is in the archive. An app that starts on an empty database answers its health check too. Apart from the settings named under [What a drill does](#what-a-drill-does), the drill starts the image with the archived mounts and nothing else. Other environment variables, extra ports and other settings from your compose file aren't applied, so an app that needs them to start fails the drill even when the archive is good.
 
