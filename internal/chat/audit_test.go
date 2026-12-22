@@ -99,7 +99,7 @@ func TestTheAuditLogFailsClosed(t *testing.T) {
 
 func TestTheAuditLogRotates(t *testing.T) {
 	h := newHarness(t, capability.RiskRead)
-	h.bot.audit.maxBytes = 1000
+	h.bot.audit.file.MaxBytes = 1000
 	for i := 0; i < 20; i++ {
 		h.deliver(message(alice, aliceDM, "/help"))
 	}

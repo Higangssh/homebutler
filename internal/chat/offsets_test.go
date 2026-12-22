@@ -192,7 +192,7 @@ func TestAShortWriteIsTakenBack(t *testing.T) {
 	prop, id := h.proposal()
 	before := mustRead(t, h.audit)
 
-	h.bot.audit.writeLine = func(f *os.File, b []byte) (int, error) {
+	h.bot.audit.file.Write = func(f *os.File, b []byte) (int, error) {
 		n, _ := f.Write(b[:len(b)/2])
 		return n, errors.New("disk full")
 	}
@@ -204,7 +204,7 @@ func TestAShortWriteIsTakenBack(t *testing.T) {
 		t.Fatalf("the partial line was left:\n%s", strings.TrimPrefix(got, before))
 	}
 
-	h.bot.audit.writeLine = func(f *os.File, b []byte) (int, error) { return f.Write(b) }
+	h.bot.audit.file.Write = func(f *os.File, b []byte) (int, error) { return f.Write(b) }
 	h.deliver(message(alice, aliceDM, "/status"))
 	for _, line := range strings.Split(strings.TrimSpace(mustRead(t, h.audit)), "\n") {
 		var e Entry
@@ -228,7 +228,7 @@ func TestTheRunningLineIsSyncedBeforeTheCall(t *testing.T) {
 		}
 		return n
 	}
-	h.bot.audit.syncFile = func(f *os.File) error {
+	h.bot.audit.file.Sync = func(f *os.File) error {
 		synced = append(synced, "sync")
 		if restarts() != 0 {
 			t.Error("synced after the call ran")
@@ -243,7 +243,7 @@ func TestTheRunningLineIsSyncedBeforeTheCall(t *testing.T) {
 		t.Errorf("want one sync, for the running line; got %d", len(synced))
 	}
 
-	h.bot.audit.syncFile = func(*os.File) error { return errors.New("sync failed") }
+	h.bot.audit.file.Sync = func(*os.File) error { return errors.New("sync failed") }
 	h.deliver(message(alice, aliceDM, "/restart nginx"))
 	prop, id = h.proposal()
 	h.deliver(press(alice, aliceDM, prop.MessageID, "approve:"+id))
