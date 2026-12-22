@@ -112,7 +112,8 @@ func (s *Server) Execute(call Call) (any, error) {
 // asks a person before running a call uses it so nobody is asked to approve
 // something that would only fail.
 //
-// tools/call does not go through it. MCP has always let an unknown name
+// tools/call goes through it, by CheckStrict, only for a call the owner is
+// asked about. Without an Approver MCP has always let an unknown name
 // reach executeTool and answered with that error, and its answers stay as
 // they were; the rules here are the ones executeTool applies, checked first.
 func (s *Server) Check(call Call) error {

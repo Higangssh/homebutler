@@ -1,0 +1,52 @@
+> {"jsonrpc":"2.0","id":0,"method":"ping"}
+< {"jsonrpc":"2.0","id":0,"result":{}}
+> {"jsonrpc":"2.0","id":"discover-1","method":"server/discover","params":{}}
+< {"jsonrpc":"2.0","id":"discover-1","result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"capabilities":{"tools":{}},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"some-agent","version":"1.2"}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"homebutler","version":"test"}}}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+> {"jsonrpc":"2.0","id":2,"method":"ping"}
+< {"jsonrpc":"2.0","id":2,"result":{}}
+> {"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}
+< {"jsonrpc":"2.0","id":3,"result":{"resultType":"complete","tools":{{tools}},"ttlMs":300000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"docker_restart","arguments":{"name":"nginx-proxy"}}}
+< {"jsonrpc":"2.0","id":4,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"action\":\"restart\",\"container\":\"nginx-proxy\",\"status\":\"restarted\"}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"docker_stop","arguments":{"name":"nginx-proxy"}}}
+< {"jsonrpc":"2.0","id":5,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"action\":\"stop\",\"container\":\"nginx-proxy\",\"status\":\"stopped\"}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"install_update","arguments":{"app":"vaultwarden"}}}
+< {"jsonrpc":"2.0","id":6,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"app\":\"vaultwarden\",\"status\":\"updated\",\"services\":[{\"service\":\"vaultwarden\",\"image\":\"vaultwarden:latest\",\"before\":\"sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"before_version\":\"1.4.0\",\"after\":\"sha256:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"after_version\":\"1.5.0\"}],\"running\":\"new\",\"answers\":true,\"down_seconds\":6,\"snapshot\":\"/home/demo/.homebutler/apps/vaultwarden/.update/20260101-090000.000/snapshot\",\"snapshot_bytes\":50331648}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"install_update","arguments":{"app":"vaultwarden","dry_run":true}}}
+< {"jsonrpc":"2.0","id":7,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"app\":\"vaultwarden\",\"status\":\"available\",\"services\":[{\"service\":\"vaultwarden\",\"image\":\"vaultwarden:latest\",\"before\":\"sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"before_version\":\"1.4.0\",\"after\":\"sha256:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"}],\"running\":\"old\",\"answers\":true}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"watch_check"}}
+< {"jsonrpc":"2.0","id":8,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"checked\":2,\"incidents\":[{\"container\":\"nextcloud\",\"curr_started_at\":\"2026-04-30T11:58:41Z\",\"detected_at\":\"2026-04-30T12:00:00Z\",\"id\":\"demo-nextcloud-20260430T120000Z\",\"post_logs\":\"MySQL server has gone away\\nRetrying connection (1/5)\",\"prev_started_at\":\"2026-04-30T09:14:02Z\",\"restart_count\":3}],\"skipped\":[{\"kind\":\"systemd\",\"name\":\"caddy.service\"}]}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"install_status","arguments":{"app":"vaultwarden"}}}
+< {"jsonrpc":"2.0","id":9,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"app\":\"vaultwarden\",\"state\":\"running\"}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"docker_restart","arguments":{}}}
+< {"jsonrpc":"2.0","id":10,"result":{"resultType":"complete","content":[{"type":"text","text":"missing required parameter: name"}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"docker_restart","arguments":{"name":"-rf"}}}
+< {"jsonrpc":"2.0","id":11,"result":{"resultType":"complete","content":[{"type":"text","text":"invalid container name: -rf"}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}
+< {"jsonrpc":"2.0","id":12,"result":{"resultType":"complete","content":[{"type":"text","text":"unknown tool: no_such_tool"}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":7}}
+< {"jsonrpc":"2.0","id":13,"error":{"code":-32602,"message":"invalid params"}}
+> {"jsonrpc":"2.0","method":"tools/call","params":{"name":"docker_restart","arguments":{"name":"nginx-proxy"}}}
+< {"jsonrpc":"2.0","id":null,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"action\":\"restart\",\"container\":\"nginx-proxy\",\"status\":\"restarted\"}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}
+> {"jsonrpc":"2.0","id":14,"method":"no/such/method"}
+< {"jsonrpc":"2.0","id":14,"error":{"code":-32601,"message":"method not found: no/such/method"}}
+> {"jsonrpc":"2.0","method":"no/such/notification"}
+> 
+> not json
+< {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}
+> {"jsonrpc":"2.0","id":15,"method":"ping","params":[]}
+< {"jsonrpc":"2.0","id":15,"error":{"code":-32602,"message":"invalid params"}}
+> {"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"docker_restart","arguments":{"name":"nginx-proxy"}}}
+< {"jsonrpc":"2.0","id":16,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"action\":\"restart\",\"container\":\"nginx-proxy\",\"status\":\"restarted\"}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":17,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+< {"jsonrpc":"2.0","id":17,"result":{"resultType":"complete","tools":{{tools}},"ttlMs":300000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"test"}}}}
+> {"jsonrpc":"2.0","id":18,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+< {"jsonrpc":"2.0","id":18,"error":{"code":-32601,"message":"method not found: ping"}}
+> {"jsonrpc":"2.0","id":19,"method":"initialize","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+< {"jsonrpc":"2.0","id":19,"error":{"code":-32601,"message":"method not found: initialize"}}
+> {"jsonrpc":"2.0","id":20,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2030-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}
+< {"jsonrpc":"2.0","id":20,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"requested":"2030-01-01","supported":["2026-07-28"]}}}
