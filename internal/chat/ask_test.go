@@ -213,6 +213,9 @@ func (r *askRig) over(says string) {
 	if !strings.Contains(m.Text, says) || len(m.Markup.InlineKeyboard) != 0 {
 		r.t.Errorf("want %q and no buttons, got %q %+v", says, m.Text, m.Markup)
 	}
+	if strings.Contains(m.Text, "Answer within") {
+		r.t.Errorf("a question that is over still asks for an answer: %q", m.Text)
+	}
 }
 
 func (r *askRig) state() askState {
@@ -251,15 +254,16 @@ func TestOnePressApprovesAWrite(t *testing.T) {
 	res := ask(t, t.Context(), r.asker(), q)
 	m, nonce := r.question(1)
 	want := `An agent asks to run docker_restart
-docker_restart
   name = "plex"
 Restart a Docker container by name.
+
 Runs on: pi (192.168.0.4), asked from macmini
 Risk: write
-It calls itself "claude-ai 0.1.0". homebutler cannot check that name.
+Asked by: "claude-ai 0.1.0", a name homebutler cannot check
 The same call ran at 13:58 UTC.
 Demo: nothing real will change.
-Answer within 5 minutes, by 14:05 UTC. After that these buttons do nothing.`
+
+Answer within 5 minutes, by 14:05 UTC. After that the buttons do nothing.`
 	if m.Text != want || m.ChatID != alice {
 		t.Errorf("sent to %d:\n%s", m.ChatID, m.Text)
 	}
@@ -338,7 +342,7 @@ func TestOnlyTheApproversPressOnThisQuestionCounts(t *testing.T) {
 	last = r.tg.push(press(alice, aliceDM, m.MessageID, "approve:"+nonce))
 	r.read(last)
 	second := r.lastEdit()
-	if n := len(r.tg.editedMessages()); n != 1 || !strings.Contains(second.Text, "press Confirm to run it") ||
+	if n := len(r.tg.editedMessages()); n != 1 || !strings.Contains(second.Text, "press Confirm to run it") || !strings.Contains(second.Text, "Answer within") ||
 		second.Markup.InlineKeyboard[0][0].Text != "Decline" || second.Markup.InlineKeyboard[0][1].CallbackData != "confirm:"+nonce {
 		t.Fatalf("%d edits, the last %+v %+v", n, second, second.Markup)
 	}
@@ -1133,7 +1137,7 @@ func TestTheLongestQuestionIsShownWhole(t *testing.T) {
 	if !strings.Contains(m.Text, q.Call.Args["app"].(string)) || strings.Contains(m.Text, truncatedNote) {
 		t.Errorf("cut: %s", m.Text)
 	}
-	if n := strings.Count(m.Text, "\n"); n != 9 {
+	if n := strings.Count(m.Text, "\n"); n != 10 {
 		t.Errorf("%d lines:\n%s", n+1, m.Text)
 	}
 	r.press(m, "approve:"+nonce)

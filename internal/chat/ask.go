@@ -410,11 +410,13 @@ func (a *Asker) next(st askState) (askState, time.Time, error) {
 // question is one open question.
 type question struct {
 	*Asker
-	call  mcp.Call
-	text  htmlText
-	entry Entry
-	audit *audit
-	state askState
+	call mcp.Call
+	text htmlText
+	// deadline follows text for as long as the question can be answered.
+	deadline htmlText
+	entry    Entry
+	audit    *audit
+	state    askState
 
 	// nonce is in the buttons and nowhere else: not in an answer, an error or
 	// a file.
@@ -463,7 +465,8 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 
 	p := &question{Asker: a, call: q.Call, audit: log, state: after, nonce: nonce, offset: offset, stage: 1, asked: a.mark()}
 	by := p.asked.wall.Add(p.within)
-	p.text = a.questionText(q, by)
+	p.text = a.questionText(q)
+	p.deadline = "\n\n" + italic("Answer within "+humanDuration(a.within)+", by "+a.clock(by)+". After that the buttons do nothing.")
 	p.entry = Entry{UserID: a.approver, Tool: q.Call.Tool, Args: argsJSON(q.Call.Args), Risk: string(q.Call.Risk), Client: q.Client}
 	if err := a.saveState(after); err != nil {
 		return nil, a.unavailable(err)
@@ -476,7 +479,7 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 	// Not on ctx: cut off half way, nobody would know whether it was sent.
 	send, cancel := context.WithTimeout(context.WithoutCancel(ctx), callWithin)
 	defer cancel()
-	id, err := a.api.sendMessage(send, a.approver, p.text, stageOneKeyboard(nonce))
+	id, err := a.api.sendMessage(send, a.approver, p.text+p.deadline, stageOneKeyboard(nonce))
 	if err == nil && id > 0 {
 		p.messageID = id
 		if q.Opened != nil {
@@ -547,14 +550,15 @@ func (a *Asker) explain(err error) error {
 // questionText is what the person approves. The call was checked to be shown
 // whole; everything else somebody else chose is cut, escaped and on a line of
 // its own.
-func (a *Asker) questionText(q Question, by time.Time) htmlText {
+func (a *Asker) questionText(q Question) htmlText {
 	var h htmlBuilder
 	h.line(bold("An agent asks to run " + q.Call.Tool))
-	h.line(codeLines(q.Call.Tool + "\n" + showArgs(q.Call.Args)))
+	h.line(codeLines(showArgs(q.Call.Args)))
 	if c, ok := capability.For(q.Call.Tool); ok {
 		what, _, _ := strings.Cut(c.Tool.Description, ". ")
 		h.line(esc(strings.TrimSuffix(what, ".") + "."))
 	}
+	h.line()
 	where := oneLine(a.host, 60)
 	if where == "" {
 		where = "this computer"
@@ -565,9 +569,9 @@ func (a *Asker) questionText(q Question, by time.Time) htmlText {
 	h.line(esc("Runs on: " + where))
 	h.line(esc("Risk: "), bold(string(q.Call.Risk)))
 	if name := oneLine(q.Client, 80); name != "" {
-		h.line(esc("It calls itself "), code(`"`+strings.ReplaceAll(name, `"`, `\"`)+`"`), esc(". homebutler cannot check that name."))
+		h.line(esc("Asked by: "), code(`"`+strings.ReplaceAll(name, `"`, `\"`)+`"`), esc(", a name homebutler cannot check"))
 	} else {
-		h.line(esc("It did not say what it is."))
+		h.line(esc("Asked by: a program that did not say its name"))
 	}
 	if !q.RanAt.IsZero() {
 		h.line(esc("The same call ran at " + a.clock(q.RanAt) + "."))
@@ -575,7 +579,6 @@ func (a *Asker) questionText(q Question, by time.Time) htmlText {
 	if q.Demo {
 		h.line(esc("Demo: nothing real will change."))
 	}
-	h.line(italic("Answer within " + humanDuration(a.within) + ", by " + a.clock(by) + ". After that these buttons do nothing."))
 	return h.String()
 }
 
@@ -740,7 +743,7 @@ func (p *question) press(ctx context.Context, q *tgCallbackQuery, update int64, 
 		p.stage = 2
 		if !p.confirmShown {
 			show, cancel := context.WithTimeout(ctx, callWithin)
-			err := p.edit(show, p.messageID, p.text+"\n\n"+bold("Approved once.")+esc(" This is destructive: press Confirm to run it."),
+			err := p.edit(show, p.messageID, p.text+"\n\n"+bold("Approved once.")+esc(" This is destructive: press Confirm to run it.")+p.deadline,
 				stageTwoKeyboard(p.nonce, p.call.Tool))
 			cancel()
 			if p.confirmShown = err == nil; !p.confirmShown {
