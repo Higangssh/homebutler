@@ -29,6 +29,23 @@ func TestEnv(t *testing.T) {
 		{name: "a variable that is nowhere", compose: strings.Replace(list, "%s", "APP_KEY=${APP_KEY}", 1), fails: true},
 		{name: "a form that is not read", compose: strings.Replace(list, "%s", "APP_KEY=${APP_KEY:?missing}", 1), dotenv: "APP_KEY=" + key + "\n", fails: true},
 		{name: "not YAML", compose: "services: [\n  APP_KEY=" + key, fails: true},
+		{name: "merged into the map", compose: "x-env: &env\n  APP_KEY: " + key + "\nservices:\n  app:\n    environment:\n      <<: *env\n      A: 1\n", want: key},
+		{name: "merged into the service", compose: "x-app: &app\n  environment: [APP_KEY=" + key + "]\nservices:\n  app:\n    <<: *app\n    image: x\n", want: key},
+		{name: "over a merged one", compose: "x-env: &env\n  APP_KEY: old\nservices:\n  app:\n    environment:\n      <<: *env\n      APP_KEY: " + key + "\n", want: key},
+		{name: "an alias", compose: "x-key: &k " + key + "\nservices:\n  app:\n    environment:\n      APP_KEY: *k\n", want: key},
+		{name: "env_file", compose: "services:\n  app:\n    env_file: .env\n", dotenv: "APP_KEY=" + key + "\n", want: key},
+		{name: "env_file beside other variables", compose: "services:\n  app:\n    env_file: [./.env]\n    environment: [A=1]\n", dotenv: "APP_KEY=" + key + "\n", want: key},
+		{name: "env_file by path", compose: "services:\n  app:\n    env_file:\n      - path: .env\n        required: true\n", dotenv: "APP_KEY=" + key + "\n", want: key},
+		{name: "environment goes before env_file", compose: "services:\n  app:\n    env_file: .env\n    environment: [APP_KEY=" + key + "]\n", dotenv: "APP_KEY=old\n", want: key},
+		{name: "the last env_file goes first", compose: "services:\n  app:\n    env_file: [docker-compose.yml, .env]\n", dotenv: "APP_KEY=" + key + "\n", want: key},
+		{name: "env_file without it", compose: "services:\n  app:\n    env_file: .env\n", dotenv: "#APP_KEY=" + key + "\nAPP_KEY_OLD=x\n"},
+		{name: "env_file that may be missing", compose: "services:\n  app:\n    env_file: [{path: app.env, required: false}]\n"},
+		{name: "env_file that is missing", compose: "services:\n  app:\n    env_file: app.env\n", fails: true},
+		{name: "env_file in another folder", compose: "services:\n  app:\n    env_file: ../app.env\n", fails: true},
+		{name: "env_file with a reference in it", compose: "services:\n  app:\n    env_file: .env\n", dotenv: "K=" + key + "\nAPP_KEY=${K}\n", fails: true},
+		{name: "env_file that passes it on", compose: "services:\n  app:\n    env_file: .env\n", dotenv: "APP_KEY\n", fails: true},
+		{name: "extends", compose: "services:\n  app:\n    extends: {file: base.yml, service: app}\n", fails: true},
+		{name: "a map in the map", compose: "services:\n  app:\n    environment:\n      APP_KEY: {a: " + key + "}\n", fails: true},
 		{name: "another service", compose: "services:\n  db:\n    image: x\n", fails: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -48,6 +65,9 @@ func TestEnv(t *testing.T) {
 			}
 			if err != nil && strings.Contains(err.Error(), "q83vEjRW") {
 				t.Errorf("the error holds the key: %v", err)
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				t.Errorf("reads as a missing compose file: %v", err)
 			}
 			if got != tt.want {
 				t.Errorf("Env() = %q, want %q", got, tt.want)

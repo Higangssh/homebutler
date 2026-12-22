@@ -69,12 +69,16 @@ func TestAReinstallReadsTheKeyThatIsThere(t *testing.T) {
 	const byHand = `a"b\c$d=`
 	for _, tt := range []struct {
 		name, env, dotenv, want string
+		compose                 string // the whole file, instead of env in one
 		refused                 bool
 	}{
 		{name: "none, as 1.14.1 wrote it", env: "      - PUID=1000\n"},
 		{name: "empty", env: "      - APP_KEY=\n"},
 		{name: "in a mapping", env: "      APP_KEY: 'a\"b\\c$$d='\n", want: byHand},
 		{name: "in .env", env: "      - APP_KEY=${APP_KEY}\n", dotenv: "APP_KEY=base64:abc=\n", want: "base64:abc="},
+		{name: "in an env_file", compose: "services:\n  speedtest-tracker:\n    env_file: .env\n", dotenv: "APP_KEY=base64:abc=\n", want: "base64:abc="},
+		{name: "merged in", compose: "x-env: &e\n  APP_KEY: base64:abc=\nservices:\n  speedtest-tracker:\n    environment:\n      <<: *e\n      PUID: 1\n", want: "base64:abc="},
+		{name: "in an env_file that is not there", compose: "services:\n  speedtest-tracker:\n    env_file: key.env\n", refused: true},
 		{name: "in the shell it was started from", env: "      - APP_KEY=${APP_KEY}\n", refused: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,6 +90,9 @@ func TestAReinstallReadsTheKeyThatIsThere(t *testing.T) {
 			}
 			composeFile := filepath.Join(dir, "docker-compose.yml")
 			old := "services:\n  speedtest-tracker:\n    environment:\n" + tt.env
+			if tt.compose != "" {
+				old = tt.compose
+			}
 			if err := os.WriteFile(composeFile, []byte(old), 0o644); err != nil {
 				t.Fatal(err)
 			}
