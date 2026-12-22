@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // Kind names the supervisor a host offers.
@@ -371,7 +373,7 @@ func Started(kind Kind, u Unit) State {
 		}
 		// launchctl names the pid but not when it started; the kernel does,
 		// to the microsecond and with no locale or zone in the way.
-		since := processStart(pid)
+		since := util.ProcessStart(pid)
 		return State{Running: true, Since: since, Precise: !since.IsZero(), Known: true}
 	}
 	return State{}

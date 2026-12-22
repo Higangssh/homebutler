@@ -2,10 +2,15 @@ package install
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Higangssh/homebutler/internal/filelock"
+	"github.com/Higangssh/homebutler/internal/util"
 )
 
 func appFolder(t *testing.T, name string) string {
@@ -109,5 +114,58 @@ func TestAJobThatIsGoneIsNotNamedAsTheHolder(t *testing.T) {
 	_, err = LockApp("gitea", "a purge")
 	if !errors.Is(err, ErrAppBusy) || strings.Contains(err.Error(), "an update") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Root writes nothing into another user's lock file, so what is in there while
+// root has it is from before.
+func TestTheHolderIsNotNamedByWhatIsLeftInTheFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	appFolder(t, "gitea")
+	file := filepath.Join(BaseDir(), ".gitea.lock")
+	busy := func() string {
+		t.Helper()
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := filelock.Try(f); err != nil {
+			t.Fatal(err)
+		}
+		_, err = LockApp("gitea", "a purge")
+		if !errors.Is(err, ErrAppBusy) {
+			t.Fatalf("err = %v", err)
+		}
+		return err.Error()
+	}
+
+	// A dashboard that did an update still runs when root's backup begins.
+	l, err := LockApp("gitea", "an update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Release()
+	if said := busy(); !strings.HasPrefix(said, "another homebutler job is") {
+		t.Errorf("after an update by a process that still runs: %s", said)
+	}
+
+	// One that was killed, and its number is another process's by now.
+	self := func(since time.Time) string {
+		return fmt.Sprintf("an install (pid %d, since %s)", os.Getpid(), since.Format(time.RFC3339))
+	}
+	for says, named := range map[string]bool{
+		self(time.Now()):                 true,
+		self(time.Now().Add(-time.Hour)): false,
+	} {
+		if err := os.WriteFile(file, []byte(says), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if util.ProcessStart(os.Getpid()).IsZero() {
+			continue // not known on this system
+		}
+		if said := busy(); strings.HasPrefix(said, says) != named {
+			t.Errorf("%s: %s", says, said)
+		}
 	}
 }

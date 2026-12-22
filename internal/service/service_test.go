@@ -3,7 +3,6 @@ package service
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -320,23 +319,5 @@ func TestParseRunningPrecise(t *testing.T) {
 		if _, ok := parseRunningPrecise(out); ok {
 			t.Errorf("%q was taken as the precise form", out)
 		}
-	}
-}
-
-// The kernel's start time for this test's own process: before now, and not
-// long before.
-func TestProcessStart(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		if !processStart(os.Getpid()).IsZero() {
-			t.Error("processStart answered off macOS, where nothing needs it")
-		}
-		return
-	}
-	got := processStart(os.Getpid())
-	if got.IsZero() || got.After(time.Now()) || time.Since(got) > time.Hour {
-		t.Errorf("this process started at %v?", got)
-	}
-	if !processStart(-1).IsZero() {
-		t.Error("no process has pid -1")
 	}
 }

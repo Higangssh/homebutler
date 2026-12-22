@@ -29,9 +29,11 @@ type AppLock struct{ file *os.File }
 // other than another job, such as a folder that cannot be written to.
 func (l *AppLock) File() *os.File { return l.file }
 
-// Release lets go of the app.
+// Release lets go of the app. It takes the job's name away first: the next one to
+// lock the file may not be able to write, and this process may go on for days.
 func (l *AppLock) Release() {
 	if l.file != nil {
+		_ = l.file.Truncate(0)
 		filelock.Unlock(l.file)
 		l.file.Close()
 	}
@@ -51,14 +53,15 @@ func (e *AppBusyError) Error() string {
 func (e *AppBusyError) Is(target error) bool { return target == ErrAppBusy }
 
 // appHolder is all that is ever written to the lock file.
-var appHolder = regexp.MustCompile(`^an? [a-z]+ \(pid (\d+), since [0-9TZ:+-]+\)$`)
+var appHolder = regexp.MustCompile(`^an? [a-z]+ \(pid (\d+), since ([0-9TZ:+-]+)\)$`)
 
 // LockApp takes an app for the job named by what, such as "an update". It does
 // not wait: a second job is refused with the first one's name.
 //
 // The file lies beside the apps' folders, since a purge removes the app's own,
 // and is never removed: a process that waits to open it would then lock another
-// file of the same name.
+// file of the same name. It is only for the app's user, and for root: whoever can
+// open it can hold it, and keep everybody else off the app.
 //
 // A file that cannot be made or locked is no reason to refuse: the job could be
 // done before there was a lock. The AppLock then has no File.
@@ -70,13 +73,14 @@ func LockApp(appName, what string) (*AppLock, error) {
 	if err := os.MkdirAll(BaseDir(), 0o755); err != nil {
 		return &AppLock{}, nil
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := openPlain(path, os.O_RDWR|os.O_CREATE)
 	if util.IsPermissionError(err) {
-		f, err = os.Open(path) // made by a run with sudo, and enough to lock
+		f, err = openPlain(path, os.O_RDONLY) // made by a run with sudo, and enough to lock
 	}
 	if err != nil {
 		return &AppLock{}, nil
 	}
+	keepToOwner(f, BaseDir())
 	err = filelock.Try(f)
 	if filelock.Held(err) { // for the moment AppBusy looks, perhaps
 		time.Sleep(20 * time.Millisecond)
@@ -98,13 +102,23 @@ func LockApp(appName, what string) (*AppLock, error) {
 func busyWith(appName string, f *os.File) *AppBusyError {
 	said, _ := io.ReadAll(io.LimitReader(f, 512))
 	holder := "another homebutler job"
-	// One that is gone wrote it before a job that may not write to the file.
-	if m := appHolder.FindSubmatch(said); m != nil {
-		if pid, err := strconv.Atoi(string(m[1])); err == nil && util.ProcessAlive(pid) {
-			holder = string(said)
-		}
+	if m := appHolder.FindSubmatch(said); m != nil && wrote(string(m[1]), string(m[2])) {
+		holder = string(said)
 	}
 	return &AppBusyError{App: appName, Holder: holder}
+}
+
+// wrote reports whether the process pid can have written its name to a lock file
+// at since. One that was killed leaves the name there for a job that may not write
+// to the file, and its number is another process's one day.
+func wrote(pid, since string) bool {
+	n, err := strconv.Atoi(pid)
+	if err != nil || !util.ProcessAlive(n) {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, since)
+	started := util.ProcessStart(n)
+	return err == nil && (started.IsZero() || started.Before(at.Add(2*time.Second)))
 }
 
 // AppBusy returns an *AppBusyError when a job has the app, and nil otherwise. It
@@ -219,7 +233,7 @@ func appFolderIn(path string) string {
 func lockOthers(dir string) (*AppLock, error) {
 	name := filepath.Base(dir)
 	l := &AppLock{}
-	if f, err := openLockOf(filepath.Join(filepath.Dir(dir), "."+name+".lock"), dir); err == nil {
+	if f, err := openLockOf(filepath.Join(filepath.Dir(dir), "."+name+".lock")); err == nil {
 		err = filelock.Try(f)
 		if filelock.Held(err) {
 			time.Sleep(20 * time.Millisecond)
