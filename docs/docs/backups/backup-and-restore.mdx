@@ -314,6 +314,8 @@ homebutler backup --service postgres
 docker unpause postgres
 ```
 
+An [alert rule](/monitoring/alerts#alert-rules) with `action: restart` restarts a container you stopped or paused, so stop `homebutler watch` until the backup is done.
+
 For a native dump, run the database's own dump tool in the container, then back up. Replace `<user>` and `<database>` with your PostgreSQL user and database:
 
 ```bash

@@ -29,7 +29,7 @@ Lists Docker containers, including stopped ones, so a name in the list is not a 
 | `id` | string | Short container ID (12 characters). |
 | `name` | string | Container name. |
 | `image` | string | Image the container was created from. |
-| `status` | string | Status for a person: `Running · 14m` for a running container and `Stopped · 20m ago` for an exited one. A container with a health check appends its result, such as `Running · 14m(healthy)`. Spaces in Docker's duration text are removed and its unit words are shortened, so `About a minute` appears as `Aboutam`. Other states keep the text Docker prints. |
+| `status` | string | Status for a person: `Running · 14m` for a running container and `Stopped · 20m ago` for an exited one. A container with a health check appends its result, such as `Running · 14m (healthy)`. Docker's duration text is shortened: `14 minutes` appears as `14m`, and `About a minute` as `1m`. Other states keep the text Docker prints. |
 | `state` | string | Docker state, such as `running`, `exited` or `created`. |
 | `ports` | string | Published and exposed ports as Docker prints them. An empty string when there are none. |
 

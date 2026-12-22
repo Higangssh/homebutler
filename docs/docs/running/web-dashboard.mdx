@@ -72,7 +72,7 @@ The header has six tabs and, on the Dashboard and Report tabs, a server picker l
 
 The open tab and settings section are in the address (`#settings/servers`), so a reload or the browser's Back lands on the same one. An old `#config` link opens Settings.
 
-In Settings, a section that saves as a whole (Watch, Alert rules, Thresholds, Chat, Backup, Certificates and Image update checks) shows a bar at its foot once something has changed, with how many changes, **Discard** and **Save**; only the changed values are sent. Leaving the section, the tab or the page with unsaved changes asks first. If the config file changed on disk since the page read it, or `serve` restarted, the save is refused and **Reload and keep my changes** reads the file again and keeps your edits over it, marking any you changed that also changed on disk. A save that `watch` only reads when it starts says **Not running yet** with the restart command for your install, and the section's row says **Saved · not running yet**; when the dashboard cannot see the restart, press **I restarted it**, which is remembered only in that browser. **Show config keys** adds each setting's key in `config.yaml` under its label. Servers, Notifications, Wake targets and Proxmox still save one item at a time.
+In Settings, a section that saves as a whole (Watch, Alert rules, Thresholds, Chat, Backup, Certificates and Image update checks) shows a bar at its foot once something has changed, with how many changes, **Discard** and **Save**; only the changed values are sent. Leaving the section, the tab or the page with unsaved changes asks first. If the config file changed on disk since the page read it, or `serve` restarted, the save is refused and **Reload and keep my changes** reads the file again and keeps your edits over it, marking any you changed that also changed on disk. A save that `watch` only reads when it starts says **Not running yet** with the restart command for your install, and the section's row says **Saved · not running yet**; when the dashboard cannot see the restart, press **I restarted it**, which is remembered only in that browser. With a token set, if you edit `config.yaml` by hand, the dashboard shows the edit the next time it reads the settings. When the file doesn't load, such as in the middle of an edit, Settings shows the last settings that did, read-only, and says why. **Show config keys** adds each setting's key in `config.yaml` under its label. Servers, Notifications, Wake targets and Proxmox still save one item at a time.
 
 **Alert rules** lists each rule in words, such as "A disk 85% full or more", and opens one to change at a time. Every change waits for **Save**, a deletion included, and one Save sends them all. A rule that runs a command, or that shares keys with another through a YAML anchor, opens read-only with the reason; the dashboard never offers `exec` and is never sent the command. Rules still in `~/.homebutler/alerts.yaml` are all read-only, with no **Add a rule**, until they are moved into `alerts.rules`. The form offers what `watch` acts on: what to check, the threshold, what to restart and what kind of thing it is, and the wait before a rule trips again. A rule's alerts go to every channel set up in Notifications. `duration`, `max_retries` and `notify` on a rule are not read by `watch`, so the form does not offer them, and a rule that has them says so.
 
@@ -118,7 +118,7 @@ curl -H "Authorization: Bearer <long-random-token>" http://127.0.0.1:8080/api/ve
 ```
 
 ```text
-{"version":"1.12.0"}
+{"version":"1.15.0"}
 ```
 
 A missing or wrong token gets `401` with `{"error":"unauthorized"}`.
@@ -141,6 +141,8 @@ With a token, the dashboard can act. How much it asks for depends on whether the
 | Token | The bearer token | Restart a container, create a backup, run a drill, install or uninstall an app, add or remove a watch target, run a watch check, save a report snapshot, wake a device, send a test notification, start or reboot a Proxmox guest, save settings. |
 | Token and confirm | The token and `"confirm": true` in the body | Stop a container, shut down a Proxmox guest. These come back when you start them again. |
 | Token and confirm name | The token and `"confirm_name"` in the body, equal to the target | Restore a backup, purge an app and its data. The data doesn't come back, so you type the name of the thing you mean to lose. |
+
+Four kinds of settings save need `"confirm": true` too: one that adds a Telegram user, one that changes the chat model's provider or address or whether it counts as local, one that has a Proxmox endpoint trust something it didn't before, and one that moves the backup folder while retention is on. A save that is refused for it lists what needs confirming in `confirm_reasons`.
 
 A request that skips the confirmation is refused with `400` and a message that says what to send:
 

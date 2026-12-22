@@ -117,7 +117,7 @@ alerts:
 | `metric` | yes | `cpu`, `memory`, `disk` or `container`. |
 | `threshold` | for `cpu`, `memory`, `disk` | A percentage from 1 to 100. The rule trips at or above it. The `disk` metric uses the fullest mount. |
 | `watch` | for `container` | The names to check. The rule trips when any of them isn't running or doesn't exist. |
-| `kind` | no | What the `watch` names are: `docker` (default), `systemd` or `pm2`. It chooses the restart command. |
+| `kind` | no | What the `watch` names are: `docker` (default), `systemd` or `pm2`. It decides how their state is read and which command restarts them. See [systemd and PM2 targets](#systemd-and-pm2-targets). |
 | `action` | yes | `notify`, `restart` or `exec`. |
 | `exec` | for `exec` | A shell command, run with `sh -c`. |
 | `timeout` | no | How long an `exec` command may run. Default `30s`. |
@@ -128,7 +128,7 @@ alerts:
 The three actions:
 
 - **`notify`:** sends the event to your channels and records it.
-- **`restart`:** restarts each name in `watch`, using `docker restart`, `systemctl restart` or `pm2 restart` by `kind`. A target that is currently flapping is skipped, because restarting a loop feeds it, and the output says `skipped while flapping`. See [Watch](/monitoring/watch#detect-restart-loops). Give a `restart` rule a `cooldown`: there is none by default, so a target that stays down after its restart is restarted again on every interval, and while the cooldown runs none of the rule's targets are checked. A container that `homebutler restore` has stopped is not restarted and doesn't trip the rule. If that restore was killed, the rule trips and tells you to run the restore again. This works when both run as the same user. A rule that runs as another user starts the container, and the restore then puts the old data back and fails.
+- **`restart`:** runs `docker restart`, `systemctl restart` or `pm2 restart`, by `kind`. A `docker` rule restarts every container in `watch` when one of them is down. A `systemd` or `pm2` rule restarts only the targets that are down. A target that is currently flapping is skipped, because restarting a loop feeds it, and the output says `skipped while flapping`. See [Watch](/monitoring/watch#detect-restart-loops). Give a `restart` rule a `cooldown`: there is none by default, so a target that stays down after its restart is restarted again on every interval, and while the cooldown runs none of the rule's targets are checked. A container that `homebutler restore` has stopped is not restarted and doesn't trip the rule. If that restore was killed, the rule trips and tells you to run the restore again. This works when both run as the same user. A rule that runs as another user starts the container, and the restore then puts the old data back and fails.
 - **`exec`:** runs the command and records its output. A command containing a destructive pattern such as `rm -rf /`, `mkfs`, `dd if=`, `shutdown` or `reboot` is refused.
 
 This run used three rules with low thresholds so each action fired:
@@ -150,6 +150,37 @@ The refused command from a rule that ran `echo reboot now`:
 
 When no rule trips, each interval prints `All clear` with the current CPU, memory and disk percentages.
 
+### systemd and PM2 targets
+
+With `kind: systemd` a rule reads each name with `systemctl show`, and with `kind: pm2` it reads the list from `pm2 jlist`. It sees system units, not `--user` ones, and the apps of the user homebutler runs as.
+
+| State | What the rule does |
+| --- | --- |
+| systemd `failed` or `inactive`, PM2 `stopped` or `errored` | Trips, and restarts the target when `action` is `restart`. |
+| `not found`: systemd or PM2 doesn't know the name | Trips. There is nothing to restart, so `restart` leaves it alone. |
+| systemd `activating` or `deactivating`, PM2 `launching` or `waiting restart` | Trips when the target is still that way on the next check. Its supervisor is acting on it, so the rule neither restarts it nor runs its `exec`. |
+
+A PM2 app counts as up when any of its instances is `online`. A `restart` rule says which targets it left alone and why, and its result in the [history](#alert-history) is `skipped` when there was nothing else to restart:
+
+```text
+  ⏱️  16:45:08  🔴  gone triggered (missing is not found)
+                 → Not acted on: "missing" is not found, pm2 does not know it
+  ⏱️  16:45:08  🔴  pm2-down triggered (worker is stopped)
+                 → Executing: pm2 restart worker
+                 → ✅ restarted: [worker]
+```
+
+### Targets that can't be read
+
+A target whose state can't be read isn't treated as down, so the rule doesn't trip on it. This goes for containers too, when Docker doesn't answer. The rule says so once, and again when the reason changes or the target can be read again, and `All clear` names the rules it leaves out:
+
+```text
+  ⏱️  16:45:08  ⚠️  unit-down: "missing.service" not checked (systemctl show: exec: "systemctl": executable file not found in $PATH)
+  ⏱️  16:45:14  ✅ All clear (cpu 55%, mem 48%, disk 12%), not checked: unit-down
+```
+
+A unit or app name that starts with `-` or holds `*`, `?` or `[` isn't checked either, because `systemctl` would read it as an option or a pattern.
+
 ### Alert history
 
 Every rule that trips is recorded in `~/.homebutler/alerts-history.json`, which keeps the latest 500 entries.
@@ -165,8 +196,10 @@ TIME                 RULE               ACTION     DETAILS                      
 2026-10-25 11:28:03  svc-down           restart    app is exited          success
 2026-10-25 11:34:56  cpu-note           notify     cpu 29.9% >= 1%                success
 2026-10-25 11:34:56  exec-demo          exec       memory 40.7% >= 1%             success
-2026-10-25 11:34:56  unit-down          restart    missing is not found    failed
+2026-12-22 16:45:08  gone               restart    missing is not found           skipped
 ```
+
+`RESULT` is `success`, `failed`, or `skipped` when the rule tripped and had nothing to act on. A restart whose targets are all flapping is `failed`.
 
 With `--json`, the command returns all stored entries with `timestamp`, `rule`, `metric`, `details`, `action_taken` and `action_result`. Without history, it prints `No alert history found.`
 

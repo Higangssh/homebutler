@@ -19,6 +19,12 @@ All notable changes to this project will be documented in this file.
 - A drill by a user who is not root left a full copy of the app's data in the temporary folder, and said nothing, when the image had given the data to a user of its own, as `uptime-kuma`'s does. It is now removed, by a container when it has to be, and a warning names the folder if that fails. The copies earlier drills left are `homebutler-drill-mounts-*` in the temporary folder, and take `sudo` to remove
 - A failed drill of one app now prints why it failed. The reason was only in `--json`
 
+### 📝 Documentation
+
+- The Watch page said to start the watcher with `TZ=UTC` on a host in another time zone. 1.12.1 made that unnecessary; if you did it, remove it. Until the incidents recorded that way are older than `watch.flapping.long_window`, 24 hours by default, a target can be marked as flapping, or not, by mistake
+- The alert rule docs did not say that a `docker` rule with `action: restart` restarts every container in `watch` when one of them is down, or which states of a systemd unit or PM2 app trip a rule
+- docs.homebutler.dev covers 1.12.1 to 1.15.0, with what to check when upgrading
+
 ## [1.15.0](https://github.com/Higangssh/homebutler/compare/v1.14.1...v1.15.0) - 2026-12-22
 
 **`restore` said `Restore complete` over a corrupt database or after writing nothing, an interrupted backup left a broken archive that every command took for the newest, and nothing could say whether homebutler had made a change; now a restore replaces the data under stopped containers and keeps what it replaced, an archive is whole or it is not there, and every action homebutler performs is written down with which way it was asked for.**

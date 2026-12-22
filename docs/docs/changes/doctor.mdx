@@ -130,8 +130,8 @@ With no `certificates` list and no Proxmox endpoint there is nothing to check, a
 | `Certificate for <endpoint> does not name <host>` | `fail` | The certificate does not cover the host doctor connected to. The detail lists the names it does cover, or says it has only a common name, which modern clients ignore. |
 | `Certificate for <endpoint> expires in N days` | `warn` | Fewer than 14 days are left. |
 | `N certificate(s) valid for at least 14 days` | `pass` | The detail lists each endpoint with its days left. |
-| `Could not read the certificate for <endpoint>` | `warn` | The connection or the TLS handshake failed. |
-| `Certificate endpoint "<entry>" cannot be checked` | `warn` | A `certificates` entry can't be read as a host or `host:port`, such as one whose port isn't a number. A host without a port is checked on 443. |
+| `Could not read the certificate for <endpoint>` | `warn` | The connection or the TLS handshake failed. The finding doesn't say which; its `openssl` command shows why. |
+| `Certificate endpoint "<entry>" cannot be checked` | `warn` | A `certificates` entry can't be read as a host or `host:port`, such as one whose port isn't a number, or is a link-local or cloud metadata address, which `doctor` doesn't connect to. A host without a port is checked on 443. |
 
 ### Docker and exposure
 

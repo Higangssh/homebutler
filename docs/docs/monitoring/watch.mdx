@@ -211,7 +211,7 @@ A target that keeps dying is flapping. On every new incident, `watch start` coun
 | `acute` | `short`: 10 minutes | 3 incidents |
 | `chronic` | `long`: 24 hours | 5 incidents |
 
-A target that crosses both is `acute`, and the level and `since` depend on the host time zone (see below). Set the thresholds under `watch.flapping`; the windows take Go durations.
+A target that crosses both is `acute`. Set the thresholds under `watch.flapping`; the windows take Go durations.
 
 ```yaml
 watch:
@@ -224,7 +224,9 @@ watch:
 
 The count includes the new incident, so the incident that reaches the threshold is the first one marked: with the default `acute` threshold of 3, the third incident within 10 minutes. `watch start` prints a `⚠ FLAPPING` line under a flapping incident, and `history` marks it with `[FLAPPING]`.
 
-homebutler reads each incident's time from its file name, which holds the host's local time, and treats that time as UTC. On a host in UTC the windows work as listed: a restart loop is `acute` from its third incident, and `since` is the UTC time of the oldest incident in the window. On a host west of UTC, such as UTC-8, saved incidents look hours old, so the 10-minute window stays empty and the same loop is `chronic` from its fifth incident. `since` then holds the local clock time of the oldest incident with a `Z` suffix. To get the UTC behavior on such a host, start the watcher with `TZ=UTC` in its environment.
+homebutler reads each incident's time from its file name, which holds the host's local time and no time zone. The watcher and the commands that read its incidents have to run in the same time zone. Under another `TZ`, or after the host's time zone changes, the incidents already on disk read off by the difference, which can put them in the wrong window.
+
+Before 1.12.1 the file name was read as UTC, so the windows were wrong on a host in any other time zone, and this page said to start the watcher with `TZ=UTC`. That is no longer needed. If you set it, remove it: until the incidents recorded under it are older than the long window, a target that crashed in that time can be marked as flapping or not by mistake.
 
 Alert rules with `action: restart` skip a target that is flapping, because restarting a loop feeds it. See [Restart targets with alert rules](#restart-targets-with-alert-rules).
 
@@ -269,7 +271,7 @@ alerts:
                  → ✅ restarted: [app]
 ```
 
-A systemd restart runs `systemctl restart <unit>` and a PM2 restart runs `pm2 restart <app>`. Restarting a systemd unit needs root or a polkit rule, and `watch start` warns about it when homebutler isn't running as root. Without that permission, the restart is reported as failed:
+A systemd restart runs `systemctl restart <unit>` and a PM2 restart runs `pm2 restart <app>`, for the targets that are down. One that systemd or PM2 is already starting or stopping is left to it; see [Alert rules](/monitoring/alerts#systemd-and-pm2-targets). Restarting a systemd unit needs root or a polkit rule, and `watch start` warns about it when homebutler isn't running as root. Without that permission, the restart is reported as failed:
 
 ```text
 ⚠️  1 rule will restart systemd units but homebutler is not running as root: unit-down
