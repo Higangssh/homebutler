@@ -38,8 +38,6 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 
 ### 🐛 Fixes
 
-- **The install pre-check no longer says a port is "in use by in use".** It names the process holding the port when `ss` reports one (for example `docker-proxy`), and otherwise says the port is in use by another process (#495).
-
 - `backup` failed when an app deleted a file while a mount was copied with the app running, and on Linux when it wrote to one in a bind mount as well. It now goes on, without the deleted file. When what changed the files was not paused for the copy, such as a program on the host, a warning names the mount (#480)
 - A helper container that an interrupted backup left in Docker, where it kept its volume from being removed, is removed by the next backup. It stayed when the backup had cleared its folder away (#480)
 - `backup drill --all` names the services it did not drill, under `Not drilled` and `not_drilled` in `--json`, over MCP and HTTP. It passed over them, and "2/2 passed" read like the whole archive (#483)
@@ -50,6 +48,7 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 - `backup drill homepage` failed with `HTTP 400` for a good archive: homepage refuses a host name and port it was not told about, and the drill's port is a new one every time. It is now asked by a name it always accepts
 - A drill by a user who is not root left a full copy of the app's data in the temporary folder, and said nothing, when the image had given the data to a user of its own, as `uptime-kuma`'s does. It is now removed, by a container when it has to be, and a warning names the folder if that fails, in `--json` as well. A drill also removes the copies that earlier ones left, `homebutler-drill-*` in the temporary folder: those of 1.15.0 and earlier when they are yours, older than a day and in use by no container, and what a killed drill of this version left (#493)
 - A failed drill of one app now prints why it failed. The reason was only in `--json`
+- The pre-check of `install` said a port was "in use by in use" when it could not tell what had it. It now names the process when `ss` does, and says "another process" when it does not (#495)
 
 ### 📝 Documentation
 

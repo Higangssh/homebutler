@@ -1444,6 +1444,7 @@ func aggregateState(declared []string, containers []composeContainer) string {
 	}
 	return strings.Join(down, ", ")
 }
+
 // ssHolderName names the process holding a port from `ss -tlnp` output.
 // The users:(("name",pid=...,fd=...)) field is only present when the
 // caller may see the owning process; without it, say so plainly instead
