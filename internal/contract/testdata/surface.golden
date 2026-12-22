@@ -3,6 +3,7 @@
 # What this covers, and what it deliberately does not, is in docs/compatibility.md.
 
 ## tools
+actions_history risk=read args=[limit:integer server:string]
 alerts risk=read args=[server:string]
 alerts_history risk=read args=[server:string]
 backup_create risk=write args=[exclude:array<string> server:string service:string to:string]
@@ -50,6 +51,7 @@ watch_list risk=read args=[server:string]
 watch_remove risk=write args=[container:string server:string] required=[container]
 
 ## annotations
+actions_history {"readOnlyHint":true,"destructiveHint":false}
 alerts {"readOnlyHint":true,"destructiveHint":false}
 alerts_history {"readOnlyHint":true,"destructiveHint":false}
 backup_create {"readOnlyHint":false,"destructiveHint":true}
@@ -152,6 +154,7 @@ PUT /api/config/wake protection=token
 PUT /api/config/watch protection=token
 
 ## outputs
+actions_history: History
 alerts: AlertResult
 alerts_history: []HistoryEntry
 backup_create: BackupResult
@@ -199,6 +202,7 @@ watch_list: []WatchedTarget
 watch_remove: WatchRemoveResult
 
 ## absent
+actions_history: no-view-yet
 alerts_history: no-view-yet
 config_validate: no-view-yet
 docker_inspect: no-view-yet
@@ -224,6 +228,14 @@ report.Report.needs_attention.text:string
 report.Report.needs_attention:[]Finding
 report.Report.notable_changes.detail?:string
 report.Report.notable_changes.kind:string
+report.Report.notable_changes.origin?.action_id:string
+report.Report.notable_changes.origin?.claimed_client?:string
+report.Report.notable_changes.origin?.remote?:bool
+report.Report.notable_changes.origin?.rule?:string
+report.Report.notable_changes.origin?.started_at:Time
+report.Report.notable_changes.origin?.tool:string
+report.Report.notable_changes.origin?.via:string
+report.Report.notable_changes.origin?:?Origin
 report.Report.notable_changes.target:string
 report.Report.notable_changes.text:string
 report.Report.notable_changes:[]ChangeLine
@@ -261,6 +273,14 @@ report.Report.timestamp:string
 report.Report.warnings?:[]string
 report.ChangeLine.detail?:string
 report.ChangeLine.kind:string
+report.ChangeLine.origin?.action_id:string
+report.ChangeLine.origin?.claimed_client?:string
+report.ChangeLine.origin?.remote?:bool
+report.ChangeLine.origin?.rule?:string
+report.ChangeLine.origin?.started_at:Time
+report.ChangeLine.origin?.tool:string
+report.ChangeLine.origin?.via:string
+report.ChangeLine.origin?:?Origin
 report.ChangeLine.target:string
 report.ChangeLine.text:string
 report.Finding.kind:string
@@ -466,6 +486,20 @@ inventory.Inventory.system.time:string
 inventory.Inventory.system.uptime:string
 inventory.Inventory.system:?StatusInfo
 inventory.Inventory.warnings?:[]string
+ledger.History.actions.args?:map[string]string
+ledger.History.actions.claimed_client?:string
+ledger.History.actions.ended_at?:?Time
+ledger.History.actions.id:string
+ledger.History.actions.remote?:bool
+ledger.History.actions.result:string
+ledger.History.actions.rule?:string
+ledger.History.actions.started_at:Time
+ledger.History.actions.target?:string
+ledger.History.actions.tool:string
+ledger.History.actions.via:string
+ledger.History.actions:[]Record
+ledger.History.total:int
+ledger.History.unreadable_lines?:int
 mcp.ConfigValidateResult.errors:int
 mcp.ConfigValidateResult.passed:bool
 mcp.ConfigValidateResult.result.exists:bool
@@ -644,6 +678,14 @@ proxmox.TaskStatus.upid:string
 proxmox.TaskStatus.user?:string
 report.IncidentContext.about_target.detail?:string
 report.IncidentContext.about_target.kind:string
+report.IncidentContext.about_target.origin?.action_id:string
+report.IncidentContext.about_target.origin?.claimed_client?:string
+report.IncidentContext.about_target.origin?.remote?:bool
+report.IncidentContext.about_target.origin?.rule?:string
+report.IncidentContext.about_target.origin?.started_at:Time
+report.IncidentContext.about_target.origin?.tool:string
+report.IncidentContext.about_target.origin?.via:string
+report.IncidentContext.about_target.origin?:?Origin
 report.IncidentContext.about_target.target:string
 report.IncidentContext.about_target.text:string
 report.IncidentContext.about_target:[]ChangeLine
@@ -685,6 +727,14 @@ report.IncidentContext.incident:Incident
 report.IncidentContext.note?:string
 report.IncidentContext.other_changes.detail?:string
 report.IncidentContext.other_changes.kind:string
+report.IncidentContext.other_changes.origin?.action_id:string
+report.IncidentContext.other_changes.origin?.claimed_client?:string
+report.IncidentContext.other_changes.origin?.remote?:bool
+report.IncidentContext.other_changes.origin?.rule?:string
+report.IncidentContext.other_changes.origin?.started_at:Time
+report.IncidentContext.other_changes.origin?.tool:string
+report.IncidentContext.other_changes.origin?.via:string
+report.IncidentContext.other_changes.origin?:?Origin
 report.IncidentContext.other_changes.target:string
 report.IncidentContext.other_changes.text:string
 report.IncidentContext.other_changes:[]ChangeLine
@@ -815,4 +865,6 @@ docker.action.status: ok
 install.status: installed failed uninstalled purged
 wake.status: sent
 proxmox.guest.action: start shutdown reboot
+ledger.via: mcp chat dashboard cli rule
+ledger.result: ok failed unfinished
 proxmox.guest.status: accepted

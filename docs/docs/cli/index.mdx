@@ -40,7 +40,7 @@ Every command accepts these flags.
 | `--server` | string | - | Run on one configured server, by the name in the `servers:` section. |
 | `-v`, `--verbose` | boolean | `false` | Show detailed error information. |
 
-`--server` reaches another machine from `alerts` (without a subcommand), `backup`, `backup list`, `backup drill`, `restore`, `docker` and its subcommands, `doctor`, `network scan`, `ports`, `processes`, `report`, `status`, and `wake`. The remote server runs the command with its own homebutler binary. `--all` runs only `status`, `alerts`, `doctor`, `report`, `processes`, `ports`, `docker list`, `docker stats`, `backup list` and `network scan`. See [Multi-server](/running/multi-server#run-a-command-on-every-server).
+`--server` reaches another machine from `alerts` (without a subcommand), `backup`, `backup list`, `backup drill`, `restore`, `docker` and its subcommands, `doctor`, `network scan`, `ports`, `processes`, `report`, `actions`, `status`, and `wake`. The remote server runs the command with its own homebutler binary. `--all` runs only `status`, `alerts`, `doctor`, `report`, `actions`, `processes`, `ports`, `docker list`, `docker stats`, `backup list` and `network scan`. See [Multi-server](/running/multi-server#run-a-command-on-every-server).
 
 `deploy` needs `--server` or `--all` to know where to install. `upgrade` takes `--all` and refuses `--server`. `proxmox` refuses both flags and takes `--endpoint`. `completion` accepts either flag and ignores it. Every other command runs on this machine only, and exits `1` if you pass either flag.
 
@@ -92,6 +92,7 @@ Each command links to its page. Pages for commands with subcommands hold one sec
 | Command | What it does |
 | --- | --- |
 | [`report`](/cli/report) | Compares the server with the previous snapshot and prints what needs attention, what changed, and the current state. |
+| [`actions`](/cli/actions) | Lists what homebutler itself did, which way it was asked, and how it ended. |
 | [`doctor`](/cli/doctor) | Runs a read-only health check on the server and lists findings by severity, each with a command to look closer. |
 | [`status`](/cli/status) | Prints CPU usage, memory, disk usage, and uptime for the server. |
 | [`inventory`](/cli/inventory) | Collects the server, its containers, and its open ports into one tree, or exports the same data as a Mermaid diagram. Subcommands: `export`, `scan`, `show`. |

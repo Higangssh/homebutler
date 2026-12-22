@@ -332,7 +332,23 @@ type ServerConfig struct {
 	// point at the file that needs fixing rather than at the default location,
 	// which in the container image is not where the config is.
 	configPath string
+
+	// origin is who asked for the command about to run there, for the ledger
+	// on that server. See WithOrigin.
+	origin string
 }
+
+// WithOrigin is this server for one command asked for by origin, which the
+// homebutler there records the command under. It is ledger.Origin.Encode's
+// value; a homebutler too old to know it runs the command all the same.
+func (s *ServerConfig) WithOrigin(origin string) *ServerConfig {
+	c := *s
+	c.origin = origin
+	return &c
+}
+
+// Origin is what WithOrigin set, or "".
+func (s *ServerConfig) Origin() string { return s.origin }
 
 // ConfigPath returns the file this server was read from, or "" for an entry
 // that did not come from a file.

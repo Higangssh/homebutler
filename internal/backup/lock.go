@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/filelock"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -79,7 +80,7 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 		fmt.Fprintf(os.Stderr, "warning: could not open the backup lock in %s: %v\n", dir, err)
 		return noop, false, nil
 	}
-	if err := tryLock(f); err != nil {
+	if err := filelock.Try(f); err != nil {
 		holder, _ := io.ReadAll(io.LimitReader(f, 512))
 		f.Close()
 		name := strings.TrimSpace(string(holder))
@@ -96,7 +97,7 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 		}
 	}
 	return func() {
-		unlock(f)
+		filelock.Unlock(f)
 		f.Close()
 	}, true, nil
 }

@@ -49,6 +49,15 @@ type DrillReport struct {
 	Failed  int           `json:"failed"`
 }
 
+// CheckDrillable is the refusal RunDrill answers with for an app it does not
+// know how to test, for a caller that has to know before it starts one.
+func CheckDrillable(appName string) error {
+	if _, ok := HealthChecks[appName]; !ok {
+		return fmt.Errorf("no health check defined for %q", appName)
+	}
+	return nil
+}
+
 // RunDrill executes a backup drill for a single app.
 // Returns (nil, error) if the drill cannot start at all.
 // Returns (*DrillResult, nil) once the drill runs — check result.Passed.
@@ -78,10 +87,10 @@ func drillFolder(opts DrillOptions) string {
 func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error) {
 	start := time.Now()
 
-	hc, ok := HealthChecks[appName]
-	if !ok {
-		return nil, fmt.Errorf("no health check defined for %q", appName)
+	if err := CheckDrillable(appName); err != nil {
+		return nil, err
 	}
+	hc := HealthChecks[appName]
 
 	archivePath, err := locateBackup(opts)
 	if err != nil {

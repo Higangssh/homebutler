@@ -2,10 +2,7 @@ package chat
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +11,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Higangssh/homebutler/internal/appendfile"
 )
 
 // Decision is what happened to one request. The words are written to the
@@ -81,31 +80,19 @@ const auditMaxField = 300
 // old file is kept, so the log never holds more than about twice this.
 const defaultAuditMaxBytes = 10 << 20
 
-// audit appends to a JSON lines file only this user can read. Each entry is
-// opened, written and closed: an O_APPEND write of one short line is atomic,
-// so two processes sharing the file interleave whole lines, and a file
-// rotated by one of them is picked up by the other on its next entry.
-//
-// The path is opened without following a symlink and must be a regular
-// file. The audit log is written by a long-running process, often as root
-// under a supervisor; a symlink planted at the path would otherwise make it
-// append to, or chmod, whatever the link names.
+// audit is the chat's audit log: a JSON lines file only this user can read,
+// written as internal/appendfile writes it.
 type audit struct {
-	path     string
-	maxBytes int64
-	mu       sync.Mutex
-	now      func() time.Time
-	// writeLine and syncFile are f.Write and f.Sync, held so a test can cut
-	// a write short or count syncs.
-	writeLine func(f *os.File, b []byte) (int, error)
-	syncFile  func(f *os.File) error
+	file appendfile.File
+	mu   sync.Mutex
+	now  func() time.Time
 }
 
 func openAudit(path string, now func() time.Time, warn func(string)) (*audit, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
-	f, created, err := openAuditFile(path)
+	f, created, err := appendfile.Open(path, auditName)
 	if err != nil {
 		return nil, err
 	}
@@ -119,48 +106,13 @@ func openAudit(path string, now func() time.Time, warn func(string)) (*audit, er
 		}
 	}
 	return &audit{
-		path: path, maxBytes: defaultAuditMaxBytes, now: now,
-		writeLine: func(f *os.File, b []byte) (int, error) { return f.Write(b) },
-		syncFile:  func(f *os.File) error { return f.Sync() },
+		file: appendfile.File{Path: path, Name: auditName, MaxBytes: defaultAuditMaxBytes},
+		now:  now,
 	}, nil
 }
 
-// openAuditFile opens path for appending, creating it 0600 if it is not
-// there. created says whether this call made it, which is the only case
-// its mode is set.
-func openAuditFile(path string) (*os.File, bool, error) {
-	f, err := openNoFollow(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, 0o600)
-	created := err == nil
-	if errors.Is(err, fs.ErrExist) {
-		f, err = openNoFollow(path, os.O_WRONLY|os.O_APPEND, 0)
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("audit log %s: %w", path, symlinkError(err))
-	}
-	info, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, false, fmt.Errorf("audit log %s: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, false, fmt.Errorf("audit log %s is not a regular file", path)
-	}
-	// A hard link is a second name for the same file, which may sit
-	// somewhere other accounts can read, or be a file that is not ours.
-	if extraLinks(info) {
-		_ = f.Close()
-		return nil, false, fmt.Errorf("audit log %s has another hard link; it must be a file of its own", path)
-	}
-	if created {
-		// The umask can only narrow 0600; this says exactly what it is.
-		if err := f.Chmod(0o600); err != nil {
-			_ = f.Close()
-			return nil, false, fmt.Errorf("audit log %s: %w", path, err)
-		}
-	}
-	return f, created, nil
-}
+// auditName is what an error calls this file.
+const auditName = "audit log"
 
 // write appends one entry, rotating first when it would take the file past
 // maxBytes. Its error is what the chat fails closed on.
@@ -184,42 +136,7 @@ func (a *audit) append(e Entry, sync bool) error {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if info, err := os.Lstat(a.path); err == nil && info.Mode().IsRegular() &&
-		info.Size() > 0 && info.Size()+int64(len(line)) > a.maxBytes {
-		if err := os.Rename(a.path, a.path+".1"); err != nil {
-			return fmt.Errorf("audit log: rotate: %w", err)
-		}
-	}
-	f, _, err := openAuditFile(a.path)
-	if err != nil {
-		return err
-	}
-	info, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return fmt.Errorf("audit log: %w", err)
-	}
-	n, err := a.writeLine(f, line)
-	if err == nil && n < len(line) {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		// Take the partial line back off, so the next entry starts on a
-		// line of its own instead of finishing this one's broken JSON.
-		terr := f.Truncate(info.Size())
-		_ = f.Close()
-		if terr != nil {
-			return fmt.Errorf("audit log: %w, and the partial line could not be removed: %v", err, terr)
-		}
-		return fmt.Errorf("audit log: %w", err)
-	}
-	if sync {
-		if err := a.syncFile(f); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("audit log: sync: %w", err)
-		}
-	}
-	return f.Close()
+	return a.file.Append(line, sync)
 }
 
 // readable escapes text that would not show as what it is. JSON keeps a

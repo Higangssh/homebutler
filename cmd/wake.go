@@ -35,7 +35,12 @@ func newWakeCmd() *cobra.Command {
 				broadcast = args[1]
 			}
 
+			if err := wake.CheckMAC(target); err != nil {
+				return err
+			}
+			done := beginAction("wake", map[string]any{"target": args[0], "broadcast": broadcast})
 			result, err := wake.Send(target, broadcast)
+			done(err == nil)
 			if err != nil {
 				return err
 			}

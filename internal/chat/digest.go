@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/appendfile"
 )
 
 // The morning digest: once a day, at the time chat.digest.at names, every
@@ -82,12 +84,12 @@ func (d DigestOptions) slotFor(now time.Time) time.Time {
 // blocking on a FIFO, and only as a regular file of a sensible size, so a
 // planted link cannot make it read another file and a pipe cannot hang it.
 func (b *Bot) sentSlots() ([]time.Time, error) {
-	f, err := openNoFollow(b.digestPath, os.O_RDONLY, 0)
+	f, err := appendfile.OpenNoFollow(b.digestPath, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s %w", b.digestPath, symlinkError(err))
+		return nil, fmt.Errorf("%s %w", b.digestPath, appendfile.OpenError(err, auditName))
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()

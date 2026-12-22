@@ -39,7 +39,9 @@ Use --to to specify a custom backup destination.`,
 			ctx, stop := untilInterrupted()
 			defer stop()
 
+			done := beginAction("backup_create", map[string]any{"service": service, "to": backupTo})
 			result, err := backup.RunContext(ctx, backupDir, service, cfg.ResolveBackupRetention(), exclude)
+			done(err == nil)
 			if err != nil {
 				return err
 			}
@@ -169,7 +171,9 @@ Use --archive to drill a specific archive, or --all to verify every supported ap
 			// from the cron job and the CI step, which is where a drill is
 			// most likely to be run and least likely to be read.
 			if all {
+				done := beginAction("backup_drill", map[string]any{"all": true, "archive": archive})
 				report, err := backup.RunDrillAll(opts)
+				done(err == nil && report.Failed == 0)
 				if err != nil {
 					return err
 				}
@@ -179,7 +183,12 @@ Use --archive to drill a specific archive, or --all to verify every supported ap
 				return drillAllVerdict(report)
 			}
 
+			if err := backup.CheckDrillable(args[0]); err != nil {
+				return err
+			}
+			done := beginAction("backup_drill", map[string]any{"app": args[0], "archive": archive})
 			result, err := backup.RunDrill(args[0], opts)
+			done(err == nil && result.Passed)
 			if err != nil {
 				return err
 			}
@@ -213,10 +222,12 @@ func newRestoreCmd() *cobra.Command {
 				return err
 			}
 
+			done := beginAction("backup_restore", map[string]any{"archive": args[0], "service": service})
 			result, err := backup.Restore(args[0], backup.RestoreOptions{
 				Service:   service,
 				AllowBind: allowBind,
 			})
+			done(err == nil)
 			if err != nil {
 				return err
 			}

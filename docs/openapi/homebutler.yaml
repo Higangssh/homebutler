@@ -3335,6 +3335,45 @@ components:
         text:
           type: string
           description: A sentence for a person.
+        origin:
+          $ref: '#/components/schemas/ChangeOrigin'
+    ChangeOrigin:
+      type: object
+      description: The action homebutler performed that made this change. Left out when no recorded action is known to have made it, which does not say who did.
+      required:
+        - action_id
+        - tool
+        - started_at
+        - via
+      properties:
+        action_id:
+          type: string
+          description: The action's id in `homebutler actions --json`.
+        tool:
+          type: string
+          description: What was done, by its MCP tool name.
+        started_at:
+          type: string
+          format: date-time
+          description: When the action began.
+        via:
+          type: string
+          enum:
+            - mcp
+            - chat
+            - dashboard
+            - cli
+            - rule
+          description: Which way the action was asked for.
+        claimed_client:
+          type: string
+          description: What the MCP client called itself. Nothing verifies it.
+        rule:
+          type: string
+          description: The alert rule that fired.
+        remote:
+          type: boolean
+          description: Another homebutler sent the action here with `--server`.
     ReportAction:
       type: object
       required:

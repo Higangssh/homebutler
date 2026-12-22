@@ -27,6 +27,7 @@ var integerArgs = []struct {
 	{"install_app", "port", func(a map[string]any) any { return stringArg(a, "port") }, "8080", "8080"},
 	{"processes", "limit", func(a map[string]any) any { return intArg(a, "limit", 10) }, "5", 5},
 	{"watch_history", "limit", func(a map[string]any) any { return intArg(a, "limit", 10) }, "3", 3},
+	{"actions_history", "limit", func(a map[string]any) any { return intArg(a, "limit", 20) }, "5", 5},
 	{"report", "keep", func(a map[string]any) any { return intArg(a, "keep", 30) }, "7", 7},
 	{"doctor", "backup_max_age_hours", func(a map[string]any) any { return intArg(a, "backup_max_age_hours", 168) }, "24", 24},
 }

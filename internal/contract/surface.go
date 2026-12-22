@@ -28,6 +28,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/doctor"
 	"github.com/Higangssh/homebutler/internal/install"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/mcp"
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"github.com/Higangssh/homebutler/internal/report"
@@ -95,6 +96,8 @@ func Surface() string {
 	b.WriteString("install.status: " + words(install.Outcomes()) + "\n")
 	b.WriteString("wake.status: " + words(wake.Statuses()) + "\n")
 	b.WriteString("proxmox.guest.action: " + words(proxmox.GuestActions()) + "\n")
+	b.WriteString("ledger.via: " + words(ledger.Vias()) + "\n")
+	b.WriteString("ledger.result: " + words(ledger.Results()) + "\n")
 	b.WriteString("proxmox.guest.status: " + words(proxmox.ActionStatuses()) + "\n")
 
 	return b.String()

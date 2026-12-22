@@ -15,6 +15,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/chat"
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/mcp"
 	"github.com/Higangssh/homebutler/internal/watch"
 	"github.com/spf13/cobra"
@@ -141,6 +142,15 @@ func waitForChat(done <-chan struct{}) {
 	}
 }
 
+// chatToolServer runs the chat's tools, which the action ledger records as the
+// chat's and not as an MCP client's.
+func chatToolServer(c *config.Config, path string, demo bool) *mcp.Server {
+	srv := mcp.NewServer(c, Version, demo)
+	srv.SetConfigPath(path)
+	srv.SetOrigin(ledger.Origin{Via: ledger.ViaChat})
+	return srv
+}
+
 // newChatBot builds the chat from config, or says why it cannot start. The
 // refusal is config validate's list, so the two never disagree.
 func newChatBot(c *config.Config, path, apiURL string, demo bool, log io.Writer) (*chat.Bot, error) {
@@ -158,11 +168,10 @@ func newChatBot(c *config.Config, path, apiURL string, demo bool, log io.Writer)
 		return nil, fmt.Errorf("chat will not start:\n%s", strings.Join(lines, "\n"))
 	}
 
-	srv := mcp.NewServer(c, Version, demo)
+	srv := chatToolServer(c, path, demo)
 	if err := srv.SetMaxRisk(c.Chat.Risk()); err != nil {
 		return nil, err
 	}
-	srv.SetConfigPath(path)
 
 	opts := chat.Options{
 		Token:        c.Notify.Telegram.BotToken,

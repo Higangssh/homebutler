@@ -15,6 +15,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/alerts"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/notify"
 	"github.com/Higangssh/homebutler/internal/watch"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
@@ -180,7 +181,9 @@ This command remains for backward compatibility.`,
 			// message for the channel name reported a Discord failure as a
 			// webhook failure too, because the error quotes a URL containing
 			// the word (#177).
+			done := beginAction("notify_test", nil)
 			results := alerts.TestNotify(notifyCfg, event)
+			done(notify.AllSent(results))
 
 			if jsonOutput {
 				if err := output(results, true); err != nil {
