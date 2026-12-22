@@ -387,6 +387,22 @@ func TestTheNextBackupSweepsWhatAKilledOneLeft(t *testing.T) {
 	}
 }
 
+// Docker can make a helper after the backup that asked for it has cleared up, and
+// that one had no folder left to be found by.
+func TestAHelperIsSweptWithoutAWorkFolder(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	writeFile(t, filepath.Join(data, "f"), "hello")
+	root := filepath.Dir(composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}}))
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(root, "leftovers"), "homebutler-backup-0-dead-1|0|"+dir+"\n")
+	if _, err := Run(dir, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _ := os.ReadFile(filepath.Join(root, "removed")); strings.TrimSpace(string(removed)) != "homebutler-backup-0-dead-1" {
+		t.Errorf("removed containers %q", removed)
+	}
+}
+
 // Without the lock, what looks left behind may be a job that is running.
 func TestNothingIsSweptWithoutTheLock(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
