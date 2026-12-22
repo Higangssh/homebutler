@@ -177,7 +177,7 @@ homebutler report --json
 - **Map your server** — see containers, exposed ports, system ports, and service topology
 - **Run a doctor check** — diagnose resource pressure, stopped containers, image tags their registry has moved, public ports, backup hygiene, notifications, report baseline readiness, configured Proxmox endpoint reachability, expiring certificates, and pending security updates or reboots
 - **Catch crashes** — save logs before/after Docker, systemd, or PM2 restarts and detect flapping loops
-- **Ask from Telegram** — `/report`, `/changes`, `/doctor` and `/status` in a private chat with the bot that sends your alerts, for the user IDs you list, or plain questions answered by a model you choose (Anthropic, OpenAI, or a local one such as Ollama) from homebutler's own tools; a restart is proposed with Approve and Decline and runs only when you approve it, a hosted model is never sent container logs, and every request goes to an audit log ([docs](https://docs.homebutler.dev/monitoring/chat))
+- **Ask from Telegram** — `/report`, `/changes`, `/doctor` and `/status` in a private chat with the bot that sends your alerts, for the user IDs you list, or plain questions answered by a model you choose (Anthropic, OpenAI, or a local one such as Ollama) from homebutler's own tools; with `max_risk: write` a restart is proposed with Approve and Decline and runs only when you approve it, a hosted model is never sent container logs, and every request goes to an audit log ([docs](https://docs.homebutler.dev/monitoring/chat))
 - **Verify backups** — boot backups in isolated containers before you trust them; a restore keeps the data it replaced until you delete it
 - **Record its own actions** — `homebutler actions` lists what homebutler did, on which target, how it ended, and whether it came over MCP, from the chat, the dashboard, the command line or an alert rule
 - **See a Proxmox cluster** — nodes, QEMU and LXC guests, storage, task status, and honest dashboard freshness, with power actions that name their target explicitly
@@ -851,6 +851,8 @@ inside, so nothing else needs installing. It starts read-only; see
 go install github.com/Higangssh/homebutler@latest
 ```
 
+This one has no web dashboard; the release binaries do.
+
 ### Build from Source
 
 ```bash
@@ -1057,7 +1059,7 @@ Works with Claude Desktop, ChatGPT, Cursor, Windsurf, and any MCP client.
 ### Handing work to an agent
 
 - **Limit it.** `--max-risk` sets the highest class of tool an agent is offered; without it, every tool is. To let an agent look without being able to change anything, add `"--max-risk", "read"` to `args`. Tools that change something are not offered and are refused if called by name, and `report` runs without saving a snapshot. Read mode stops changes, not reading: logs, container details and everything else a read returns are still visible. [What read mode covers →](docs/mcp-server.md#read-only-mode)
-- **Approve it.** Over MCP homebutler does not ask first, so the class you set is the limit. In the [Telegram chat](https://docs.homebutler.dev/monitoring/chat) a model proposes anything above `read`, and it runs only when the person who asked taps Approve, within 5 minutes. A destructive call asks twice.
+- **Approve it.** Over MCP homebutler does not ask first, so the class you set is the limit. In the [Telegram chat](https://docs.homebutler.dev/monitoring/chat) a model can only read until you raise `chat.max_risk`. Above `read` it proposes the call, which runs only when the person who asked taps Approve, within 5 minutes. A destructive call asks twice.
 - **Check it.** `homebutler actions`, or `actions_history` over MCP, lists what homebutler did and which way it was asked for. An agent with a shell can still run `docker` itself, and [that is not in the list](https://docs.homebutler.dev/cli/actions).
 - **Put data back.** `backup drill` shows beforehand that an archive boots. A restore keeps the data it replaced until you delete it, unless you pass `--no-keep`.
 
