@@ -491,7 +491,7 @@ homebutler restore ./backup.tar.gz         # restore
 
 A restore stops the containers that use the data, replaces it with what the archive holds, starts them again, and keeps the old data until you delete it.
 
-> ⚠️ Database services should be paused before backup for data consistency.
+> ⚠️ Stop or pause an app that writes to a database, SQLite included, while the backup runs. A copy made during a write can be damaged.
 
 📖 **[Full backup documentation →](docs/backup.md)** — how it works, archive structure, security notes.
 

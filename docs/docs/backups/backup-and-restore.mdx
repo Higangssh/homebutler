@@ -222,7 +222,7 @@ An archive member with an absolute path, a `..` that climbs out of its folder, o
 - **The replaced data is kept.** A volume's old data goes to a new volume, and a folder or a single file is renamed and stays beside the new one. A folder that can't be renamed, such as a mount point, keeps it in a hidden folder inside, which the app sees and a backup leaves out. homebutler never deletes any of them; the output has the command.
 - **It needs free space.** Unpacking takes room for a second copy next to the live data, and a volume needs a third for its old data while the containers are stopped. That third copy goes to Docker's own disk, even when the volume is on another one. When a disk is full, nothing has changed yet.
 - **`--no-keep` skips the third copy** and deletes the replaced data once every mount is in place. Use it for a volume that doesn't fit on Docker's disk twice. When a container that may still use the replaced data couldn't be stopped, or Docker couldn't be asked, that data is kept and named after all.
-- **A mount the archive doesn't hold stays as it is.** It isn't counted in `Volumes`, and a warning names it unless it is a socket, a pipe or a device.
+- **A mount the archive doesn't hold stays as it is.** It isn't counted in `Volumes`, and a warning names it when the archive says why it is missing, unless it is a socket, a pipe or a device. Archives from 1.14.1 and earlier don't say.
 - **Nothing else may start the containers meanwhile.** When cron, a systemd unit or a person starts one during the swap, the restore puts the old data back and names the container. homebutler's own [alert rules](/monitoring/alerts) wait for a restore that runs as the same user. A rule with `action: restart` in a homebutler that runs as another user doesn't, so stop that one for the restore.
 - **A volume has one job at a time.** A backup that starts meanwhile fails and says that a restore is replacing the data. A restore changes nothing and says what to wait for when a backup is reading the volume, or when another restore is replacing the same volume, folder or file. A homebutler that has a `/tmp` of its own, in a container or a systemd unit with `PrivateTmp=yes`, isn't seen that way, so don't run a restore there and another job at the same time.
 - **Compose files stay in the archive.** Extract `compose/` with `tar` if you need the files.
@@ -306,7 +306,7 @@ Each docker or tar command these jobs run is stopped after 2 hours, so a docker 
 ## Limits of a backup
 
 <Warning title="Databases can be inconsistent">
-`backup` copies files while containers keep running. It doesn't pause or stop anything, so a database that is writing during the copy can produce a snapshot that doesn't start cleanly. For PostgreSQL, MySQL, MongoDB and similar services, pause the container for the copy or take a native dump:
+`backup` copies files while containers keep running. It doesn't pause or stop anything, so a database that is written to during the copy can be archived damaged. `Backup complete` is printed either way, and a [drill](/backups/drill) can pass on it. This goes for PostgreSQL, MySQL and MongoDB, and for the SQLite file inside many apps. Stop the project with `docker compose stop` first (not `down`: a project without containers isn't backed up), pause the container for the copy, or take a native dump:
 
 ```bash
 docker pause postgres

@@ -1405,7 +1405,7 @@ paths:
         - Backups
       operationId: restoreBackup
       summary: Restore backup
-      description: 'Writes the volumes in an archive back to the machine, replacing the data in them. Protection: token and `confirm_name` equal to `archive`. The restore refuses bind mounts that the archive declares: they come back in `refused` and nothing is written to them.'
+      description: 'Writes the volumes in an archive back to the machine, replacing the data in them. The containers that use the data are stopped for the swap and started again, and the replaced data is kept, as `kept` says. Protection: token and `confirm_name` equal to `archive`. The data folder of an app that `homebutler install` put on this machine is restored; any other bind mount the archive declares comes back in `refused`, and nothing is written to it.'
       x-protection: token+confirm_name
       security:
         - bearerAuth: []
@@ -1431,6 +1431,18 @@ paths:
                 services:
                   - gitea
                 volumes: 1
+                status: complete
+                restored:
+                  - service: gitea
+                    type: volume
+                    target: gitea_data
+                kept:
+                  - target: gitea_data
+                    volume: gitea_data.before-restore-20261025-121502-9f3c
+                stopped:
+                  - gitea
+                started:
+                  - gitea
         '400':
           description: '`confirm_name` is missing or does not equal `archive`. The message repeats the value to send.'
           content:
