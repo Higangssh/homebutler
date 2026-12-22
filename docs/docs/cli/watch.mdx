@@ -120,6 +120,8 @@ homebutler watch check [flags]
 
 Targets of kind `systemd` and `pm2` are skipped, because only `watch start` can monitor them. The command lists the skipped targets.
 
+Before it looks, it resumes any container that a killed [backup](/backups/backup-and-restore#apps-are-paused-while-they-are-copied) left paused, and says so on standard error.
+
 ```bash
 homebutler watch check
 ```

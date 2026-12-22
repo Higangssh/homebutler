@@ -52,15 +52,17 @@ The three commands are chained with `&&` and `||`, so the exit codes decide what
 When both commands succeed, the entry prints the backup summary and the drill result, and exits with status 0:
 
 ```text
-Backup complete: /home/you/backups/backup_2026-10-25_112156.378.tar.gz
-  Services: homepage
+Backup complete: /home/you/backups/backup_2026-12-22_133913.391.tar.gz
+  Services: gitea, homepage
   Volumes:  2
-  Size:     1.8 KB
+  Size:     6.5 KB
+  Paused:   gitea for 0.7s, homepage for 0.1s
 🔍 Backup Drill — all apps
 
-  homepage  ✅ PASSED  (2s)
+  gitea     ✅ PASSED  (7s)
+  homepage  ✅ PASSED  (4s)
 
-  📊 Result: 1/1 passed
+  📊 Result: 2/2 passed
 ```
 
 When the backup fails, the drill is skipped and the `echo` text is the last line:

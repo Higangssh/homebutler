@@ -7,7 +7,7 @@ description: "Installs a self-hosted app with Docker Compose, and stops or remov
 
 Installs a self-hosted app with Docker Compose, and stops or removes it later.
 
-`install <app>` runs prerequisite checks, writes a Compose file under `~/.homebutler/apps/<app>/`, and runs `docker compose up -d`. It then waits until the app has run for five seconds without a restart; one that exits or keeps restarting is left in place, and the command exits with status 1. App data lives in the same folder. An app counts as installed when `~/.homebutler/apps/<app>/docker-compose.yml` exists.
+`install <app>` runs prerequisite checks, writes a Compose file under `~/.homebutler/apps/<app>/`, and runs `docker compose up -d`. It then waits until the app has run for five seconds without a restart; one that exits or keeps restarting is left in place, and the command exits with status 1. To move an installed app to a newer image, use [`update`](/cli/update). App data lives in the same folder. An app counts as installed when `~/.homebutler/apps/<app>/docker-compose.yml` exists.
 
 The human-readable output of `install list`, `status`, `uninstall`, and `purge` goes to standard error. Redirect with `2>&1` to capture it.
 

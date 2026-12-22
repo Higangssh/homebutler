@@ -32,7 +32,7 @@ Every MCP tool is classed `read`, `write` or `destructive`:
 - **write:** changes something you can undo by doing something else, such as `docker_restart` or `install_app`.
 - **destructive:** stops a service or deletes data, such as `docker_stop` or `install_purge`. `install_update` is here too: it stops the app, and a new version can change its data.
 
-An agent started with `--max-risk read` isn't offered the `write` and `destructive` tools, except `report`, which runs without saving a snapshot. See [Read-only mode](/agents/read-only-mode). The web dashboard applies the same split: actions need a token, and destructive ones also need a confirmation. See [Web dashboard](/running/web-dashboard).
+An agent started with `--max-risk read` isn't offered the `write` and `destructive` tools, except `report`, which runs without saving a snapshot, and `install_update`, which only looks. See [Read-only mode](/agents/read-only-mode). The web dashboard applies the same split: actions need a token, and destructive ones also need a confirmation. See [Web dashboard](/running/web-dashboard).
 
 ## Other machines
 
