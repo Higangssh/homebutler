@@ -182,6 +182,20 @@ func TestActingIsWhileItGoesOnAndSinceAMoment(t *testing.T) {
 	}
 }
 
+// A record from before the clock was set back says nothing about now.
+func TestAClockSetBackSilencesNothing(t *testing.T) {
+	useTempDir(t)
+	c := clock(t, t0)
+	act{"restart", -60, none, 3600, 3601, false}.do(c, "later")
+	act{"restart", -60, none, -5, 3600, false}.do(c, "meanwhile")
+	for _, at := range []float64{0, 1800, 3500} {
+		*c = sec(at)
+		if got := Acting(*c); len(got) != 0 {
+			t.Errorf("%v s on: %v", at, got)
+		}
+	}
+}
+
 // What was down before homebutler came to it is not its doing.
 func TestActingSaysWhoseDoingItIs(t *testing.T) {
 	useTempDir(t)

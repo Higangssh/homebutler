@@ -134,7 +134,8 @@ func Acting(since time.Time) map[string]bool {
 	for name := range recent {
 		rs := load(name)
 		for i, r := range rs {
-			if !r.going() && r.End.Before(since) {
+			// An end to come is from before the clock was set back.
+			if !r.going() && (r.End.Before(since) || r.End.After(now().Add(skew))) {
 				continue
 			}
 			ours := !r.Run.IsZero()
