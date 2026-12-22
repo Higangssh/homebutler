@@ -88,23 +88,29 @@ func TestABackupRecordsWhichImageTheDataIsOf(t *testing.T) {
 
 func TestADrillRunsTheImageTheBackupWasTakenFrom(t *testing.T) {
 	const digest = "gitea/gitea@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
-	exact := ServiceInfo{Name: "gitea", Image: "gitea/gitea:1", ImageID: "sha256:abc", ImageDigest: digest}
-	built := ServiceInfo{Name: "gitea", Image: "gitea/gitea:1", ImageID: "sha256:abc"}
+	id := "sha256:" + fullID("a")
+	exact := ServiceInfo{Name: "gitea", Image: "gitea/gitea:1", ImageID: id, ImageDigest: digest}
+	built := ServiceInfo{Name: "gitea", Image: "gitea/gitea:1", ImageID: id}
+	// Archives that somebody else wrote.
+	forged := ServiceInfo{Name: "gitea", Image: "gitea/gitea:1", ImageID: id, ImageDigest: strings.Replace(digest, "e764", "0000", 1)}
+	named := ServiceInfo{Name: "gitea", Image: "gitea/gitea:1", ImageID: "nginx:1", ImageDigest: "--help@" + digest[len("gitea/gitea@"):]}
 	old := ServiceInfo{Name: "gitea", Image: "gitea/gitea:1"}
 	for name, tc := range map[string]struct {
 		svc               ServiceInfo
 		here, pullable    string
 		runs, named, note string
 	}{
-		"still here":            {exact, "sha256:abc", "", "sha256:abc", digest, ""},
-		"pulled by its digest":  {exact, "gitea/gitea:1", digest, digest, digest, ""},
-		"digest is gone":        {exact, "gitea/gitea:1", "", "gitea/gitea:1", "gitea/gitea:1", "could not be pulled"},
-		"built here, and gone":  {built, "gitea/gitea:1", "", "gitea/gitea:1", "gitea/gitea:1", "is not here any more"},
-		"an archive of 1.15.0":  {old, "", "gitea/gitea:1", "gitea/gitea:1", "gitea/gitea:1", "does not say which build"},
-		"nothing can be pulled": {old, "", "", "", "gitea/gitea:1", "does not say which build"},
+		"still here":             {exact, id, "", id, digest, ""},
+		"pulled by its digest":   {exact, "gitea/gitea:1", digest, digest, digest, ""},
+		"digest is gone":         {exact, "gitea/gitea:1", "", "gitea/gitea:1", "gitea/gitea:1", "could not be pulled"},
+		"built here, and gone":   {built, "gitea/gitea:1", "", "gitea/gitea:1", "gitea/gitea:1", "is not here any more"},
+		"another image's digest": {forged, id, "", id, id, ""},
+		"another image's name":   {named, "gitea/gitea:1", "", "gitea/gitea:1", "gitea/gitea:1", "does not say which build"},
+		"an archive of 1.15.0":   {old, "", "gitea/gitea:1", "gitea/gitea:1", "gitea/gitea:1", "does not say which build"},
+		"nothing can be pulled":  {old, "", "", "", "gitea/gitea:1", "does not say which build"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			calls := drillDocker(t, `"image inspect") [ "$5" = "`+tc.here+`" ] || { echo "No such image: $5" >&2; exit 1; } ;;
+			calls := drillDocker(t, `"image inspect") [ "$5" = "`+tc.here+`" ] || { echo "No such image: $5" >&2; exit 1; }; echo '["`+digest+`"]' ;;
 "pull "*) [ "$2" = "`+tc.pullable+`" ] || { echo "pull access denied" >&2; exit 1; } ;;
 "run -d") exit 1 ;;`)
 			result, err := RunDrill("gitea", DrillOptions{Archive: drillArchiveWith(t, tc.svc, map[string]string{"f": "x"})})
@@ -166,6 +172,10 @@ func TestADrillChecksTheDatabasesInTheData(t *testing.T) {
 	}{
 		"sound":                             {map[string]string{"gitea.db": db, "notes.txt": "SQLite"}, " ok\n\n@@ 0 0", false, "", ""},
 		"torn":                              {map[string]string{"gitea.db": db}, " *** in database main ***\n Freelist: size is 2 but should be 1\n\n@@ 0 0", false, "data/gitea.db (Freelist: size is 2 but should be 1)", ""},
+		"torn, and SQLite gave up":          {map[string]string{"gitea.db": db}, " *** in database main ***\n Tree 9 page 9: btreeInitPage() returns error code 11\n Tree 9 page 10: btreeInitPage() returns error code 11\n Error in 3rd command line argument: database disk image is malformed\n\n@@ 0 1", false, "data/gitea.db (Tree 9 page 9", ""},
+		"torn, and then a full disk":        {map[string]string{"gitea.db": db}, " Tree 9 page 9: btreeInitPage() returns error code 11\n Error in 3rd command line argument: disk I/O error\n\n@@ 0 1", false, "data/gitea.db (Tree 9 page 9", ""},
+		"SQLite was killed":                 {map[string]string{"gitea.db": db}, "\n@@ 0 137", false, "", "was not checked: SQLite ended with status 137"},
+		"no memory":                         {map[string]string{"gitea.db": db}, " Error in 3rd command line argument: out of memory\n\n@@ 0 1", false, "", "was not checked"},
 		"malformed":                         {map[string]string{"gitea.db": db}, " Error: stepping, database disk image is malformed (11)\n\n@@ 0 11", false, "malformed", ""},
 		"put aside":                         {map[string]string{"gitea.db.old": db}, " Tree 2 page 5: btreeInitPage() returns error code 11\n\n@@ 0 0", false, "", "gitea.db.old is a damaged"},
 		"rows its own rules would not take": {map[string]string{"gitea.db": db}, " NULL value in user.name\n CHECK constraint failed in user\n TEXT value in user.age\n\n@@ 0 0", false, "", ""},
@@ -184,7 +194,7 @@ func TestADrillChecksTheDatabasesInTheData(t *testing.T) {
 			}
 			calls := drillDocker(t, `"run --rm") case "$*" in *:/data*) cat "`+out+`" ;; *) `+fetch+` ;; esac ;;
 "run -d") exit 1 ;;`)
-			result, err := RunDrill("gitea", DrillOptions{Archive: drillArchiveWith(t, ServiceInfo{Name: "gitea", Image: "g", ImageID: "sha256:abc"}, tc.files)})
+			result, err := RunDrill("gitea", DrillOptions{Archive: drillArchiveWith(t, ServiceInfo{Name: "gitea", Image: "g", ImageID: "sha256:" + fullID("a")}, tc.files)})
 			if err != nil {
 				t.Fatal(err)
 			}

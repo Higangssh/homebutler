@@ -137,6 +137,9 @@ var (
 	// sqliteNotFit is what this sqlite3 says when it is the wrong program for the
 	// database: Plex and others build their own, with functions of their own.
 	sqliteNotFit = regexp.MustCompile(`(?i)malformed database schema.*(unknown|syntax error|unrecognized|unsupported)|no such (module|function|collation|tokenizer)|unknown tokenizer|unsupported file format|unable to open|is locked|disk is full|disk I/O`)
+	// sqliteDamage is what no sound database makes SQLite say, whatever else it
+	// says, and however it ends.
+	sqliteDamage = regexp.MustCompile(`(?i)^\*\*\* in database|^Tree \d+ |malformed|not a database`)
 	// sqliteContent is a row the database's own rules would not take now. That
 	// is how the app wrote it, and nothing is damaged.
 	sqliteContent = regexp.MustCompile(`^(NULL value in|CHECK constraint failed in|(NUMERIC|TEXT|INT|REAL|BLOB|non-\w+) value in) `)
@@ -168,10 +171,13 @@ func (iso *drillIsolation) judge(found []string, out string) error {
 				first = said[1]
 			}
 		}
+		notFit := slices.ContainsFunc(said, sqliteNotFit.MatchString)
+		broken := slices.ContainsFunc(said, func(line string) bool {
+			return sqliteDamage.MatchString(line) && !sqliteNotFit.MatchString(line)
+		})
 		switch {
 		case code == "0" && (len(said) == 0 || slices.Equal(said, []string{"ok"})):
-		case code != "0" && !strings.Contains(first, "malformed") && !strings.Contains(first, "not a database"),
-			slices.ContainsFunc(said, sqliteNotFit.MatchString):
+		case !broken && (code != "0" || notFit):
 			iso.warn("%s was not checked: %s", name, first)
 		case !databaseName.MatchString(name):
 			iso.warn("%s is a damaged SQLite database (%s). By its name the app does not use it, so the drill went on", name, first)

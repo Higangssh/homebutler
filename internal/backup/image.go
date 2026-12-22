@@ -1,10 +1,10 @@
 package backup
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -56,39 +56,58 @@ func digestFor(image string, digests []string) string {
 	return digests[0]
 }
 
+// Whoever wrote the archive wrote these, and docker would take anything else for
+// the name of an image, or for an option.
+var (
+	imageID     = regexp.MustCompile(`^(sha256:)?[0-9a-f]{64}$`)
+	imageDigest = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$`)
+)
+
 // drillImage decides which image a drill runs a service on: the very one the
 // backup was taken from if it is here or can be pulled, and otherwise what the
 // service's image name means today. note says so when it is not the same one, and
 // name is what to call it.
 func drillImage(ctx context.Context, svc *ServiceInfo) (image, name, note string, err error) {
-	here := func(ref string) bool {
-		_, err := dockerCmdContext(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
-		return err == nil
+	digests := func(ref string) (list string, here bool) {
+		list, err := dockerCmdContext(ctx, "image", "inspect", "--format", "{{json .RepoDigests}}", ref)
+		return list, err == nil
 	}
-	if svc.ImageID != "" && here(svc.ImageID) {
-		return svc.ImageID, cmp.Or(svc.ImageDigest, svc.ImageID), "", nil
+	id, digest := svc.ImageID, svc.ImageDigest
+	if !imageID.MatchString(id) {
+		id = ""
 	}
-	if svc.ImageDigest != "" {
-		if here(svc.ImageDigest) {
-			return svc.ImageDigest, svc.ImageDigest, "", nil
+	if !imageDigest.MatchString(digest) {
+		digest = ""
+	}
+	if id != "" {
+		if list, here := digests(id); here {
+			if digest != "" && strings.Contains(list, `"`+digest+`"`) {
+				return id, digest, "", nil
+			}
+			return id, id, "", nil
 		}
-		if _, err = dockerCmdContext(ctx, "pull", svc.ImageDigest); err == nil {
-			return svc.ImageDigest, svc.ImageDigest, "", nil
+	}
+	if digest != "" {
+		if _, here := digests(digest); here {
+			return digest, digest, "", nil
+		}
+		if _, err = dockerCmdContext(ctx, "pull", digest); err == nil {
+			return digest, digest, "", nil
 		}
 	}
 	if ctx.Err() != nil {
 		return "", "", "", ctx.Err()
 	}
 	switch {
-	case svc.ImageDigest != "":
-		note = fmt.Sprintf("the image the backup was taken from, %s, is not here and could not be pulled (%v)", svc.ImageDigest, err)
-	case svc.ImageID != "":
+	case digest != "":
+		note = fmt.Sprintf("the image the backup was taken from, %s, is not here and could not be pulled (%v)", digest, err)
+	case id != "":
 		note = "the image the backup was taken from is not here any more, and it has no digest to pull it by"
 	default:
 		note = "the archive does not say which build of the image the backup was taken from"
 	}
 	note += fmt.Sprintf(", so the drill used %s as it is today", svc.Image)
-	if !here(svc.Image) {
+	if _, here := digests(svc.Image); !here {
 		if _, err := dockerCmdContext(ctx, "pull", svc.Image); err != nil {
 			return "", svc.Image, note, fmt.Errorf("%s could not be pulled: %w", svc.Image, err)
 		}
