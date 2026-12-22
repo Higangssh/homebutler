@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bufio"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -81,6 +80,8 @@ type discoverResult struct {
 
 type responseMeta struct {
 	ServerInfo serverInfo `json:"io.modelcontextprotocol/serverInfo"`
+	// Approval is on the result of a call the owner has to approve.
+	Approval *approvalMeta `json:"dev.homebutler/approval,omitempty"`
 }
 
 type requestMeta struct {
@@ -240,6 +241,11 @@ type Server struct {
 	// client is the name given at initialize, which holds for every later
 	// request that carries no _meta of its own.
 	client string
+	// approver is asked about every call of askFrom or above, and nil when
+	// nobody is. loop is set while Run asks it.
+	approver Approver
+	askFrom  capability.Risk
+	loop     *approvalLoop
 }
 
 // SetOrigin says who calls Execute, for a caller in this process that is not
@@ -262,6 +268,17 @@ var riskRank = func() map[capability.Risk]int {
 	}
 	return rank
 }()
+
+// rankOf is where a class is in riskRank. One this server does not know —
+// empty, or misspelt in the registry — counts as destructive: a permission
+// boundary that meets a value it cannot place has to close, not open, and a
+// missing map key would otherwise rank the same as read.
+func rankOf(risk capability.Risk) int {
+	if rank, known := riskRank[risk]; known {
+		return rank
+	}
+	return riskRank[capability.RiskDestructive]
+}
 
 // SetMaxRisk limits the server to tools at or below risk. A tool above it is
 // left out of tools/list and refused by tools/call, both: a client that knows
@@ -306,17 +323,13 @@ func (s *Server) allowed(name string) (bool, map[string]any) {
 	return s.allowedFor(name, c.Risk)
 }
 
-// allowedFor decides for a tool of the given class. A class this server does
-// not know — empty, or misspelt in the registry — counts as destructive, so
-// it is offered only when everything is: a permission boundary that meets a
-// value it cannot place has to close, not open, and a missing map key would
-// otherwise rank the same as read.
+// allowedFor decides for a tool of the given class. One rankOf does not know is
+// offered only when everything is.
 func (s *Server) allowedFor(name string, risk capability.Risk) (bool, map[string]any) {
-	rank, known := riskRank[risk]
-	if !known {
-		rank = riskRank[capability.RiskDestructive]
-	}
-	if rank <= riskRank[s.maxRisk] {
+	if rankOf(risk) <= rankOf(s.maxRisk) {
+		if s.neverSaves(name, risk) {
+			return true, readModeTools[name]
+		}
 		return true, nil
 	}
 	if forced, ok := readModeTools[name]; ok {
@@ -328,11 +341,12 @@ func (s *Server) allowedFor(name string, risk capability.Risk) (bool, map[string
 // toolsCacheScope is "public" for the full list, which is the same for every
 // homebutler of a version, and "private" for a reduced one. MCP lets a shared
 // gateway serve a public result to any caller; a list that depends on how this
-// process was started must not reach a client of another. tools/call refuses
-// anything above the ceiling regardless, so this keeps the list honest rather
-// than keeping the server safe.
+// process was started must not reach a client of another. That is also one
+// whose descriptions say that the owner is asked. tools/call refuses anything
+// above the ceiling regardless, so this keeps the list honest rather than
+// keeping the server safe.
 func (s *Server) toolsCacheScope() string {
-	if s.maxRisk == capability.RiskDestructive {
+	if s.maxRisk == capability.RiskDestructive && s.approver == nil {
 		return "public"
 	}
 	return "private"
@@ -357,6 +371,9 @@ func (s *Server) listedTools() []toolDef {
 			if desc := readModeDescriptions[d.Name]; desc != "" {
 				d.Description = desc
 			}
+			if c, _ := capability.For(d.Name); rankOf(c.Risk) <= rankOf(s.maxRisk) {
+				d.Description = reportNeverSaves // it is not the ceiling that forces it
+			}
 			props := maps.Clone(d.InputSchema.Properties)
 			for arg, v := range forced {
 				p := props[arg]
@@ -364,6 +381,11 @@ func (s *Server) listedTools() []toolDef {
 				props[arg] = p
 			}
 			d.InputSchema.Properties = props
+		} else if c, _ := capability.For(d.Name); s.asks(Call{Tool: d.Name, Risk: c.Risk}) {
+			d.Description += asksFirst
+			for arg, v := range readModeTools[d.Name] {
+				d.Description += fmt.Sprintf(", unless %s is %v", arg, v)
+			}
 		}
 		out = append(out, d)
 	}
@@ -394,23 +416,12 @@ func NewServer(cfg *config.Config, version string, demo ...bool) *Server {
 
 // Run starts the MCP server, reading JSON-RPC messages from stdin and writing responses to stdout.
 func (s *Server) Run() error {
-	scanner := bufio.NewScanner(s.in)
-	// Increase buffer for large messages
-	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
-
+	if s.approver != nil {
+		return s.runAsking()
+	}
+	scanner := newLineScanner(s.in)
 	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-
-		var req jsonRPCRequest
-		if err := json.Unmarshal(line, &req); err != nil {
-			s.writeError(nil, -32700, "parse error")
-			continue
-		}
-
-		s.handleRequest(&req)
+		s.handleLine(scanner.Bytes())
 
 		// A signal that arrives during a restore or an update is taken by that,
 		// so that it can put things back. It was still meant to end this process.
@@ -422,7 +433,24 @@ func (s *Server) Run() error {
 	return scanner.Err()
 }
 
+// handleLine answers one line of stdin.
+func (s *Server) handleLine(line []byte) {
+	if len(line) == 0 {
+		return
+	}
+	var req jsonRPCRequest
+	if err := json.Unmarshal(line, &req); err != nil {
+		s.writeError(nil, -32700, "parse error")
+		return
+	}
+	s.handleRequest(&req)
+}
+
 func (s *Server) handleRequest(req *jsonRPCRequest) {
+	if s.loop != nil && req.Method == "notifications/cancelled" && req.ID == nil {
+		s.loop.cancelled(req)
+		return
+	}
 	modern, err := validateRequestMeta(req)
 	if err != nil {
 		if req.ID != nil {
@@ -506,42 +534,32 @@ func (s *Server) handleToolCall(req *jsonRPCRequest) {
 
 	call, err := s.Prepare(params.Name, params.Arguments)
 	if err != nil {
-		s.writeResult(req.ID, toolsCallResult{
-			ResultType: "complete",
-			Content:    []contentItem{{Type: "text", Text: err.Error()}},
-			IsError:    true,
-			Meta:       responseMeta{ServerInfo: serverInfo{Name: "homebutler", Version: s.version}},
-		})
+		s.writeResult(req.ID, s.callResult(nil, err))
 		return
 	}
-
-	result, toolErr := s.Execute(call)
-	if toolErr != nil {
-		s.writeResult(req.ID, toolsCallResult{
-			ResultType: "complete",
-			Content:    []contentItem{{Type: "text", Text: ErrorText(toolErr)}},
-			IsError:    true,
-			Meta:       responseMeta{ServerInfo: serverInfo{Name: "homebutler", Version: s.version}},
-		})
+	if s.loop != nil {
+		s.loop.call(req.ID, call)
 		return
 	}
+	s.writeResult(req.ID, s.callResult(s.Execute(call)))
+}
 
-	data, err := json.Marshal(util.EmptyLists(result))
-	if err != nil {
-		s.writeResult(req.ID, toolsCallResult{
-			ResultType: "complete",
-			Content:    []contentItem{{Type: "text", Text: fmt.Sprintf("marshal error: %v", err)}},
-			IsError:    true,
-			Meta:       responseMeta{ServerInfo: serverInfo{Name: "homebutler", Version: s.version}},
-		})
-		return
-	}
-
-	s.writeResult(req.ID, toolsCallResult{
+// callResult is what tools/call answers for what Execute returned.
+func (s *Server) callResult(result any, err error) toolsCallResult {
+	r := toolsCallResult{
 		ResultType: "complete",
-		Content:    []contentItem{{Type: "text", Text: string(data)}},
 		Meta:       responseMeta{ServerInfo: serverInfo{Name: "homebutler", Version: s.version}},
-	})
+	}
+	text := ""
+	if err != nil {
+		r.IsError, text = true, ErrorText(err)
+	} else if data, err := json.Marshal(util.EmptyLists(result)); err != nil {
+		r.IsError, text = true, fmt.Sprintf("marshal error: %v", err)
+	} else {
+		text = string(data)
+	}
+	r.Content = []contentItem{{Type: "text", Text: text}}
+	return r
 }
 
 // containerArgTools lists the tools whose container name travels into a

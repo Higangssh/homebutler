@@ -94,6 +94,9 @@ type Question struct {
 	RanAt time.Time
 	// Demo says that nothing real will change.
 	Demo bool
+	// Opened is called when the question is on the phone, with the time until
+	// which it can be answered. Nil is not called.
+	Opened func(until time.Time)
 }
 
 // AskStatus is why a call was not approved.
@@ -455,7 +458,8 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 	}
 
 	p := &question{Asker: a, call: q.Call, audit: log, state: after, nonce: nonce, offset: offset, stage: 1, asked: a.mark()}
-	p.text = a.questionText(q, p.asked.wall.Add(answerWithin))
+	by := p.asked.wall.Add(answerWithin)
+	p.text = a.questionText(q, by)
 	p.entry = Entry{UserID: a.approver, Tool: q.Call.Tool, Args: argsJSON(q.Call.Args), Risk: string(q.Call.Risk), Client: q.Client}
 	if err := a.saveState(after); err != nil {
 		return nil, a.unavailable(err)
@@ -471,6 +475,9 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 	id, err := a.api.sendMessage(send, a.approver, p.text, stageOneKeyboard(nonce))
 	if err == nil && id > 0 {
 		p.messageID = id
+		if q.Opened != nil {
+			q.Opened(by)
+		}
 		return p.wait(ctx)
 	}
 	if err == nil {
