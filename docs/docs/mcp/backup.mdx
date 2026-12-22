@@ -219,7 +219,7 @@ service "missing" not found in any compose project
 
 <Badge tone="warning">write</Badge>
 
-Verifies a backup by booting an app from the archive in an isolated Docker environment and requiring an HTTP health check to pass. The second copy runs beside the live one on a network and a port of its own, and everything the drill created is removed afterwards. A pass means the archive isn't corrupt and the app starts on its data, not that every row is there. Each drilled app leaves a record, with `all` set to `true` as well, and [`doctor`](/mcp/report-doctor-inventory#doctor) reads each app's newest record, so an app that failed is reported even when another passed after it.
+Verifies a backup by booting an app from the archive in an isolated Docker environment and requiring an HTTP health check to pass. The second copy runs beside the live one on a network and a port of its own, and everything the drill created is removed afterwards. A pass means the archive isn't corrupt, its SQLite databases are sound unless `warnings` says they weren't checked, and the app starts on its data, not that every row is there. Each drilled app leaves a record, with `all` set to `true` as well, and [`doctor`](/mcp/report-doctor-inventory#doctor) reads each app's newest record, so an app that failed is reported even when another passed after it.
 
 #### Arguments
 
@@ -248,10 +248,12 @@ Verifies a backup by booting an app from the archive in an isolated Docker envir
 | `drilled_at` | string | When the drill started, in RFC 3339 format (UTC). |
 | `error` | string, optional | Why the drill failed. Left out when it passed. |
 | `logs` | string, optional | Log lines of the drill container, on a boot or health failure. Left out otherwise. |
+| `image` | string, optional | The image the app was started from. It is the one the backup was taken from unless `warnings` says otherwise. |
+| `warnings` | string array, optional | What this drill didn't test, such as an SQLite database it couldn't check, or that another image ran. |
 
 <Accordion title="Examples">
 
-With `all` set to `true` the response is an object with `results` (an array of the entries above, one per drilled service), `total`, `passed` and `failed` (counts). The object isn't part of the frozen output types.
+With `all` set to `true` the response is an object with `results` (an array of the entries above, one per drilled service), `total`, `passed` and `failed` (counts), and `not_drilled`, the services in the archive that no drill was run for, each with `service` and `reason`. The object isn't part of the frozen output types.
 
 Drill a service that is in the newest archive:
 
@@ -277,6 +279,7 @@ Response:
   "health_status": 200,
   "health_port": "37753",
   "passed": true,
+  "image": "vaultwarden/server@sha256:76d46d32ba4120b022e0a69487f9fd79fc52e2765b1650c5c51a5dd912a3c288",
   "total_seconds": 1,
   "drilled_at": "2026-10-25T18:41:51Z"
 }

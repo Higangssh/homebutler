@@ -43,10 +43,15 @@ type Mount struct {
 
 // ServiceInfo holds container and mount info for a compose service.
 type ServiceInfo struct {
-	Name      string  `json:"name"`
-	Container string  `json:"container"`
-	Image     string  `json:"image"`
-	Mounts    []Mount `json:"mounts"`
+	Name      string `json:"name"`
+	Container string `json:"container"`
+	Image     string `json:"image"`
+	// ImageDigest is the image as its registry knows it, name@sha256:…, and
+	// ImageID as Docker on this machine does. Image alone is a name, and what
+	// it means changes.
+	ImageDigest string  `json:"image_digest,omitempty"`
+	ImageID     string  `json:"image_id,omitempty"`
+	Mounts      []Mount `json:"mounts"`
 	// Stopped says the container was not running when it was backed up.
 	Stopped bool `json:"stopped,omitempty"`
 }
@@ -339,6 +344,7 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	// Whatever takes time and can be done while the apps run is done by now, or
 	// here: the copy is what they wait for.
 	order := copyOrder(containers, copies)
+	recordImages(ctx, containers)
 	var paused []PausedContainer
 	if opts.NoPause {
 		err = copyMounts(j, order, volDir)
@@ -551,6 +557,7 @@ func readContainers(ctx context.Context, proj ComposeProject) ([]container, erro
 // dockerInspectResult is the subset of docker inspect JSON we need.
 type dockerInspectResult struct {
 	Name   string `json:"Name"`
+	Image  string `json:"Image"` // its ID
 	Config struct {
 		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
@@ -610,6 +617,7 @@ func inspectContainer(ctx context.Context, containerID string) (*container, erro
 			Name:      name,
 			Container: containerID,
 			Image:     r.Config.Image,
+			ImageID:   r.Image,
 			Mounts:    mounts,
 			Stopped:   !r.State.Running,
 		},

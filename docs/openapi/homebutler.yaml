@@ -4317,6 +4317,14 @@ components:
         logs:
           type: string
           description: The booted container's logs, when the drill failed.
+        image:
+          type: string
+          description: The image the app was started from. It is the one the backup was taken from unless `warnings` says otherwise. Absent when the drill stopped before that.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: What this drill did not test, or not on the same image. Absent when there is nothing to say.
     DrillReport:
       type: object
       required:
@@ -4339,6 +4347,21 @@ components:
         failed:
           type: integer
           description: Drills that failed.
+        not_drilled:
+          type: array
+          items:
+            type: object
+            required:
+              - service
+              - reason
+            properties:
+              service:
+                type: string
+                description: The service's name in the archive.
+              reason:
+                type: string
+                description: Why no drill was run for it.
+          description: Services in the archive that were not drilled. Absent when there are none.
     RestoreRequest:
       type: object
       required:

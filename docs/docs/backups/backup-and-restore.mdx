@@ -95,6 +95,8 @@ The manifest for the run above:
       "name": "notes",
       "container": "e466f0b8ff9c43656febc0e99ef2bde94af6b42e94a8130d4b6ee5f88f53c6ae",
       "image": "node:lts-alpine",
+      "image_digest": "node@sha256:2867d550cf9d8bb50059a0fff528741f11a84d985c732e60e19e8e75c7239c43",
+      "image_id": "sha256:2867d550cf9d8bb50059a0fff528741f11a84d985c732e60e19e8e75c7239c43",
       "mounts": [
         {
           "type": "bind",
@@ -114,7 +116,7 @@ The manifest for the run above:
 }
 ```
 
-In the manifest, a mount's `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A service that wasn't running has `"stopped": true`.
+In the manifest, a mount's `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A service that wasn't running has `"stopped": true`. `image_digest` and `image_id` name the build of the image that wrote the data, which is the one a [drill](/backups/drill#which-image-runs) starts. An image built on this machine has no digest.
 
 <Warning title="Compose files from other projects">
 `compose/` has a folder per project with its compose files and `.env` file. With `--service`, that includes every running project and not only the one the service is in. Treat the archive as holding the secrets of every project. Archives from 1.14.1 and earlier have one `compose/` folder without project names, so of two projects' `docker-compose.yml` or `.env` only the last copied is in there.

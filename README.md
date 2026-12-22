@@ -516,7 +516,7 @@ Full walkthrough, including what a passing drill does *not* prove: [docs/backup.
 1. Finds the latest backup archive
 2. Verifies archive integrity (`tar` validation)
 3. Creates an isolated Docker network + random port
-4. Boots the app from backup data
+4. Checks the SQLite databases in the backup data, and boots the app on it, from the image the backup was taken from
 5. Runs an HTTP health check
 6. Reports pass/fail and cleans up everything
 

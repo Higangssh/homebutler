@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,8 +24,16 @@ import (
 var commandTimeout = 2 * time.Hour
 
 func dockerCmd(args ...string) (string, error) {
+	return dockerCmdContext(context.Background(), args...)
+}
+
+// dockerCmdContext is dockerCmd for one that can be given up. A signal to this
+// process does not reach it, so that Ctrl-C does not end the removal of what it
+// asks to be removed.
+func dockerCmdContext(ctx context.Context, args ...string) (string, error) {
 	util.EnsureDockerHost()
-	return runCmd("docker", args...)
+	out, err := util.RunCmdApart(ctx, commandTimeout, nil, "docker", args...)
+	return out.Combined, withReason(err, out.Stderr)
 }
 
 // ErrBusy is what a backup, drill or restore returns when another one holds

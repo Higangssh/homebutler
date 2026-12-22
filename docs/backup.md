@@ -123,6 +123,8 @@ A `manifest.json` is created with full metadata:
       "name": "postgres",
       "container": "a1b2c3d4...",
       "image": "postgres:16",
+      "image_digest": "postgres@sha256:...",
+      "image_id": "sha256:...",
       "mounts": [
         {
           "type": "volume",
@@ -140,7 +142,8 @@ A `manifest.json` is created with full metadata:
 service that was stopped has `"stopped": true`, a mount that was left out has the
 reason under `left_out`, and a mount whose file under `volumes/` is not the one
 its name gives, because two mounts came down to the same file name, has it under
-`payload`.
+`payload`. `image_digest` and `image_id` say which build of the image wrote the data,
+and `backup drill` runs that one. An image built on this machine has no digest.
 
 ### Step 6: Create archive
 
@@ -215,6 +218,7 @@ homebutler backup drill uptime-kuma --json
 
   📦 Backup: /Users/you/.homebutler/backups/backup_2026-04-04_1711.tar.gz
   📏 Size: 18.6 MB
+  🐳 Image: louislam/uptime-kuma@sha256:...
   🔐 Integrity: ✅ tar valid (8 files)
 
   🚀 Boot: ✅ container started in 0s
@@ -229,18 +233,33 @@ homebutler backup drill uptime-kuma --json
 1. Picks the latest archive in the backup directory, or the one `--archive` names
 2. Checks the archive is readable as a `tar` and counts what is inside
 3. Creates a Docker network and picks a free port, both used by this drill only
-4. Unpacks the app's volumes into fresh volumes and starts the app on them
-5. Waits for an HTTP health check to answer
-6. Removes the container, the network and the volumes it made
+4. Unpacks the app's volumes into a temporary folder
+5. Has SQLite check every SQLite database in there. A damaged one fails the drill
+6. Starts the app on that data, from the image the backup was taken from. The
+   port is published on `127.0.0.1` only, since this is your data without the
+   proxy or firewall that may be in front of the real app
+7. Waits for an HTTP health check to answer
+8. Removes the container, the network and the temporary folder
 
-Step 6 runs whether the drill passed or failed. Nothing it creates outlives it,
-and it never touches the running copy of the app: the drill boots a second copy
+Step 8 runs whether the drill passed, failed or was interrupted with Ctrl-C,
+`SIGTERM` or a closed terminal. What a drill leaves in Docker when it is killed
+with `kill -9`, the next one on the same backup folder removes. Nothing it
+creates outlives it, and it never touches the running copy of the app: the drill boots a second copy
 beside it, on its own port, from the archive's data.
+
+### Which image it runs
+
+The archive records the image each service ran on, with its digest. The drill
+uses exactly that one, and pulls it by the digest when it is not here any more.
+Where it cannot, because the registry has dropped it or it was built on another
+machine, the drill runs what the image's name means today and prints a warning.
+It does the same for an archive made by 1.15.0 or earlier, which does not say
+which build it was.
 
 ### Which apps can be drilled
 
 Every app `homebutler install` offers. `--all` drills those the archive holds
-and passes over the rest without naming them. An app is found by the name of its
+and lists the rest under `Not drilled`, `not_drilled` in `--json`. An app is found by the name of its
 service in the compose file, so one you set up yourself counts too when the
 service has the same name. What each is asked, and on which port, is in
 [the table on the docs site](docs/backups/drill.mdx#apps-with-a-health-check).
@@ -298,15 +317,26 @@ report are both available:
   "health_status": 200,
   "health_port": "60405",
   "passed": true,
+  "image": "louislam/uptime-kuma@sha256:...",
   "total_seconds": 2
 }
 ```
 
 ### What a drill does not prove
 
-It proves the archive unpacks and the app starts on that data and answers a
-health check. It does not read your data back: an app that boots with an empty
-database answers its health check too. Treat a passing drill as "this archive
+It proves the archive unpacks, its SQLite databases are sound, and the app starts
+on that data and answers a health check. It does not read your data back: an app
+that boots with an empty database answers its health check too.
+
+The SQLite check is `PRAGMA integrity_check`, run in a helper container without a
+network, on every file that begins as an SQLite database does. The program for it
+is Alpine's, and is fetched once per drill, by a container that does not see the
+data. Offline, the drill goes on without the check and prints a warning. So it
+does for a database with functions only its app has, as Plex's, and for a damaged
+file that is not named as one in use, such as `db.sqlite3.old`. Databases of
+other kinds, PostgreSQL and MariaDB among them, are not checked.
+
+Treat a passing drill as "this archive
 is not corrupt and this app runs on it", which is the part that silently stops
 being true, and not as "every row is there".
 

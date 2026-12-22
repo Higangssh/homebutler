@@ -85,7 +85,7 @@ Boots a backed-up app in an isolated container and checks that it answers.
 homebutler backup drill [service] [flags]
 ```
 
-The drill extracts the archive, starts the app's image with the restored volumes on a temporary network and a free host port, and requests the app's health path. It removes the container, network, and files afterwards.
+The drill extracts the archive, checks the SQLite databases in the app's data, starts the image the backup was taken from with the restored volumes on a temporary network and a free port of `127.0.0.1`, and requests the app's health path. It removes the container, network, and files afterwards.
 
 The drill supports every app that [`homebutler install`](/cli/install) offers. [Apps with a health check](/backups/drill#apps-with-a-health-check) lists them with what each is asked. The service name must match the Compose service name in the archive, except that `pi-hole` also finds its Compose service, `pihole`.
 
@@ -113,6 +113,7 @@ The output, shortened: the timing line is removed.
 
   📦 Backup: /home/you/backups/backup_2026-10-25_111638.976.tar.gz
   📏 Size: 1.1 KB
+  🐳 Image: louislam/uptime-kuma@sha256:3d632903e6af34139a37f18055c4f1bfd9b7205ae1138f1e5e8940ddc1d176f9
   🔐 Integrity: ✅ tar valid (7 files)
 
   🚀 Boot: ✅ container started in 2s

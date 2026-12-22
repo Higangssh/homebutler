@@ -184,6 +184,22 @@ describe('the backup card', () => {
     expect(notice.textContent).not.toContain('before-restore-1');
   });
 
+  it('a drill says what it did not check and did not drill', async () => {
+    drillBackup.mockResolvedValue({
+      results: [{
+        app: 'gitea', archive: '/home/you/backups/backup_2026-12-20_030000.000.tar.gz', integrity: true, booted: true,
+        boot_seconds: 1, health_status: 200, passed: true, warnings: ['data/gitea.db was not checked: no network'],
+      }],
+      total: 1, passed: 1, failed: 0,
+      not_drilled: [{ service: 'postgres', reason: 'there is no health check for it' }],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Run drill' }).click();
+    const result = await screen.findByRole('region', { name: 'Drill result' });
+    expect(result.textContent).toContain('data/gitea.db was not checked: no network.');
+    expect(result.textContent).toContain('Not drilled: postgres (there is no health check for it).');
+  });
+
   // The drill a person ran from the CLI or an agent counts: the tile reads the
   // record every drill leaves, not only one pressed on this page.
   it('shows the last drill on record, whatever ran it', async () => {

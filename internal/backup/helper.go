@@ -76,7 +76,7 @@ type job struct {
 	// work that puts things back does not. cancel ends it with a reason.
 	ctx    context.Context
 	cancel context.CancelCauseFunc
-	// what names the job on its helpers: "backup" or "restore".
+	// what names the job on its helpers: "backup", "restore" or "drill".
 	what string
 	// folder is the backup folder whose lock the job holds.
 	folder string
@@ -85,6 +85,8 @@ type job struct {
 	id      string
 	helpers atomic.Int64
 	end     func()
+	// sqlite gets a drill the program that reads databases; see startDrills.
+	sqlite func() (dir string, err error)
 }
 
 // newJob is a job that ends when ctx does, for a caller that decides itself
@@ -201,6 +203,20 @@ type helperRun struct {
 	// finish keeps the helper running through a signal. For the steps that
 	// are over in a moment and are worse half done.
 	finish bool
+	// network lets the script reach other machines. Only one that has none of
+	// the user's data mounted gets it.
+	network bool
+	// limit ends the helper, when it is set, before commandTimeout would.
+	limit time.Duration
+}
+
+// labels are the flags that mark what docker makes for this job.
+func (j *job) labels() []string {
+	return []string{
+		"--label", helperLabel + "=" + j.what,
+		"--label", helperFolderLabel + "=" + j.folder,
+		"--label", helperPidLabel + "=" + strconv.Itoa(os.Getpid()),
+	}
 }
 
 // helperWatchdog starts a script whose work must stop when homebutler is gone.
@@ -223,11 +239,9 @@ func (j *job) helperPrefix() string { return "homebutler-" + j.what + "-" + j.id
 // when the caller goes on to clean up.
 func (j *job) helper(h helperRun) (string, error) {
 	name := j.helperPrefix() + strconv.FormatInt(j.helpers.Add(1), 10)
-	args := []string{"run", "--rm", "-i", "--name", name,
-		"--label", helperLabel + "=" + j.what,
-		"--label", helperFolderLabel + "=" + j.folder,
-		"--label", helperPidLabel + "=" + strconv.Itoa(os.Getpid()),
-		"--network", "none",
+	args := append([]string{"run", "--rm", "-i", "--name", name}, j.labels()...)
+	if !h.network {
+		args = append(args, "--network", "none")
 	}
 	for _, m := range h.mounts {
 		args = append(args, "-v", m)
@@ -249,6 +263,11 @@ func (j *job) helper(h helperRun) (string, error) {
 	ctx := j.ctx
 	if h.finish {
 		ctx = context.Background()
+	}
+	if h.limit > 0 {
+		limited, cancel := context.WithTimeout(ctx, h.limit)
+		defer cancel()
+		ctx = limited
 	}
 	out, err := execDocker(ctx, stdin, args...)
 	if err != nil {

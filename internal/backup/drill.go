@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -35,6 +37,11 @@ type DrillResult struct {
 	Error        string `json:"error,omitempty"`
 	Logs         string `json:"logs,omitempty"`
 	TotalSeconds int    `json:"total_seconds"`
+	// Image is the image the app was started from. It is the one the backup was
+	// taken from unless Warnings says otherwise.
+	Image string `json:"image,omitempty"`
+	// Warnings say what this drill did not test, or not as it should be.
+	Warnings []string `json:"warnings,omitempty"`
 	// DrilledAt is when this drill ran, RFC3339 in UTC. It is the same value
 	// the record on disk carries, so an agent can answer "how long since this
 	// was verified" from the result it already has.
@@ -47,6 +54,14 @@ type DrillReport struct {
 	Total   int           `json:"total"`
 	Passed  int           `json:"passed"`
 	Failed  int           `json:"failed"`
+	// NotDrilled are the services in the archive that no drill was run for.
+	NotDrilled []NotDrilled `json:"not_drilled,omitempty"`
+}
+
+// NotDrilled is a service that --all passed over.
+type NotDrilled struct {
+	Service string `json:"service"`
+	Reason  string `json:"reason"`
 }
 
 // CheckDrillable is the refusal RunDrill answers with for an app it does not
@@ -67,8 +82,18 @@ func RunDrill(appName string, opts DrillOptions) (*DrillResult, error) {
 		return nil, err
 	}
 	defer release()
-	return runDrill(appName, opts)
+	j := startDrills(drillFolder(opts))
+	defer j.end()
+	result, err := runDrill(j, appName, opts)
+	if j.interrupted() {
+		return nil, errDrillInterrupted
+	}
+	return result, err
 }
+
+// errDrillInterrupted is ErrInterrupted for a drill, which says nothing about the
+// archive then and leaves no record.
+var errDrillInterrupted = fmt.Errorf("the drill was %w, and what it had started was removed", ErrInterrupted)
 
 // drillFolder is the folder a drill locks: the backup folder, or the
 // archive's own when one was named without it.
@@ -84,7 +109,7 @@ func drillFolder(opts DrillOptions) string {
 
 // runDrill is RunDrill without the lock, for RunDrillAll, which holds it for
 // the whole run.
-func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error) {
+func runDrill(j *job, appName string, opts DrillOptions) (result *DrillResult, err error) {
 	start := time.Now()
 
 	if err := CheckDrillable(appName); err != nil {
@@ -115,7 +140,7 @@ func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 		// drill that panicked still counts as having been attempted. A failed
 		// drill is the one worth remembering: it is the archive you would have
 		// restored from.
-		if dir := opts.BackupDir; dir != "" && !notInArchive {
+		if dir := opts.BackupDir; dir != "" && !notInArchive && !j.interrupted() {
 			rec := DrillRecord{
 				App:     result.App,
 				Archive: result.Archive,
@@ -171,24 +196,39 @@ func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 	result.App = svc.Name
 
 	// Stage 3: Isolate — temp network + random port
-	iso, err := createIsolation(appName)
+	iso, err := createIsolation(j, appName)
 	if err != nil {
 		result.Error = fmt.Sprintf("isolation failed: %v", err)
 		return result, nil
 	}
-	defer iso.cleanup()
+	defer func() { result.Warnings = append(result.Warnings, append(iso.warnings, iso.cleanup()...)...) }()
 
 	result.HealthPort = iso.hostPort
 
+	run := *svc
+	var note string
+	run.Image, result.Image, note, err = drillImage(j.ctx, svc)
+	if note != "" {
+		result.Warnings = append(result.Warnings, note)
+	}
+	if err != nil {
+		result.Error = err.Error()
+		return result, nil
+	}
+
 	// Stage 4: Boot — run container with backup data
 	bootStart := time.Now()
-	if err := bootContainer(svc, hc, iso, extractedDir); err != nil {
+	if err := bootContainer(&run, hc, iso, extractedDir); err != nil {
 		result.Error = fmt.Sprintf("boot failed: %v", err)
+		if errors.Is(err, errDamaged) {
+			result.Error = err.Error()
+			return result, nil
+		}
 		result.Logs = containerLogs(iso.container)
 		return result, nil
 	}
 
-	if err := waitForContainer(iso.container, hc.BootTimeout); err != nil {
+	if _, err := unlessInterrupted(j, func() (int, error) { return 0, waitForContainer(iso.container, hc.BootTimeout) }); err != nil {
 		result.Error = fmt.Sprintf("container did not start: %v", err)
 		result.Logs = containerLogs(iso.container)
 		return result, nil
@@ -197,7 +237,9 @@ func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 	result.BootSeconds = int(time.Since(bootStart).Seconds())
 
 	// Stage 5: Prove — HTTP health check
-	statusCode, err := proveHealth(hc, iso.hostPort, func() bool { return containerExited(iso.container) })
+	statusCode, err := unlessInterrupted(j, func() (int, error) {
+		return proveHealth(hc, iso.hostPort, func() bool { return containerExited(iso.container) })
+	})
 	result.HealthStatus = statusCode
 	if err != nil {
 		result.Error = err.Error()
@@ -217,6 +259,8 @@ func RunDrillAll(opts DrillOptions) (*DrillReport, error) {
 		return nil, err
 	}
 	defer release()
+	j := startDrills(drillFolder(opts))
+	defer j.end()
 
 	archivePath, err := locateBackup(opts)
 	if err != nil {
@@ -235,18 +279,27 @@ func RunDrillAll(opts DrillOptions) (*DrillReport, error) {
 	}
 
 	var apps []string
+	var not []NotDrilled
 	for _, svc := range manifest.Services {
-		if _, ok := HealthChecks[svc.Name]; ok {
+		if _, ok := HealthChecks[svc.Name]; !ok {
+			not = append(not, NotDrilled{Service: svc.Name, Reason: "there is no health check for it"})
+		} else if slices.Contains(apps, svc.Name) {
+			not = append(not, NotDrilled{Service: svc.Name, Reason: "the archive has another service of this name, and that one was drilled"})
+		} else {
 			apps = append(apps, svc.Name)
 		}
 	}
 	sort.Strings(apps)
 
 	if len(apps) == 0 {
-		return nil, fmt.Errorf("no drillable apps found in backup\n\n  💡 Backup may not contain apps with health checks defined")
+		var names []string
+		for _, n := range not {
+			names = append(names, n.Service)
+		}
+		return nil, fmt.Errorf("no drillable apps found in backup: there is no health check for %s", strings.Join(names, ", "))
 	}
 
-	report := &DrillReport{Total: len(apps)}
+	report := &DrillReport{Total: len(apps), NotDrilled: not}
 
 	for _, app := range apps {
 		// BackupDir is carried so each app leaves the record a single-app
@@ -254,7 +307,10 @@ func RunDrillAll(opts DrillOptions) (*DrillReport, error) {
 		// doctor, whose own advice is `backup drill --all`, went on saying no
 		// backup had ever been drilled after the advice was taken.
 		appOpts := DrillOptions{BackupDir: opts.BackupDir, Archive: archivePath}
-		result, runErr := runDrill(app, appOpts)
+		result, runErr := runDrill(j, app, appOpts)
+		if j.interrupted() {
+			return nil, errDrillInterrupted
+		}
 		if runErr != nil {
 			// Fatal error — couldn't even start the drill
 			report.Results = append(report.Results, DrillResult{
@@ -386,18 +442,22 @@ func composeService(appName string) string {
 // --- Isolation ---
 
 type drillIsolation struct {
+	*job
+	// warnings are what bootContainer has to say about a drill that goes on.
+	warnings []string
+
 	network   string
 	container string
 	hostPort  string
 	mountDir  string
 }
 
-func createIsolation(appName string) (*drillIsolation, error) {
+func createIsolation(j *job, appName string) (*drillIsolation, error) {
 	suffix := randomSuffix()
 	networkName := "drill-net-" + suffix
 	containerName := "drill-" + appName + "-" + suffix
 
-	if _, err := dockerCmd("network", "create", networkName); err != nil {
+	if _, err := dockerCmdContext(j.ctx, append(append([]string{"network", "create"}, j.labels()...), networkName)...); err != nil {
 		return nil, fmt.Errorf("failed to create drill network: %w", err)
 	}
 
@@ -414,6 +474,7 @@ func createIsolation(appName string) (*drillIsolation, error) {
 	}
 
 	return &drillIsolation{
+		job:       j,
 		network:   networkName,
 		container: containerName,
 		hostPort:  fmt.Sprintf("%d", port),
@@ -421,12 +482,16 @@ func createIsolation(appName string) (*drillIsolation, error) {
 	}, nil
 }
 
-func (iso *drillIsolation) cleanup() {
-	dockerCmd("rm", "-f", iso.container)
+// cleanup removes everything the drill made, and says what it could not.
+func (iso *drillIsolation) cleanup() (left []string) {
+	if err := removeContainer(iso.container); err != nil {
+		left = append(left, fmt.Sprintf("the drill's container %s could not be removed: %v", iso.container, err))
+	}
 	dockerCmd("network", "rm", iso.network)
 	if iso.mountDir != "" {
 		removeDrillData(iso.mountDir)
 	}
+	return left
 }
 
 // --- Boot ---
@@ -463,12 +528,16 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 		volumeArgs = append(volumeArgs, "-v", mountPoint+":"+m.Destination)
 	}
 
-	args := []string{
-		"run", "-d",
+	if err := iso.checkDatabases(); err != nil {
+		return err
+	}
+
+	args := append([]string{"run", "-d"}, iso.labels()...)
+	args = append(args,
 		"--name", iso.container,
 		"--network", iso.network,
-		"-p", iso.hostPort + ":" + hc.ContainerPort,
-	}
+		"-p", "127.0.0.1:"+iso.hostPort+":"+hc.ContainerPort,
+	)
 	for _, c := range hc.CapAdd {
 		args = append(args, "--cap-add", c)
 	}
@@ -480,7 +549,7 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 	args = append(args, volumeArgs...)
 	args = append(args, svc.Image)
 
-	if _, err := dockerCmd(args...); err != nil {
+	if _, err := dockerCmdContext(iso.ctx, args...); err != nil {
 		return fmt.Errorf("docker run failed: %w", err)
 	}
 	return nil
@@ -573,6 +642,9 @@ func (r *DrillResult) String() string {
 	fmt.Fprintf(&b, "🔍 Backup Drill — %s\n\n", r.App)
 	fmt.Fprintf(&b, "  📦 Backup: %s\n", r.Archive)
 	fmt.Fprintf(&b, "  📏 Size: %s\n", r.Size)
+	if r.Image != "" {
+		fmt.Fprintf(&b, "  🐳 Image: %s\n", r.Image)
+	}
 
 	if r.Integrity {
 		fmt.Fprintf(&b, "  🔐 Integrity: ✅ tar valid (%s files)\n", formatCount(r.FileCount))
@@ -584,6 +656,8 @@ func (r *DrillResult) String() string {
 
 	if r.Booted {
 		fmt.Fprintf(&b, "  🚀 Boot: ✅ container started in %ds\n", r.BootSeconds)
+	} else if strings.HasPrefix(r.Error, errDamaged.Error()) {
+		b.WriteString("  🚀 Boot: not tried\n")
 	} else if r.Integrity {
 		b.WriteString("  🚀 Boot: ❌ container failed to start\n")
 	}
@@ -604,6 +678,9 @@ func (r *DrillResult) String() string {
 	}
 
 	fmt.Fprintf(&b, "  ⏱️  Total: %ds\n\n", r.TotalSeconds)
+	for _, w := range r.Warnings {
+		fmt.Fprintf(&b, "  ⚠️  %s\n\n", w)
+	}
 
 	if r.Passed {
 		b.WriteString("  ✅ DRILL PASSED\n")
@@ -653,6 +730,17 @@ func (r *DrillReport) String() string {
 			}
 			b.WriteString("\n")
 			fmt.Fprintf(&b, "  💡 Run: homebutler backup --service %s\n", res.App)
+		}
+	}
+	for _, res := range r.Results {
+		for _, w := range res.Warnings {
+			fmt.Fprintf(&b, "  ⚠️  %s: %s\n", res.App, w)
+		}
+	}
+	if len(r.NotDrilled) > 0 {
+		b.WriteString("\n  Not drilled:\n")
+		for _, n := range r.NotDrilled {
+			fmt.Fprintf(&b, "    %s — %s\n", n.Service, n.Reason)
 		}
 	}
 

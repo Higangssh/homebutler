@@ -90,6 +90,7 @@ func (s *Server) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
+	defer backup.KeepAlive()() // as for a restore: a drill has things to remove
 	opts := backup.DrillOptions{
 		BackupDir: s.config().ResolveBackupDir(),
 		Archive:   bodyString(r, "archive"),

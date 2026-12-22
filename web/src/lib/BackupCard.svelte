@@ -115,7 +115,12 @@
     if (!answer) return;
     // One app answers a DrillResult; every app answers a DrillReport.
     const results = answer.results ?? [answer];
-    job.drill = { at: Date.now(), results, passed: results.filter((r) => r.passed).length };
+    job.drill = {
+      at: Date.now(),
+      results,
+      passed: results.filter((r) => r.passed).length,
+      notDrilled: answer.not_drilled ?? [],
+    };
   }
 
   async function restore(archive) {
@@ -477,12 +482,17 @@
                 <span class="app">{result.app}</span>
                 <span class="meta">{checks(result)}</span>
                 {#if result.error}<span class="why">{result.error}</span>{/if}
+                {#each result.warnings ?? [] as w}<span class="note">{w}.</span>{/each}
               </span>
             </li>
           {/each}
         </ul>
+        {#if drill.notDrilled.length}
+          <p class="hint">Not drilled: {drill.notDrilled.map((n) => `${n.service} (${n.reason})`).join(', ')}.</p>
+        {/if}
         <p class="hint">
-          A pass means the archive is not corrupt and the app starts on it, not that every row is there.
+          A pass means the archive is not corrupt, the app starts on it, and any SQLite database in it is
+          sound unless a note says it was not checked. It does not mean that every row is there.
           The copy that ran is removed either way.
         </p>
       </section>
@@ -762,6 +772,13 @@
   .app {
     font-size: 15px;
     font-weight: 600;
+  }
+
+  .note {
+    flex-basis: 100%;
+    font-size: 13px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
   }
 
   .why {

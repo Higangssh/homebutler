@@ -388,11 +388,13 @@ backup.DrillResult.error?:string
 backup.DrillResult.file_count:int
 backup.DrillResult.health_port:string
 backup.DrillResult.health_status:int
+backup.DrillResult.image?:string
 backup.DrillResult.integrity:bool
 backup.DrillResult.logs?:string
 backup.DrillResult.passed:bool
 backup.DrillResult.size:string
 backup.DrillResult.total_seconds:int
+backup.DrillResult.warnings?:[]string
 backup.ListEntry.created_at:string
 backup.ListEntry.incomplete?:bool
 backup.ListEntry.name:string
