@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 - Any user of the machine who could look into `~/.homebutler/apps/` could keep an app's lock file, `.<app>.lock`, locked, also without access to Docker. The app's `update`, `install`, `uninstall` and `purge` were then refused, as root's `backup` would be now. Only the app's user and root can open the file from now on. One that is there already is changed by the next job on the app
 - `restore` said to run `docker unpause` on a container that a backup by another user had paused, which would have spoiled that backup. It says to wait for the backup (#515)
 - `watch start` and `alerts --watch` now and then said that a helper container of a backup, such as `homebutler-backup-612-d1686f8a-1`, "is created", and `report` listed such a container as new and then as gone. `report`, `doctor` and `inventory` leave the helpers of a `backup`, `restore` and `update` out. `docker list` still has them
+- An MCP client that starts with `initialize` and sends a progress token got `invalid request metadata` for every call that carried it. Only a request with some of the metadata of the 2026-07-28 revision, and not all it needs, is refused now
 
 A restart or stop by another user's homebutler is still taken for a crash, and `watch check` still records an update or a restore by another user as a restart.
 
