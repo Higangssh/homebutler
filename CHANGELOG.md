@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.17.0](https://github.com/Higangssh/homebutler/compare/v1.16.0...v1.17.0) - 2026-12-23
 
 **An agent with homebutler's tools could restart, stop or purge an app the moment it decided to, and the only limit was to take those tools away; now `homebutler mcp` can ask you on Telegram first, and runs the call only when you press Approve.**
 
@@ -41,7 +41,7 @@ A restart or stop by another user's homebutler is still taken for a crash, and `
 
 ### 📝 Documentation
 
-- docs.homebutler.dev covers 1.16.0, with what to check when upgrading
+- docs.homebutler.dev covers 1.16.0 and 1.17.0, with what to check when upgrading
 
 ## [1.16.0](https://github.com/Higangssh/homebutler/compare/v1.15.0...v1.16.0) - 2026-12-23
 
