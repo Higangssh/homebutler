@@ -139,16 +139,21 @@ func lockSettled(appName, what string) (*AppLock, error) {
 	if n, cut := UnfinishedUpdate(appName); cut {
 		l.Release()
 		if n.Unreadable() {
-			return nil, fmt.Errorf("%s, which says how the last update of %s went, cannot be read. See that the app and its data are as they should be, then move that file away", UpdateNotePath(appName), appName)
+			return nil, unreadableNote(appName, UpdateNotePath(appName))
 		}
 		return nil, fmt.Errorf("an update of %s was cut off (%s). Run homebutler update %s first: that finishes or undoes it", appName, n.State, appName)
 	}
 	return l, nil
 }
 
+func unreadableNote(appName, path string) error {
+	return fmt.Errorf("%s, which says how the last update of %s went, cannot be read. See that the app and its data are as they should be, then move that file away", path, appName)
+}
+
 // LockData takes every installed app that keeps data in one of paths, for a job
 // that copies or replaces what is there. An app with an update that was cut off
-// is refused, as lockSettled does.
+// is refused, as lockSettled does. An app that another user installed counts too,
+// as far as this one can open its folder, which root can.
 func LockData(paths []string, what string) (release func(), err error) {
 	var locks []*AppLock
 	release = func() {
@@ -168,7 +173,86 @@ func LockData(paths []string, what string) (release func(), err error) {
 		}
 		locks = append(locks, l)
 	}
+	for _, dir := range othersApps(paths) {
+		l, err := lockOthers(dir)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		locks = append(locks, l)
+	}
 	return release, nil
+}
+
+// othersApps are the folders of apps that another user installed and that keep
+// data in one of paths. Only the folder tells: that user's list of apps is not
+// this one's to go by.
+func othersApps(paths []string) []string {
+	own := resolved(BaseDir())
+	var out []string
+	for _, p := range paths {
+		dir := appFolderIn(p)
+		if dir == "" || resolved(filepath.Dir(dir)) == own || slices.Contains(out, dir) {
+			continue
+		}
+		if info, err := os.Lstat(filepath.Join(dir, "docker-compose.yml")); err == nil && info.Mode().IsRegular() {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// appFolderIn is the part of path that is <home>/.homebutler/apps/<app>, or "".
+func appFolderIn(path string) string {
+	for at := filepath.Clean(path); at != filepath.Dir(at); at = filepath.Dir(at) {
+		if apps := filepath.Dir(at); filepath.Base(apps) == "apps" && filepath.Base(filepath.Dir(apps)) == ".homebutler" {
+			return at
+		}
+	}
+	return ""
+}
+
+// lockOthers is lockSettled for an app in another user's home. The files are the
+// ones that user's own homebutler takes, so each refuses the other. What this
+// process may do there that user may not, so it follows no link, waits for no
+// pipe, and writes nothing into a file.
+func lockOthers(dir string) (*AppLock, error) {
+	name := filepath.Base(dir)
+	l := &AppLock{}
+	if f, err := openLockOf(filepath.Join(filepath.Dir(dir), "."+name+".lock"), dir); err == nil {
+		err = filelock.Try(f)
+		if filelock.Held(err) {
+			time.Sleep(20 * time.Millisecond)
+			err = filelock.Try(f)
+		}
+		switch {
+		case err == nil:
+			l.file = f
+		case filelock.Held(err):
+			defer f.Close()
+			return nil, busyWith(name, f)
+		default:
+			f.Close()
+		}
+	}
+	note := filepath.Join(dir, ".update", UpdateNoteName)
+	f, err := openTheirs(note)
+	if util.IsPermissionError(err) {
+		return l, nil // this user cannot tell
+	}
+	var data []byte
+	if err == nil {
+		data, err = io.ReadAll(io.LimitReader(f, 1<<20))
+		f.Close()
+	}
+	if n, cut := unfinished(data, err); cut {
+		l.Release()
+		if n.Unreadable() {
+			return nil, unreadableNote(name, note)
+		}
+		return nil, fmt.Errorf("an update of the %s in %s was cut off (%q). Run homebutler update %s first, as the user who installed it: that finishes or undoes it", name, dir, n.State, name)
+	}
+	return l, nil
 }
 
 func resolved(path string) string {
@@ -232,7 +316,10 @@ func (n UpdateNote) Unreadable() bool { return n.State == "" }
 // lock, one that was cut off. A note that cannot be read counts, because nothing
 // then says that the app's data is whole.
 func UnfinishedUpdate(appName string) (UpdateNote, bool) {
-	data, err := os.ReadFile(UpdateNotePath(appName))
+	return unfinished(os.ReadFile(UpdateNotePath(appName)))
+}
+
+func unfinished(data []byte, err error) (UpdateNote, bool) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return UpdateNote{}, false
 	}
