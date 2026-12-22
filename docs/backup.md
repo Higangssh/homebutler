@@ -58,6 +58,18 @@ The temporary container is removed immediately after (`--rm`), and ends by itsel
 
 **Bind mounts** are backed up directly from the host filesystem using `tar`. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file.
 
+Some apps keep files in there that only a user of their own can read: `gitea`,
+`pi-hole`, `portainer` and `nginx-proxy-manager` do. When homebutler does not run
+as root and cannot read all of a bind mount, a temporary Alpine container reads it,
+read-only, as it does a volume, and the files keep their owners and modes in the
+archive. That takes no right you did not have: who may use Docker can mount any
+folder of the machine into a container. The archive is yours and has mode `0600`, so
+you can then read in it what you cannot read on disk. `sudo homebutler backup --to
+<folder>` reads the files itself, and is what the error says to run when a container
+cannot read them, as with a Docker on another machine or in a virtual one. A folder
+that holds the backup folder or all of Docker's own data, such as `/` in a monitoring
+container, is not read this way; leave it out with `--exclude`.
+
 A mount that several containers share is copied once.
 
 The containers that can write to the data are paused meanwhile; see
@@ -385,7 +397,10 @@ database. The one thing left out is what an earlier restore had put in the folde
 when a version before this one backed it up with that still there; a warning names
 it. The folder itself gets the owner and mode it had when it was backed up.
 Without root, the files get back a group you are in and folders their setgid and
-sticky bits; for the rest, a warning says to restore again with `sudo`. A
+sticky bits; for the rest, a warning says to restore again with `sudo`. There is no
+warning for files that were root's: without root they become yours, which an app
+that runs as root in its container can still read. To give them back to root, as with
+an archive that a container had to read for you, run `sudo homebutler restore`. A
 mount of a single file is replaced the same way, under stopped containers.
 
 A mount the archive does not hold is left as it is, and is not counted under

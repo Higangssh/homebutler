@@ -81,6 +81,10 @@ type mountCopy struct {
 	movedOn bool
 	// plain leaves the copy uncompressed; see payloadPath.
 	plain bool
+	// through is set for a bind mount that a container reads, because this user
+	// cannot, and unread is why nothing can.
+	through *through
+	unread  error
 }
 
 // payloadPath is where a mount is copied to. A name that does not end in .gz is
@@ -198,7 +202,7 @@ func copyMount(j *job, mc *mountCopy, volDir string) error {
 	case "volume":
 		err = copyVolume(j, mc, payload)
 	case "bind":
-		err = copyBind(j.ctx, mc, payload)
+		err = copyBindOrThrough(j, mc, payload)
 	case "tmpfs":
 		return nil // in memory: there is nothing to keep, and nothing missing
 	default:
@@ -214,7 +218,11 @@ func copyMount(j *job, mc *mountCopy, volDir string) error {
 		return err
 	}
 	if !mc.running {
-		if why := sourceGone(mc.mount, err); why != "" {
+		why := sourceGone(mc.mount, err)
+		if mc.unread != nil {
+			why = "it cannot be read: " + mc.unread.Error()
+		}
+		if why != "" {
 			mc.leftOut = "the service is stopped and " + why
 			mc.lost = true
 			return nil
@@ -303,7 +311,7 @@ for d in ` + stagingGlob + " " + strings.Join(insideGlobs, " ") + `; do
   if [ ! -d "$d" ] || [ -L "$d" ]; then continue; fi
   case $d in ` + stagePrefix + `*)
     staging "$d" || continue
-    if [ -d "$d/old" ]; then echo half; fi
+    if [ -d "$d/old" ] || [ -f "$d/kept" ]; then echo half; fi
     case $dead in *" $d "*) ;; *) asks=asks ;; esac ;;
   esac
   echo "$d"
@@ -351,19 +359,26 @@ func onlyMovedOn(err error, stderr string) bool {
 // copyVolume archives a named volume through a container, since the host
 // cannot be relied on to reach Docker's own folders.
 func copyVolume(j *job, mc *mountCopy, payload string) error {
+	err := copyFolder(j, mc, payload, helperRun{mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"}})
+	if err != nil && !errors.Is(err, errRestoring) {
+		return fmt.Errorf("failed to backup volume %s: %w", mc.mount.Name, err)
+	}
+	return err
+}
+
+// copyFolder archives what run mounts at /source into the folder it mounts at
+// /backup.
+func copyFolder(j *job, mc *mountCopy, payload string, run helperRun) error {
 	args := []string{tarFlags(payload), filepath.Base(payload)}
 	for {
-		out, err := j.helper(helperRun{
-			mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"},
-			script: copyScript,
-			args:   args,
-		})
+		run.script, run.args = copyScript, args
+		out, err := j.helper(run)
 		names := ourNames(out)
 		if i := slices.IndexFunc(names, restoreRuns); i >= 0 {
 			return fmt.Errorf("%w (it works in %s)", errRestoring, names[i])
 		}
 		if err != nil {
-			return fmt.Errorf("failed to backup volume %s: %w", mc.mount.Name, meanwhile(err))
+			return meanwhile(err)
 		}
 		if !strings.HasSuffix(out, "asks") {
 			mc.ours = names
@@ -389,6 +404,31 @@ func meanwhile(err error) error {
 		return errRestoring
 	}
 	return err
+}
+
+// copyBindOrThrough reads a bind mount as this user, or through a container
+// where that has to. An app can make a file only it can read at any moment, so
+// one that could be read when homebutler looked is looked at once more.
+func copyBindOrThrough(j *job, mc *mountCopy, payload string) error {
+	if mc.unread != nil {
+		return mc.unread
+	}
+	if mc.through != nil {
+		return copyThrough(j, mc, payload)
+	}
+	err := copyBind(j.ctx, mc, payload)
+	if err == nil || j.interrupted() || errors.Is(err, errRestoring) || effectiveUser() == 0 {
+		return err
+	}
+	why := firstUnreadable(mc.mount.Source, false)
+	if why == nil {
+		return err
+	}
+	if err := j.lookThrough(mc, why); err != nil {
+		return err
+	}
+	_ = os.Remove(payload)
+	return copyThrough(j, mc, payload)
 }
 
 func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
@@ -441,6 +481,15 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 	return nil
 }
 
+func readableByMode(d fs.DirEntry) bool {
+	info, err := d.Info()
+	if err != nil {
+		return false
+	}
+	owner, ok := ownerOf(info)
+	return info.Mode().Perm()&0o444 == 0o444 || (ok && owner == effectiveUser() && info.Mode().Perm()&0o400 != 0)
+}
+
 // sourceGone says why a mount cannot be read when the reason is the mount
 // itself, and "" when it is something every other mount would hit too, such as
 // a full disk or a docker that does not answer.
@@ -458,30 +507,37 @@ func sourceGone(m Mount, err error) string {
 		if _, err := os.Stat(m.Source); errors.Is(err, fs.ErrNotExist) {
 			return m.Source + " no longer exists"
 		}
-		if err := firstUnreadable(m.Source); err != nil {
+		if err := firstUnreadable(m.Source, false); err != nil {
 			return "it cannot be read: " + err.Error()
 		}
 	}
 	return ""
 }
 
-// firstUnreadable walks root for something this user may not read. It is only
-// asked after a copy failed, to tell a folder that belongs to somebody else
-// from a disk that is full: tar says which in the user's own language.
-func firstUnreadable(root string) error {
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type().IsRegular() {
-			f, err := os.Open(p)
-			if err != nil {
+// firstUnreadable walks root for something this user may not read, and is nil
+// when there is only something else wrong with it. What a restore left at the
+// top is not copied, and does not count. A file is opened to find out, unless
+// byMode is set and its mode says it: on a network share with many files that
+// takes minutes.
+func firstUnreadable(root string, byMode bool) error {
+	at, err := filepath.EvalSymlinks(root)
+	if err == nil {
+		err = filepath.WalkDir(at, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && filepath.Dir(p) == at && ourFolder(d.Name()) {
+				return fs.SkipDir
+			}
+			if err == nil && d.Type().IsRegular() && (!byMode || !readableByMode(d)) {
+				var f *os.File
+				if f, err = os.Open(p); err == nil {
+					f.Close()
+				}
+			}
+			if errors.Is(err, fs.ErrPermission) {
 				return err
 			}
-			f.Close()
-		}
-		return nil
-	})
+			return nil // one that is gone by now, for the most part
+		})
+	}
 	if errors.Is(err, fs.ErrPermission) {
 		return err
 	}
