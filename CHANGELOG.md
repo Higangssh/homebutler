@@ -56,9 +56,12 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 - `restore` and `backup drill` refused an archive with a named pipe in it, after a backup that said it was complete. They now make the pipe again, with its owner and mode, from archives made by earlier versions too. On a disk that cannot hold one, such as FAT, `restore` leaves the pipe out and a warning names it (#509)
 - `backup` warns when a bind mount has a device in it. `restore` refuses such an archive, as before, and that came out only when the data was needed (#509)
 - `restore` puts back a folder from an archive packed by hand with sparse files in GNU tar's own format, which it refused. A volume from an archive with sparse files in the newer format came back with those files damaged, under "Restore complete"; it is now refused before anything changes, and the message says how to pack it (#509)
+- `alerts --help` said that `--watch` looks at resources only, and to load rules with `--config`. It reports containers too, and the flag is `--alerts-config`
+- The Alerts card in the dashboard named a Config tab, which is called Settings
 
 ### 📝 Documentation
 
+- The page of the `alerts` command said that `--watch` looks at resources only. It reports containers that stop or come back as well, and with a rules file it runs those rules and nothing else
 - The Watch page said to start the watcher with `TZ=UTC` on a host in another time zone. 1.12.1 made that unnecessary; if you did it, remove it. Until the incidents recorded that way are older than `watch.flapping.long_window`, 24 hours by default, a target can be marked as flapping, or not, by mistake
 - The alert rule docs did not say that a `docker` rule with `action: restart` restarts every container in `watch` when one of them is down, or which states of a systemd unit or PM2 app trip a rule
 - docs.homebutler.dev covers 1.12.1 to 1.15.0, with what to check when upgrading
