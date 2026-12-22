@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 🐛 Fixes
+
+- An MCP client that starts with `initialize` and sends a progress token got `invalid request metadata` for every call that carried it. Only a request with some of the metadata of the 2026-07-28 revision, and not all it needs, is refused now
+
 ### 📝 Documentation
 
 - docs.homebutler.dev covers 1.16.0, with what to check when upgrading
