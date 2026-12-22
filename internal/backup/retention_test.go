@@ -7,6 +7,15 @@ import (
 	"time"
 )
 
+// archiveBytes is size bytes with the ends of a whole archive as tar wrote
+// one: gzip's opening, and a length that is a number of tar blocks.
+func archiveBytes(size int) []byte {
+	b := make([]byte, size)
+	copy(b, []byte{0x1f, 0x8b, 8})
+	copy(b[size-8:], []byte{1, 2, 3, 4, 0, 0x28, 0, 0})
+	return b
+}
+
 // writeArchives creates n archives, oldest first, each of the given size.
 func writeArchives(t *testing.T, dir string, sizes []int) []string {
 	t.Helper()
@@ -17,7 +26,7 @@ func writeArchives(t *testing.T, dir string, sizes []int) []string {
 	var names []string
 	for i, size := range sizes {
 		name := filepath.Join(dir, "backup_"+string(rune('a'+i))+".tar.gz")
-		if err := os.WriteFile(name, make([]byte, size), 0o644); err != nil {
+		if err := os.WriteFile(name, archiveBytes(size), 0o644); err != nil {
 			t.Fatalf("write %s: %v", name, err)
 		}
 		stamp := base.Add(time.Duration(i) * time.Hour)
@@ -96,7 +105,7 @@ func TestPrune_UnconfiguredKeepsEverything(t *testing.T) {
 
 func TestPrune_ByCountKeepsTheNewest(t *testing.T) {
 	dir := t.TempDir()
-	names := writeArchives(t, dir, []int{10, 10, 10, 10, 10})
+	names := writeArchives(t, dir, []int{20, 20, 20, 20, 20})
 
 	res, err := Prune(dir, RetentionConfig{MaxArchives: 2})
 	if err != nil {
@@ -182,7 +191,7 @@ func TestPrune_CountAndSizeTogetherTakeTheStricter(t *testing.T) {
 // Retention must not touch anything it did not create.
 func TestPrune_IgnoresFilesThatAreNotArchives(t *testing.T) {
 	dir := t.TempDir()
-	writeArchives(t, dir, []int{10, 10, 10})
+	writeArchives(t, dir, []int{20, 20, 20})
 	other := filepath.Join(dir, "notes.txt")
 	if err := os.WriteFile(other, []byte("keep me"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)

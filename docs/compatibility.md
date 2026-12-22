@@ -26,7 +26,7 @@ promise — the golden file there fails the build when any of it moves.
 | **The `kind` vocabulary** | The eight words a change can carry, and what each means |
 | **The `runner` vocabulary** | `mcp`, `cli`, `shell` |
 | **The `category` vocabulary** | The eleven words a `doctor` finding can carry, documented in the README |
-| **Result vocabularies** | The words a result's `status` or `severity` can hold: `doctor` and `config_validate` severities, the `alerts` levels, the install outcomes, how much a `backup_restore` brought back, the `watch` kinds, the `category` and `confidence` of a `watch` incident's crash analysis, the status of a docker, wake or Proxmox guest action, and the Proxmox guest action names. A new word is additive; a word removed or renamed is not |
+| **Result vocabularies** | The words a result's `status` or `severity` can hold: `doctor` and `config_validate` severities, the `alerts` levels, the install outcomes, how much a `backup_restore` brought back, the `watch` kinds, the `category` and `confidence` of a `watch` incident's crash analysis, the status of a docker, wake or Proxmox guest action, the Proxmox guest action names, and the `via` and `result` of a recorded action. A new word is additive; a word removed or renamed is not |
 | **Argument enums** | Where a tool's input schema lists the words an argument accepts, as `watch_add`'s `kind` does |
 | **Snapshots an earlier release saved** | `report` compares against the newest file in `~/.homebutler/reports/snapshots/`, and one written by any release from 0.18.0 on is read and compared against. A key an older release wrote is not renamed or dropped. A snapshot that cannot be read makes a new baseline, with a warning that names the file |
 | **`doctor` exit codes** | Including under `--strict` |
@@ -99,12 +99,13 @@ The route stays, because it is the filtered one the guest screen reads and
 undoing a published route costs more than it saves, but the reason recorded
 for it was not true and the correction belongs where the claim was made.
 
-The other thirteen absences stay absent, and the line is not "does it have a
+The other fourteen absences stay absent, and the line is not "does it have a
 sibling" but **can the write next to it be used without this read**.
 `docker_list` already names containers, so `docker_logs` and `docker_inspect`
 are extra views rather than prerequisites; `proxmox_status` already answers for
 an endpoint; `network_scan`, `inventory_scan`, `inventory_export` and
-`config_validate` have no write beside them at all.
+`config_validate` have no write beside them at all, and nothing acts on an
+entry of `actions_history`.
 
 The usual argument that adding a route later is additive, and so allowed after
 1.0, does not apply here. That argument is about a capability nobody is
@@ -180,6 +181,10 @@ this one has been wrong are worth writing down rather than discovering twice.
   `config` severities, the `watch` kinds and the crash analysis words are plain
   strings with constants. For the crash analysis a test walks what `Analyze`
   can produce and checks each word against the declared list, and the demo data goes through `map[string]any` and is not typed at all.
+- **What the action ledger records.** `internal/ledger` lists every write and
+  destructive tool or exempts it by name, and its tests fail on one in neither.
+  The files under `~/.homebutler/actions/` are not part of the contract; what
+  `actions --json` and `actions_history` answer with is.
 - **Meaning.** A field that keeps its name and type and starts meaning
   something else passes. `running_count` returning `0` for a machine whose
   containers were never counted was a change of meaning inside an unchanged

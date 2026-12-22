@@ -1,6 +1,6 @@
 ---
 title: System and processes
-description: "Reference for the MCP tools that report CPU, memory, disks, processes, listening ports, network devices and alert thresholds: system_status, processes, open_ports, network_scan, alerts and alerts_history."
+description: "Reference for the MCP tools that report CPU, memory, disks, processes, listening ports, network devices and alert thresholds: system_status, processes, open_ports, network_scan, alerts, alerts_history and actions_history."
 sidebar_position: 2
 ---
 
@@ -401,6 +401,67 @@ Without a running watcher, the response is an empty array:
 
 ```json
 []
+```
+
+</Accordion>
+
+</Tool>
+
+<Tool>
+
+### actions_history
+
+<Badge tone="success">read</Badge>
+
+Returns what homebutler itself did on this machine, newest first: over MCP, in the chat, in the dashboard, on the command line or by an alert rule. A change with no entry proves nothing about who made it: another user's homebutler keeps its own list, old entries are dropped, and an action whose record couldn't be written is missing. See [actions](/cli/actions#how-to-read-it) for what is recorded and what isn't.
+
+#### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `limit` | integer | Most recent actions to return. Default `20`; `0` returns all. |
+| `server` | string | Server from your config to run on. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
+
+#### Response
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `actions` | array of objects | The actions, newest first. |
+| `actions.id` | string | Identifies the action. A `report` change it made carries it as `origin.action_id`. |
+| `actions.started_at` | string | When it began, in RFC 3339 format, UTC. |
+| `actions.ended_at` | string, optional | When it returned. Left out for an `unfinished` action. |
+| `actions.tool` | string | The MCP tool's name, whichever way the action was asked for. An alert rule also has `systemd_restart`, `pm2_restart` and `exec`. |
+| `actions.target` | string, optional | What it acted on. |
+| `actions.args` | object, optional | The arguments known to be safe to write down, as strings. |
+| `actions.via` | string | `mcp`, `chat`, `dashboard`, `cli` or `rule`. |
+| `actions.claimed_client` | string, optional | What the MCP client called itself. Nothing verifies it. |
+| `actions.rule` | string, optional | The alert rule that fired. |
+| `actions.remote` | boolean, optional | `true` when another homebutler sent the action here with `--server`. |
+| `actions.result` | string | `ok`, `failed` or `unfinished`. `unfinished` means no end was recorded: it is still running, its process was killed, or its end couldn't be written. |
+| `total` | integer | How many are recorded, before `limit`. |
+| `unreadable_lines` | integer, optional | Lines of the record that couldn't be read. Each may have been an action missing from the list. |
+
+<Accordion title="Examples">
+
+Called with `limit` set to `1`:
+
+```json
+{
+  "actions": [
+    {
+      "id": "eee9cd05cfa97de2",
+      "started_at": "2026-12-22T01:03:54.71997Z",
+      "ended_at": "2026-12-22T01:03:54.740766Z",
+      "tool": "docker_stop",
+      "target": "web",
+      "args": {"name": "web"},
+      "via": "mcp",
+      "claimed_client": "some-agent 2",
+      "result": "failed"
+    }
+  ],
+  "total": 4
+}
 ```
 
 </Accordion>

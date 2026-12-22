@@ -44,6 +44,7 @@ is not "no change" when one of them is a different container.
 homebutler report
 homebutler report --keep 7      # retain only the latest 7 snapshots
 homebutler report --no-save     # preview without writing a snapshot
+homebutler actions              # what homebutler itself did, and which way it was asked
 ```
 
 `report` gives you a concise butler-style summary of your homelab: current health, warnings, notable changes since the previous snapshot, and suggested next commands. On the first run, HomeButler creates a baseline under `~/.homebutler/reports/snapshots/`; later runs compare against the latest snapshot. Old snapshots are pruned automatically (`--keep 30` by default) so reports do not grow forever.
@@ -478,7 +479,7 @@ Default thresholds: CPU 90%, Memory 85%, Disk 90%. Start with `watch`, then add 
 
 ## Backup & Restore
 
-One-command Docker backup — volumes, compose files, and env variables.
+One-command Docker backup — volumes, compose files, and env variables, stopped services included. What it could not archive is named in the output.
 
 ```bash
 homebutler backup                          # backup everything
@@ -926,6 +927,7 @@ Commands:
   docker top <n>      Show processes running inside a container
   docker inspect <n>  Show image, state, ports, mounts, networks, health
   report              What changed since the last snapshot
+  actions             What homebutler did, and which way it was asked
   inventory scan      Map containers, ports, and topology
   inventory show      Same as scan (--filter exposed narrows it)
   inventory export    Export the map (--format mermaid)

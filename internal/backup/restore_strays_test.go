@@ -20,7 +20,7 @@ func volumeSite(t *testing.T) (site, *fakeDocker, *fakeContainer) {
 	t.Helper()
 	s := newSite(t, map[string]map[string]string{"data": {"f": "old"}, "vol": {"f": "old"}}, "data", "vol")
 	volumes := filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes")
-	if err := os.Rename(mountArchivePath(s.path("vol"), volumes), mountArchivePath("v", volumes)); err != nil {
+	if err := os.Rename(payloadOf(s.path("vol"), volumes), payloadOf("v", volumes)); err != nil {
 		t.Fatal(err)
 	}
 	s.pack(t, Manifest{Services: []ServiceInfo{{Name: "s", Mounts: []Mount{
@@ -77,7 +77,8 @@ func TestAContainerStartedDuringTheSwapTakesItBack(t *testing.T) {
 			d.during(swapScript, func() { stray(d, app) })
 			_, err := s.restore()
 			if err == nil || !strings.Contains(err.Error(), "container app") ||
-				!strings.Contains(err.Error(), "started by something else") || !strings.Contains(err.Error(), "nothing was changed") {
+				!strings.Contains(err.Error(), "started by something else") || !strings.Contains(err.Error(), "nothing was changed") ||
+				!strings.Contains(err.Error(), "alert rule with action: restart that runs as another user") {
 				t.Fatalf("err = %v, want it to name the container and say nothing was changed", err)
 			}
 			wantContents(t, s.path("data"), "f=new n=new")
@@ -241,7 +242,7 @@ func TestAFullDockerDiskSaysWhichDiskAndWhatToDo(t *testing.T) {
 	s, d, app := volumeSite(t)
 	d.on["run"] = func(args []string) error {
 		if ran(args, keepScript) {
-			return &commandError{line: "tar: write error: No space left on device", cause: errors.New("exit status 1")}
+			return errors.New("exit status 1: tar: write error: No space left on device")
 		}
 		return nil
 	}
@@ -303,16 +304,19 @@ func TestTheNoteNamesEveryContainerBeforeTheFirstStop(t *testing.T) {
 		&fakeContainer{id: "c2", name: "two", status: "running", mounts: mounts},
 	)
 	d.on["stop"] = func([]string) error {
-		if n := readJournal(filepath.Dir(s.archive)); n == nil || len(n.Stopped) != 2 {
+		if n := readJournal(filepath.Dir(s.archive)); len(n.Restores) != 1 || len(n.Restores[0].Stopped) != 2 {
 			t.Errorf("a container is being stopped with the note %+v", n)
+		}
+		if c := CutOffRestores(filepath.Dir(s.archive)); len(c) != 0 {
+			t.Errorf("a restore that is running is reported as cut off: %+v", c)
 		}
 		return nil
 	}
 	if _, err := s.restore(); err != nil {
 		t.Fatal(err)
 	}
-	if n := readJournal(filepath.Dir(s.archive)); n != nil {
-		t.Errorf("the note is still there: %+v", n)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(s.archive), journalName)); !os.IsNotExist(err) {
+		t.Errorf("the note is still there: %v", err)
 	}
 }
 
@@ -367,7 +371,7 @@ func TestWhatAnEarlierRestoreKeptIsNotRestored(t *testing.T) {
 	}
 	original := first.Kept[0].Path
 	tree(t, s.path("data"), map[string]string{stagePrefix + "0-dead/new/f": "staging"})
-	payload := mountArchivePath(s.path("data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
+	payload := payloadOf(s.path("data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
 	if _, err := util.RunCmd("tar", "czf", payload, "-C", s.path("data"), "."); err != nil {
 		t.Fatal(err)
 	}

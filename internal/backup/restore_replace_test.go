@@ -249,7 +249,7 @@ func newSite(t *testing.T, folders map[string]map[string]string, order ...string
 	m := Manifest{Version: "1"}
 	for i, name := range order {
 		path := tree(t, filepath.Join(s.dir, name), folders[name])
-		if _, err := util.RunCmd("tar", "czf", mountArchivePath(path, volumes), "-C", path, "."); err != nil {
+		if _, err := util.RunCmd("tar", "czf", payloadOf(path, volumes), "-C", path, "."); err != nil {
 			t.Skipf("tar not available: %v", err)
 		}
 		m.Services = append(m.Services, ServiceInfo{Name: fmt.Sprintf("s%d", i), Mounts: []Mount{{Type: "bind", Name: path, Source: path}}})
@@ -274,6 +274,9 @@ func (s *site) pack(t *testing.T, m Manifest) {
 		t.Fatal(err)
 	}
 }
+
+// payloadOf is where a mount of this name has its data.
+func payloadOf(name, volumes string) string { return mountArchivePath(Mount{Name: name}, volumes) }
 
 func (s *site) path(name string) string { return filepath.Join(s.dir, name) }
 
@@ -348,7 +351,7 @@ func TestRestoreTargetTakesTheArchivedMode(t *testing.T) {
 	if err := os.Chmod(s.path("deep/data"), 0o710); err != nil {
 		t.Fatal(err)
 	}
-	payload := mountArchivePath(s.path("deep/data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
+	payload := payloadOf(s.path("deep/data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
 	if _, err := util.RunCmd("tar", "czf", payload, "-C", s.path("deep/data"), "."); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +380,7 @@ func TestRestoreTargetTakesTheArchivedMode(t *testing.T) {
 // damage flips bytes in one payload in a way only the checksum shows.
 func (s *site) damage(t *testing.T, name string) {
 	t.Helper()
-	payload := mountArchivePath(s.path(name), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
+	payload := payloadOf(s.path(name), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
 	data, err := os.ReadFile(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -580,15 +583,24 @@ func TestAContainerAKilledRestoreLeftStoppedIsStarted(t *testing.T) {
 		&fakeContainer{id: "c2", name: "unrelated", status: "exited", mounts: []map[string]any{bindOf("/elsewhere", true)}},
 	)
 	folder := filepath.Dir(s.archive)
-	writeJournal(folder, &journal{Archive: "/bk/other.tar.gz", Stopped: []dataUser{{ID: "c1", Name: "app"}, {ID: "c2", Name: "unrelated"}}})
+	other := journalEntry{Archive: "/bk/other.tar.gz", Command: "homebutler restore /bk/other.tar.gz",
+		Stopped: []dataUser{{ID: "c1", Name: "app"}, {ID: "c2", Name: "unrelated"}, {ID: "c3", Name: "gone"}}}
+	writeJournal(folder, journal{Restores: []journalEntry{other}})
+	noted := func() []string {
+		var out []string
+		for _, c := range CutOffRestores(folder) {
+			out = append(out, c.Command+": "+strings.Join(c.Containers, ","))
+		}
+		return out
+	}
 
 	// A failure leaves both where they are, still noted.
 	s.damage(t, "data")
 	if _, err := s.restore(); err == nil {
 		t.Fatal("restored a damaged archive")
 	}
-	if n := readJournal(folder); n == nil || len(n.Stopped) != 2 || d.find("c1").status != "exited" {
-		t.Fatalf("after a failure: note = %+v, app %s", n, d.find("c1").status)
+	if n := noted(); len(n) != 1 || d.find("c1").status != "exited" {
+		t.Fatalf("after a failure: note = %q, app %s", n, d.find("c1").status)
 	}
 
 	s.damage(t, "data") // flips the same byte back
@@ -599,8 +611,9 @@ func TestAContainerAKilledRestoreLeftStoppedIsStarted(t *testing.T) {
 	if !slices.Equal(result.Started, []string{"app"}) || d.find("c2").status != "exited" {
 		t.Errorf("started %v, want only the container of this data", result.Started)
 	}
-	if n := readJournal(folder); n == nil || len(n.Stopped) != 1 || n.Stopped[0].ID != "c2" {
-		t.Errorf("note = %+v, want the other container still in it", n)
+	// The other one needs the restore that stopped it, not this one.
+	if n := noted(); !slices.Equal(n, []string{other.Command + ": unrelated"}) {
+		t.Errorf("note = %q, want the other container still in it, with its own restore", n)
 	}
 }
 
@@ -733,7 +746,7 @@ func inPlaceSite(t *testing.T) (site, *bindTarget, *job) {
 	t.Cleanup(j.end)
 	b := &bindTarget{
 		path:    s.path("data"),
-		payload: mountArchivePath(s.path("data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes")),
+		payload: payloadOf(s.path("data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes")),
 		asRoot:  func(op string, cause error) error { return fmt.Errorf("%s: %w", op, cause) },
 	}
 	return s, b, j

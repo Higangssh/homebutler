@@ -85,6 +85,10 @@ var cliOnly = map[string]string{
 	// Same unit, same reason, and one more: reinstalling opens a port. An
 	// agent deciding on its own which address the dashboard should answer on
 	// is the decision serve install exists to make a person take.
+	// backup_restore takes an archive and a service, and neither the folders the
+	// restore may write to nor --no-keep, so it is not the same restore. SKILL.md
+	// tells an agent to leave a restore to the operator for that reason.
+	"homebutler restore":       "replaces the data an app is running on, with flags that backup_restore does not take",
 	"homebutler serve install": "installs a service whose unit would record the wrong binary path when run through anything but the installed binary, and chooses what address a dashboard answers on",
 }
 
@@ -439,6 +443,8 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		backupDir = defaultBackupDir()
 	}
 
+	checkCutOffRestores(r, backupDir)
+
 	entries, err := listFn(backupDir)
 	if err != nil {
 		r.add(SeverityWarn, "backup", "Could not check backups", err.Error(), "Fix backup directory access, then run doctor again.", "homebutler backup list")
@@ -449,7 +455,29 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		return
 	}
 
-	latest, ok := latestBackup(entries)
+	// An archive that was cut short is not a backup, and the newest file in
+	// the folder is the likeliest to be one: counted, it would hide that the
+	// last backup that can be restored is weeks old.
+	var cut []string
+	whole := entries[:0:0]
+	for _, e := range entries {
+		if e.Incomplete {
+			cut = append(cut, e.Name)
+			continue
+		}
+		whole = append(whole, e)
+	}
+	if len(cut) > 0 {
+		r.add(SeverityWarn, "backup", "Some backups were cut short",
+			fmt.Sprintf("%d archive(s) in %s are incomplete and cannot be restored: %s.", len(cut), backupDir, strings.Join(cut, ", ")),
+			"Delete them. A backup that is interrupted no longer leaves one.", "homebutler backup list")
+	}
+	if len(whole) == 0 {
+		r.add(SeverityWarn, "backup", "No backup can be restored", fmt.Sprintf("Every archive in %s was cut short.", backupDir), "Run a fresh backup, then drill it.", "homebutler backup")
+		return
+	}
+
+	latest, ok := latestBackup(whole)
 	if !ok {
 		r.add(SeverityWarn, "backup", "Could not read backup timestamps", "Backups exist, but none had a valid created_at timestamp.", "Run backup list to inspect the files, then create a fresh backup if needed.", "homebutler backup list")
 		return
@@ -459,8 +487,25 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		r.add(SeverityWarn, "backup", "Latest backup is older than expected", fmt.Sprintf("Latest backup is %s old; expected within %s.", roundDuration(age), roundDuration(opts.BackupMaxAge)), "Run a fresh backup. If this app matters, follow up with a backup drill.", "homebutler backup")
 	}
 
-	checkDrills(r, backupDir, latest, newestArchiveApps(entries, opts), opts)
+	checkDrills(r, backupDir, latest, newestArchiveApps(whole, opts), opts)
 	checkBackupSize(r, cfg, backupDir, len(entries), opts)
+}
+
+// checkCutOffRestores says which containers a restore that was killed left
+// stopped. Nothing starts them by itself: an alert rule leaves them alone,
+// because their data may be half replaced, and running the restore again is
+// what puts both right.
+func checkCutOffRestores(r *Result, backupDir string) {
+	for _, c := range backup.CutOffRestores(backupDir) {
+		when := ""
+		if at, err := time.Parse(time.RFC3339, c.At); err == nil {
+			when = " on " + at.Local().Format("2006-01-02 15:04")
+		}
+		r.add(SeverityFail, "backup", "A restore was cut off before it finished",
+			fmt.Sprintf("The restore of %s that began%s was killed. It had stopped %s, which it did not start again, and the data they use may be half replaced.", c.Archive, when, strings.Join(c.Containers, ", ")),
+			fmt.Sprintf("Run the same restore again: it finishes the job and starts them. If you have put this right yourself, delete %s.", c.Note),
+			c.Command)
+	}
 }
 
 // checkDrills asks the one backup question the rest of this file cannot: has

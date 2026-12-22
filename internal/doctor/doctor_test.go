@@ -145,6 +145,70 @@ func TestNoBackupsWarnsWithActionableCommand(t *testing.T) {
 	}
 }
 
+// The newest file in the folder is the likeliest to be a backup that was cut
+// short, and its age is not the age of anything that can be restored.
+func TestACutBackupIsNotTheLatestOne(t *testing.T) {
+	cut := backup.ListEntry{Name: "new.tar.gz", CreatedAt: fixedNow.Add(-time.Hour).Format(time.RFC3339), Incomplete: true}
+	old := backup.ListEntry{Name: "old.tar.gz", CreatedAt: fixedNow.Add(-12 * 24 * time.Hour).Format(time.RFC3339)}
+	for _, tt := range []struct {
+		entries []backup.ListEntry
+		want    string
+	}{
+		{[]backup.ListEntry{old, cut}, "Latest backup is older than expected"},
+		{[]backup.ListEntry{cut}, "No backup can be restored"},
+	} {
+		r, err := Run(nil, doctorFuncs(healthyStatus(), nil, nil, nil, tt.entries), Options{Now: fixedNow, BackupMaxAge: 7 * 24 * time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if findTitle(r.Findings, tt.want) == nil {
+			t.Errorf("missing %q in:\n%s", tt.want, findingsText(r.Findings))
+		}
+		if f := findTitle(r.Findings, "Some backups were cut short"); f == nil || !strings.Contains(f.Detail, "new.tar.gz") {
+			t.Errorf("the cut archive is not named: %+v", f)
+		}
+	}
+}
+
+// Nothing starts those containers by itself, and nothing else says why they are
+// down.
+func TestACutOffRestoreIsAFailure(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{BackupDir: dir}
+	run := func() *Finding {
+		t.Helper()
+		// With no archive in the folder as well: it may have been moved.
+		r, err := Run(cfg, doctorFuncs(healthyStatus(), nil, nil, nil, nil), Options{Now: fixedNow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return findTitle(r.Findings, "A restore was cut off before it finished")
+	}
+	if f := run(); f != nil {
+		t.Fatalf("reported with nothing to report: %+v", f)
+	}
+	note := filepath.Join(dir, ".homebutler-restore.json")
+	if err := os.WriteFile(note, []byte(`{"restores":[{"archive":"/bk/a.tar.gz","command":"homebutler restore /bk/a.tar.gz --no-keep",
+		"at":"2026-12-22T10:00:00Z","pid":1073741824,"stopped":[{"id":"c1","name":"db"},{"id":"c2","name":"app"}]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := run()
+	if f == nil {
+		t.Fatal("not reported")
+	}
+	if f.Severity != SeverityFail || f.Category != "backup" || f.Command != "homebutler restore /bk/a.tar.gz --no-keep" || f.Runner != RunnerCLI {
+		t.Errorf("%+v", f)
+	}
+	for _, want := range []string{"/bk/a.tar.gz", "db, app"} {
+		if !strings.Contains(f.Detail, want) {
+			t.Errorf("detail %q does not name %s", f.Detail, want)
+		}
+	}
+	if !strings.Contains(f.Action, note) {
+		t.Errorf("action %q does not say how to dismiss it", f.Action)
+	}
+}
+
 func TestBackupListErrorIsWarning(t *testing.T) {
 	fns := doctorFuncs(healthyStatus(), nil, nil, nil, nil)
 	fns.BackupListFn = func(string) ([]backup.ListEntry, error) {

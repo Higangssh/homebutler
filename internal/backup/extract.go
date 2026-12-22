@@ -64,7 +64,7 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 	}
 	defer f.Close()
 
-	gz, err := gzip.NewReader(&stoppableReader{ctx, f})
+	gz, err := gzip.NewReader(ctxReader{ctx, f})
 	if err != nil {
 		return false, fmt.Errorf("read archive %s: %w", archivePath, err)
 	}
@@ -217,11 +217,7 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 		}
 	}
 
-	// The tar ends before the gzip does, and what is left holds the checksum
-	// of everything read above. Without reading on to it, a file damaged on
-	// disk unpacks into different bytes and no error. Bytes after the end of
-	// the gzip stream are padding some tools add, and are let be.
-	if _, err := io.Copy(io.Discard, gz); err != nil && !errors.Is(err, gzip.ErrHeader) {
+	if err := readToChecksum(gz); err != nil {
 		return false, fmt.Errorf("read archive %s: %w", archivePath, err)
 	}
 
@@ -237,18 +233,15 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 	return hasRoot, nil
 }
 
-// stoppableReader fails with the context's error once it is done, so a long
-// unpack ends at the next read rather than at the end of the archive.
-type stoppableReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (s *stoppableReader) Read(p []byte) (int, error) {
-	if err := s.ctx.Err(); err != nil {
-		return 0, err
+// readToChecksum reads what is left of a gzip stream once the tar in it has
+// ended. That holds the checksum of everything read so far: without it, a file
+// damaged on disk unpacks into different bytes and no error. Bytes after the end
+// of the stream are padding some tools add, and are let be.
+func readToChecksum(gz *gzip.Reader) error {
+	if _, err := io.Copy(io.Discard, gz); err != nil && !errors.Is(err, gzip.ErrHeader) {
+		return err
 	}
-	return s.r.Read(p)
+	return nil
 }
 
 // applyMetadata restores the modification time, and the ownership when there is

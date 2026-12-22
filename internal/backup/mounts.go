@@ -1,0 +1,340 @@
+package backup
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/Higangssh/homebutler/internal/util"
+)
+
+// typeFile is the manifest's type for a bind mount whose source is one file.
+//
+// It is a type of its own, rather than a mark beside "bind", for the sake of
+// the homebutler that is already installed: up to 1.14.1, restoring a bind
+// starts by making its source a folder, so a "bind" that is a file came back
+// as a folder of that name with the file inside. A type those versions do not
+// know they refuse by name, and leave the host alone.
+const typeFile = "file"
+
+// LeftOut is something a backup was asked for and does not hold, and why. It
+// is for what homebutler left out on its own; what --exclude left out is in
+// Skipped.
+type LeftOut struct {
+	Project string `json:"project,omitempty"`
+	// Service is empty for a compose file, which belongs to the project.
+	Service string `json:"service,omitempty"`
+	Type    string `json:"type"`   // "volume", "bind", "compose", or docker's own word for another mount
+	Target  string `json:"target"` // volume name or host path
+	Reason  string `json:"reason"`
+}
+
+// Reasons for a mount that never held data, so that nothing is missing without
+// it. A restore says nothing about those.
+const (
+	noDataSocket = "a socket holds no data"
+	noDataPipe   = "a named pipe holds no data"
+	noDataDevice = "it is a device, not a file or a folder"
+)
+
+// container is what discovery learned about one container.
+type container struct {
+	ServiceInfo
+	project string
+	running bool
+}
+
+// mountCopy is one mount to archive, however many containers have it.
+type mountCopy struct {
+	mount Mount
+	// running is whether any container that has the mount is running. A mount
+	// that cannot be read is an error for a running service. For a stopped one
+	// it is reported and passed over: projects whose folders were deleted long
+	// ago are still in `docker compose ls --all`, and one of those must not
+	// cost every other app its backup.
+	running bool
+	// leftOut is why the archive does not hold the mount, and lost says that
+	// it held data once, as a socket never did.
+	leftOut string
+	lost    bool
+	// ours are the folders at the top of the mount that a restore put there,
+	// and the archive does not hold.
+	ours []string
+}
+
+// planCopies lists each distinct mount once, in the order it is met. Two
+// replicas, or two services that share a volume, are one copy.
+func planCopies(containers []container) map[string]*mountCopy {
+	copies := make(map[string]*mountCopy)
+	byPayload := make(map[string][]*mountCopy)
+	plain := func(m Mount) string { return filepath.Base(mountArchivePath(m, "")) }
+	for _, c := range containers {
+		for _, m := range c.Mounts {
+			key := mountKey(m)
+			if have, ok := copies[key]; ok {
+				have.running = have.running || c.running
+				continue
+			}
+			mc := &mountCopy{mount: m, running: c.running}
+			copies[key] = mc
+			// Compared without case: the backup folder can be on a disk where
+			// Data.tar.gz and data.tar.gz are one file.
+			name := strings.ToLower(plain(m))
+			byPayload[name] = append(byPayload[name], mc)
+		}
+	}
+	for _, group := range byPayload {
+		if len(group) == 1 && len(plain(group[0].mount)) <= maxPayloadName {
+			continue
+		}
+		// Every one of them gets a name of its own, the first included. A
+		// homebutler that does not read Payload then finds nothing for any of
+		// them; left the plain name, it would find one mount's data for all.
+		for _, mc := range group {
+			mc.mount.Payload = uniquePayload(mc.mount)
+		}
+	}
+	return copies
+}
+
+func mountKey(m Mount) string { return m.Type + "\x00" + m.Name }
+
+// maxPayloadName is the longest file name a filesystem takes, in bytes. A bind
+// mount's whole path is in its payload's name. Up to here the name is left
+// alone, because 1.14.1 and earlier find a mount's data by it and by nothing
+// else; past here they could not make the archive at all.
+const maxPayloadName = 255
+
+var notPayloadChar = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func uniquePayload(m Mount) string {
+	sum := sha256.Sum256([]byte(mountKey(m)))
+	readable := notPayloadChar.ReplaceAllString(sanitizeName(m.Name), "_")
+	if len(readable) > 100 {
+		readable = readable[:100]
+	}
+	return readable + "." + hex.EncodeToString(sum[:6]) + archiveSuffix
+}
+
+// copyMounts writes every mount's payload into volDir. All reading of live
+// data happens inside this call and nowhere else in a backup.
+func copyMounts(j *job, containers []container, copies map[string]*mountCopy, volDir string) error {
+	done := make(map[*mountCopy]bool, len(copies))
+	for _, c := range containers {
+		for _, m := range c.Mounts {
+			mc := copies[mountKey(m)]
+			if done[mc] || mc.mount.Excluded {
+				continue
+			}
+			done[mc] = true
+			if err := copyMount(j, mc, volDir); err != nil {
+				return fmt.Errorf("failed to backup mount %s: %w", mc.mount.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// copyMount archives one mount, or records in mc why it did not.
+func copyMount(j *job, mc *mountCopy, volDir string) error {
+	payload := mountArchivePath(mc.mount, volDir)
+	var err error
+	switch mc.mount.Type {
+	case "volume":
+		err = copyVolume(j, mc, payload)
+	case "bind":
+		err = copyBind(j.ctx, mc, payload)
+	case "tmpfs":
+		return nil // in memory: there is nothing to keep, and nothing missing
+	default:
+		mc.leftOut = fmt.Sprintf("homebutler does not archive a mount of type %q", mc.mount.Type)
+		return nil
+	}
+	if err == nil {
+		return nil
+	}
+	// Whatever was written is part of a mount, and must not be packed as one.
+	_ = os.Remove(payload)
+	if j.interrupted() {
+		return err
+	}
+	if !mc.running {
+		if why := sourceGone(mc.mount, err); why != "" {
+			mc.leftOut = "the service is stopped and " + why
+			mc.lost = true
+			return nil
+		}
+	}
+	if mc.mount.Type == "bind" {
+		return fmt.Errorf("%w (to back up without it: --exclude %s)", err, mc.mount.Source)
+	}
+	return err
+}
+
+// ourFolder matches what a restore names its own folders inside a mount: its
+// staging, and the old data of a mount it could not rename. A backup leaves
+// those out, so it matches exactly the names homebutler makes and nothing that
+// only begins like one. ourFolderGlobs is the same for a shell.
+var ourFolder = regexp.MustCompile(`^(` + regexp.QuoteMeta(stagePrefix) + `\d+-[0-9a-f]{8}|` +
+	regexp.QuoteMeta(insidePrefix) + `\d{8}-\d{6}(-\d{1,2})?)$`)
+
+var ourFolderGlobs = func() string {
+	digits := func(n int) string { return strings.Repeat("[0-9]", n) }
+	kept := insidePrefix + digits(8) + "-" + digits(6)
+	return strings.Join([]string{
+		stagePrefix + "[0-9]*-" + strings.Repeat("[0-9a-f]", 8),
+		kept, kept + "-[0-9]", kept + "-[0-9][0-9]",
+	}, " ")
+}()
+
+// whyOurs says what such a folder is, for the list of what was left out.
+func whyOurs(name string) string {
+	if strings.HasPrefix(name, stagePrefix) {
+		return "a restore that was cut off left it there; run that restore again"
+	}
+	return "it is the data an earlier restore replaced; delete it when the app works"
+}
+
+// ourFolders lists the folders at the top of dir that a restore put there.
+func ourFolders(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && ourFolder.MatchString(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// topOfTar begins an --exclude for something at the top of the folder only. The
+// tar of macOS and FreeBSD takes "./name" for that name at any depth, and has a
+// sign for the start that GNU tar would take for part of the name.
+func topOfTar(ctx context.Context) string {
+	out, err := util.RunCmdContext(ctx, commandTimeout, "tar", "--version")
+	if err == nil && strings.Contains(out.Stdout, "bsdtar") {
+		return "^./"
+	}
+	return "./"
+}
+
+// copyScript archives /source as $1, and prints the folders it leaves out.
+var copyScript = helperWatchdog + `cd /source || exit 1
+to=/backup/$1
+set --
+for d in ` + ourFolderGlobs + `; do
+  if [ -d "$d" ] && [ ! -L "$d" ]; then echo "$d"; set -- "$@" --exclude "./$d"; fi
+done
+tar czf "$to" "$@" . &
+wait $!
+`
+
+// copyVolume archives a named volume through a container, since the host
+// cannot be relied on to reach Docker's own folders.
+func copyVolume(j *job, mc *mountCopy, payload string) error {
+	out, err := j.helper(helperRun{
+		mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"},
+		script: copyScript,
+		args:   []string{filepath.Base(payload)},
+	})
+	if err != nil {
+		return fmt.Errorf("failed to backup volume %s: %w", mc.mount.Name, err)
+	}
+	mc.ours = strings.Fields(out)
+	return nil
+}
+
+func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
+	source := mc.mount.Source
+	info, err := os.Stat(source)
+	if err != nil {
+		// Docker Desktop names the socket by its path inside its own machine,
+		// which is not on this one.
+		if errors.Is(err, fs.ErrNotExist) && strings.HasSuffix(source, ".sock") {
+			mc.leftOut = noDataSocket
+			return nil
+		}
+		return fmt.Errorf("bind mount source %s not accessible: %w", source, err)
+	}
+	switch mode := info.Mode(); {
+	case mode.IsDir():
+		args := []string{"czf", payload}
+		mc.ours = ourFolders(source)
+		if len(mc.ours) > 0 {
+			top := topOfTar(ctx)
+			for _, name := range mc.ours {
+				args = append(args, "--exclude", top+name)
+			}
+		}
+		out, err := util.RunCmdContext(ctx, commandTimeout, "tar", append(args, "-C", source, ".")...)
+		if err != nil {
+			return fmt.Errorf("failed to backup bind mount %s: %w", source, withReason(err, out.Stderr))
+		}
+	case mode.IsRegular():
+		if err := packFile(ctx, source, payload); err != nil {
+			return fmt.Errorf("failed to backup bind mount %s: %w", source, err)
+		}
+		mc.mount.Type = typeFile
+	case mode&fs.ModeSocket != 0:
+		mc.leftOut = noDataSocket
+	case mode&fs.ModeNamedPipe != 0:
+		mc.leftOut = noDataPipe
+	default:
+		mc.leftOut = noDataDevice
+	}
+	return nil
+}
+
+// sourceGone says why a mount cannot be read when the reason is the mount
+// itself, and "" when it is something every other mount would hit too, such as
+// a full disk or a docker that does not answer.
+func sourceGone(m Mount, err error) string {
+	switch m.Type {
+	case "volume":
+		// A volume can be a folder or a network share given a name, and that
+		// can be gone. Docker says so before the container starts.
+		for _, said := range []string{"failed to mount local volume: ", "error while mounting volume "} {
+			if _, why, ok := strings.Cut(err.Error(), said); ok {
+				return "Docker could not mount its volume: " + why
+			}
+		}
+	case "bind":
+		if _, err := os.Stat(m.Source); errors.Is(err, fs.ErrNotExist) {
+			return m.Source + " no longer exists"
+		}
+		if err := firstUnreadable(m.Source); err != nil {
+			return "it cannot be read: " + err.Error()
+		}
+	}
+	return ""
+}
+
+// firstUnreadable walks root for something this user may not read. It is only
+// asked after a copy failed, to tell a folder that belongs to somebody else
+// from a disk that is full: tar says which in the user's own language.
+func firstUnreadable(root string) error {
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			f.Close()
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return nil
+}

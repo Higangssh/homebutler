@@ -45,7 +45,7 @@ homebutler has no scheduler of its own and no systemd timer. Cron, or any other 
 
 The three commands are chained with `&&` and `||`, so the exit codes decide what runs:
 
-- **`backup` fails:** the drill is skipped and the `echo` runs. `backup` exits with status 1 on any error, such as an unknown service or a bind mount whose host path is gone.
+- **`backup` fails:** the drill is skipped and the `echo` runs. `backup` exits with status 1 on any error, such as an unknown service or a running service's bind mount whose host path is gone. A stopped service that has lost its folder is reported in the output and doesn't fail the backup.
 - **`backup` succeeds:** the drill runs on the archive that was just written.
 - **The drill fails:** the `echo` runs. `backup drill` exits with status 1 when the archive can't be read, when no app in it has a health check, or when any app doesn't answer.
 

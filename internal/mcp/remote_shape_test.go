@@ -44,9 +44,10 @@ var remoteRecordings = map[string][]remoteRecording{
 		{release: "1.5.0", out: `[]`},
 		{out: `{"ports":[{"protocol":"tcp","address":"0.0.0.0","port":"22"}]}`},
 	},
-	"alerts":         {{release: "1.5.0", out: `{"cpu":{"status":"ok","current":0,"threshold":90},"memory":{"status":"ok","current":5.46,"threshold":85},"disks":[{"mount":"/","status":"ok","current":18,"threshold":90}]}`}},
-	"alerts_history": {{release: "1.5.0", out: `[]`}},
-	"inventory_scan": {{release: "1.5.0", out: `{"server_name":"pi","host":"192.0.2.4","system":{"hostname":"pi","os":"linux","arch":"arm64","uptime":"2d","cpu":{"usage_percent":0.24,"cores":4},"memory":{"total_gb":7.75,"used_gb":0.42,"usage_percent":5.43},"disks":[],"time":"2026-11-11T17:09:39+09:00"},"containers":[],"ports":[{"protocol":"tcp","address":"0.0.0.0","port":"22"}]}`}},
+	"alerts":          {{release: "1.5.0", out: `{"cpu":{"status":"ok","current":0,"threshold":90},"memory":{"status":"ok","current":5.46,"threshold":85},"disks":[{"mount":"/","status":"ok","current":18,"threshold":90}]}`}},
+	"alerts_history":  {{release: "1.5.0", out: `[]`}},
+	"actions_history": {{out: `{"actions":[{"id":"5d1f0c7a9be24e63","started_at":"2026-12-22T01:00:00Z","ended_at":"2026-12-22T01:00:04Z","tool":"docker_restart","target":"web","args":{"name":"web"},"via":"cli","result":"ok"}],"total":1}`}, {out: `{"actions":[],"total":0}`}},
+	"inventory_scan":  {{release: "1.5.0", out: `{"server_name":"pi","host":"192.0.2.4","system":{"hostname":"pi","os":"linux","arch":"arm64","uptime":"2d","cpu":{"usage_percent":0.24,"cores":4},"memory":{"total_gb":7.75,"used_gb":0.42,"usage_percent":5.43},"disks":[],"time":"2026-11-11T17:09:39+09:00"},"containers":[],"ports":[{"protocol":"tcp","address":"0.0.0.0","port":"22"}]}`}},
 	// format=json is the only one a server takes, and it answers the inventory
 	// itself locally too; see inventoryExportJSON below.
 	"inventory_export": {{args: map[string]any{"format": "json"}, out: `{"server_name":"pi","host":"192.0.2.4","containers":[],"ports":[]}`}},

@@ -837,6 +837,35 @@ func chownTree(dir string, uid, gid int) error {
 	})
 }
 
+// containerID is a full or short container ID on a line of its own.
+var containerID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
+
+// ContainerIDs is the app's containers as they are now, running or not. Nil
+// is none, or that docker did not say.
+//
+// Orphans are left out: `ps` lists a container that carries the project's name
+// and is no service in its compose file, and `down` leaves that one running.
+func ContainerIDs(appName string) []string {
+	if ValidateAppName(appName) != nil {
+		return nil
+	}
+	composeFile := filepath.Join(GetInstalledPath(appName), "docker-compose.yml")
+	if _, err := os.Stat(composeFile); err != nil {
+		return nil
+	}
+	out, err := dockerStdout("compose", "-f", composeFile, "ps", "-a", "-q", "--orphans=false")
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, id := range strings.Fields(out) {
+		if containerID.MatchString(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // Uninstall stops the app and removes its containers. The Carryover says what
 // it did with an earlier install's state, if anything.
 func Uninstall(appName string) (Carryover, error) {

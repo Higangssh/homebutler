@@ -11,6 +11,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/remote"
 	"github.com/Higangssh/homebutler/internal/system"
 	"github.com/spf13/cobra"
@@ -67,6 +68,7 @@ func init() {
 		newDoctorCmd(),
 		newConfigCmd(),
 		newProxmoxCmd(),
+		newActionsCmd(),
 	)
 
 	// No command below sets a PersistentPreRun of its own, which would
@@ -107,6 +109,7 @@ var remoteFlags = map[string][]string{
 	"backup list":    {"server", "all"},
 	"backup drill":   {"server", "all"},
 	"restore":        {"server", "all"},
+	"actions":        {"server", "all"},
 	"deploy":         {"server", "all"},
 	// upgrade always covers every remote server, so --all asks for what it
 	// does; --server would upgrade all of them while naming one.
@@ -215,6 +218,9 @@ func maybeRouteRemote(cmd *cobra.Command) (bool, error) {
 		}
 		if !server.Local {
 			remoteArgs := forwardedArgs(cmd, os.Args[1:])
+			if recordedCommands[commandPath(cmd)] {
+				server = server.WithOrigin(ledger.CLIOrigin().Encode())
+			}
 			return true, passThrough(server, remoteArgs)
 		}
 	}

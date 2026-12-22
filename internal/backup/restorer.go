@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/Higangssh/homebutler/internal/util"
 )
@@ -40,6 +39,9 @@ type restorer struct {
 	// unsettled is set when a container that started during the swap could
 	// not be stopped again.
 	unsettled string
+	// unsure is set when a container may still be using the data that was
+	// replaced, because it could not be stopped or could not be looked for.
+	unsure bool
 }
 
 // plan turns the manifest into targets, asking refuseMount about each mount.
@@ -54,12 +56,16 @@ func (r *restorer) plan(m Manifest) {
 
 		for _, mount := range svc.Mounts {
 			// A mount with no payload is only refused in appearance: there is
-			// nothing to write either way. It still counts in Volumes, which
-			// keeps its meaning.
+			// nothing to write either way.
 			if !mountHasPayload(mount, r.volDir) {
-				r.result.Volumes++
-				if mount.Excluded {
-					r.warn("%s was left out of the backup with --exclude, so it was not restored (service %s)", mountTarget(mount), svc.Name)
+				switch mount.LeftOut {
+				case noDataSocket, noDataPipe, noDataDevice:
+				case "":
+					if mount.Excluded {
+						r.warn("%s was left out of the backup with --exclude, so it was not restored (service %s)", mountTarget(mount), svc.Name)
+					}
+				default:
+					r.warn("%s is not in the archive, so it was not restored (service %s): when the backup was made, %s", mountTarget(mount), svc.Name, mount.LeftOut)
 				}
 				continue
 			}
@@ -69,11 +75,11 @@ func (r *restorer) plan(m Manifest) {
 				r.result.Refused = append(r.result.Refused, RefusedMount{Service: c.service, Type: c.typ, Target: c.target, Reason: reason})
 				continue
 			}
-			payload := mountArchivePath(mount.Name, r.volDir)
+			payload := mountArchivePath(mount, r.volDir)
 			if cleared.Type == "volume" {
 				r.addVolume(cleared.Name, payload, c)
 			} else {
-				binds = r.addBind(binds, cleared.Source, payload, c)
+				binds = r.addBind(binds, cleared.Source, payload, c, mount.Type == typeFile)
 			}
 		}
 	}
@@ -98,14 +104,18 @@ func (r *restorer) addVolume(name, payload string, c claim) {
 	r.targets = append(r.targets, &volumeTarget{volume: name, payload: payload, noKeep: r.opts.NoKeep, claimList: claimList{restored: []claim{c}}})
 }
 
-func (r *restorer) addBind(binds []*bindTarget, path, payload string, c claim) []*bindTarget {
+func (r *restorer) addBind(binds []*bindTarget, path, payload string, c claim, file bool) []*bindTarget {
 	for _, b := range binds {
 		if rel, same := pathInside(b.path, path); same && rel == "." {
+			if b.file != file {
+				b.refuse(c, fmt.Sprintf("the archive holds %s both as a file and as a folder", path))
+				return binds
+			}
 			b.restored = append(b.restored, c)
 			return binds
 		}
 	}
-	return append(binds, &bindTarget{path: path, payload: payload, noKeep: r.opts.NoKeep, asRoot: r.needsRoot, claimList: claimList{restored: []claim{c}}})
+	return append(binds, &bindTarget{path: path, payload: payload, file: file, noKeep: r.opts.NoKeep, asRoot: r.needsRoot, claimList: claimList{restored: []claim{c}}})
 }
 
 // nestBinds folds targets that lie inside another one into it, so that what is
@@ -119,8 +129,9 @@ next:
 	for _, b := range binds {
 		for _, o := range outer {
 			if rel, inside := pathInside(o.path, b.path); inside {
+				o.refused = append(o.refused, b.refused...)
 				for _, c := range b.restored {
-					o.nested = append(o.nested, nestedPayload{rel: rel, payload: b.payload, claim: c})
+					o.nested = append(o.nested, nestedPayload{rel: rel, payload: b.payload, file: b.file, claim: c})
 				}
 				continue next
 			}
@@ -143,14 +154,6 @@ func (r *restorer) needsRoot(op string, cause error) error {
 	if cause == nil {
 		cause = os.ErrPermission
 	}
-	archive := r.archive
-	if abs, err := filepath.Abs(archive); err == nil {
-		archive = abs
-	}
-	hint := "sudo homebutler restore " + util.ShellQuote(archive)
-	if r.opts.Service != "" {
-		hint += " --service " + util.ShellQuote(r.opts.Service)
-	}
 	allow := append([]string(nil), r.opts.AllowBind...)
 	for _, t := range r.targets {
 		if b, ok := t.(*bindTarget); ok {
@@ -159,13 +162,28 @@ func (r *restorer) needsRoot(op string, cause error) error {
 			}
 		}
 	}
+	return util.NewHintError(op+"; nothing was changed", cause, "sudo "+r.command(allow))
+}
+
+// command runs this restore again, from any folder.
+func (r *restorer) command(allow []string) string {
+	full := func(path string) string {
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
+		return util.ShellQuote(path)
+	}
+	c := "homebutler restore " + full(r.archive)
+	if r.opts.Service != "" {
+		c += " --service " + util.ShellQuote(r.opts.Service)
+	}
 	for _, path := range allow {
-		hint += " --allow-bind " + util.ShellQuote(path)
+		c += " --allow-bind " + full(path)
 	}
 	if r.opts.NoKeep {
-		hint += " --no-keep"
+		c += " --no-keep"
 	}
-	return util.NewHintError(op+"; nothing was changed", cause, hint)
+	return c
 }
 
 // unchanged adds to an error that no data was touched, and says so in the
@@ -207,7 +225,7 @@ func (r *restorer) replace() error {
 		// job, a person.
 		var back []dataUser
 		if back, err = r.ranAgain(); err == nil && len(back) > 0 {
-			err = fmt.Errorf("container %s started using the data again before it could be replaced; find what starts it, and keep that from doing so during the restore", back[0].Name)
+			err = fmt.Errorf("container %s started using the data again before it could be replaced; %s", back[0].Name, whoStartsIt)
 		}
 	}
 	if err != nil {
@@ -216,11 +234,16 @@ func (r *restorer) replace() error {
 	return r.swapAll()
 }
 
+// whoStartsIt ends an error about a container that came up during a restore. The
+// rule is named because homebutler's own wait for a restore only when they run
+// as the same user, and a restore that needs sudo does not.
+const whoStartsIt = "find what starts it, and keep that from doing so during the restore. A usual cause is a homebutler alert rule with action: restart that runs as another user than this restore"
+
 // reachDocker clears away what a killed run left and reports whether the
 // containers on this machine can be seen. With no Docker here, or none
 // running, a folder can still be restored: nothing in a container is using it.
 func (r *restorer) reachDocker() (bool, error) {
-	err := r.removeLeftoverHelpers()
+	err := r.removeLeftoverHelpers("")
 	if err == nil {
 		return true, nil
 	}
@@ -318,12 +341,12 @@ func (r *restorer) stopUsers() error {
 	users = startOrder(users)
 	slices.Reverse(users)
 
-	note := &journal{Archive: r.archive, At: time.Now().Format(time.RFC3339)}
-	if err := r.takeOver(note); err != nil {
+	if err := r.takeOver(); err != nil {
 		return err
 	}
-	note.Stopped = append(note.Stopped, users...)
-	writeJournal(r.folder, note)
+	if len(users) > 0 {
+		r.noteStopped(users...)
+	}
 	for _, u := range users {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -397,12 +420,7 @@ func (r *restorer) stopStrays() (ran []dataUser, err error) {
 		} else if !slices.ContainsFunc(r.inherited, mine) {
 			r.stopped = append(r.stopped, u)
 			r.result.Stopped = append(r.result.Stopped, u.Name)
-			note := readJournal(r.folder)
-			if note == nil {
-				note = &journal{Archive: r.archive, At: time.Now().Format(time.RFC3339)}
-			}
-			note.Stopped = append(note.Stopped, u)
-			writeJournal(r.folder, note)
+			r.noteStopped(u)
 		}
 		if serr := r.stopUser(u); serr != nil && err == nil {
 			err = fmt.Errorf("container %s could not be stopped: %w", u.Name, serr)
@@ -414,19 +432,18 @@ func (r *restorer) stopStrays() (ran []dataUser, err error) {
 // takeOver reads the note a killed restore left and adds the containers it had
 // stopped to the ones to start at the end, as far as their data is part of
 // this restore. The others stay in the note: their data may be half replaced,
-// and starting them on it is not this run's decision.
-func (r *restorer) takeOver(note *journal) error {
-	left := readJournal(r.folder)
-	if left == nil {
+// and starting them on it is not this run's decision. So do the first until
+// this run has succeeded. One that is up again, or gone, needs no note.
+func (r *restorer) takeOver() error {
+	note := readJournal(r.folder)
+	var ids []string
+	for _, e := range note.Restores {
+		for _, u := range e.Stopped {
+			ids = append(ids, u.ID)
+		}
+	}
+	if len(ids) == 0 {
 		return nil
-	}
-	ids := make([]string, len(left.Stopped))
-	for i, u := range left.Stopped {
-		ids[i] = u.ID
-	}
-	exist, err := r.inspectContainers(ids)
-	if err != nil {
-		return err
 	}
 	using, all, err := r.usersOf(ids, r.places())
 	if err != nil {
@@ -436,18 +453,35 @@ func (r *restorer) takeOver(note *journal) error {
 	for _, u := range withAttached(using, all) {
 		ours[u.ID] = true
 	}
-	for _, u := range exist {
-		if u.status != "exited" && u.status != "created" {
-			continue
-		}
-		note.Stopped = append(note.Stopped, u)
-		if ours[u.ID] {
-			r.inherited = append(r.inherited, u)
-			r.warn("container %s was left stopped by a restore that was cut off", u.Name)
-		} else {
-			r.warn("container %s was stopped by a restore of %s that was cut off, and is still stopped; run that restore again", u.Name, left.Archive)
+	down := map[string]dataUser{}
+	for _, u := range all {
+		if u.status == "exited" || u.status == "created" {
+			down[u.ID] = u
 		}
 	}
+	told := map[string]bool{}
+	for i := range note.Restores {
+		e := &note.Restores[i]
+		var left []dataUser
+		for _, u := range e.Stopped {
+			now, ok := down[u.ID]
+			if !ok {
+				continue
+			}
+			left = append(left, now)
+			switch {
+			case told[u.ID]:
+			case ours[u.ID]:
+				r.inherited = append(r.inherited, now)
+				r.warn("container %s was left stopped by a restore that was cut off", now.Name)
+			default:
+				r.warn("container %s was stopped by a restore of %s that was cut off, and is still stopped. Run that restore again: %s", now.Name, e.Archive, e.Command)
+			}
+			told[u.ID] = true
+		}
+		e.Stopped = left
+	}
+	writeJournal(r.folder, note)
 	return nil
 }
 
@@ -515,15 +549,17 @@ func (r *restorer) settle(swapErr error) (settled bool, err error) {
 	case swapErr != nil:
 		return false, swapErr
 	case len(ran) == 0 && strayErr != nil:
+		r.unsure = true
 		r.warn("homebutler could not check whether a container was started while the data was being replaced (%v). Restart any that uses it", strayErr)
 		return true, nil
 	case len(ran) == 0:
 		return true, nil
 	case strayErr != nil:
+		r.unsure = true
 		r.unsettled = fmt.Sprintf("container %s was started by something else while the data was being replaced, and is still running: %v. It may be using the old data, or have written into the restored data. Stop it and run this restore again", ran[0].Name, strayErr)
 		return true, nil
 	}
-	return false, fmt.Errorf("container %s was started by something else while its data was being replaced; find what starts it, and keep that from doing so during the restore", ran[0].Name)
+	return false, fmt.Errorf("container %s was started by something else while its data was being replaced; %s", ran[0].Name, whoStartsIt)
 }
 
 // oldDataAt says where a target's old data is, for the errors that need it.
@@ -585,40 +621,30 @@ func (r *restorer) startAgain() []string {
 		started[u.ID] = true
 		r.result.Started = append(r.result.Started, u.Name)
 	}
-	if note := readJournal(r.folder); note != nil {
-		// Whoever did not start has been named; only what this run left
-		// alone stays noted.
-		var rest []dataUser
-		mine := map[string]bool{}
-		for _, u := range r.stopped {
-			mine[u.ID] = true
-		}
-		for _, u := range note.Stopped {
-			if !mine[u.ID] {
-				rest = append(rest, u)
-			}
-		}
-		note.Stopped = rest
-		writeJournal(r.folder, note)
-	}
+	// Whoever did not start has been named; only what this run left alone stays
+	// noted.
+	r.forgetStopped(r.stopped)
 	return failed
 }
 
 // finish cleans up after a successful swap, starts the containers again and
 // writes the result.
 func (r *restorer) finish() (*RestoreResult, error) {
+	if r.opts.NoKeep {
+		// Once more before the old data goes: until now it could be put back.
+		r.stopLateStrays()
+		if r.unsure {
+			for _, t := range r.targets {
+				t.spareOld()
+			}
+		}
+	}
 	for _, t := range r.targets {
 		if err := t.finish(r.job); err != nil {
-			r.warn("temporary data of %s could not be removed: %v. The next restore of it will", t.name(), err)
+			r.warn("temporary data of %s could not be removed: %v", t.name(), err)
 		}
 	}
-	if r.watched && r.unsettled == "" {
-		// Whatever came up since finds the new data in place, but may have
-		// been given its folders a moment before that.
-		if ran, err := r.stopStrays(); err != nil && len(ran) > 0 {
-			r.warn("container %s was started by something else at the end of the restore, and homebutler could not restart it (%v). Restart it, so that it uses the restored data", ran[0].Name, err)
-		}
-	}
+	r.stopLateStrays()
 	r.stopped = append(r.stopped, r.inherited...)
 	failed := r.startAgain()
 	if r.unsettled != "" {
@@ -636,11 +662,14 @@ func (r *restorer) finish() (*RestoreResult, error) {
 			r.warn("the archive also holds %s in %s, which an earlier restore had put there. It is not the app's data and was not restored; it is still in the archive", strings.Join(c.leftOut, ", "), t.name())
 		}
 		if b, ok := t.(*bindTarget); ok && b.inPlace && b.keptPath != "" {
-			r.warn("%s could not be renamed, so the data that was replaced is in a hidden folder inside it. The app can see it and the next backup includes it until you delete it", b.path)
+			r.warn("%s could not be renamed, so the data that was replaced is in a hidden folder inside it. The app can see it until you delete it", b.path)
 		}
 		for _, k := range t.kept() {
-			r.result.Kept = append(r.result.Kept, KeptData{Target: t.name(), Path: k.path, Volume: k.volume, Earlier: k.earlier})
+			r.result.Kept = append(r.result.Kept, KeptData{Target: t.name(), Path: k.path, Volume: k.volume, Earlier: k.earlier, remove: k.remove})
 		}
+	}
+	if r.opts.NoKeep && r.unsure && r.keptSentence() != "" {
+		r.warn("the data that was replaced was kept although --no-keep was given, because a container may still be using it")
 	}
 	switch {
 	case len(r.result.Restored) == 0:
@@ -659,6 +688,23 @@ func (r *restorer) finish() (*RestoreResult, error) {
 		err = fmt.Errorf("%w, but the restore had already finished: the data was restored%s", ErrInterrupted, r.keptSentence())
 	}
 	return &r.result, err
+}
+
+// stopLateStrays stops what came up once everything was in place, to be started
+// again with the rest. It finds the new data there, but may have been given its
+// folders a moment before that.
+func (r *restorer) stopLateStrays() {
+	if !r.watched || r.unsure {
+		return
+	}
+	ran, err := r.stopStrays()
+	if err == nil {
+		return
+	}
+	r.unsure = true
+	if len(ran) > 0 {
+		r.warn("container %s was started by something else at the end of the restore, and homebutler could not restart it (%v). Restart it, so that it uses the restored data", ran[0].Name, err)
+	}
 }
 
 func (r *restorer) keptSentence() string {

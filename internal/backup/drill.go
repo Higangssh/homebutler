@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -49,6 +50,15 @@ type DrillReport struct {
 	Failed  int           `json:"failed"`
 }
 
+// CheckDrillable is the refusal RunDrill answers with for an app it does not
+// know how to test, for a caller that has to know before it starts one.
+func CheckDrillable(appName string) error {
+	if _, ok := HealthChecks[appName]; !ok {
+		return fmt.Errorf("no health check defined for %q", appName)
+	}
+	return nil
+}
+
 // RunDrill executes a backup drill for a single app.
 // Returns (nil, error) if the drill cannot start at all.
 // Returns (*DrillResult, nil) once the drill runs — check result.Passed.
@@ -78,10 +88,10 @@ func drillFolder(opts DrillOptions) string {
 func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error) {
 	start := time.Now()
 
-	hc, ok := HealthChecks[appName]
-	if !ok {
-		return nil, fmt.Errorf("no health check defined for %q", appName)
+	if err := CheckDrillable(appName); err != nil {
+		return nil, err
 	}
+	hc := HealthChecks[appName]
 
 	archivePath, err := locateBackup(opts)
 	if err != nil {
@@ -293,7 +303,7 @@ func findLatestBackup(backupDir string) (string, error) {
 
 	var archives []string
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".tar.gz") {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), archiveSuffix) {
 			archives = append(archives, e.Name())
 		}
 	}
@@ -304,6 +314,15 @@ func findLatestBackup(backupDir string) (string, error) {
 
 	// Timestamped names (backup_2026-04-04_1630.tar.gz) sort lexically
 	sort.Strings(archives)
+	for i := len(archives) - 1; i >= 0; i-- {
+		latest := filepath.Join(backupDir, archives[i])
+		if archiveStateOf(latest) != archiveCut {
+			return latest, nil
+		}
+		fmt.Fprintf(os.Stderr, "warning: skipping %s: it was cut short and cannot be restored\n", latest)
+	}
+	// None of them is whole. The newest is the one whose failure to read says
+	// so best.
 	return filepath.Join(backupDir, archives[len(archives)-1]), nil
 }
 
@@ -418,13 +437,24 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 
 	var volumeArgs []string
 	for _, m := range svc.Mounts {
-		safeName := sanitizeName(m.Name)
-		mountPoint := filepath.Join(iso.mountDir, safeName)
+		// A socket or a device is not in the archive because it is not data. A
+		// folder in its place would be a second thing for the app to trip on.
+		if m.LeftOut != "" {
+			continue
+		}
+		archivePath := mountArchivePath(m, volDir)
+		mountPoint := filepath.Join(iso.mountDir, payloadStem(archivePath))
+		if m.Type == typeFile {
+			if err := unpackFile(context.Background(), archivePath, mountPoint, nil, nil); err != nil {
+				return fmt.Errorf("failed to extract file %s: %w", m.Name, err)
+			}
+			volumeArgs = append(volumeArgs, "-v", mountPoint+":"+m.Destination)
+			continue
+		}
 		if err := os.MkdirAll(mountPoint, 0o755); err != nil {
 			return fmt.Errorf("failed to create mount point: %w", err)
 		}
 
-		archivePath := mountArchivePath(m.Name, volDir)
 		if _, err := os.Stat(archivePath); err == nil {
 			if err := extractTarGz(archivePath, mountPoint); err != nil {
 				return fmt.Errorf("failed to extract volume %s: %w", m.Name, err)

@@ -88,6 +88,12 @@ func output(data any, jsonOut bool) error {
 			}
 			fmt.Printf("  %d kept, %s total.\n", p.Kept, backup.FormatSize(p.KeptSum))
 		}
+		if p := v.Pruned; p != nil && len(p.Incomplete) > 0 {
+			fmt.Printf("\n⚠️  %d archive(s) were cut short and cannot be restored. Retention does not count them; they are safe to delete:\n", len(p.Incomplete))
+			for _, name := range p.Incomplete {
+				fmt.Printf("    %s\n", name)
+			}
+		}
 		// Named individually, for the same reason the removed backups are.
 		// What an archive does not contain is the thing somebody restoring
 		// from it most needs to have been told, and the archive is where they
@@ -97,6 +103,20 @@ func output(data any, jsonOut bool) error {
 			for _, name := range v.Skipped {
 				fmt.Printf("    %s\n", name)
 			}
+		}
+		// Nobody asked for these to be missing, so each says why it is.
+		if len(v.LeftOut) > 0 {
+			fmt.Printf("\n⚠️  Not in the archive (%d), recorded in it:\n", len(v.LeftOut))
+			for _, l := range v.LeftOut {
+				of := "service " + l.Service
+				if l.Service == "" {
+					of = "project " + l.Project
+				}
+				fmt.Printf("    %s (%s, %s)\n      → %s\n", l.Target, l.Type, of, l.Reason)
+			}
+		}
+		if len(v.LeftoverFolders) > 0 {
+			fmt.Printf("\n  Left by an interrupted backup of an earlier version, unless you unpacked them yourself; safe to delete: %s\n", strings.Join(v.LeftoverFolders, ", "))
 		}
 		// A misspelled path backs up the terabytes it was meant to avoid, and
 		// the archive size is the only other place that shows up.
@@ -118,7 +138,11 @@ func output(data any, jsonOut bool) error {
 		} else {
 			fmt.Printf("%-40s %-10s %s\n", "NAME", "SIZE", "CREATED")
 			for _, e := range v {
-				fmt.Printf("%-40s %-10s %s\n", e.Name, e.Size, e.CreatedAt)
+				note := ""
+				if e.Incomplete {
+					note = "  incomplete: cut short, cannot be restored"
+				}
+				fmt.Printf("%-40s %-10s %s%s\n", e.Name, e.Size, e.CreatedAt, note)
 			}
 		}
 	default:

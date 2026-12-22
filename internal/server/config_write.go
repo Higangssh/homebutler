@@ -373,7 +373,10 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusBadRequest, "no notification channel is configured yet")
 		return
 	}
-	writeJSON(w, notifyTestResponse{Results: alerts.TestNotify(&cfg.Notify, alerts.TestEvent())})
+	done := begin("notify_test", nil)
+	results := alerts.TestNotify(&cfg.Notify, alerts.TestEvent())
+	done(notify.AllSent(results))
+	writeJSON(w, notifyTestResponse{Results: results})
 }
 
 type serversRequest struct {

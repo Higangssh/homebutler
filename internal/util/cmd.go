@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,24 +20,80 @@ func RunCmd(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// RunCmdTimeout is RunCmd with a deadline. A command still running when it
-// passes is killed and reported as not having finished.
+// CmdOutput is what a command printed, by stream and as it came. The streams
+// are kept apart because docker prints warnings on stderr beside the JSON or
+// the IDs on stdout, and read together a warning is taken for one of them.
+type CmdOutput struct {
+	Stdout   string
+	Stderr   string
+	Combined string
+}
+
+// RunCmdContext runs a command with a deadline, until ctx is done. A command
+// still running when either passes is killed and reported as not having
+// finished.
 //
 // It is for work that holds something while it runs — a backup holds the
 // backup folder's lock — where a docker call that never returns would hold
 // it until the process is restarted. WaitDelay is set because killing the
 // command is not enough on its own: a child it started can keep the output
 // pipe open, and the wait would go on for as long as that child does.
-func RunCmdTimeout(timeout time.Duration, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func RunCmdContext(ctx context.Context, timeout time.Duration, name string, args ...string) (CmdOutput, error) {
+	return runCmdContext(ctx, timeout, nil, false, name, args)
+}
+
+// RunCmdApart is RunCmdContext for a command that puts something right, or must
+// not be cut off by anything but ctx. It runs in a process group of its own:
+// Ctrl-C and a closing terminal signal everything in the foreground group, and
+// a `docker start` that brings an app back must not die of the signal that made
+// it necessary. stdin may be nil.
+func RunCmdApart(ctx context.Context, timeout time.Duration, stdin io.Reader, name string, args ...string) (CmdOutput, error) {
+	return runCmdContext(ctx, timeout, stdin, true, name, args)
+}
+
+func runCmdContext(ctx context.Context, timeout time.Duration, stdin io.Reader, apart bool, name string, args []string) (CmdOutput, error) {
+	timed, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(timed, name, args...)
+	if apart {
+		ownProcessGroup(cmd)
+	}
+	cmd.Stdin = stdin
 	cmd.WaitDelay = 10 * time.Second
-	out, err := cmd.CombinedOutput()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	var stdout, stderr strings.Builder
+	both := &lockedBuilder{}
+	cmd.Stdout = io.MultiWriter(&stdout, both)
+	cmd.Stderr = io.MultiWriter(&stderr, both)
+	err := cmd.Run()
+	switch {
+	case ctx.Err() != nil:
+		err = fmt.Errorf("%s %s was stopped before it finished: %w", name, firstArg(args), ctx.Err())
+	case errors.Is(timed.Err(), context.DeadlineExceeded):
 		err = fmt.Errorf("%s %s did not finish within %s and was stopped", name, firstArg(args), timeout)
 	}
-	return strings.TrimSpace(string(out)), err
+	return CmdOutput{
+		Stdout:   strings.TrimSpace(stdout.String()),
+		Stderr:   strings.TrimSpace(stderr.String()),
+		Combined: strings.TrimSpace(both.String()),
+	}, err
+}
+
+// lockedBuilder takes both streams, which are copied by a goroutine each.
+type lockedBuilder struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuilder) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuilder) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func firstArg(args []string) string {

@@ -4,13 +4,8 @@ package backup
 
 import (
 	"os"
-	"os/exec"
 	"syscall"
 )
-
-func ownProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-}
 
 // ownerOf is the uid that owns a file.
 func ownerOf(info os.FileInfo) (int, bool) {

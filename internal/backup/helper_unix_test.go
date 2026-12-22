@@ -115,13 +115,19 @@ func TestLeftoverHelpersOfThisFolderAreRemoved(t *testing.T) {
 	d.leftovers = strings.Join([]string{
 		"dead|0|/bk", "alive|" + live + "|/bk", "elsewhere|0|/other", "same-pid|" + strconv.Itoa(os.Getpid()) + "|/bk",
 	}, "\n")
-	if err := j.removeLeftoverHelpers(); err != nil {
+	if err := j.removeLeftoverHelpers(""); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(d.called("rm"), ","); got != "rm -f dead,rm -f same-pid" {
 		t.Errorf("removed %q", got)
 	}
-	if ps := d.called("ps"); len(ps) != 1 || !strings.Contains(ps[0], "label="+helperLabel) {
+	// A backup clears away its own only: one of a restore may be in the middle
+	// of a swap, which it finishes by itself.
+	if err := j.removeLeftoverHelpers("backup"); err != nil {
+		t.Fatal(err)
+	}
+	ps := d.called("ps")
+	if len(ps) != 2 || !strings.Contains(ps[0], "label="+helperLabel+" ") || !strings.Contains(ps[1], "label="+helperLabel+"=backup ") {
 		t.Errorf("listed with %q: only labelled containers may be looked at", ps)
 	}
 }
@@ -134,7 +140,7 @@ func TestDockerErrorsCarryTheReason(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	_, err := runDocker(context.Background(), nil, "run")
-	if err == nil || err.Error() != "docker: no space left on device (exit status 125)" {
+	if err == nil || err.Error() != "exit status 125: docker: no space left on device" {
 		t.Errorf("err = %v", err)
 	}
 	var exit *exec.ExitError

@@ -15,6 +15,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/inventory"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/network"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/proxmox"
@@ -230,6 +231,8 @@ func (s *Server) executeDemoTool(name string, args map[string]any) (any, error) 
 			{"timestamp": "2026-04-29T22:08:10Z", "rule": "memory", "metric": "memory", "details": "Memory at 93%", "action_taken": "none", "action_result": "recovered on its own"},
 			{"timestamp": "2026-04-28T06:41:55Z", "rule": "container", "metric": "container", "details": "plex exited (137)", "action_taken": "restart", "action_result": "resolved"},
 		}), nil
+	case "actions_history":
+		return demoActions(intArg(args, "limit", ledger.DefaultLimit)), nil
 	case "watch_list":
 		// Mirrors demoWatchHistory's targets, and carries a systemd entry with
 		// no last_checked: watch check cannot inspect those, so a caller that
@@ -844,6 +847,26 @@ func demoLines(args map[string]any) string {
 		return v
 	}
 	return "100"
+}
+
+// demoActions is a fixed ledger. Demo mode records nothing, so what a demo
+// call "did" is not added to it.
+func demoActions(limit int) ledger.History {
+	at := func(s string) time.Time {
+		t, _ := time.Parse(time.RFC3339, s)
+		return t
+	}
+	ended := func(s string) *time.Time { t := at(s); return &t }
+	all := []ledger.Record{
+		{ID: "5d1f0c7a9be24e63", StartedAt: at("2026-04-30T11:58:40Z"), EndedAt: ended("2026-04-30T11:58:44Z"), Tool: "docker_restart", Target: "nextcloud", Args: map[string]string{"name": "nextcloud"}, Via: ledger.ViaMCP, ClaimedClient: "claude-code 2.1.0", Result: ledger.ResultOK},
+		{ID: "a07be3319c5d4f12", StartedAt: at("2026-04-30T03:00:01Z"), EndedAt: ended("2026-04-30T03:02:17Z"), Tool: "backup_create", Via: ledger.ViaCLI, Result: ledger.ResultOK},
+		{ID: "c4e81d22f06a4b9e", StartedAt: at("2026-04-28T06:41:55Z"), EndedAt: ended("2026-04-28T06:41:59Z"), Tool: "docker_restart", Target: "plex", Args: map[string]string{"name": "plex"}, Via: ledger.ViaRule, Rule: "container", Result: ledger.ResultOK},
+	}
+	h := ledger.History{Actions: all, Total: len(all)}
+	if limit > 0 && limit < len(all) {
+		h.Actions = all[:limit]
+	}
+	return h
 }
 
 // demoReport answers with report.Report rather than a map, because the thing

@@ -10,13 +10,10 @@ import (
 	"time"
 )
 
-// restoreTarget is one place a restore replaces: a Docker volume or a host
-// folder. The steps are run for every target of a restore before the next one
+// restoreTarget is one place a restore replaces: a Docker volume, a host folder
+// or a single host file. The steps are run for every target of a restore before the next one
 // begins, so nothing changes anywhere until everything has been unpacked, and
 // each step before swap can be given up without the old data noticing.
-//
-// A mount whose payload is a single file fits the same steps: stage it beside
-// its target, and swap it in by rename.
 type restoreTarget interface {
 	// name is what messages call it: the volume's name or the host path.
 	name() string
@@ -34,7 +31,11 @@ type restoreTarget interface {
 	swap(j *job) error
 	// undo takes a finished or half-finished swap back.
 	undo(j *job) error
-	// finish removes what is only needed until every swap has succeeded.
+	// spareOld makes finish leave the old data in place and named, although
+	// --no-keep was given.
+	spareOld()
+	// finish removes what is only needed until every swap has succeeded, and
+	// with --no-keep the old data.
 	finish(j *job) error
 	// discard removes what stage and keep left, after undo or instead of swap.
 	discard(j *job) error
@@ -73,6 +74,8 @@ type keptCopy struct {
 	path    string
 	volume  string
 	earlier bool
+	// remove deletes it, for one that lies where rm cannot reach.
+	remove string
 }
 
 // Names of what a restore leaves on disk. The staging name is hidden and
@@ -87,7 +90,7 @@ const (
 	keptUnfinished = ".homebutler-incomplete"
 )
 
-// bindTarget is a folder on the host.
+// bindTarget is a folder on the host, or one file.
 //
 // The usual swap is two renames in the parent folder: the old folder gets a
 // name that says what it is, the staged one gets its place. That is as good as
@@ -98,11 +101,15 @@ const (
 // write to, cannot be renamed. Its contents are swapped instead, entry by
 // entry, and the old ones stay in a hidden folder inside the target, which is
 // the only place sure to be on the same filesystem. The result says so,
-// because the app and the next backup will both see that folder.
+// because the app will see that folder.
+//
+// A file is swapped by the same two renames, and has no inside to fall back on:
+// one that cannot be renamed is refused before anything changes.
 type bindTarget struct {
 	claimList
 	path    string // resolved; no part of it is a symlink
 	payload string
+	file    bool // the payload is one file, and so is the target
 	noKeep  bool
 	nested  []nestedPayload
 	asRoot  func(op string, cause error) error
@@ -111,7 +118,7 @@ type bindTarget struct {
 	inPlace     bool
 	mountPoint  bool
 	madeParent  string // topmost folder created to hold the target
-	stageDir    string // the new folder; when inPlace, the folder that holds it
+	stageDir    string // the new folder; for a file or when inPlace, what holds it
 	keptPath    string
 	keptDone    bool // the old folder has been renamed to keptPath
 	placed      bool // the staged folder has been renamed to path
@@ -126,15 +133,18 @@ type bindTarget struct {
 type nestedPayload struct {
 	rel     string
 	payload string
+	file    bool
 	claim   claim
 }
 
 func (b *bindTarget) name() string { return b.path }
 func (b *bindTarget) place() place { return place{paths: []string{b.path}} }
 
-// newRoot is the staged folder that takes the target's place.
+func (b *bindTarget) spareOld() { b.noKeep = false }
+
+// newRoot is the staged folder or file that takes the target's place.
 func (b *bindTarget) newRoot() string {
-	if b.inPlace {
+	if b.inPlace || b.file {
 		return filepath.Join(b.stageDir, "new")
 	}
 	return b.stageDir
@@ -160,6 +170,11 @@ func (b *bindTarget) prepare(j *job) error {
 		return b.asRoot("cannot read "+b.path, err)
 	}
 
+	if b.existed && b.file && !info.Mode().IsRegular() {
+		// Docker makes a folder of this name when it starts a container and
+		// the file is missing. Whatever it is, it is not what was backed up.
+		return fmt.Errorf("%s was a file when it was backed up and is not one now; move it away and restore again", b.path)
+	}
 	if b.existed {
 		for _, m := range mountPoints() {
 			if m == b.path {
@@ -170,8 +185,13 @@ func (b *bindTarget) prepare(j *job) error {
 				return fmt.Errorf("%s has another filesystem mounted inside it, at %s; restore replaces the whole folder, so unmount that first", b.path, m)
 			}
 		}
-		if up, err := os.Stat(parent); err == nil && !sameFilesystem(info, up) {
+		// Not for a file: an overlay filesystem may report another device for
+		// a file than for the folder it is in.
+		if up, err := os.Stat(parent); err == nil && !b.file && !sameFilesystem(info, up) {
 			b.mountPoint = true
+		}
+		if b.mountPoint && b.file {
+			return fmt.Errorf("%s is a mount point itself, so it cannot be replaced from here; mount the folder it is in instead, or restore on the host", b.path)
 		}
 		if b.mountPoint && !info.IsDir() {
 			return fmt.Errorf("%s is a mount point but not a folder, and the archive holds a folder", b.path)
@@ -179,7 +199,11 @@ func (b *bindTarget) prepare(j *job) error {
 		if uid, foreign := foreignOwner(b.path); foreign {
 			// Renaming would go through, and the app would then find files
 			// it does not own: Postgres refuses to start on them.
-			return b.asRoot(fmt.Sprintf("%s holds files of another user (uid %d), and only root can give the restored files back to them", b.path, uid), nil)
+			what := "holds files of"
+			if b.file {
+				what = "belongs to"
+			}
+			return b.asRoot(fmt.Sprintf("%s %s another user (uid %d), and only root can give the restored files back to them", b.path, what, uid), nil)
 		}
 	} else if err := b.makeParent(parent); err != nil {
 		return err
@@ -282,6 +306,16 @@ func (b *bindTarget) keptBefore() []string {
 
 func (b *bindTarget) stage(j *job) error {
 	root := b.newRoot()
+	if b.file {
+		if err := b.unpackFile(j, b.payload, root, b.path); err != nil {
+			return err
+		}
+		for _, n := range b.nested {
+			b.refuse(n.claim, fmt.Sprintf("bind target %s lies inside %s, which is a file in this archive", n.claim.target, b.path))
+		}
+		flushFilesystem(root)
+		return nil
+	}
 	if b.inPlace {
 		if err := os.Mkdir(root, 0o700); err != nil {
 			return err
@@ -293,22 +327,48 @@ func (b *bindTarget) stage(j *job) error {
 	for _, n := range b.nested {
 		dest, reason := stagedPlace(root, n.rel)
 		if reason != "" {
-			b.refused = append(b.refused, RefusedMount{
-				Service: n.claim.service, Type: n.claim.typ, Target: n.claim.target,
-				Reason: fmt.Sprintf("bind target %s %s, which is outside every permitted root", n.claim.target, reason),
-			})
+			b.refuse(n.claim, fmt.Sprintf("bind target %s %s, which is outside every permitted root", n.claim.target, reason))
 			continue
 		}
 		if err := removeTree(dest); err != nil {
 			return err
 		}
-		if err := b.unpack(j, n.payload, dest, filepath.Join(b.path, n.rel)); err != nil {
+		live := filepath.Join(b.path, n.rel)
+		if n.file {
+			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+				return err
+			}
+			if err := b.unpackFile(j, n.payload, dest, live); err != nil {
+				return err
+			}
+		} else if err := b.unpack(j, n.payload, dest, live); err != nil {
 			return err
 		}
 		b.restored = append(b.restored, n.claim)
 	}
 	flushFilesystem(root)
 	return nil
+}
+
+func (b *bindTarget) refuse(c claim, reason string) {
+	b.refused = append(b.refused, RefusedMount{Service: c.service, Type: c.typ, Target: c.target, Reason: reason})
+}
+
+// unpackFile puts one file in dest, standing in for the file live.
+func (b *bindTarget) unpackFile(j *job, payload, dest, live string) error {
+	return unpackFile(j.ctx, payload, dest, func() {
+		if info, err := os.Lstat(live); err == nil && info.Mode().IsRegular() {
+			copyXattrs(live, dest)
+		}
+	}, b.loseOwner)
+}
+
+// loseOwner notes a user the archive gives files to and this one cannot. Root's
+// files are left out for the reason foreignOwner does.
+func (b *bindTarget) loseOwner(uid int) {
+	if uid != 0 {
+		b.lostOwner = uid
+	}
 }
 
 // unpack puts one payload in dest, standing in for the folder live.
@@ -324,12 +384,7 @@ func (b *bindTarget) unpack(j *job, payload, dest, live string) error {
 	hasRoot, err := extractTree(j.ctx, payload, dest, extractOptions{
 		asOriginal: true,
 		leaveOut:   b.leaveOut,
-		lostOwner: func(uid int) {
-			// Root's files are left out for the reason foreignOwner does.
-			if uid != 0 {
-				b.lostOwner = uid
-			}
-		},
+		lostOwner:  b.loseOwner,
 		dirMade: func(rel, path string) {
 			if !known {
 				return
@@ -440,6 +495,9 @@ func (b *bindTarget) swap(j *job) error {
 		}
 		return b.swapInside(stamp)
 	}
+	if b.existed && b.file && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s was replaced while the restore ran", b.path)
+	}
 	if b.existed {
 		kept, err := unusedName(b.path + keptInfix + stamp)
 		if err != nil {
@@ -450,8 +508,8 @@ func (b *bindTarget) swap(j *job) error {
 		}
 		b.keptPath, b.keptDone = kept, true
 	}
-	if err := os.Rename(b.stageDir, b.path); err != nil {
-		return b.asRoot("cannot put the restored folder at "+b.path, err)
+	if err := os.Rename(b.newRoot(), b.path); err != nil {
+		return b.asRoot("cannot put the restored data at "+b.path, err)
 	}
 	b.placed = true
 	return nil
@@ -517,7 +575,7 @@ func (b *bindTarget) undo(*job) error {
 		return nil
 	}
 	if b.placed {
-		if err := os.Rename(b.path, b.stageDir); err != nil {
+		if err := os.Rename(b.path, b.newRoot()); err != nil {
 			return err
 		}
 		b.placed = false
@@ -543,6 +601,9 @@ func (b *bindTarget) finish(*job) error {
 				return strings.HasPrefix(p, b.path+string(filepath.Separator))
 			})
 		}
+	}
+	if b.file {
+		return removeTree(b.stageDir)
 	}
 	if !b.inPlace {
 		return nil

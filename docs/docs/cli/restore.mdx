@@ -11,7 +11,7 @@ Restores the volumes and bind mounts from a backup archive.
 homebutler restore <archive> [flags]
 ```
 
-Each mount is replaced by what the archive holds. Containers that use it are stopped for the swap and started again, and the data that was there is kept in a volume or folder the output names. `--no-keep` deletes it instead.
+Each mount is replaced by what the archive holds. Containers that use it are stopped for the swap and started again, and the data that was there is kept in a volume, folder or file the output names. `--no-keep` deletes it instead, unless a container that may still use it could not be stopped. A mount the archive does not hold is left as it is and not counted.
 
 Bind mounts are restored only to host paths that you list with `--allow-bind`, because the paths come from the archive. The data folders of apps you installed with [`homebutler install`](/cli/install) need no flag. A mount that is refused is reported. The command exits `0` when at least one mount was restored, and non-zero when every mount was refused or when the restore failed.
 

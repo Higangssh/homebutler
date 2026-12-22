@@ -41,9 +41,13 @@ func (r RetentionConfig) IsZero() bool {
 // PruneResult describes what a prune removed.
 type PruneResult struct {
 	Removed []string `json:"removed,omitempty"`
-	Freed   int64    `json:"freed_bytes,omitempty"`
-	Kept    int      `json:"kept"`
-	KeptSum int64    `json:"kept_bytes"`
+	// Incomplete names archives that were cut short and are still in the
+	// folder. They are not counted against the limits, so a broken archive
+	// never takes the place of one that can be restored.
+	Incomplete []string `json:"incomplete,omitempty"`
+	Freed      int64    `json:"freed_bytes,omitempty"`
+	Kept       int      `json:"kept"`
+	KeptSum    int64    `json:"kept_bytes"`
 }
 
 // ParseByteSize reads a size written the way an operator writes one.
@@ -155,6 +159,10 @@ func DirUsage(dir string) (count int, total int64, err error) {
 // it exceeds MaxBytes by itself. A limit that empties the directory has
 // misunderstood what it was asked to bound, and the operator is left with
 // nothing to restore from.
+//
+// Neither is an archive given up for one that cannot be read. The limits count
+// whole archives only, and one that was cut short stays, reported, until a
+// whole one newer than it has to go.
 func Prune(dir string, cfg RetentionConfig) (*PruneResult, error) {
 	maxBytes, err := ParseByteSize(cfg.MaxBytes)
 	if err != nil {
@@ -170,28 +178,25 @@ func Prune(dir string, cfg RetentionConfig) (*PruneResult, error) {
 		return result, nil
 	}
 
-	// Newest first, so the walk keeps what it should and everything after the
-	// point a limit is reached is what goes.
-	keepUntil := len(files)
-	if cfg.MaxArchives > 0 && cfg.MaxArchives < keepUntil {
-		keepUntil = cfg.MaxArchives
+	states := make([]archiveState, len(files))
+	for i, f := range files {
+		states[i] = archiveStateOf(f.path)
 	}
-	if maxBytes > 0 {
-		var running int64
-		for i := 0; i < keepUntil; i++ {
-			running += files[i].size
-			if running > maxBytes {
-				// The newest archive is kept even when it alone is over.
-				keepUntil = i
-				if keepUntil == 0 {
-					keepUntil = 1
-				}
-				break
-			}
+	keepUntil := keepBoundary(files, states, cfg.MaxArchives, maxBytes)
+	// Something is about to go, on the strength of what stays. An archive that
+	// only looks whole and has a folder of its own name beside it is what an
+	// interrupted backup of 1.14.1 or earlier left, so that one is read to the
+	// end first. Others are not: seven 50 GB archives, every night.
+	for i := 0; i < keepUntil && keepUntil < len(files); i++ {
+		if states[i] != archiveLooksWhole || !hasWorkFolder(files[i].path) {
+			continue
 		}
-	}
-	if keepUntil < 1 {
-		keepUntil = 1
+		if readsThrough(files[i].path) {
+			states[i] = archiveWhole
+			continue
+		}
+		states[i] = archiveCut
+		keepUntil = keepBoundary(files, states, cfg.MaxArchives, maxBytes)
 	}
 
 	for _, f := range files[keepUntil:] {
@@ -201,9 +206,38 @@ func Prune(dir string, cfg RetentionConfig) (*PruneResult, error) {
 		result.Removed = append(result.Removed, f.name)
 		result.Freed += f.size
 	}
-	for _, f := range files[:keepUntil] {
+	for i, f := range files[:keepUntil] {
 		result.KeptSum += f.size
+		if states[i] == archiveCut {
+			result.Incomplete = append(result.Incomplete, f.name)
+		}
 	}
 	result.Kept = keepUntil
 	return result, nil
+}
+
+// keepBoundary is how many of files, newest first, stay: everything up to the
+// last whole archive the limits have room for. Archives that are not known to
+// be whole take no room.
+func keepBoundary(files []archiveFile, states []archiveState, maxArchives int, maxBytes int64) int {
+	whole := 0
+	var running int64
+	for i, f := range files {
+		if states[i] != archiveWhole && states[i] != archiveLooksWhole {
+			continue
+		}
+		running += f.size
+		// The newest whole one is kept even when it alone is over.
+		if whole > 0 && ((maxArchives > 0 && whole >= maxArchives) || (maxBytes > 0 && running > maxBytes)) {
+			return i
+		}
+		whole++
+	}
+	return len(files)
+}
+
+// hasWorkFolder reports a folder of the archive's own name beside it.
+func hasWorkFolder(archivePath string) bool {
+	info, err := os.Stat(strings.TrimSuffix(archivePath, archiveSuffix))
+	return err == nil && info.IsDir()
 }

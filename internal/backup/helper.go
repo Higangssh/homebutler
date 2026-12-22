@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -53,6 +51,14 @@ var running sync.WaitGroup
 // stopRequested is set once a signal has interrupted a job here.
 var stopRequested atomic.Bool
 
+// KeepAlive makes WaitIdle wait for the caller too, until it calls done. It is
+// for whoever still has something to do when a job has returned, such as writing
+// down how it ended.
+func KeepAlive() (done func()) {
+	running.Add(1)
+	return sync.OnceFunc(running.Done)
+}
+
 // WaitIdle returns once no job of this process is running. A process that is
 // about to exit calls it, because the exit would otherwise cut off a job that
 // is starting containers again after the same signal. The dashboard is the
@@ -69,7 +75,7 @@ type job struct {
 	// ctx ends when a signal arrives. Work that can be abandoned uses it;
 	// work that puts things back does not.
 	ctx context.Context
-	// what names the job on its helpers: "restore".
+	// what names the job on its helpers: "backup" or "restore".
 	what string
 	// folder is the backup folder whose lock the job holds.
 	folder string
@@ -80,13 +86,19 @@ type job struct {
 	end     func()
 }
 
-// startJob begins a job. The caller holds the folder's lock and calls end when
-// everything has been put back or finished.
-func startJob(what, folder string) *job {
+// newJob is a job that ends when ctx does, for a caller that decides itself
+// what a signal means. The caller holds the folder's lock.
+func newJob(ctx context.Context, what, folder string) *job {
 	if abs, err := filepath.Abs(folder); err == nil {
 		folder = abs
 	}
-	running.Add(1)
+	return &job{ctx: ctx, what: what, folder: folder, id: strconv.Itoa(os.Getpid()) + "-" + randomHex(4), end: func() {}}
+}
+
+// startJob begins a job that a signal stops. The caller holds the folder's lock
+// and calls end when everything has been put back or finished.
+func startJob(what, folder string) *job {
+	release := KeepAlive()
 	ctx, cancel := context.WithCancel(context.Background())
 
 	// A signal the process was started ignoring stays ignored: that is what
@@ -117,22 +129,15 @@ func startJob(what, folder string) *job {
 		}
 	}()
 
-	var once sync.Once
-	return &job{
-		ctx:    ctx,
-		what:   what,
-		folder: folder,
-		id:     strconv.Itoa(os.Getpid()) + "-" + randomHex(4),
-		end: func() {
-			once.Do(func() {
-				close(done)
-				signal.Stop(ch)
-				signal.Stop(pipe)
-				cancel()
-				running.Done()
-			})
-		},
-	}
+	j := newJob(ctx, what, folder)
+	j.end = sync.OnceFunc(func() {
+		close(done)
+		signal.Stop(ch)
+		signal.Stop(pipe)
+		cancel()
+		release()
+	})
+	return j
 }
 
 func (j *job) interrupted() bool { return j.ctx.Err() != nil }
@@ -150,66 +155,6 @@ func ownerRuns(id string) bool {
 	pid, _, _ := strings.Cut(id, "-")
 	n, err := strconv.Atoi(pid)
 	return err == nil && n != os.Getpid() && util.ProcessAlive(n)
-}
-
-// execDocker is runDocker, in a variable so that a test never reaches a real
-// daemon.
-var execDocker = runDocker
-
-// runDocker runs one docker command and returns its stdout.
-//
-// The command runs in a process group of its own. Ctrl-C goes to everything in
-// the terminal's foreground group, and a `docker start` that is putting an app
-// back must not die of the signal that made it necessary.
-func runDocker(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
-	util.EnsureDockerHost()
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	ownProcessGroup(cmd)
-	cmd.WaitDelay = 10 * time.Second
-	cmd.Stdin = stdin
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	switch {
-	case err == nil:
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		err = fmt.Errorf("docker %s did not finish within %s and was stopped", args[0], commandTimeout)
-	case errors.Is(ctx.Err(), context.Canceled):
-		err = ctx.Err()
-	default:
-		if line := lastLine(stderr.String()); line != "" {
-			err = &commandError{line: line, cause: err}
-		}
-	}
-	return strings.TrimSpace(stdout.String()), err
-}
-
-// commandError is a failed command, worded by its own last line of output:
-// "exit status 1" on its own tells nobody that the disk is full.
-type commandError struct {
-	line  string
-	cause error
-}
-
-func (e *commandError) Error() string { return fmt.Sprintf("%s (%v)", e.line, e.cause) }
-func (e *commandError) Unwrap() error { return e.cause }
-
-// lastLine is the last line of output that says something. docker ends an error
-// with a pointer to its own help, and a failed start with the container's ID,
-// and the reason is in the line before.
-func lastLine(out string) string {
-	lines := strings.Split(out, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
-		if line == "" || strings.HasPrefix(line, "Run 'docker ") || strings.HasPrefix(line, "See 'docker ") ||
-			(i > 0 && strings.HasPrefix(line, "failed to start containers:")) {
-			continue
-		}
-		return line
-	}
-	return ""
 }
 
 // docker runs a command that is not given up on a signal.
@@ -284,18 +229,34 @@ func (j *job) helper(h helperRun) (string, error) {
 		// The client is gone; the container need not be. It is stopped by the
 		// daemon only, so ask the daemon.
 		if rmErr := j.removeHelper(name); rmErr != nil {
-			err = fmt.Errorf("%w; the helper container %s could not be removed: %v", err, name, rmErr)
+			left := fmt.Sprintf("the helper container %s could not be removed: %v", name, rmErr)
+			err = fmt.Errorf("%w; %s", err, left)
+			if j.interrupted() {
+				// What the job then returns says that it was interrupted, and
+				// not why each step ended.
+				fmt.Fprintln(os.Stderr, "warning: "+left)
+			}
 		}
 	}
 	return out, err
+}
+
+// cleanupTimeout bounds each docker call that clears a helper away. They run
+// when something has already gone wrong, so they must not hang on it.
+const cleanupTimeout = 30 * time.Second
+
+func cleanupDocker(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	return execDocker(ctx, nil, args...)
 }
 
 // removeHelper removes a helper container and waits until it is gone.
 func (j *job) removeHelper(name string) error {
 	var err error
 	for range 25 {
-		if _, err = j.docker("rm", "-f", name); err == nil {
-			return nil
+		if _, err = cleanupDocker("rm", "-f", name); err == nil || errors.Is(err, context.DeadlineExceeded) {
+			return err
 		}
 		if strings.Contains(strings.ToLower(err.Error()), "no such container") {
 			return nil
@@ -307,11 +268,16 @@ func (j *job) removeHelper(name string) error {
 }
 
 // removeLeftoverHelpers removes the helpers of an earlier run on this folder
-// that was killed. The folder's lock is held, so a helper that names the same
-// folder belongs to nobody any more. The pid is checked as well, for a folder
-// the lock could not be taken in.
-func (j *job) removeLeftoverHelpers() error {
-	out, err := j.docker("ps", "-a", "--no-trunc", "--filter", "label="+helperLabel,
+// that was killed: those of the job named by what, or of any when it is empty.
+// The folder's lock is held, so a helper that names the same folder belongs to
+// nobody any more. The pid is checked as well, for a folder the lock could not
+// be taken in.
+func (j *job) removeLeftoverHelpers(what string) error {
+	label := "label=" + helperLabel
+	if what != "" {
+		label += "=" + what
+	}
+	out, err := cleanupDocker("ps", "-a", "--no-trunc", "--filter", label,
 		"--format", `{{.Names}}|{{.Label "`+helperPidLabel+`"}}|{{.Label "`+helperFolderLabel+`"}}`)
 	if err != nil {
 		return err

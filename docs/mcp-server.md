@@ -262,6 +262,7 @@ the ceiling is refused by this server whatever the client does with its hints.
 | `open_ports`             | Open ports with process info                                                                                           |
 | `network_scan`           | Discover LAN devices                                                                                                   |
 | `alerts`                 | Resource threshold alerts                                                                                              |
+| `actions_history`        | What homebutler itself did, newest first: tool, target, which way it was asked for, and how it ended. An MCP client's name is what it called itself |
 | `backup_create`          | Create Docker compose backup archive                                                                                   |
 | `backup_list`            | List backup archives                                                                                                   |
 | `backup_drill`           | Boot a backup in isolation and verify app health                                                                       |

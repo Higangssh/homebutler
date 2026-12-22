@@ -464,8 +464,9 @@ func TestRestoreSuccessWithFilterAndMissingArchive(t *testing.T) {
 	if len(result.Services) != 1 || result.Services[0] != "uptime-kuma" {
 		t.Fatalf("unexpected restored services: %#v", result.Services)
 	}
-	if result.Volumes != 1 {
-		t.Fatalf("expected 1 volume, got %d", result.Volumes)
+	// The archive has no data for the mount, so nothing was restored.
+	if result.Volumes != 0 || len(result.Restored) != 0 || result.Status != RestoreNone {
+		t.Fatalf("expected nothing restored, got %+v", result)
 	}
 }
 
@@ -885,13 +886,17 @@ func TestCopyComposeFilesEdgeCases(t *testing.T) {
 	destDir := t.TempDir()
 
 	// Empty config files string
-	if err := copyComposeFiles("", destDir); err != nil {
+	if _, err := copyComposeFiles("", destDir); err != nil {
 		t.Errorf("empty configFiles should not error: %v", err)
 	}
 
-	// Non-existent source file (should be skipped, not error)
-	if err := copyComposeFiles("/nonexistent/docker-compose.yml", destDir); err != nil {
+	// Non-existent source file (should be reported, not error)
+	missing, err := copyComposeFiles("/nonexistent/docker-compose.yml", destDir)
+	if err != nil {
 		t.Errorf("nonexistent source should not error: %v", err)
+	}
+	if len(missing) != 1 || missing[0].Target != "/nonexistent/docker-compose.yml" || missing[0].Reason == "" {
+		t.Errorf("missing = %+v, want the file named with a reason", missing)
 	}
 
 	// Multiple comma-separated files (only existing ones copied)
@@ -902,7 +907,7 @@ func TestCopyComposeFilesEdgeCases(t *testing.T) {
 	os.WriteFile(f2, []byte("version: '3'"), 0o644)
 
 	dest2 := t.TempDir()
-	if err := copyComposeFiles(f1+", "+f2, dest2); err != nil {
+	if _, err := copyComposeFiles(f1+", "+f2, dest2); err != nil {
 		t.Errorf("multiple files should not error: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dest2, "compose1.yml")); err != nil {

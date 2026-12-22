@@ -5,19 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Higangssh/homebutler/internal/deliberate"
+	"github.com/Higangssh/homebutler/internal/testhome"
 )
 
-// TestMain keeps the tests off this machine: no docker inspect, and records
-// of deliberate restarts in a directory of their own.
+// TestMain keeps the tests off this machine: no docker inspect, and a home of
+// their own for the records of actions and deliberate restarts.
 func TestMain(m *testing.M) {
 	lastRun = func(string) (time.Time, time.Time, bool) { return time.Time{}, time.Time{}, false }
-	dir, err := os.MkdirTemp("", "deliberate")
-	if err != nil {
-		panic(err)
-	}
-	deliberate.Dir = func() (string, error) { return dir, nil }
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
+	os.Exit(testhome.Run(m))
 }

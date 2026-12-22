@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/filelock"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -19,10 +20,6 @@ import (
 // restarted. It bounds each command, not the whole job: a drill of ten apps
 // runs ten of them.
 var commandTimeout = 2 * time.Hour
-
-func runCmd(name string, args ...string) (string, error) {
-	return util.RunCmdTimeout(commandTimeout, name, args...)
-}
 
 func dockerCmd(args ...string) (string, error) {
 	util.EnsureDockerHost()
@@ -63,26 +60,34 @@ const lockFileName = ".homebutler.lock"
 // before there was one, and the restore that most needs to run may be from a
 // read-only copy.
 func lockFolder(dir, what string) (release func(), err error) {
+	release, _, err = holdFolder(dir, what)
+	return release, err
+}
+
+// holdFolder is lockFolder, saying whether the lock was really taken. Clearing
+// up after a killed job is only safe when it was: without it, what looks left
+// behind may be another job's, still running.
+func holdFolder(dir, what string) (release func(), held bool, err error) {
 	noop := func() {}
 	if dir == "" {
-		return noop, nil
+		return noop, false, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return noop, nil
+		return noop, false, nil
 	}
 	f, err := os.OpenFile(filepath.Join(dir, lockFileName), os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not open the backup lock in %s: %v\n", dir, err)
-		return noop, nil
+		return noop, false, nil
 	}
-	if err := tryLock(f); err != nil {
+	if err := filelock.Try(f); err != nil {
 		holder, _ := io.ReadAll(io.LimitReader(f, 512))
 		f.Close()
 		name := strings.TrimSpace(string(holder))
 		if name == "" {
 			name = "another backup, drill or restore"
 		}
-		return nil, &BusyError{Holder: name}
+		return nil, false, &BusyError{Holder: name}
 	}
 	// Who holds it, for the job that is refused. Written after the lock is
 	// taken, so it names the holder and not a job that gave up.
@@ -92,7 +97,7 @@ func lockFolder(dir, what string) (release func(), err error) {
 		}
 	}
 	return func() {
-		unlock(f)
+		filelock.Unlock(f)
 		f.Close()
-	}, nil
+	}, true, nil
 }

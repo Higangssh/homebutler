@@ -34,10 +34,22 @@ type volumeTarget struct {
 	keptVolume  string
 	earlierKept []string
 	dir         string // the hidden folder in the volume
+
+	// spare is set when the old data must not be deleted although there is no
+	// copy of it. It then stays at the top of the volume, in the folder inside,
+	// where a mount point keeps its own; spared says that there was any.
+	// insideBefore are such folders of earlier restores, which no swap moves.
+	spare        bool
+	spared       bool
+	inside       string
+	insideBefore []string
+	mountpoint   string // the volume's folder as docker names it, for the two above
 }
 
 func (v *volumeTarget) name() string { return v.volume }
 func (v *volumeTarget) place() place { return place{volume: v.volume} }
+
+func (v *volumeTarget) spareOld() { v.spare = true }
 
 func (v *volumeTarget) mount() string { return v.volume + ":/target" }
 
@@ -100,7 +112,7 @@ func checkPayload(ctx context.Context, file string, leaveOut func(top string) bo
 		return false, err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(&stoppableReader{ctx, f})
+	gz, err := gzip.NewReader(ctxReader{ctx, f})
 	if err != nil {
 		return false, fmt.Errorf("read the archived data: %w", err)
 	}
@@ -154,7 +166,7 @@ func checkPayload(ctx context.Context, file string, leaveOut func(top string) bo
 			}
 		}
 	}
-	if _, err := io.Copy(io.Discard, gz); err != nil && !errors.Is(err, gzip.ErrHeader) {
+	if err := readToChecksum(gz); err != nil {
 		return false, fmt.Errorf("read the archived data: %w", err)
 	}
 	return hasRoot, nil
@@ -196,10 +208,11 @@ func (v *volumeTarget) stage(j *job) error {
 	return err
 }
 
-// keepScript copies the volume, without the staging in it, to /kept, or
-// nowhere when it is given no name for the note there. Before that it deals with a swap that was cut off by the daemon or the machine
-// going down: during its first half the old entries are partly in old/, and
-// belong back; after it, old/ is a second copy of what an earlier kept volume
+// keepScript copies the volume, without the staging and the old data of earlier
+// restores in it, to /kept, or nowhere when it is given no name for the note
+// there. Before that it deals with a swap that was cut off by the daemon or the
+// machine going down: during its first half the old entries are partly in old/,
+// and belong back; after it, old/ is a second copy of what an earlier kept volume
 // holds, and the volume is taken as it is.
 const keepScript = helperWatchdog + `(
 set -e -o pipefail
@@ -215,9 +228,9 @@ for d in ` + stagePrefix + `*; do
   rm -rf -- "$d"
 done
 if [ -z "$2" ]; then exit 0; fi
-if [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name "$1" | head -n 1)" ]; then echo empty; exit 0; fi
+if [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name "$1" ! -name '` + insidePrefix + `*' | head -n 1)" ]; then echo empty; exit 0; fi
 echo "homebutler was copying old data here when it was stopped. The copy is not complete, and the volume it came from was not changed. This volume can be removed." > "/kept/$2"
-tar cf - --exclude "./$1" . | tar xf - --numeric-owner -C /kept
+tar cf - --exclude "./$1" --exclude './` + insidePrefix + `*' . | tar xf - --numeric-owner -C /kept
 sync -f /kept 2>/dev/null || sync
 rm "/kept/$2"
 ) &
@@ -275,13 +288,14 @@ func (v *volumeTarget) dropKept(j *job) {
 }
 
 // moveAll defines a shell function that renames everything at the top of one
-// folder into another, and fails unless all of it went. busybox find does not
+// folder into another, but for what a restore kept there, and fails unless all of
+// it went. busybox find does not
 // pass on the failure of a command it ran, so what is left is looked at.
 const moveAll = `
-left() { find . -mindepth 1 -maxdepth 1 ! -name "$skip" | head -n 1; }
+left() { find . -mindepth 1 -maxdepth 1 ! -name "$skip" ! -name '` + insidePrefix + `*' | head -n 1; }
 moveall() {
   cd "$1" || return 1
-  find . -mindepth 1 -maxdepth 1 ! -name "$skip" -exec sh -c 'd=$1; shift; mv -- "$@" "$d"' sh "$2" {} +
+  find . -mindepth 1 -maxdepth 1 ! -name "$skip" ! -name '` + insidePrefix + `*' -exec sh -c 'd=$1; shift; mv -- "$@" "$d"' sh "$2" {} +
   [ -z "$(left)" ]
 }
 meta() { set -- $(cat "$1"); chown "$1" /target && chmod "$2" /target; }
@@ -290,7 +304,8 @@ W=/target/$1
 
 // swapScript renames the old entries into old/, then the new ones up, and
 // gives the volume's top folder its archived owner and mode. The empty file
-// swapping stands between the halves; undoScript and keepScript read it.
+// swapping stands between the halves; undoScript and keepScript read it. It
+// prints what earlier restores kept in the volume.
 const swapScript = moveAll + `
 stat -c '%u:%g %a' /target > "$W/was" || exit 1
 if [ "$2" = root ]; then stat -c '%u:%g %a' "$W/new" > "$W/is" || exit 1; else cp "$W/was" "$W/is" || exit 1; fi
@@ -302,6 +317,20 @@ skip=
 moveall "$W/new" /target || exit 1
 meta "$W/is" || exit 1
 sync -f /target 2>/dev/null || sync
+cd /target || exit 1
+for d in ` + insidePrefix + `*; do if [ -d "$d" ]; then echo "$d"; fi; done
+`
+
+// spareScript gives the old data the name $2 at the top of the volume instead of
+// deleting it with the staging, and says so when there was any.
+const spareScript = `
+cd /target || exit 1
+if [ -d "$1/old" ] && ! rmdir "$1/old" 2>/dev/null; then
+  if [ -e "$2" ]; then echo "$2 is already there" >&2; exit 1; fi
+  chmod 700 "$1/old" && mv -- "$1/old" "$2" || exit 1
+  echo spared
+fi
+rm -rf -- "$1"
 `
 
 // undoScript takes a swap back from wherever it stopped.
@@ -331,8 +360,21 @@ func (v *volumeTarget) swap(j *job) error {
 	if v.hasRoot {
 		root = "root"
 	}
-	_, err := j.helper(helperRun{mounts: []string{v.mount()}, script: swapScript, args: []string{v.dir, root}, finish: true})
-	return err
+	out, err := j.helper(helperRun{mounts: []string{v.mount()}, script: swapScript, args: []string{v.dir, root}, finish: true})
+	if err != nil {
+		return err
+	}
+	v.insideBefore = strings.Fields(out)
+	if len(v.insideBefore) > 0 {
+		v.findMountpoint(j)
+	}
+	return nil
+}
+
+func (v *volumeTarget) findMountpoint(j *job) {
+	if at, err := j.docker("volume", "inspect", "--format", "{{.Mountpoint}}", v.volume); err == nil {
+		v.mountpoint = at
+	}
 }
 
 func (v *volumeTarget) undo(j *job) error {
@@ -347,6 +389,24 @@ func (v *volumeTarget) undo(j *job) error {
 }
 
 func (v *volumeTarget) finish(j *job) error {
+	if v.spare && v.noKeep && v.existed {
+		v.findMountpoint(j)
+		// Named before it is moved: when that fails the old data is where the
+		// swap put it, and the next restore of this volume deletes that.
+		v.inside, v.spared = v.dir+"/old", true
+		name := insidePrefix + time.Now().Format(stampLayout)
+		out, err := j.helper(helperRun{mounts: []string{v.mount()}, script: spareScript, args: []string{v.dir, name}, finish: true})
+		if err != nil {
+			return fmt.Errorf("%w; copy the old data in %s before you restore %s again, because that deletes it", err, v.inside, v.volume)
+		}
+		v.inside, v.spared = name, out == "spared"
+		return nil
+	}
+	return v.clear(j)
+}
+
+// clear removes the staging, and with --no-keep the old data in it.
+func (v *volumeTarget) clear(j *job) error {
 	_, err := j.helper(helperRun{mounts: []string{v.mount()}, script: `rm -rf -- "/target/$1"`, args: []string{v.dir}, finish: true})
 	return err
 }
@@ -363,7 +423,7 @@ func (v *volumeTarget) discard(j *job) error {
 		}
 		return err
 	}
-	return v.finish(j)
+	return v.clear(j)
 }
 
 func (v *volumeTarget) kept() []keptCopy {
@@ -374,5 +434,21 @@ func (v *volumeTarget) kept() []keptCopy {
 	for _, name := range v.earlierKept {
 		out = append(out, keptCopy{volume: name, earlier: true})
 	}
+	if v.spared {
+		out = append(out, v.keptInside(v.inside, false))
+	}
+	for _, name := range v.insideBefore {
+		out = append(out, v.keptInside(name, true))
+	}
 	return out
+}
+
+// keptInside is old data in a folder of the volume itself. It is reported by its
+// path and never by the volume, which is the one the app is running on.
+func (v *volumeTarget) keptInside(name string, earlier bool) keptCopy {
+	return keptCopy{
+		path:    path.Join(v.mountpoint, name),
+		earlier: earlier,
+		remove:  "docker run --rm -v " + v.volume + ":/v " + helperImage + " rm -rf /v/" + name,
+	}
 }

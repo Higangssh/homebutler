@@ -65,7 +65,7 @@ describe('the backup card', () => {
   it('says what a backup holds when there are none, and offers to make one', async () => {
     await show({ canAct: true }, []);
     expect(screen.getByText('No archives yet')).toBeTruthy();
-    expect(screen.getByText(/volumes and bind mounts of every running Docker compose project/)).toBeTruthy();
+    expect(screen.getByText(/volumes and bind mounts of every Docker compose project/)).toBeTruthy();
     // Nothing to drill yet, and one way to start rather than two.
     expect(screen.queryByRole('button', { name: 'Run drill' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Create backup' })).toHaveLength(1);

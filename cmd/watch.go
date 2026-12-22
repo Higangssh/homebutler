@@ -150,7 +150,9 @@ Examples:
 				return err
 			}
 
+			done := beginAction("watch_add", map[string]any{"container": name, "kind": kind, "unit": unit})
 			added, err := watch.AddTarget(dir, watch.Target{Container: name, Kind: kind, Unit: unit})
+			done(err == nil)
 			if err != nil {
 				return err
 			}
@@ -238,7 +240,9 @@ func newWatchRemoveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			done := beginAction("watch_remove", map[string]any{"container": name})
 			removed, err := watch.RemoveTarget(dir, name)
+			done(err == nil && removed)
 			if err != nil {
 				return err
 			}

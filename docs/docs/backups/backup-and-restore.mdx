@@ -1,15 +1,15 @@
 ---
 title: Backup and restore
-description: Back up the volumes, bind mounts, compose files and .env files of your running Docker Compose services into one archive, list the archives, and restore them.
+description: Back up the volumes, bind mounts, compose files and .env files of your Docker Compose services into one archive, list the archives, and restore them.
 ---
 
 # Backup and restore
 
-`homebutler backup` writes the data of your running Docker Compose services into one `.tar.gz` archive, and `homebutler restore` writes it back. You need the `docker` CLI with the Compose plugin, and at least one running Compose project.
+`homebutler backup` writes the data of your Docker Compose services, running or stopped, into one `.tar.gz` archive, and `homebutler restore` writes it back. You need the `docker` CLI with the Compose plugin, and at least one Compose project.
 
 ## Back up
 
-`homebutler backup` looks at every running Compose project (the ones `docker compose ls` shows) and records each container's mounts. A container started with a plain `docker run` is not part of a Compose project and is not backed up.
+`homebutler backup` looks at every Compose project (the ones `docker compose ls --all` shows, stopped ones included) and records each container's mounts. A mount that several containers share is copied once. Containers left by `docker compose run` are not included. A container started with a plain `docker run` is not part of a Compose project and is not backed up.
 
 To back up one service, pass its Compose service name. This example uses a service named `notes` with one named volume and one bind mount:
 
@@ -24,25 +24,25 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
   Size:     2.1 KB
 ```
 
-`Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except bind mounts left out with `--exclude`. The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
+`Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except the ones that were left out. The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
 
 | Flag | Value | What it does |
 | --- | --- | --- |
-| `--service` | A Compose service name | Backs up only services with that name. The name is matched in every running project, so two projects that both have a service called `web` are both backed up. |
+| `--service` | A Compose service name | Backs up only services with that name. The name is matched in every project, so two projects that both have a service called `web` are both backed up. |
 | `--to` | A folder | Writes the archive there instead of the backup folder. The folder is created if it doesn't exist. |
 | `--exclude` | A host path | Leaves out bind mounts at or under that path. Repeat the flag for more paths. |
 | `--json` | None | Prints the result as JSON. |
 
-Without `--service`, `backup` covers every service in every running project.
+Without `--service`, `backup` covers every service in every project.
 
-With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, and `skipped` and `unmatched_excludes` when you pass `--exclude`. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
+With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), and `leftover_folders` when an earlier version left its work folder behind. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
 
 ### What goes into the archive
 
 For each service, homebutler runs `docker inspect` and archives every mount it finds:
 
 - **Named volumes:** archived by a short-lived container from the `alpine` image, which mounts the volume read-only. Docker pulls `alpine` the first time if the host doesn't have it.
-- **Bind mounts:** archived with `tar` straight from the host path. A bind mount whose host path doesn't exist stops the backup with an error.
+- **Bind mounts:** archived with `tar` straight from the host path. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file. A bind mount of a running service whose host path doesn't exist, or can't be read, stops the backup with an error that names the path.
 - **Other mount types:** such as `tmpfs`, are skipped.
 
 The archive also holds each project's compose files and its `.env` file, and a `manifest.json` that lists services and mounts:
@@ -51,14 +51,15 @@ The archive also holds each project's compose files and its `.env` file, and a `
 backup_2026-10-25_110937.917/
 ├── manifest.json
 ├── compose/
-│   ├── docker-compose.yml
-│   └── .env
+│   └── notes-app/
+│       ├── docker-compose.yml
+│       └── .env
 └── volumes/
     ├── data.tar.gz
     └── home_you_notes-app_notes.tar.gz
 ```
 
-Each mount is one file under `volumes/`. A named volume keeps its name. A bind mount is named after its host path, with `/` replaced by `_`.
+Each mount is one file under `volumes/`. A named volume keeps its name. A bind mount is named after its host path, with `/` replaced by `_`. When two mounts come down to the same file name, both get a name of their own and the manifest has it under `payload`.
 
 The manifest for the run above:
 
@@ -90,9 +91,30 @@ The manifest for the run above:
 }
 ```
 
+In the manifest, a mount's `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A service that wasn't running has `"stopped": true`.
+
 <Warning title="Compose files from other projects">
-`compose/` holds the compose files and `.env` file of every running Compose project, including projects that `--service` leaves out of `volumes/`. Files are stored by file name, so two projects whose files are both called `docker-compose.yml` or `.env` leave one copy in the archive, from the project copied last. Treat the archive as holding the secrets of every running project.
+`compose/` has a folder per project with its compose files and `.env` file. With `--service`, that includes every running project and not only the one the service is in. Treat the archive as holding the secrets of every project. Archives from 1.14.1 and earlier have one `compose/` folder without project names, so of two projects' `docker-compose.yml` or `.env` only the last copied is in there.
 </Warning>
+
+### What is left out
+
+Some mounts can't be archived. The backup goes on without them, prints each one with the reason, and records them in the manifest:
+
+```text
+⚠️  Not in the archive (2), recorded in it:
+    /var/run/docker.sock (bind, service portainer)
+      → a socket holds no data
+    /srv/old/data (bind, service old)
+      → the service is stopped and /srv/old/data no longer exists
+```
+
+- **Sockets, named pipes and devices** hold no data.
+- **A mount of a stopped service** is left out when its folder is gone, when you may not read it, or when Docker can't mount the volume. A project you deleted by hand can still have stopped containers, and `docker compose -p <project> down` removes them. For a running service the same thing is an error.
+- **What an earlier restore put at the top of a mount**, `.homebutler-before-restore-*` or `.homebutler-restore-*`, is an old copy or unfinished work. The rest of the mount is archived.
+- **A compose file that isn't on this host** is reported, and the project's data is still archived. Portainer keeps the files of its stacks inside its own container, for example.
+
+In `--json` output these are under `left_out`. What you leave out with `--exclude` is under `skipped`.
 
 ### Leave out a large bind mount
 
@@ -132,6 +154,8 @@ NAME                                     SIZE       CREATED
 backup_2026-10-25_111336.897.tar.gz      2.1 KB     2026-10-25T11:13:40-07:00
 backup_2026-10-25_111340.991.tar.gz      2.1 KB     2026-10-25T11:13:43-07:00
 ```
+
+An archive that was cut short, as versions up to 1.14.1 left one when a backup was interrupted or the disk filled up, is marked `incomplete: cut short, cannot be restored`, and has `"incomplete": true` in `--json` output. It is safe to delete.
 
 `backup list`, [`backup drill`](/backups/drill) and `homebutler doctor` read the configured backup folder. An archive written with `--to` to another folder doesn't appear in them. `restore` takes the path to an archive and doesn't search the backup folder, so pass the full path to it, or to `backup drill --archive`.
 
@@ -195,10 +219,11 @@ An archive member with an absolute path, a `..` that climbs out of its folder, o
 
 - **A restored mount holds only what the archive holds.** Files created after the backup are gone from it, including a `-wal` or `-shm` file that would corrupt the restored database. The folder gets the owner and mode it had in the backup.
 - **Containers stop for the swap.** Every running container that has the volume, the folder, or a folder inside it mounted is stopped, and so is one that can write to a folder above it, or that is attached to a stopped one with `network_mode: service:`. The same containers are started again, also after a failure. A container you had stopped stays stopped. [`watch`](/monitoring/watch) doesn't record this as a crash.
-- **The replaced data is kept.** A volume's old data goes to a new volume and a folder's to a folder beside it. A folder that can't be renamed, such as a mount point, keeps it in a hidden folder inside, which the app and the next backup see. homebutler never deletes any of them; the output has the command. A backup taken while that hidden folder was there is restored without it, with a warning.
+- **The replaced data is kept.** A volume's old data goes to a new volume, and a folder or a single file is renamed and stays beside the new one. A folder that can't be renamed, such as a mount point, keeps it in a hidden folder inside, which the app sees and a backup leaves out. homebutler never deletes any of them; the output has the command.
 - **It needs free space.** Unpacking takes room for a second copy next to the live data, and a volume needs a third for its old data while the containers are stopped. That third copy goes to Docker's own disk, even when the volume is on another one. When a disk is full, nothing has changed yet.
-- **`--no-keep` skips the third copy** and deletes the replaced data once every mount is in place. Use it for a volume that doesn't fit on Docker's disk twice.
-- **Nothing else may start the containers meanwhile.** When cron, a systemd unit or a person starts one during the swap, the restore puts the old data back and names the container. homebutler's own [alert rules](/monitoring/alerts) wait for the restore.
+- **`--no-keep` skips the third copy** and deletes the replaced data once every mount is in place. Use it for a volume that doesn't fit on Docker's disk twice. When a container that may still use the replaced data couldn't be stopped, that data is kept and named after all.
+- **A mount the archive doesn't hold stays as it is.** It isn't counted in `Volumes`, and a warning names it unless it is a socket, a pipe or a device.
+- **Nothing else may start the containers meanwhile.** When cron, a systemd unit or a person starts one during the swap, the restore puts the old data back and names the container. homebutler's own [alert rules](/monitoring/alerts) wait for a restore that runs as the same user. A rule with `action: restart` in a homebutler that runs as another user doesn't, so stop that one for the restore.
 - **Compose files stay in the archive.** Extract `compose/` with `tar` if you need the files.
 - **A missing volume or folder is created.**
 - **MCP agents and the dashboard restore the bind mounts of installed apps only.** Neither can name an allowed path, so every other bind mount is refused there.
@@ -209,6 +234,8 @@ Ctrl-C, `SIGTERM` and a closed terminal put everything back, start the container
 
 After `kill -9` or a power cut, the containers can be left stopped and some mounts already swapped. Run the same restore again. It cleans up, restores every mount and starts the containers that the first run stopped. The data from before the first run is listed under **Kept by earlier restores of the same data**.
 
+Until then, [`homebutler doctor`](/changes/doctor#backups) names the containers it stopped, the archive and the command to run. It reads that from `.homebutler-restore.json` in the backup folder, so it doesn't know of a restore from an archive kept in another folder. Delete that file if you put things right by hand.
+
 ### When a restore refuses to start
 
 Nothing changes, and the error says what to do, when:
@@ -216,6 +243,7 @@ Nothing changes, and the error says what to do, when:
 - a container that uses the data is paused, was started with `--rm`, or belongs to a swarm service
 - another filesystem is mounted inside the folder
 - the archive itself is inside the folder
+- a single file is a mount point itself, or a folder has its name now
 - the folder has files of another user and homebutler isn't running as root. The error has the `sudo` command
 
 ## Choose where backups go
@@ -253,13 +281,20 @@ Backup complete: /home/you/backups/backup_2026-10-25_111340.991.tar.gz
   2 kept, 4.2 KB total.
 ```
 
-Three rules apply to pruning:
+Four rules apply to pruning:
 
 - It runs after the new archive is written and never after a failed backup.
 - The newest archive is always kept, even when it alone is larger than `max_bytes`.
+- Only whole archives count. One that was cut short is named in the output and stays until a whole archive newer than it is removed, so it doesn't take the place of a good one. An archive from 1.14.1 or earlier doesn't record its length, and about one cut archive in 512 of those passes for whole. `gzip -t <archive>` checks one for certain.
 - It counts every `.tar.gz` file in the folder, ordered by modification time, including files homebutler didn't create. Keep other `.tar.gz` files out of the backup folder.
 
 While no limit is set, [`homebutler doctor`](/changes/doctor) warns when the folder holds 20 GB or more.
+
+## When a backup is interrupted
+
+An archive gets its `.tar.gz` name only when it is finished and on the disk. Until then the backup folder holds `backup_<time>.homebutler-work` and `backup_<time>.tar.gz.homebutler-partial`. A backup that fails, runs out of disk or is stopped removes both, whether by Ctrl-C or by its terminal or SSH session closing. One that is killed can't, so the next backup into that folder removes them. To keep a backup going after you log out, start it with `nohup`.
+
+Versions up to 1.14.1 left a folder named `backup_<time>` instead. An archive you unpacked by hand has the same name, so homebutler doesn't remove it. `backup` prints its path, and it is safe to delete if you didn't put it there.
 
 ## One job at a time
 
