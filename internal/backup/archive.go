@@ -53,6 +53,8 @@ var (
 // archive cut short at any point, by a killed backup or by a copy to another
 // disk that did not finish, does not match its own length. Asking costs one
 // small read however large the archive is. Every gzip reader skips the field.
+//
+// It stays zero where the length could not be written; see recordLength.
 var sizeField = []byte{'H', 'B', 8, 0}
 
 // sizeOffset is where the length sits: after gzip's fixed ten bytes, the two
@@ -68,7 +70,7 @@ const sizeOffset = 10 + 2 + 4
 // made: no links, no ownership or attributes that need a real tar.
 func writeArchive(ctx context.Context, workDir, prefix, final string) error {
 	partial := strings.TrimSuffix(final, archiveSuffix) + partialSuffix
-	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o666)
+	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
 	if err != nil {
 		return err
 	}
@@ -89,8 +91,7 @@ func writeArchive(ctx context.Context, workDir, prefix, final string) error {
 	if err != nil {
 		return err
 	}
-	length := binary.LittleEndian.AppendUint64(nil, uint64(info.Size()))
-	if _, err := f.WriteAt(length, sizeOffset); err != nil {
+	if err := recordLength(f, info.Size()); err != nil {
 		return err
 	}
 	if err := f.Sync(); err != nil && !cannotSync(err) {
@@ -114,6 +115,20 @@ func writeArchive(ctx context.Context, workDir, prefix, final string) error {
 		fmt.Fprintf(os.Stderr, "warning: could not sync %s: %v\n", filepath.Dir(final), err)
 	}
 	return nil
+}
+
+// recordLength fills in sizeField.
+//
+// Some mounts take a file only from front to back: rclone's, unless it is
+// given a write cache. The archive on one is as whole as any other, and
+// 1.14.1 could write one there, so it goes without its length and is judged by
+// how it ends, as an older one is.
+func recordLength(w io.WriterAt, size int64) error {
+	_, err := w.WriteAt(binary.LittleEndian.AppendUint64(nil, uint64(size)), sizeOffset)
+	if errors.Is(err, syscall.ESPIPE) || cannotSync(err) {
+		return nil
+	}
+	return err
 }
 
 // cannotSync reports a filesystem that has no sync to offer, as some network
@@ -244,8 +259,8 @@ const (
 	archiveUnknown archiveState = iota
 	// archiveCut: it is not all there.
 	archiveCut
-	// archiveLooksWhole: written by a version that recorded no length, and it
-	// ends the way a finished one does.
+	// archiveLooksWhole: it does not say how long it is, and ends the way a
+	// finished one does.
 	archiveLooksWhole
 	// archiveWhole: it is exactly as long as it says it is.
 	archiveWhole
@@ -284,10 +299,13 @@ func archiveStateOf(archivePath string) archiveState {
 	}
 	const hasExtra = 1 << 2
 	if n == sizeOffset+8 && head[3]&hasExtra != 0 && bytes.Equal(head[12:sizeOffset], sizeField) {
-		if binary.LittleEndian.Uint64(head[sizeOffset:]) == uint64(size) {
+		switch binary.LittleEndian.Uint64(head[sizeOffset:]) {
+		case uint64(size):
 			return archiveWhole
+		case 0: // recordLength could not say
+		default:
+			return archiveCut
 		}
-		return archiveCut
 	}
 
 	tail := make([]byte, 8)

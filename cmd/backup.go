@@ -36,12 +36,8 @@ Use --to to specify a custom backup destination.`,
 				backupDir = cfg.ResolveBackupDir()
 			}
 
-			// Ctrl-C and a stopped cron job or service end the backup rather
-			// than the process, so it can take its unfinished files with it. A
-			// second Ctrl-C ends the process as usual.
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			ctx, stop := untilInterrupted()
 			defer stop()
-			context.AfterFunc(ctx, stop)
 
 			result, err := backup.RunContext(ctx, backupDir, service, cfg.ResolveBackupRetention(), exclude)
 			if err != nil {
@@ -59,6 +55,35 @@ Use --to to specify a custom backup destination.`,
 	cmd.AddCommand(newDrillCmd())
 
 	return cmd
+}
+
+// untilInterrupted is a context that Ctrl-C, a stopped cron job or service, or
+// a terminal that goes away ends, so that they end the backup rather than the
+// process and it can take its unfinished files with it. A second Ctrl-C ends
+// the process as usual.
+func untilInterrupted() (context.Context, context.CancelFunc) {
+	signals := []os.Signal{syscall.SIGTERM}
+	// Asking for a signal undoes its being ignored, which is how nohup keeps a
+	// backup going after logout, and how a shell script keeps Ctrl-C from what
+	// it runs in the background.
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signals = append(signals, s)
+		}
+	}
+	// A closing terminal says so more than once, the shell first and then the
+	// system. The second must not end the process while it is clearing up, so
+	// something still listens for it after the context has stopped to.
+	again := make(chan os.Signal, 1)
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(again, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	context.AfterFunc(ctx, stop)
+	return ctx, func() {
+		stop()
+		signal.Stop(again)
+	}
 }
 
 func newBackupListCmd() *cobra.Command {

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -49,9 +50,12 @@ func fakeDocker(t *testing.T, configFiles map[string]string, containers ...fakeC
 			projects = append(projects, ComposeProject{Name: c.project, ConfigFile: configFiles[c.project]})
 		}
 		id := fmt.Sprintf("c%d", i)
-		ids[c.project] = append(ids[c.project], id)
+		oneOff := map[bool]string{true: "True", false: "False"}[c.oneOff]
+		// docker lists the newest first.
+		line := fmt.Sprintf("%s-%s-%d|%s|%s", c.project, c.service, i, id, oneOff)
+		ids[c.project] = append([]string{line}, ids[c.project]...)
 		if c.running {
-			up[c.project] = append(up[c.project], id)
+			up[c.project] = append([]string{line}, up[c.project]...)
 		}
 		var mounts []map[string]string
 		for _, m := range c.mounts {
@@ -62,7 +66,7 @@ func fakeDocker(t *testing.T, configFiles map[string]string, containers ...fakeC
 			"State": map[string]any{"Running": c.running},
 			"Config": map[string]any{"Image": "app:1", "Env": []string{"DB_PASSWORD=hunter2"}, "Labels": map[string]string{
 				"com.docker.compose.service": c.service,
-				"com.docker.compose.oneoff":  map[bool]string{true: "True", false: "False"}[c.oneOff],
+				"com.docker.compose.oneoff":  oneOff,
 			}},
 			"Mounts": mounts,
 		}})
@@ -85,14 +89,18 @@ func fakeDocker(t *testing.T, configFiles map[string]string, containers ...fakeC
 		write("ps-"+project+"--all", strings.Join(ids[project], "\n")+"\n", 0o644)
 	}
 
-	// Real compose warns on stderr beside a good answer, so this one does too.
+	// Real compose warns on stderr beside a good answer, so this one does too. A
+	// container with a gone- file goes between being listed and being inspected,
+	// once.
 	write("docker", `#!/bin/sh
 root='`+root+`'
-all=; case " $* " in *" --all "*) all=--all ;; esac
+all=; project=
+for arg; do case $arg in --all) all=--all ;; label=com.docker.compose.project=*) project=${arg##*=} ;; esac; done
 case "$1 $2" in
 "compose ls") echo 'level=warning msg="a warning"' >&2; cat "$root/ls$all" ;;
-"compose -p") echo 'level=warning msg="a warning"' >&2; cat "$root/ps-$3$all" ;;
+"ps --all") cat "$root/ps-$project$all" ;;
 "inspect "*)
+	if [ -e "$root/gone-$2" ]; then rm "$root/gone-$2"; echo "error: no such object: $2" >&2; exit 1; fi
 	if [ -e "$root/broken-$2" ]; then echo '[{"Env":["DB_PASSWORD=hunter2"]}]'; echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
 	cat "$root/inspect-$2" ;;
 "run --rm")
@@ -373,6 +381,61 @@ func TestACutArchiveIsKnown(t *testing.T) {
 	}
 }
 
+// writeFrontToBack takes a file as rclone's mount does.
+type writeFrontToBack struct{ err error }
+
+func (w writeFrontToBack) WriteAt([]byte, int64) (int, error) {
+	return 0, &os.PathError{Op: "write", Path: "x", Err: w.err}
+}
+
+// An archive on a mount that cannot go back in a file is whole, and does not
+// say how long it is.
+func TestAnArchiveCanGoWithoutItsLength(t *testing.T) {
+	if err := recordLength(writeFrontToBack{syscall.ESPIPE}, 100); err != nil {
+		t.Errorf("err = %v: 1.14.1 could back up to this folder", err)
+	}
+	if err := recordLength(writeFrontToBack{syscall.EIO}, 100); err == nil {
+		t.Error("a disk that failed was passed over")
+	}
+
+	work := filepath.Join(t.TempDir(), "work")
+	writeFile(t, filepath.Join(work, "manifest.json"), "{}")
+	archive := filepath.Join(t.TempDir(), "backup_x.tar.gz")
+	if err := writeArchive(context.Background(), work, "backup_x", archive); err != nil {
+		t.Fatal(err)
+	}
+	all, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(all[sizeOffset:], make([]byte, 8))
+	for n, want := range map[int]archiveState{len(all): archiveLooksWhole, len(all) - 1: archiveCut} {
+		if err := os.WriteFile(archive, all[:n], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := archiveStateOf(archive); got != want {
+			t.Errorf("%d of %d bytes: state = %v, want %v", n, len(all), got, want)
+		}
+	}
+}
+
+func TestAnArchiveDoesNotReplaceAnother(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "work")
+	writeFile(t, filepath.Join(work, "manifest.json"), "{}")
+	dir := t.TempDir()
+	final := filepath.Join(dir, "backup_x.tar.gz")
+	writeFile(t, final, "the one before")
+	if err := writeArchive(context.Background(), work, "backup_x", final); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Errorf("err = %v, want a refusal", err)
+	}
+	if got, _ := os.ReadFile(final); string(got) != "the one before" {
+		t.Errorf("the archive that was there now holds %q", got)
+	}
+	if got := leftIn(t, dir); len(got) != 1 {
+		t.Errorf("folder holds %v, want only the archive that was there", got)
+	}
+}
+
 // #478: the broken archive took a place and the good one was deleted for it.
 func TestPrune_ACutArchiveTakesNoPlace(t *testing.T) {
 	for name, cfg := range map[string]RetentionConfig{
@@ -566,6 +629,36 @@ func TestAnInspectFailureFailsTheBackup(t *testing.T) {
 	}
 }
 
+// A container `docker compose run --rm` made is not in a backup, and is gone
+// before it can be inspected. Asking about it failed the backup of the project.
+func TestAOneOffContainerIsNotAskedAbout(t *testing.T) {
+	volumes := fakeDocker(t, nil,
+		fakeContainer{project: "app", service: "web", running: true},
+		fakeContainer{project: "app", service: "job", running: true, oneOff: true})
+	writeFile(t, filepath.Join(filepath.Dir(volumes), "broken-c1"), "")
+	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Services, []string{"web"}) {
+		t.Errorf("services = %v, want only web", res.Services)
+	}
+}
+
+func TestAContainerReplacedMeanwhileIsReadAgain(t *testing.T) {
+	volumes := fakeDocker(t, nil,
+		fakeContainer{project: "app", service: "db", running: true},
+		fakeContainer{project: "app", service: "web", running: true})
+	writeFile(t, filepath.Join(filepath.Dir(volumes), "gone-c1"), "")
+	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Services, []string{"db", "web"}) {
+		t.Errorf("services = %v, want both, by name", res.Services)
+	}
+}
+
 func TestAMountIsCopiedOnce(t *testing.T) {
 	shared := []Mount{volume("data", "/data")}
 	own := []Mount{volume("data", "/data"), volume("anon", "/cache")}
@@ -588,6 +681,16 @@ func TestAMountIsCopiedOnce(t *testing.T) {
 	// with a volume of its own is. worker needs its own entry to be restored.
 	if !slices.Equal(res.Services, []string{"web", "web", "worker"}) {
 		t.Errorf("services = %v", res.Services)
+	}
+	// One mount in four containers is not a name that is taken twice. Under any
+	// other name 1.14.1 would find no data for it.
+	_, manifest := unpack(t, res.Archive)
+	for _, svc := range manifest.Services {
+		for _, m := range svc.Mounts {
+			if m.Payload != "" {
+				t.Errorf("%s of %s: payload = %q, want its plain name", m.Name, svc.Name, m.Payload)
+			}
+		}
 	}
 }
 
@@ -751,6 +854,22 @@ func TestMountsThatShareAFileNameEachKeepTheirData(t *testing.T) {
 	for d, want := range map[string]string{a: "a", b: "b"} {
 		if got, _ := os.ReadFile(filepath.Join(d, "who")); string(got) != want {
 			t.Errorf("%s holds %q, want %q", d, got, want)
+		}
+	}
+}
+
+// 1.14.1 finds a mount's data by its plain name only, so a long one is changed
+// where no filesystem would take it and not before.
+func TestALongPathKeepsItsPlainNameWhileItFits(t *testing.T) {
+	for size, renamed := range map[int]bool{201: false, 255: false, 256: true} {
+		source := "/" + strings.Repeat("x", size-len(archiveSuffix))
+		m := bind(source, "/data")
+		got := planCopies([]container{{ServiceInfo: ServiceInfo{Mounts: []Mount{m}}}})[mountKey(m)].mount
+		if (got.Payload != "") != renamed {
+			t.Errorf("a name of %d bytes: payload = %q", size, got.Payload)
+		}
+		if n := len(filepath.Base(mountArchivePath(got, ""))); n > 255 {
+			t.Errorf("a name of %d bytes became one of %d, which no filesystem takes", size, n)
 		}
 	}
 }

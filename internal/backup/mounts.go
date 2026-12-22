@@ -44,7 +44,6 @@ type container struct {
 	ServiceInfo
 	project string
 	running bool
-	oneOff  bool
 }
 
 // mountCopy is one mount to archive, however many containers have it.
@@ -67,6 +66,7 @@ type mountCopy struct {
 func planCopies(containers []container) map[string]*mountCopy {
 	copies := make(map[string]*mountCopy)
 	byPayload := make(map[string][]*mountCopy)
+	plain := func(m Mount) string { return filepath.Base(mountArchivePath(m, "")) }
 	for _, c := range containers {
 		for _, m := range c.Mounts {
 			key := mountKey(m)
@@ -78,12 +78,12 @@ func planCopies(containers []container) map[string]*mountCopy {
 			copies[key] = mc
 			// Compared without case: the backup folder can be on a disk where
 			// Data.tar.gz and data.tar.gz are one file.
-			name := strings.ToLower(filepath.Base(mountArchivePath(m, "")))
+			name := strings.ToLower(plain(m))
 			byPayload[name] = append(byPayload[name], mc)
 		}
 	}
-	for name, group := range byPayload {
-		if len(group) == 1 && len(name) <= maxPayloadName {
+	for _, group := range byPayload {
+		if len(group) == 1 && len(plain(group[0].mount)) <= maxPayloadName {
 			continue
 		}
 		// Every one of them gets a name of its own, the first included. A
@@ -98,9 +98,11 @@ func planCopies(containers []container) map[string]*mountCopy {
 
 func mountKey(m Mount) string { return m.Type + "\x00" + m.Name }
 
-// maxPayloadName keeps a payload's name inside what a filesystem takes, which
-// is 255 bytes. A bind mount's whole path is in its name.
-const maxPayloadName = 200
+// maxPayloadName is the longest file name a filesystem takes, in bytes. A bind
+// mount's whole path is in its payload's name. Up to here the name is left
+// alone, because 1.14.1 and earlier find a mount's data by it and by nothing
+// else; past here they could not make the archive at all.
+const maxPayloadName = 255
 
 var notPayloadChar = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 

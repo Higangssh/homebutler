@@ -162,22 +162,33 @@ While a backup runs, its files are called
 `.tar.gz` name only when it is finished and on the disk, so anything that looks
 for `*.tar.gz` never sees half of one.
 
-A backup that fails, that runs out of disk or that is stopped with Ctrl-C removes
-both. One that is killed cannot, so the next backup into the same folder does.
-Nothing else in the folder is touched.
+A backup that fails, that runs out of disk or that is stopped, with Ctrl-C or by
+its terminal or SSH session closing, removes both. One that is killed cannot, so
+the next backup into the same folder does. Nothing else in the folder is touched.
+To have a backup carry on after you log out, start it with `nohup`.
 
 **Archives from 1.14.1 and earlier** were written straight to their final name,
 so an interrupted backup may have left a broken one that looks like the newest.
 Each archive's first and last bytes tell: `backup list` marks it `incomplete`,
 `doctor` names it, `backup drill` uses the newest whole archive instead, and
 retention does not count it, so a good archive is not deleted for a broken one.
-Such a version also left its work folder, `backup_<stamp>/`. An archive you
-unpacked yourself looks the same, so homebutler only tells you about it. It is
-safe to delete if you did not put it there.
+
+That check is not certain. About one cut archive in 512 happens to end like a
+whole one, and is then listed, drilled and counted as one. Before retention
+deletes anything it reads an archive to its end if the interrupted backup's work
+folder is still beside it, which settles it; without that folder it has nothing to
+go by. `gzip -t <archive>` tells you for certain. New archives record their own
+length and are not in doubt, unless the backup folder is a mount that can only
+write a file from front to back, such as `rclone mount` without a write cache.
+Those are judged like the older ones.
+
+That work folder is `backup_<stamp>/`. An archive you unpacked yourself looks the
+same, so homebutler only tells you about it. It is safe to delete if you did not
+put it there.
 
 Older versions cannot restore everything a new archive holds: they refuse a
-single-file mount as `unknown mount type "file"`, and find no data for a mount
-that has a `payload`.
+single-file mount as `unknown mount type "file"`, fail a drill of a service that
+has one, and find no data for a mount that has a `payload`.
 
 ## Drill: proving the backup comes back
 
@@ -296,6 +307,10 @@ When you run `homebutler restore ./backup.tar.gz`:
 5. Restores compose files to their original location
 
 Use `--service <name>` to restore only a specific service.
+
+A container that is running while a single-file mount is restored goes on reading
+the old file, because the restored one replaces it. Restart the container to have
+it read the new one.
 
 ### Bind mounts are refused unless you name the path
 

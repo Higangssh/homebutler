@@ -196,6 +196,8 @@ Restore complete from: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
 
 Both mounts now hold the files from the backup again. `--allow-bind` takes a folder and can be repeated. A mount is restored when its path is that folder or sits under it, after symlinks are resolved. A path that resolves outside every allowed folder is refused.
 
+A container that was running while a single-file mount was restored goes on reading the old file until you restart it.
+
 homebutler checks each bind mount again just before it writes that mount. An archive can declare two bind mounts: the first restores inside an allowed folder and plants a symlink there, and the second names that symlink as its path. Checked at that moment, the second path resolves to where the symlink points and is refused.
 
 An archive member with an absolute path, a `..` that climbs out of its folder, or a path through a symlink that an earlier member created stops the restore with an error.
@@ -247,14 +249,14 @@ Four rules apply to pruning:
 
 - It runs after the new archive is written and never after a failed backup.
 - The newest archive is always kept, even when it alone is larger than `max_bytes`.
-- Only whole archives count. One that was cut short is named in the output and stays until a whole archive newer than it is removed, so it never takes the place of a good one.
+- Only whole archives count. One that was cut short is named in the output and stays until a whole archive newer than it is removed, so it doesn't take the place of a good one. An archive from 1.14.1 or earlier doesn't record its length, and about one cut archive in 512 of those passes for whole. `gzip -t <archive>` checks one for certain.
 - It counts every `.tar.gz` file in the folder, ordered by modification time, including files homebutler didn't create. Keep other `.tar.gz` files out of the backup folder.
 
 While no limit is set, [`homebutler doctor`](/changes/doctor) warns when the folder holds 20 GB or more.
 
 ## When a backup is interrupted
 
-An archive gets its `.tar.gz` name only when it is finished and on the disk. Until then the backup folder holds `backup_<time>.homebutler-work` and `backup_<time>.tar.gz.homebutler-partial`. A backup that fails, runs out of disk or is stopped with Ctrl-C removes both. One that is killed can't, so the next backup into that folder removes them.
+An archive gets its `.tar.gz` name only when it is finished and on the disk. Until then the backup folder holds `backup_<time>.homebutler-work` and `backup_<time>.tar.gz.homebutler-partial`. A backup that fails, runs out of disk or is stopped removes both, whether by Ctrl-C or by its terminal or SSH session closing. One that is killed can't, so the next backup into that folder removes them. To keep a backup going after you log out, start it with `nohup`.
 
 Versions up to 1.14.1 left a folder named `backup_<time>` instead. An archive you unpacked by hand has the same name, so homebutler doesn't remove it. `backup` prints its path, and it is safe to delete if you didn't put it there.
 

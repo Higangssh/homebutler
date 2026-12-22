@@ -408,10 +408,17 @@ type projectContainers struct {
 // while its project is being updated, and what replaces it is only in a new
 // list. So the project is read again before a failure counts. Passing over the
 // container is what this used to do, and the archive said nothing about it.
+// The pause is for whatever is replacing it to get further along.
 func inspectProject(ctx context.Context, proj ComposeProject, filterService string) (projectContainers, error) {
 	var all []container
 	var err error
-	for range 3 {
+	for try := range 3 {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(inspectRetryPause):
+			}
+		}
 		if all, err = readContainers(ctx, proj); err == nil {
 			break
 		}
@@ -422,11 +429,6 @@ func inspectProject(ctx context.Context, proj ComposeProject, filterService stri
 
 	var found projectContainers
 	for _, c := range all {
-		// What `docker compose run` leaves is a copy of a service made for one
-		// command, with that service's own mounts.
-		if c.oneOff {
-			continue
-		}
 		found.running = found.running || c.running
 		if filterService == "" || c.Name == filterService {
 			found.wanted = append(found.wanted, c)
@@ -435,14 +437,36 @@ func inspectProject(ctx context.Context, proj ComposeProject, filterService stri
 	return found, nil
 }
 
+const inspectRetryPause = 500 * time.Millisecond
+
+// readContainers inspects a project's containers, in the order of their names.
+//
+// What `docker compose run` makes is a copy of a service for one command, with
+// that service's own mounts, and is not among them. It has to be told apart in
+// the list and not by inspecting it: with --rm it is gone in a moment, and a
+// project that runs one after another would fail its backup over containers
+// the backup does not want. `docker compose ps` does not say which they are,
+// and fails by itself when one goes while it is listing.
 func readContainers(ctx context.Context, proj ComposeProject) ([]container, error) {
-	out, err := runOut(ctx, "docker", "compose", "-p", proj.Name, "ps", "--all", "-q")
+	out, err := runOut(ctx, "docker", "ps", "--all", "--no-trunc",
+		"--filter", "label=com.docker.compose.project="+proj.Name,
+		"--format", `{{.Names}}|{{.ID}}|{{.Label "com.docker.compose.oneoff"}}`)
 	if err != nil {
 		return nil, err
 	}
+	type row struct{ name, id string }
+	var listed []row
+	for _, line := range strings.Split(out, "\n") {
+		// A container that is being removed can have no name left.
+		col := strings.Split(line, "|")
+		if len(col) == 3 && !strings.EqualFold(col[2], "true") {
+			listed = append(listed, row{col[0], col[1]})
+		}
+	}
+	slices.SortFunc(listed, func(a, b row) int { return strings.Compare(a.name, b.name) })
 	var all []container
-	for _, id := range strings.Fields(out) {
-		c, err := inspectContainer(ctx, id)
+	for _, r := range listed {
+		c, err := inspectContainer(ctx, r.id)
 		if err != nil {
 			return nil, err
 		}
@@ -518,7 +542,6 @@ func inspectContainer(ctx context.Context, containerID string) (*container, erro
 			Stopped:   !r.State.Running,
 		},
 		running: r.State.Running,
-		oneOff:  strings.EqualFold(r.Config.Labels["com.docker.compose.oneoff"], "true"),
 	}, nil
 }
 
