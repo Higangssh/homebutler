@@ -37,6 +37,9 @@ const (
 	// DecisionExpired was proposed and not answered: left past its
 	// lifetime, or pending when homebutler stopped.
 	DecisionExpired Decision = "expired"
+	// DecisionWithdrawn is a question an Asker sent whose caller went away
+	// before it was answered.
+	DecisionWithdrawn Decision = "withdrawn"
 	// DecisionIgnored is an update the chat does not answer by design: from
 	// a group or channel, with no text, addressed to another bot, or sent
 	// before the chat could have seen it.
@@ -67,6 +70,8 @@ type Entry struct {
 	Via      string `json:"via,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// Client is what the MCP client an Asker asked for calls itself.
+	Client string `json:"client,omitempty"`
 }
 
 // viaModel marks an entry that came from a model rather than a command.
@@ -128,6 +133,7 @@ func (a *audit) append(e Entry, sync bool) error {
 	e.Command = readable(clip(e.Command, auditMaxField))
 	e.Result = readable(clip(e.Result, auditMaxField))
 	e.Error = readable(clip(e.Error, auditMaxField))
+	e.Client = readable(clip(e.Client, auditMaxField))
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err

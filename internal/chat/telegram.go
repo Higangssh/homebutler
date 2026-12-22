@@ -84,13 +84,18 @@ type apiError struct {
 	Code        int
 	Description string
 	RetryAfter  time.Duration
+	// TokenKey is the config key of the token that was used.
+	TokenKey string
 }
+
+// chatTokenKey is where the chat's bot token is in the config.
+const chatTokenKey = "notify.telegram.bot_token"
 
 func (e *apiError) Error() string {
 	msg := fmt.Sprintf("telegram %s: %d %s", e.Method, e.Code, e.Description)
 	switch e.Code {
 	case http.StatusUnauthorized, http.StatusNotFound:
-		msg += " (Telegram does not recognise notify.telegram.bot_token)"
+		msg += " (Telegram does not recognise " + e.TokenKey + ")"
 	case http.StatusConflict:
 		msg += " (another process is reading this bot's updates, or a webhook is set; only one can)"
 	}
@@ -106,7 +111,9 @@ func (e *apiError) Error() string {
 type client struct {
 	base  string
 	token string
-	http  *http.Client
+	// tokenKey is what an error calls the token.
+	tokenKey string
+	http     *http.Client
 }
 
 func newClient(base, token string, pollTimeout time.Duration) *client {
@@ -114,8 +121,9 @@ func newClient(base, token string, pollTimeout time.Duration) *client {
 		base = DefaultAPIURL
 	}
 	return &client{
-		base:  strings.TrimRight(base, "/"),
-		token: token,
+		base:     strings.TrimRight(base, "/"),
+		token:    token,
+		tokenKey: chatTokenKey,
 		// Longer than a long poll, so the client never gives up on a
 		// getUpdates that Telegram is still holding open on purpose.
 		http: &http.Client{Timeout: pollTimeout + 15*time.Second},
@@ -165,7 +173,7 @@ func (c *client) do(ctx context.Context, method string, params any, out any) err
 		return fmt.Errorf("telegram %s: status %d with an answer that is not the Bot API's", method, resp.StatusCode)
 	}
 	if !r.OK {
-		e := &apiError{Method: method, Code: r.ErrorCode, Description: r.Description}
+		e := &apiError{Method: method, Code: r.ErrorCode, Description: r.Description, TokenKey: c.tokenKey}
 		if e.Code == 0 {
 			e.Code = resp.StatusCode
 		}
