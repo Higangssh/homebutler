@@ -1,6 +1,9 @@
 package server
 
 import (
+	"archive/tar"
+	"compress/gzip"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -117,6 +120,49 @@ func recordedActions(t *testing.T) []ledger.Record {
 		t.Fatal(err)
 	}
 	return h.Actions
+}
+
+// It answers 200 with the refusals, so only the record says it did nothing.
+func TestARestoreThatRestoredNothingIsAFailedAction(t *testing.T) {
+	s := New(harmlessConfig(t), "127.0.0.1", 8080)
+	s.SetToken("secret")
+	archive := filepath.Join(t.TempDir(), "b.tar.gz")
+	writeRefusedArchive(t, archive)
+	c, _ := capability.For("backup_restore")
+	w := send(s, c, "", `{"archive":"`+archive+`","confirm_name":"`+archive+`"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"none"`) {
+		t.Fatalf("answered %d %s", w.Code, w.Body)
+	}
+	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultFailed {
+		t.Errorf("%+v", got)
+	}
+}
+
+// writeRefusedArchive makes an archive whose one mount is a host folder nobody
+// permitted.
+func writeRefusedArchive(t *testing.T, archive string) {
+	t.Helper()
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, file := range [][2]string{
+		{"backup_x/manifest.json", `{"services":[{"name":"s","mounts":[{"type":"bind","name":"/nonexistent/data","source":"/nonexistent/data","payload":"p.tar.gz"}]}]}`},
+		{"backup_x/volumes/p.tar.gz", "never read"},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: file[0], Mode: 0o644, Size: int64(len(file[1]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(file[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestEveryWriteRouteLeavesOneRecord(t *testing.T) {

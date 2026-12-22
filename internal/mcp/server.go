@@ -390,6 +390,12 @@ func (s *Server) Run() error {
 		}
 
 		s.handleRequest(&req)
+
+		// A signal that arrives during a restore is taken by the restore, so
+		// that it can put things back. It was still meant to end this process.
+		if backup.StopRequested() {
+			return backup.ErrInterrupted
+		}
 	}
 
 	return scanner.Err()
@@ -906,11 +912,19 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 			return nil, fmt.Errorf("missing required parameter: archive")
 		}
 		// No AllowBind: an agent has no way to name a host path it is
-		// permitted to write to, so bind mounts declared by the archive are
-		// always refused here and reported in the result.
-		return recordedAs(s.begin(name, args), func() (any, error) {
-			return backup.Restore(archive, backup.RestoreOptions{Service: stringArg(args, "service")})
+		// permitted to write to, so a bind mount the archive declares is
+		// refused and reported in the result, unless it is the data folder of
+		// an app homebutler installed here.
+		done := s.begin(name, args)
+		result, err := backup.Restore(archive, backup.RestoreOptions{
+			Service: stringArg(args, "service"),
+			AppData: install.DataMounts(),
 		})
+		done(err == nil && !result.NothingRestored())
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
 
 	case "proxmox_script_list":
 		return proxmox.Scripts(), nil

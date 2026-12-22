@@ -43,7 +43,7 @@ func SaveDrillRecord(backupDir string, rec DrillRecord, keep int) error {
 		return err
 	}
 	name := fmt.Sprintf("%s-%s.json", strings.ReplaceAll(rec.At, ":", ""), safeName(rec.App))
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+	if err := writeAnew(filepath.Join(dir, name), data); err != nil {
 		return err
 	}
 

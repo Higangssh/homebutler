@@ -176,9 +176,16 @@ rather than trusting this list.
 `restore` writes over the data an app is running on, and the path it writes to
 comes from the archive rather than from you — which is why the CLI refuses a
 bind mount unless you name the path with `--allow-bind`. There is a
-`backup_restore` tool, and over MCP it never restores bind mounts, for the same
-reason: an agent has no way to name a host path it is allowed to write to, so
-the archive's bind mounts are refused and reported in the result.
+`backup_restore` tool, and over MCP it refuses the archive's bind mounts, for the
+same reason: an agent has no way to name a host path it is allowed to write to.
+The one exception is the data folder of an app `homebutler install` put on that
+machine.
+
+It stops the containers that use the data and starts them again, so the app is
+down for a moment. Read `status` before saying it worked: `partial` and `none`
+mean mounts are listed in `refused`. `kept` says where the replaced data is;
+leave deleting it to the user, and do not add `--no-keep`, which deletes it,
+unless they ask for that.
 
 ```bash
 homebutler restore <archive>
@@ -278,7 +285,8 @@ answer.
 
 A backup says what it does not hold: read `left_out` in `backup --json`, where
 each entry has a reason, before telling somebody everything is backed up. An
-entry with `"incomplete": true` in `backup list --json` cannot be restored.
+entry with `"incomplete": true` in `backup list --json` cannot be restored. Repeat what `warnings` says: the archive may hold half replaced
+data that a killed restore left.
 
 ## Installing apps
 

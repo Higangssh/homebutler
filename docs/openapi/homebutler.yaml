@@ -4145,6 +4145,11 @@ components:
           items:
             type: string
           description: Folders that look like ones an interrupted backup of 1.14.1 or earlier left. homebutler does not remove them.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: Sentences about the data itself, such as a restore that was cut off and may have left it half replaced. Absent when there are none.
         pruned:
           $ref: '#/components/schemas/PruneResult'
     BackupLeftOut:
@@ -4334,7 +4339,64 @@ components:
           description: The services restored.
         volumes:
           type: integer
-          description: The number of mounts the archive declares that were restored, counting a declared mount the archive holds no data for.
+          description: The number of mounts that were restored, which `restored` lists.
+        status:
+          type: string
+          description: 'How much came back: `complete`, `partial` when some mounts were refused, or `none`.'
+        restored:
+          type: array
+          description: The mounts that were restored.
+          items:
+            type: object
+            required:
+              - service
+              - type
+              - target
+            properties:
+              service:
+                type: string
+                description: The service that declares the mount.
+              type:
+                type: string
+                description: '`volume`, `bind`, or `file` for a bind mount of a single file.'
+              target:
+                type: string
+                description: The volume name or the path on the machine.
+        kept:
+          type: array
+          description: Old data that was moved out of the way. Absent when there was none.
+          items:
+            type: object
+            required:
+              - target
+            properties:
+              target:
+                type: string
+                description: The volume or path it was in.
+              path:
+                type: string
+                description: The folder or file that holds it now.
+              volume:
+                type: string
+                description: The Docker volume that holds it now.
+              earlier:
+                type: boolean
+                description: True for data that an earlier restore of the same target left.
+        stopped:
+          type: array
+          items:
+            type: string
+          description: The containers stopped for the swap.
+        started:
+          type: array
+          items:
+            type: string
+          description: The containers started again.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: What to know that did not fail the restore.
         refused:
           type: array
           description: Mounts the restore would not write.

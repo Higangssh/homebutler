@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -444,7 +445,7 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 		archivePath := mountArchivePath(m, volDir)
 		mountPoint := filepath.Join(iso.mountDir, payloadStem(archivePath))
 		if m.Type == typeFile {
-			if err := restoreFile(archivePath, mountPoint, archivePath); err != nil {
+			if err := unpackFile(context.Background(), archivePath, mountPoint, nil, nil, nil); err != nil {
 				return fmt.Errorf("failed to extract file %s: %w", m.Name, err)
 			}
 			volumeArgs = append(volumeArgs, "-v", mountPoint+":"+m.Destination)

@@ -85,6 +85,10 @@ var cliOnly = map[string]string{
 	// Same unit, same reason, and one more: reinstalling opens a port. An
 	// agent deciding on its own which address the dashboard should answer on
 	// is the decision serve install exists to make a person take.
+	// backup_restore takes an archive and a service, and neither the folders the
+	// restore may write to nor --no-keep, so it is not the same restore. SKILL.md
+	// tells an agent to leave a restore to the operator for that reason.
+	"homebutler restore":       "replaces the data an app is running on, with flags that backup_restore does not take",
 	"homebutler serve install": "installs a service whose unit would record the wrong binary path when run through anything but the installed binary, and chooses what address a dashboard answers on",
 }
 
@@ -99,6 +103,14 @@ func ClassifyCommand(command string) (runner, tool string) {
 
 func classifyCommand(command string) (runner, tool string) {
 	if command == "" {
+		return "", ""
+	}
+	// With sudo it is still homebutler that does it, and no tool does: a tool
+	// runs as whoever started the server.
+	if rest, ok := strings.CutPrefix(command, "sudo "); ok && strings.HasPrefix(rest, "homebutler ") {
+		if runner, _ := classifyCommand(rest); runner != "" {
+			return RunnerCLI, ""
+		}
 		return "", ""
 	}
 	if !strings.HasPrefix(command, "homebutler ") {
@@ -439,6 +451,8 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		backupDir = defaultBackupDir()
 	}
 
+	checkCutOffRestores(r, backupDir)
+
 	entries, err := listFn(backupDir)
 	if err != nil {
 		r.add(SeverityWarn, "backup", "Could not check backups", err.Error(), "Fix backup directory access, then run doctor again.", "homebutler backup list")
@@ -483,6 +497,23 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 
 	checkDrills(r, backupDir, latest, newestArchiveApps(whole, opts), opts)
 	checkBackupSize(r, cfg, backupDir, len(entries), opts)
+}
+
+// checkCutOffRestores says which containers a restore that was killed left
+// stopped. Nothing starts them by itself: an alert rule leaves them alone,
+// because their data may be half replaced, and running the restore again is
+// what puts both right.
+func checkCutOffRestores(r *Result, backupDir string) {
+	for _, c := range backup.CutOffRestores(backupDir) {
+		when := ""
+		if at, err := time.Parse(time.RFC3339, c.At); err == nil {
+			when = " on " + at.Local().Format("2006-01-02 15:04")
+		}
+		r.add(SeverityFail, "backup", "A restore was cut off before it finished",
+			fmt.Sprintf("The restore of %s that began%s was killed. It had stopped %s, which it did not start again, and the data they use may be half replaced.", c.Archive, when, strings.Join(c.Containers, ", ")),
+			fmt.Sprintf("Run the same restore again: it finishes the job and starts them. If you have put this right yourself, delete %s.", c.Note),
+			c.Command)
+	}
 }
 
 // checkDrills asks the one backup question the rest of this file cannot: has

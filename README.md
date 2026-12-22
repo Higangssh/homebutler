@@ -489,6 +489,8 @@ homebutler backup list                     # list backups
 homebutler restore ./backup.tar.gz         # restore
 ```
 
+A restore stops the containers that use the data, replaces it with what the archive holds, starts them again, and keeps the old data until you delete it.
+
 > ⚠️ Database services should be paused before backup for data consistency.
 
 📖 **[Full backup documentation →](docs/backup.md)** — how it works, archive structure, security notes.
@@ -976,6 +978,7 @@ Flags:
   --local <path>      Use local binary for deploy (air-gapped)
   --service <name>    Target a specific Docker service (backup/restore)
   --allow-bind <path> Host path a restore may write a bind mount to (repeatable)
+  --no-keep           Delete the data a restore replaced instead of keeping it
   --endpoint <name>   Proxmox endpoint from config (optional if only one)
   --confirm           Required for a Proxmox guest power action
   --to <path>         Custom backup destination directory

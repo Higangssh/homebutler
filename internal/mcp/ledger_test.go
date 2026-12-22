@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"io"
@@ -188,6 +190,48 @@ func TestADrillThatDidNotPassIsAFailedAction(t *testing.T) {
 	}
 	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultFailed {
 		t.Errorf("%+v", got)
+	}
+}
+
+// A restore that was refused everything also comes back without an error, with
+// the refusals an agent has to read.
+func TestARestoreThatRestoredNothingIsAFailedAction(t *testing.T) {
+	s := harmless(t)
+	archive := filepath.Join(t.TempDir(), "b.tar.gz")
+	writeRefusedArchive(t, archive)
+	result, err := s.executeTool("backup_restore", map[string]any{"archive": archive})
+	if r, ok := result.(*backup.RestoreResult); err != nil || !ok || !r.NothingRestored() {
+		t.Fatalf("want a restore with everything refused, got %+v, %v", result, err)
+	}
+	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultFailed {
+		t.Errorf("%+v", got)
+	}
+}
+
+// writeRefusedArchive makes an archive whose one mount is a host folder nobody
+// permitted.
+func writeRefusedArchive(t *testing.T, archive string) {
+	t.Helper()
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, file := range [][2]string{
+		{"backup_x/manifest.json", `{"services":[{"name":"s","mounts":[{"type":"bind","name":"/nonexistent/data","source":"/nonexistent/data","payload":"p.tar.gz"}]}]}`},
+		{"backup_x/volumes/p.tar.gz", "never read"},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: file[0], Mode: 0o644, Size: int64(len(file[1]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(file[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
 	}
 }
 

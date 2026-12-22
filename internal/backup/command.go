@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
@@ -16,11 +17,17 @@ func runCmd(name string, args ...string) (string, error) {
 	return out.Combined, withReason(err, out.Stderr)
 }
 
-// runOut is runCmd for a command whose answer is read rather than shown. Only
-// stdout is returned: compose prints warnings on stderr, and one read as a
-// container ID or as part of the JSON makes a good answer look like a bad one.
-func runOut(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := util.RunCmdContext(ctx, commandTimeout, name, args...)
+// execDocker is runDocker, in a variable so that a test never reaches a real
+// daemon.
+var execDocker = runDocker
+
+// runDocker runs one docker command whose answer is read rather than shown, and
+// returns its stdout. Only that: compose prints warnings on stderr, and one read
+// as a container ID or as part of the JSON makes a good answer look like a bad
+// one. It is not reached by a signal to this process; see util.RunCmdApart.
+func runDocker(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
+	util.EnsureDockerHost()
+	out, err := util.RunCmdApart(ctx, commandTimeout, stdin, "docker", args...)
 	return out.Stdout, withReason(err, out.Stderr)
 }
 
@@ -40,7 +47,8 @@ func withReason(err error, stderr string) error {
 
 // signOffs appear in the lines a command ends on after it has already said
 // what went wrong: tar's "exiting now", or its broken pipe when the gzip it
-// feeds has met a full disk, and docker's pointer to --help.
+// feeds has met a full disk, docker's pointer to --help, and the container's ID
+// that docker start closes with.
 var signOffs = []string{
 	"exiting now",
 	"previous errors",
@@ -49,6 +57,7 @@ var signOffs = []string{
 	"broken pipe",
 	"run 'docker",
 	"see 'docker",
+	"failed to start containers:",
 }
 
 // reasonLine is the last line of stderr that says what went wrong, or the

@@ -181,6 +181,11 @@ func (s *Server) Run() error {
 
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, syscall.SIGINT, syscall.SIGTERM)
+	// A terminal going away ended serve without a word. It is caught now so
+	// that a restore that is running is waited for; see backup.WaitIdle.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(shutdown, syscall.SIGHUP)
+	}
 
 	select {
 	case err := <-serverErrors:

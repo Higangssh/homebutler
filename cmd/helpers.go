@@ -115,6 +115,9 @@ func output(data any, jsonOut bool) error {
 				fmt.Printf("    %s (%s, %s)\n      → %s\n", l.Target, l.Type, of, l.Reason)
 			}
 		}
+		for _, w := range v.Warnings {
+			fmt.Printf("\n⚠️  %s\n", w)
+		}
 		if len(v.LeftoverFolders) > 0 {
 			fmt.Printf("\n  Left by an interrupted backup of an earlier version, unless you unpacked them yourself; safe to delete: %s\n", strings.Join(v.LeftoverFolders, ", "))
 		}
@@ -127,15 +130,7 @@ func output(data any, jsonOut bool) error {
 			}
 		}
 	case *backup.RestoreResult:
-		fmt.Printf("Restore complete from: %s\n", v.Archive)
-		fmt.Printf("  Services: %s\n", strings.Join(v.Services, ", "))
-		fmt.Printf("  Volumes:  %d\n", v.Volumes)
-		if len(v.Refused) > 0 {
-			fmt.Printf("\n⚠️  Refused %d mount(s) the archive asked for:\n", len(v.Refused))
-			for _, r := range v.Refused {
-				fmt.Printf("  %s (%s, service %s)\n    → %s\n", r.Target, r.Type, r.Service, r.Reason)
-			}
-		}
+		printRestore(v)
 	case *backup.DrillResult:
 		fmt.Print(v.String())
 	case *backup.DrillReport:

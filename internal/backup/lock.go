@@ -6,7 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
+	"runtime"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/filelock"
@@ -45,6 +46,9 @@ func (e *BusyError) Is(target error) bool { return target == ErrBusy }
 // different files of the same name.
 const lockFileName = ".homebutler.lock"
 
+// lockHolder is all that is ever written to the lock file.
+var lockHolder = regexp.MustCompile(`^a (backup|drill|restore) \(pid \d+, since [0-9TZ:+-]+\)$`)
+
 // lockFolder takes the backup folder for one backup, drill or restore, across
 // every process that might run one: the CLI, cron, `homebutler mcp` and the
 // dashboard. Two at once read volumes while another writes them, and a
@@ -75,29 +79,83 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return noop, false, nil
 	}
-	f, err := os.OpenFile(filepath.Join(dir, lockFileName), os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := openPlain(filepath.Join(dir, lockFileName), os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not open the backup lock in %s: %v\n", dir, err)
 		return noop, false, nil
 	}
-	if err := filelock.Try(f); err != nil {
-		holder, _ := io.ReadAll(io.LimitReader(f, 512))
+	lockErr := filelock.Try(f)
+	said, _ := io.ReadAll(io.LimitReader(f, 512))
+	ours := lockHolder.Match(said)
+	if lockErr != nil {
 		f.Close()
-		name := strings.TrimSpace(string(holder))
-		if name == "" {
-			name = "another backup, drill or restore"
+		// Whoever can write to the folder can write this file.
+		name := "another backup, drill or restore"
+		if ours {
+			name = string(said)
 		}
 		return nil, false, &BusyError{Holder: name}
 	}
 	// Who holds it, for the job that is refused. Written after the lock is
-	// taken, so it names the holder and not a job that gave up.
-	if err := f.Truncate(0); err == nil {
-		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			fmt.Fprintf(f, "%s (pid %d, since %s)", what, os.Getpid(), time.Now().Format(time.RFC3339))
+	// taken, so it names the holder and not a job that gave up. A file that
+	// says anything else is somebody's, under this name through a hard link.
+	if ours || len(said) == 0 {
+		if err := f.Truncate(0); err == nil {
+			if _, err := f.Seek(0, io.SeekStart); err == nil {
+				fmt.Fprintf(f, "%s (pid %d, since %s)", what, os.Getpid(), time.Now().Format(time.RFC3339))
+			}
 		}
 	}
 	return func() {
 		filelock.Unlock(f)
 		f.Close()
 	}, true, nil
+}
+
+// restoreLocks is where a running restore has its lock file. Every homebutler on
+// this machine has to look in the same place, so it is not os.TempDir, which is
+// another folder for another user on a Mac, and wherever TMPDIR says.
+var restoreLocks = func() string {
+	if runtime.GOOS == "windows" {
+		return os.TempDir()
+	}
+	return "/tmp"
+}()
+
+func restoreLock(id string) string { return filepath.Join(restoreLocks, tempPrefix+id+".lock") }
+
+// holdRestore makes and locks the file that says this restore is running. The
+// folder it leaves in the data has a process number in its name, and that number
+// says too little: a process that lives on, such as `homebutler mcp`, can have
+// failed to remove the folder, and the number of one that is gone is given out
+// again. The lock goes with the job, or with the process.
+//
+// Without the file, because it could not be made or is in another container's
+// /tmp, the restore counts as ended. Another one then stops at the helper
+// containers it sees, or fails on what it finds changed; see ranAgain.
+func holdRestore(id string) (release func()) {
+	f, err := os.OpenFile(restoreLock(id), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	_ = f.Chmod(0o644) // whatever the umask: another user's backup asks too
+	_ = filelock.Try(f)
+	return func() {
+		filelock.Unlock(f)
+		f.Close()
+		_ = os.Remove(f.Name())
+	}
+}
+
+func restoreHeld(id string) bool {
+	f, err := openPlain(restoreLock(id), os.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := filelock.Try(f); err != nil {
+		return filelock.Held(err)
+	}
+	filelock.Unlock(f)
+	return false
 }

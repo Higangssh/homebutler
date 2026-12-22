@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // packFile archives one file as a payload with that file as its only member.
@@ -72,77 +70,82 @@ func packFileOnce(ctx context.Context, source, payload string) error {
 	return out.Close()
 }
 
-// restoreFile puts a single-file mount back as the file it was.
+// unpackFile writes the one file a payload holds to dest, where there is nothing
+// yet, and reads the payload to its checksum.
 //
-// The payload was built by whoever built the archive, and only target was
-// permitted, so nothing in it chooses a name: it must hold one regular file,
-// and that file is written to target. Unpacking it into target's folder would
-// let a second member write beside it.
-func restoreFile(payload, target, sourceArchive string) error {
-	if info, err := os.Lstat(target); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("%s was a file when it was backed up and is not one now; move it away and restore again", target)
-	}
+// The payload was built by whoever built the archive, and only the file it is
+// for was permitted, so nothing in it chooses a name: it must hold one regular
+// file. Unpacking it into a folder would let a second member write beside it.
+//
+// made, when set, is called once dest exists and is empty. lostOwner is called
+// with the file's owner when this user cannot give it back, and lostGroup with
+// its group.
+func unpackFile(ctx context.Context, payload, dest string, made func(), lostOwner, lostGroup func(id int)) error {
 	f, err := os.Open(payload)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	bad := func(err error) error { return fmt.Errorf("read archive %s: %w", payload, err) }
+	gz, err := gzip.NewReader(ctxReader{ctx, f})
 	if err != nil {
-		return fmt.Errorf("read archive %s: %w", payload, err)
+		return bad(err)
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
 	hdr, err := tr.Next()
 	if err != nil {
-		return fmt.Errorf("read archive %s: %w", payload, err)
+		return bad(err)
 	}
 	if hdr.Typeflag != tar.TypeReg {
-		return fmt.Errorf("archive %s: %q is not a regular file", payload, hdr.Name)
+		return bad(fmt.Errorf("%q is not a regular file", hdr.Name))
 	}
 
-	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fileHint(target, sourceArchive, err)
-	}
-	// Written beside the target and renamed over it, so a restore that stops
-	// half way leaves the file that was there.
-	tmp, err := os.CreateTemp(dir, ".homebutler-restore-*")
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fileHint(target, sourceArchive, err)
+		return err
 	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	if _, err := io.Copy(tmp, tr); err != nil {
-		return fmt.Errorf("write %s: %w", target, err)
+	defer out.Close()
+	if made != nil {
+		made()
+	}
+	if _, err := io.Copy(out, tr); err != nil {
+		return fmt.Errorf("write %s: %w", dest, err)
 	}
 	if _, err := tr.Next(); err != io.EOF {
 		if err == nil {
 			err = errors.New("it holds more than one file")
 		}
-		return fmt.Errorf("archive %s: %w", payload, err)
+		return bad(err)
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write %s: %w", target, err)
+	if err := readToChecksum(gz); err != nil {
+		return bad(err)
 	}
-	if err := applyMetadata(tmp.Name(), hdr.ModTime, hdr.Uid, hdr.Gid, os.Geteuid() == 0); err != nil {
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", dest, err)
+	}
+
+	asRoot := os.Geteuid() == 0
+	if !asRoot && lostOwner != nil && hdr.Uid != os.Geteuid() {
+		lostOwner(hdr.Uid)
+	}
+	if !asRoot && !giveGroup(dest, hdr.Gid) && lostGroup != nil {
+		lostGroup(hdr.Gid)
+	}
+	mode := hdr.FileInfo().Mode()
+	if asRoot {
+		mode &= os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
+	} else {
+		mode = mode.Perm()
+	}
+	if err := applyMetadata(dest, hdr.ModTime, hdr.Uid, hdr.Gid, asRoot); err != nil {
 		return err
 	}
 	// After the owner: changing it clears bits from the mode.
-	if err := os.Chmod(tmp.Name(), hdr.FileInfo().Mode().Perm()); err != nil {
-		return fmt.Errorf("set mode on %s: %w", target, err)
-	}
-	if err := os.Rename(tmp.Name(), target); err != nil {
-		return fmt.Errorf("replace %s: %w", target, err)
+	if err := os.Chmod(dest, mode); err != nil {
+		return fmt.Errorf("set mode on %s: %w", dest, err)
 	}
 	return nil
-}
-
-func fileHint(target, sourceArchive string, err error) error {
-	if util.IsPermissionError(err) {
-		return util.NewHintError("cannot write "+target, err, "sudo homebutler restore "+util.ShellQuote(sourceArchive)+" --allow-bind "+util.ShellQuote(target))
-	}
-	return fmt.Errorf("write %s: %w", target, err)
 }
 
 // payloadStem is a payload's file name without its ending.

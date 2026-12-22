@@ -137,6 +137,53 @@ describe('the backup card', () => {
     await vi.waitFor(() => expect(screen.getByText(/Restored 1 volume for gitea/)).toBeTruthy());
   });
 
+  it('a backup of what a killed restore left says so', async () => {
+    createBackup.mockResolvedValue({
+      archive: two[1].path, services: ['gitea'], volumes: 1, size: '1.8 GB',
+      warnings: ['a restore of a.tar.gz was cut off and left gitea-1 stopped'],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Create backup' }).click();
+    const notice = await vi.waitFor(() => screen.getByText(/left gitea-1 stopped/).closest('[role=status]'));
+    expect(notice.classList.contains('warn')).toBe(true);
+  });
+
+  it('a restore that was refused everything does not say it restored', async () => {
+    restoreBackup.mockResolvedValue({
+      archive: two[1].path, services: ['notes'], volumes: 0, status: 'none', restored: [],
+      refused: [{ service: 'notes', type: 'bind', target: '/srv/notes', reason: 'not permitted' }],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: `Restore ${two[1].name}` }).click();
+    const dialog = within(screen.getByRole('alertdialog'));
+    await fireEvent.input(dialog.getByRole('textbox'), { target: { value: two[1].name } });
+    await dialog.getByRole('button', { name: 'Replace data' }).click();
+    const notice = await vi.waitFor(() => screen.getByText(/Nothing was restored from/).closest('[role=status]'));
+    expect(notice.textContent).toContain('/srv/notes');
+    expect(notice.textContent).not.toContain('Restored 0');
+  });
+
+  it('a restore says what it stopped and where the replaced data is', async () => {
+    restoreBackup.mockResolvedValue({
+      archive: two[1].path, services: ['gitea'], volumes: 1, status: 'complete',
+      restored: [{ service: 'gitea', type: 'volume', target: 'gitea_data' }],
+      stopped: ['gitea-1'], started: ['gitea-1'],
+      kept: [
+        { target: 'gitea_data', volume: 'gitea_data.before-restore-2' },
+        { target: 'gitea_data', volume: 'gitea_data.before-restore-1', earlier: true },
+      ],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: `Restore ${two[1].name}` }).click();
+    const dialog = within(screen.getByRole('alertdialog'));
+    await fireEvent.input(dialog.getByRole('textbox'), { target: { value: two[1].name } });
+    await dialog.getByRole('button', { name: 'Replace data' }).click();
+    const notice = await vi.waitFor(() => screen.getByText(/Restored 1 volume for gitea/).closest('[role=status]'));
+    expect(notice.textContent).toContain('started again: gitea-1');
+    expect(notice.textContent).toContain('gitea_data.before-restore-2');
+    expect(notice.textContent).not.toContain('before-restore-1');
+  });
+
   // The drill a person ran from the CLI or an agent counts: the tile reads the
   // record every drill leaves, not only one pressed on this page.
   it('shows the last drill on record, whatever ran it', async () => {

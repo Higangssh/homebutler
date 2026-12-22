@@ -182,5 +182,18 @@ func (s *Server) demoBackupRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "archive not found: "+bodyString(r, "archive"))
 		return
 	}
-	writeJSON(w, backup.RestoreResult{Archive: archive.Path, Services: demoBackupServices, Volumes: 7})
+	result := backup.RestoreResult{Archive: archive.Path, Services: demoBackupServices, Status: backup.RestoreComplete}
+	for _, m := range [][2]string{
+		{"vaultwarden", "vaultwarden_data"},
+		{"gitea", "gitea_data"},
+		{"gitea", "gitea_config"},
+		{"uptime-kuma", "uptime-kuma_data"},
+		{"grafana", "grafana_data"},
+		{"prometheus", "prometheus_data"},
+		{"prometheus", "prometheus_config"},
+	} {
+		result.Restored = append(result.Restored, backup.RestoredMount{Service: m[0], Type: "volume", Target: m[1]})
+	}
+	result.Volumes = len(result.Restored)
+	writeJSON(w, result)
 }

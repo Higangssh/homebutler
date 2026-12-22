@@ -192,6 +192,7 @@ Docker before 29.2, or a client pinned below API 1.53, doesn't say whether an im
 
 | Finding | Fires when |
 | --- | --- |
+| `A restore was cut off before it finished` | A restore was killed after it had stopped containers. The finding names them and the archive, and has the command that finishes the restore and starts them. This one is `fail`. |
 | `No backups found` | The directory has no `.tar.gz` file. |
 | `Some backups were cut short` | An archive is incomplete and can't be restored. It is left out of the checks below. |
 | `No backup can be restored` | Every archive in the directory was cut short. |
@@ -202,7 +203,7 @@ Docker before 29.2, or a client pinned below API 1.53, doesn't say whether an im
 | `Backups have no retention limit and the directory is large` | The directory holds 20 GB or more and `backup.retention` is not set. |
 | `Could not check backups`, `Could not read backup timestamps`, `Could not check drill history`, `Could not read the drill history` | The directory or a record could not be read. |
 
-All backup findings are `warn`, so `--strict` exits `1` on a host that has backups and has never drilled one.
+The other backup findings are `warn`, so `--strict` exits `1` on a host that has backups and has never drilled one.
 
 The MCP `doctor` tool takes the same threshold as `backup_max_age_hours`, an integer number of hours.
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -95,6 +96,10 @@ type BackupResult struct {
 	// large as an archive. homebutler does not remove them, because an archive
 	// unpacked by hand has the same name.
 	LeftoverFolders []string `json:"leftover_folders,omitempty"`
+
+	// Warnings are sentences about the data itself: the archive holds what was
+	// there, and what was there may not be sound.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // ListEntry represents a single backup in the list.
@@ -148,12 +153,13 @@ func RunContext(ctx context.Context, backupDir, service string, retention Retent
 		return nil, err
 	}
 	defer release()
+	j := newJob(ctx, "backup", backupDir)
 	var oldFolders []string
 	if held {
-		oldFolders = sweepLeftovers(ctx, backupDir)
+		oldFolders = sweepLeftovers(j, backupDir)
 	}
 
-	result, err := writeBackup(ctx, backupDir, service, exclude)
+	result, err := writeBackup(j, backupDir, service, exclude, held)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("the backup was interrupted, and what it had written was removed")
@@ -176,7 +182,8 @@ func RunContext(ctx context.Context, backupDir, service string, retention Retent
 }
 
 // writeBackup makes one archive in backupDir, or nothing.
-func writeBackup(ctx context.Context, backupDir, service string, exclude []string) (result *BackupResult, err error) {
+func writeBackup(j *job, backupDir, service string, exclude []string, held bool) (*BackupResult, error) {
+	ctx := j.ctx
 	projects, err := listComposeProjects(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list compose projects: %w", err)
@@ -200,17 +207,21 @@ func writeBackup(ctx context.Context, backupDir, service string, exclude []strin
 	volDir := filepath.Join(workDir, "volumes")
 	composeDir := filepath.Join(workDir, "compose")
 
-	defer func() {
-		// A docker client that was stopped, by Ctrl-C or by commandTimeout,
-		// leaves its container copying. Not under ctx, which may be done.
-		if err != nil {
-			stopHelpers(context.WithoutCancel(ctx), workDir)
-		}
-		if rmErr := os.RemoveAll(workDir); rmErr != nil {
-			fmt.Fprintf(os.Stderr, "warning: failed to clean up temp dir %s: %v\n", workDir, rmErr)
-		}
-	}()
-	if err := os.MkdirAll(volDir, 0o755); err != nil {
+	// The name can be guessed. A folder or a link that is there already is
+	// somebody else's, and is neither written to nor removed.
+	err = os.MkdirAll(backupDir, 0o755)
+	if err == nil {
+		err = os.Mkdir(workDir, 0o755)
+	}
+	if err == nil {
+		defer func() {
+			if rmErr := os.RemoveAll(workDir); rmErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: failed to clean up temp dir %s: %v\n", workDir, rmErr)
+			}
+		}()
+		err = os.Mkdir(volDir, 0o755)
+	}
+	if err != nil {
 		if util.IsPermissionError(err) {
 			return nil, util.NewHintError("cannot create backup dir "+backupDir, err, backupHint(backupDir, service))
 		}
@@ -261,6 +272,12 @@ func writeBackup(ctx context.Context, backupDir, service string, exclude []strin
 	// old stopped project can have one called the same as a running one's.
 	sort.SliceStable(containers, func(i, j int) bool { return containers[i].running && !containers[j].running })
 
+	// Only under the lock: without it, such a restore may be running.
+	var warnings []string
+	if held {
+		warnings = cutOffWarnings(backupDir, containers)
+	}
+
 	copies := planCopies(containers)
 	var skipped []string
 	matched := make(map[string]bool, len(exclude))
@@ -279,9 +296,10 @@ func writeBackup(ctx context.Context, backupDir, service string, exclude []strin
 		}
 	}
 
-	if err := copyMounts(ctx, containers, copies, workDir, volDir); err != nil {
+	if err := copyMounts(j, containers, copies, volDir); err != nil {
 		return nil, err
 	}
+	warnings = append(warnings, halfReplaced(copies)...)
 
 	services, volumeCount, missing := describeServices(containers, copies)
 	leftOut = append(leftOut, missing...)
@@ -335,6 +353,7 @@ func writeBackup(ctx context.Context, backupDir, service string, exclude []strin
 		Skipped:           skipped,
 		UnmatchedExcludes: unmatched,
 		LeftOut:           leftOut,
+		Warnings:          warnings,
 	}, nil
 }
 
@@ -379,7 +398,7 @@ func List(backupDir string) ([]ListEntry, error) {
 
 // listComposeProjects discovers compose projects, stopped ones included.
 func listComposeProjects(ctx context.Context) ([]ComposeProject, error) {
-	out, err := runOut(ctx, "docker", "compose", "ls", "--all", "--format", "json")
+	out, err := execDocker(ctx, nil, "compose", "ls", "--all", "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("docker compose ls failed: %w", err)
 	}
@@ -448,7 +467,7 @@ const inspectRetryPause = 500 * time.Millisecond
 // the backup does not want. `docker compose ps` does not say which they are,
 // and fails by itself when one goes while it is listing.
 func readContainers(ctx context.Context, proj ComposeProject) ([]container, error) {
-	out, err := runOut(ctx, "docker", "ps", "--all", "--no-trunc",
+	out, err := execDocker(ctx, nil, "ps", "--all", "--no-trunc",
 		"--filter", "label=com.docker.compose.project="+proj.Name,
 		"--format", `{{.Names}}|{{.ID}}|{{.Label "com.docker.compose.oneoff"}}`)
 	if err != nil {
@@ -497,7 +516,7 @@ type dockerInspectResult struct {
 
 // inspectContainer returns service info from docker inspect.
 func inspectContainer(ctx context.Context, containerID string) (*container, error) {
-	out, err := runOut(ctx, "docker", "inspect", containerID)
+	out, err := execDocker(ctx, nil, "inspect", containerID)
 	if err != nil {
 		return nil, fmt.Errorf("docker inspect failed for %.12s: %w", containerID, err)
 	}
@@ -580,6 +599,12 @@ func describeServices(containers []container, copies map[string]*mountCopy) (ser
 			if mc.leftOut != "" && !reported[of] {
 				reported[of] = true
 				missing = append(missing, LeftOut{Project: c.project, Service: c.Name, Type: m.Type, Target: mountTarget(m), Reason: mc.leftOut})
+			}
+			if len(mc.ours) > 0 && !reported[of] {
+				reported[of] = true
+				for _, name := range mc.ours {
+					missing = append(missing, LeftOut{Project: c.project, Service: c.Name, Type: m.Type, Target: path.Join(mountTarget(m), name), Reason: whyOurs(name)})
+				}
 			}
 		}
 		// A replica whose mounts are all in this service's entry already would

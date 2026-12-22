@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/Higangssh/homebutler/internal/backup"
+	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/spf13/cobra"
 )
 
@@ -208,12 +209,17 @@ Use --archive to drill a specific archive, or --all to verify every supported ap
 func newRestoreCmd() *cobra.Command {
 	var service string
 	var allowBind []string
+	var noKeep bool
 
 	cmd := &cobra.Command{
 		Use:   "restore <archive>",
 		Short: "Restore volumes from a backup archive",
-		Long:  "Restore Docker service volumes from a previously created backup archive.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Restore Docker service volumes from a previously created backup archive.
+
+Each volume or folder is replaced by what the archive holds. Containers that
+use one are stopped for the swap and started again, and the data that was there
+is kept; the output says where. --no-keep deletes it instead.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := loadConfig(); err != nil {
 				return err
@@ -226,18 +232,41 @@ func newRestoreCmd() *cobra.Command {
 			result, err := backup.Restore(args[0], backup.RestoreOptions{
 				Service:   service,
 				AllowBind: allowBind,
+				AppData:   install.DataMounts(),
+				NoKeep:    noKeep,
 			})
-			done(err == nil)
+			// A restore that wrote nothing exits non-zero, and what it recorded
+			// is the same answer.
+			done(err == nil && !result.NothingRestored())
+			// The data can be back and something after it have failed. Then
+			// both are shown: where the old data is, and what to do.
+			if result != nil {
+				if err := output(result, jsonOutput); err != nil {
+					return err
+				}
+			}
 			if err != nil {
 				return err
 			}
-			return output(result, jsonOutput)
+			return restoreVerdict(result)
 		},
 	}
 
 	cmd.Flags().StringVar(&service, "service", "", "Restore a specific service only")
+	cmd.Flags().BoolVar(&noKeep, "no-keep", false,
+		"Delete the data that was there once the restore is done, instead of keeping it")
 	cmd.Flags().StringSliceVar(&allowBind, "allow-bind", nil,
-		"Host path a bind mount may be restored to. Repeatable. Bind targets come from the archive, so they are refused unless named here")
+		"Host path a bind mount may be restored to. Repeatable. Bind targets come from the archive, so they are refused unless named here or the data folder of an app homebutler installed")
 
 	return cmd
+}
+
+// restoreVerdict makes a restore that was refused everything it was asked for
+// a failure. The reasons are in the output; a script only sees the exit code,
+// and it used to read a restore that wrote nothing as done.
+func restoreVerdict(result *backup.RestoreResult) error {
+	if result.NothingRestored() {
+		return fmt.Errorf("nothing was restored: every mount was refused")
+	}
+	return nil
 }

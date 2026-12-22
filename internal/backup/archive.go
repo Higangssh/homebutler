@@ -16,10 +16,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
-
-	"github.com/Higangssh/homebutler/internal/util"
 )
 
 const (
@@ -237,8 +236,8 @@ func memberHeader(info os.FileInfo, name string) (*tar.Header, error) {
 	return hdr, nil
 }
 
-// ctxReader stops a copy when ctx is done. A large volume is copied for
-// minutes, and Ctrl-C should not wait for it.
+// ctxReader fails with the context's error once it is done. A large volume is
+// copied or unpacked for minutes, and Ctrl-C should not wait for it.
 type ctxReader struct {
 	ctx context.Context
 	r   io.Reader
@@ -343,18 +342,23 @@ func readsThrough(archivePath string) bool {
 // names belong to is gone. Only names this version makes are removed. An
 // old-style folder has the name an archive unpacks to, so it may be somebody's
 // own copy, and all homebutler can do is say it is there.
-func sweepLeftovers(ctx context.Context, dir string) (oldFolders []string) {
+func sweepLeftovers(j *job, dir string) (oldFolders []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
+	helpersGone := sync.OnceFunc(func() {
+		if err := j.removeLeftoverHelpers(j.what); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: a container of an interrupted backup may still be copying a volume: %v\n", err)
+		}
+	})
 	for _, e := range entries {
 		name, full := e.Name(), filepath.Join(dir, e.Name())
 		switch {
 		case e.IsDir() && workFolderName.MatchString(name):
 			// First, or a helper still writing into the folder keeps the disk
 			// it was being removed to give back.
-			stopHelpers(ctx, full)
+			helpersGone()
 		case e.Type().IsRegular() && partialFileName.MatchString(name):
 		case e.IsDir() && oldWorkFolderName.MatchString(name):
 			if info, err := os.Stat(filepath.Join(full, "volumes")); err == nil && info.IsDir() {
@@ -371,38 +375,4 @@ func sweepLeftovers(ctx context.Context, dir string) (oldFolders []string) {
 		fmt.Fprintf(os.Stderr, "removed what an interrupted backup left: %s\n", full)
 	}
 	return oldFolders
-}
-
-// helperLabel is put on the container that copies a volume, with the work
-// folder it copies into as the value. Killing homebutler, or its docker
-// client, does not stop that container.
-const helperLabel = "homebutler.backup-work"
-
-// stopHelpers removes the containers still copying into workDir. Failing to is
-// a warning: they read a volume and write a file that is about to be deleted.
-//
-// It looks again after removing them. A closing terminal can send a second
-// signal to everything in it, which homebutler listens for and the docker
-// client doing the removing does not.
-func stopHelpers(ctx context.Context, workDir string) {
-	var err error
-	for range 4 {
-		var ids util.CmdOutput
-		ids, err = util.RunCmdContext(ctx, helperTimeout, "docker", "ps", "-aq", "--filter", "label="+helperLabel+"="+workDir)
-		if err != nil {
-			continue
-		}
-		found := strings.Fields(ids.Stdout)
-		if len(found) == 0 {
-			return
-		}
-		for _, id := range found {
-			var out util.CmdOutput
-			out, err = util.RunCmdContext(ctx, helperTimeout, "docker", "rm", "-f", id)
-			err = withReason(err, out.Stderr)
-		}
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: a container copying a volume may still be running (find it with docker ps --filter label=%s): %v\n", helperLabel, err)
-	}
 }

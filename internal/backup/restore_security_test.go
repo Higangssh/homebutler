@@ -187,7 +187,7 @@ func TestRestore_DoesNotRefuseMountsWithNoPayload(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	// A bind mount outside any allowed root — but with no volumes/*.tar.gz,
-	// which is what backupMount leaves behind for a source that did not exist.
+	// which is what 1.14.1 leaves behind for a source that did not exist.
 	manifest := Manifest{Services: []ServiceInfo{{
 		Name: "svc", Container: "svc", Image: "img",
 		Mounts: []Mount{{Type: "bind", Name: "gone", Source: filepath.Join(dir, "gone")}},

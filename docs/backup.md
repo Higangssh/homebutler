@@ -51,7 +51,7 @@ docker run --rm \
   alpine tar czf /backup/my_volume.tar.gz -C /source .
 ```
 
-The temporary container is removed immediately after (`--rm`). The volume is mounted read-only (`:ro`), so **your data is never modified**.
+The temporary container is removed immediately after (`--rm`), and ends by itself when homebutler is killed. The volume is mounted read-only (`:ro`), so **your data is never modified**.
 
 **Bind mounts** are backed up directly from the host filesystem using `tar`. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file.
 
@@ -72,6 +72,9 @@ the rest of the backup goes on:
   an error and stops the backup.
 - **A compose file that is not on this host.** Portainer keeps the files of its
   stacks inside its own container, for example. The data is still archived.
+- **What an earlier restore put at the top of a mount**: the data it replaced, in
+  `.homebutler-before-restore-<time>`, or its unfinished work, in
+  `.homebutler-restore-<id>`. The rest of the mount is archived.
 
 #### Leaving a bind mount out
 
@@ -102,7 +105,7 @@ the only place that shows.
 
 ### Step 4: Copy compose files
 
-The `docker-compose.yml` and `.env` files are copied into the archive, in a folder per project. These are essential for restoring your services. Archives from 1.14.1 and earlier have one `compose/` folder for every project, so of two files with the same name only the last is in there.
+The `docker-compose.yml` and `.env` files are copied into the archive, in a folder per project. You need them to set a service up on a new host; `restore` does not put them back. Archives from 1.14.1 and earlier have one `compose/` folder for every project, so of two files with the same name only the last is in there.
 
 ### Step 5: Generate manifest
 
@@ -300,17 +303,112 @@ have restored from is the one that did not come back.
 
 When you run `homebutler restore ./backup.tar.gz`:
 
-1. Extracts the archive to a temp directory
-2. Reads `manifest.json` to understand what was backed up
-3. Restores **named volumes** using the reverse pattern (alpine container + `tar xzf`)
-4. Restores **bind mounts** to host paths you named with `--allow-bind`
-5. Restores compose files to their original location
+1. Extracts the archive to a temp directory and reads `manifest.json`
+2. Unpacks every selected mount next to the data it will replace, and reads each
+   one to its checksum. The apps keep running, and nothing they use has changed
+3. Stops the running containers that use that data, whichever Compose project
+   they belong to, and the ones attached to them with `network_mode: service:`
+4. Swaps every mount, setting the old data aside
+5. Starts the containers it stopped, and prints where the old data is
+
+A mount that was restored holds what the archive holds and nothing else: a
+`-wal` file or a table written after the backup does not stay beside the restored
+database. The one thing left out is what an earlier restore had put in the folder,
+when a version before this one backed it up with that still there; a warning names
+it. The folder itself gets the owner and mode it had when it was backed up.
+Without root, the files get back a group you are in and folders their setgid and
+sticky bits; for the rest, a warning says to restore again with `sudo`. A
+mount of a single file is replaced the same way, under stopped containers.
+
+A mount the archive does not hold is left as it is, and is not counted under
+`Volumes`. A warning names it, unless it is a socket, a pipe or a device.
+
+Compose files stay in the archive; extract `compose/` yourself if you need them.
 
 Use `--service <name>` to restore only a specific service.
 
-A container that is running while a single-file mount is restored goes on reading
-the old file, because the restored one replaces it. Restart the container to have
-it read the new one.
+### If it fails or is interrupted
+
+A damaged archive or a full disk is found in step 2, so everything stays as it
+was. A mount that fails in step 4 takes the others back with it. Ctrl-C,
+`SIGTERM` and a closed terminal undo the step, start the containers again and
+exit non-zero.
+
+The same happens when something else starts one of the containers during step 4:
+cron, a systemd unit, a person. It would go on writing to the old folder, so the
+swap is taken back and the error names the container. homebutler's own alert rules
+wait for a restore that runs as the same user. A homebutler that runs as another
+user, such as a `watch` service running as root next to a restore run as you, does
+not know of the restore, and a rule of its with `action: restart` is a usual
+cause. Stop it for the restore. A container started with `--rm` that is gone again
+by the end of the swap is not seen.
+
+`kill -9` or a power cut from step 3 on leaves the containers stopped, and some
+mounts may be swapped and others not. Run the same restore again: it cleans up,
+restores every mount and starts the containers the first run had stopped. The
+data from before the first run is still there, listed under **Kept by earlier
+restores**. An alert rule with `action: restart` does not start those containers
+before that; it says to run the restore again. So does `doctor`, with the
+containers, the archive and the whole command, until that restore has run. It
+reads this from `.homebutler-restore.json` in the backup folder, so it does not
+know of a restore from an archive kept elsewhere. If you put things right by hand,
+delete that file. A backup into that folder warns that the data may be half
+replaced, and so does one into any other folder when it finds a volume, or a
+folder that is replaced from the inside, that the restore had begun to swap.
+
+A backup and a restore of the same volume do not mix, whatever folders the
+archives are in. A backup that meets a restore at work fails and says so, and a
+restore does not start on a volume that a backup is reading, or on a volume,
+folder or file that another restore is replacing. homebutler knows a running
+restore by a lock file in `/tmp`, `homebutler-restore-<id>.lock`. One that has
+another `/tmp`, in a container or a systemd unit with `PrivateTmp=yes`, is not
+seen that way. Two that overlap then can fail with an error from `tar` or `rm`
+instead, so run one at a time there.
+
+### What was replaced is kept
+
+| Mount | Where the old data goes |
+| --- | --- |
+| Named volume | A new volume, `<volume>.before-restore-<time>-<id>` |
+| Bind mount, of a folder or a single file | Beside it, `<path>.before-restore-<time>` |
+| Bind mount that cannot be renamed, such as a mount point | A folder inside it, `.homebutler-before-restore-<time>` |
+
+homebutler never deletes these; the output has the command for each. The app sees
+the third kind until you delete it. A backup leaves it out.
+
+This takes room. Step 2 needs space for the restored data beside the live data,
+and a named volume needs it once more for the copy of its old data. That copy is
+made while the containers are stopped, so a big volume means a longer stop. It is
+an ordinary volume, so it lands on the disk with Docker's data folder, even when
+the volume itself is on another disk or on NFS, and a sparse file takes its full
+size there.
+
+When there is no room for it, or no need, `--no-keep` skips the copy and deletes
+the old data once every mount is in place:
+
+```bash
+homebutler restore ./backup.tar.gz --no-keep
+```
+
+A restore that fails still puts the old data back. When a container that may be
+using the old data could not be stopped, or Docker could not be asked, nothing is
+deleted: the data is kept, a volume's in `.homebutler-before-restore-<time>`
+inside it, and named. After a
+`kill -9` in the middle of the swap, though, running it again may delete old data
+that is nowhere else.
+
+### When it refuses to start
+
+Restore stops before anything changes when it could not make the swap or put the
+containers back afterwards: a container using the data is paused, was started
+with `--rm` or belongs to a swarm service, or one attached to it is; another
+filesystem is mounted inside the target; the archive lies inside the target; a
+single file is a mount point itself, as inside a container, or something else has
+its name now; or the target has files of another user and homebutler is not
+running as root. The last one prints the `sudo` command to run.
+
+Containers that only read a folder above the target, as monitoring agents that
+mount `/` do, are left running.
 
 ### Bind mounts are refused unless you name the path
 
@@ -333,17 +431,25 @@ an earlier member of the same archive planted, fails the restore rather than
 being skipped. `tar` declines most of those on its own; homebutler no longer
 depends on it doing so.
 
-The bind target is checked after symlinks are resolved, and it is checked again
-for each mount just before that mount is written. Both matter: an archive can
-declare two bind mounts, restore the first one normally inside the permitted
-root so its payload plants a symlink there, and then name that symlink as the
-second one's source. It reads as inside the root, and it is not.
+The bind target is checked after symlinks are resolved, and checked again just
+before the swap. An archive can also declare one bind mount inside another, and
+plant a symlink in the outer one where the inner one should go. homebutler looks
+for that in the unpacked copy and refuses the inner mount.
 
-Refusals are printed, and appear in `--json` under `refused`, so a restore that
-did less than you expected says why rather than reporting fewer volumes.
+One kind of path needs no flag: the data folder of an app `homebutler install`
+put on this machine, such as `~/.homebutler/apps/vaultwarden/data`. homebutler
+chose that path itself, and reads it from its own record and the app's
+`docker-compose.yml`, never from the archive. Only that exact folder is
+permitted: not the app's folder above it, which holds `docker-compose.yml`, and
+not another app's. Under `sudo` the record is root's, so name the path there.
 
-Over MCP there is no way for an agent to name an allowed path, so
-`backup_restore` never restores bind mounts.
+Refusals are printed, and appear in `--json` under `refused`. The first line and
+the `status` field say how much came back: `complete`, `partial` or `none`. A
+restore that was refused everything exits non-zero.
+
+Over MCP and in the dashboard there is no way to name an allowed path, so only
+the data folders of installed apps are restored there. Other bind mounts are
+refused.
 
 ## Configuration
 
@@ -425,7 +531,8 @@ homebutler backup --json
 `left_out` is there when something is not in the archive that `--exclude` did not
 ask for: a list of `project`, `service`, `type`, `target` and `reason`.
 `leftover_folders` names work folders an interrupted backup of 1.14.1 or earlier
-left.
+left. `warnings` is there when the data itself may not be sound: a restore was cut
+off and left one of these services stopped, or a mount half replaced.
 
 ## ⚠️ Important Notes
 

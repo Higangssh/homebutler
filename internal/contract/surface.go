@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
+	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/capability"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/docker"
@@ -93,6 +94,7 @@ func Surface() string {
 	b.WriteString("watch.crash.category: " + strings.Join(watch.CrashCategories(), " ") + "\n")
 	b.WriteString("watch.crash.confidence: " + strings.Join(watch.CrashConfidences(), " ") + "\n")
 	b.WriteString("docker.action.status: " + words(docker.ActionStatuses()) + "\n")
+	b.WriteString("backup.restore.status: " + words(backup.RestoreStatuses()) + "\n")
 	b.WriteString("install.status: " + words(install.Outcomes()) + "\n")
 	b.WriteString("wake.status: " + words(wake.Statuses()) + "\n")
 	b.WriteString("proxmox.guest.action: " + words(proxmox.GuestActions()) + "\n")

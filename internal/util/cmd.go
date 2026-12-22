@@ -39,9 +39,26 @@ type CmdOutput struct {
 // command is not enough on its own: a child it started can keep the output
 // pipe open, and the wait would go on for as long as that child does.
 func RunCmdContext(ctx context.Context, timeout time.Duration, name string, args ...string) (CmdOutput, error) {
+	return runCmdContext(ctx, timeout, nil, false, name, args)
+}
+
+// RunCmdApart is RunCmdContext for a command that puts something right, or must
+// not be cut off by anything but ctx. It runs in a process group of its own:
+// Ctrl-C and a closing terminal signal everything in the foreground group, and
+// a `docker start` that brings an app back must not die of the signal that made
+// it necessary. stdin may be nil.
+func RunCmdApart(ctx context.Context, timeout time.Duration, stdin io.Reader, name string, args ...string) (CmdOutput, error) {
+	return runCmdContext(ctx, timeout, stdin, true, name, args)
+}
+
+func runCmdContext(ctx context.Context, timeout time.Duration, stdin io.Reader, apart bool, name string, args []string) (CmdOutput, error) {
 	timed, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(timed, name, args...)
+	if apart {
+		ownProcessGroup(cmd)
+	}
+	cmd.Stdin = stdin
 	cmd.WaitDelay = 10 * time.Second
 	var stdout, stderr strings.Builder
 	both := &lockedBuilder{}

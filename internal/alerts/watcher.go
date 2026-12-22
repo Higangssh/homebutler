@@ -440,9 +440,22 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 					delete(mem.unread, key)
 					ch <- fmt.Sprintf("  ⏱️  %s  ✅  %s: %q checked again", ts, rule.Name, s.Name)
 				}
+				job, going, held := "", false, false
+				if kind == watch.KindDocker && !s.Running {
+					var up bool
+					job, going, held, up = heldDown(s.Name)
+					// A job may have started it again between the list and
+					// this look at it.
+					s.Running = up && s.State == "exited"
+				}
 				switch {
 				case s.Running:
 					delete(mem.pending, key)
+				case held && going:
+					// Down because homebutler is replacing its data, and
+					// started again by that job. Restarting it now would
+					// run it on data that is half replaced.
+					unchecked = append(unchecked, rule.Name)
 				case s.Transitional:
 					// systemd or pm2 is bringing it up or down. The rule
 					// trips once it is still that way on the next check,
@@ -462,7 +475,11 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 							downDetails += ", and " + s.Note
 						}
 					}
-					if kind != watch.KindDocker && s.State == "not found" {
+					if held {
+						// Down for good unless somebody acts, so it is
+						// reported, but not on this data.
+						leftAlone = append(leftAlone, fmt.Sprintf("%q was stopped by a homebutler %s that was cut off, and its data may be half replaced; run that %s again", s.Name, job, job))
+					} else if kind != watch.KindDocker && s.State == "not found" {
 						// Nothing to restart: systemctl or pm2 would only
 						// say the same.
 						leftAlone = append(leftAlone, fmt.Sprintf("%q is not found, %s does not know it", s.Name, kind))
@@ -496,8 +513,9 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 		// Execute action. A systemd or pm2 restart restarts the targets
 		// that are down and known, not the rule's others: those are
 		// running, unknown, or their supervisor is already starting or
-		// stopping them. Docker restarts every target, as it always has. An
-		// exec runs only when something is down.
+		// stopping them. Docker restarts every target, as it always has,
+		// except one that a job of homebutler has down. An exec runs only
+		// when something is down.
 		acted := rule
 		run := true
 		if rule.Metric == "container" {
@@ -505,8 +523,10 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 			case "restart":
 				if rule.EffectiveKind() != watch.KindDocker {
 					acted.Watch = restartable
-					run = len(restartable) > 0
+				} else {
+					acted.Watch = notHeld(rule.Watch)
 				}
+				run = len(restartable) > 0 && len(acted.Watch) > 0
 			case "exec":
 				run = down
 			}
@@ -684,6 +704,30 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 			delete(prev.asked, name)
 		}
 	}
+}
+
+// heldDown reports whether a container that is not running was stopped by a job
+// of homebutler that starts it again itself, and whether that job is still
+// going. up is that it has a run by now that has not ended.
+func heldDown(name string) (job string, going, held, up bool) {
+	started, finished, ok := lastRun(name)
+	if !ok {
+		return "", false, false, false
+	}
+	job, going, held = deliberate.Held(name, started)
+	return job, going, held, started.After(finished)
+}
+
+// notHeld leaves out the containers a job of homebutler has down. It asks at
+// the moment of acting, since the job may have begun after the states were read.
+func notHeld(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if _, _, held, _ := heldDown(name); !held {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // lastRun is when a container's last run started and finished, from docker

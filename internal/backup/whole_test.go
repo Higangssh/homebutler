@@ -17,16 +17,16 @@ import (
 	"time"
 )
 
-// fakeContainer is one line of what the stand-in docker knows.
-type fakeContainer struct {
+// composeContainer is one line of what the stand-in docker knows.
+type composeContainer struct {
 	project, service string
 	running, oneOff  bool
 	mounts           []Mount
 }
 
-// fakeDocker puts a docker on PATH that knows these containers. A volume is a
+// composeDocker puts a docker on PATH that knows these containers. A volume is a
 // folder under the returned root, and its helper container is a plain tar.
-func fakeDocker(t *testing.T, configFiles map[string]string, containers ...fakeContainer) (volumes string) {
+func composeDocker(t *testing.T, configFiles map[string]string, containers ...composeContainer) (volumes string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell script as docker")
@@ -104,26 +104,35 @@ case "$1 $2" in
 	if [ -e "$root/broken-$2" ]; then echo '[{"Env":["DB_PASSWORD=hunter2"]}]'; echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
 	cat "$root/inspect-$2" ;;
 "run --rm")
-	shift 4
-	name=${2%%:*}; shift 2
-	dest=${2%:/backup}; shift 2
+	while [ $# -gt 1 ]; do
+		case $1 in
+		--name) helper=$2 ;;
+		--label) echo "$2" >>"$root/labels" ;;
+		-v) case $2 in *:/source:ro) name=${2%%:*} ;; *:/backup) dest=${2%:/backup} ;; esac ;;
+		esac
+		shift
+	done
 	echo run >>"$root/runs"
-	if [ -e "$root/hang" ]; then touch "$root/hanging"; exec sleep 60; fi
+	if [ -e "$root/hang" ]; then echo "$helper" >"$root/hanging"; exec sleep 60; fi
 	if [ ! -d "$root/vol/$name" ]; then
 		echo "docker: Error response from daemon: error while mounting volume '/x': failed to mount local volume: mount //nas/x, data: username=me,pass=hunter2: no such file or directory" >&2
 		echo "" >&2
 		echo "Run 'docker run --help' for more information" >&2
 		exit 125
 	fi
-	exec tar czf "$dest/${4#/backup/}" -C "$root/vol/$name" . ;;
-"ps -aq") if [ -e "$root/hanging" ]; then echo helper1; fi ;;
+	exec tar czf "$dest/$1" -C "$root/vol/$name" . ;;
+"ps -a") echo "$*" >"$root/listed"; cat "$root/leftovers" ;;
 "rm -f")
-	if [ -e "$root/rm-killed" ]; then rm "$root/rm-killed"; kill -HUP $$; fi
+	ps -o pgid= -p $$ >"$root/rm-group"
+	if [ ! -e "$root/hanging" ] && [ ! -e "$root/leftovers" ]; then echo "No such container: $3" >&2; exit 1; fi
 	rm -f "$root/hanging"; echo "$3" >>"$root/removed" ;;
 *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `, 0o755)
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	saved := execDocker
+	execDocker = runDocker
+	t.Cleanup(func() { execDocker = saved })
 	return volumes
 }
 
@@ -173,7 +182,7 @@ func findLeftOut(list []LeftOut, target string) *LeftOut {
 func TestABackupIsWholeUnderItsNameAndLeavesNothingElse(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
 	writeFile(t, filepath.Join(data, "f"), "hello")
-	fakeDocker(t, nil, fakeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
+	composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
 
 	dir := t.TempDir()
 	res, err := Run(dir, "", RetentionConfig{}, nil)
@@ -207,7 +216,7 @@ func TestAFailedBackupLeavesNothing(t *testing.T) {
 	writeFile(t, filepath.Join(data, "f"), "hello")
 
 	t.Run("a mount that cannot be copied", func(t *testing.T) {
-		fakeDocker(t, nil, fakeContainer{project: "app", service: "web", running: true,
+		composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true,
 			mounts: []Mount{bind(data, "/data"), bind("/nonexistent/gone", "/gone")}})
 		dir := t.TempDir()
 		if _, err := Run(dir, "", RetentionConfig{}, nil); err == nil || !strings.Contains(err.Error(), "--exclude /nonexistent/gone") {
@@ -237,12 +246,10 @@ func TestAFailedBackupLeavesNothing(t *testing.T) {
 // Ctrl-C stops homebutler's docker client and not the container it started,
 // so the container is removed by name before the folder it writes to is.
 func TestAnInterruptedBackupStopsItsHelper(t *testing.T) {
-	volumes := fakeDocker(t, nil, fakeContainer{project: "app", service: "db", running: true, mounts: []Mount{volume("data", "/data")}})
+	volumes := composeDocker(t, nil, composeContainer{project: "app", service: "db", running: true, mounts: []Mount{volume("data", "/data")}})
 	root := filepath.Dir(volumes)
 	writeFile(t, filepath.Join(volumes, "data", "row"), "1")
 	writeFile(t, filepath.Join(root, "hang"), "")
-	// A second signal from the closing terminal ends the first `docker rm`.
-	writeFile(t, filepath.Join(root, "rm-killed"), "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -263,8 +270,15 @@ func TestAnInterruptedBackupStopsItsHelper(t *testing.T) {
 	if got := leftIn(t, dir); len(got) != 0 {
 		t.Errorf("left %v", got)
 	}
-	if removed, _ := os.ReadFile(filepath.Join(root, "removed")); strings.TrimSpace(string(removed)) != "helper1" {
+	if removed, _ := os.ReadFile(filepath.Join(root, "removed")); !strings.HasPrefix(string(removed), "homebutler-backup-") {
 		t.Errorf("removed = %q, want the helper", removed)
+	}
+	// A closing terminal can signal its whole group a second time, and that
+	// must not reach the docker client doing the removing.
+	group, _ := os.ReadFile(filepath.Join(root, "rm-group"))
+	ours, err := exec.Command("ps", "-o", "pgid=", "-p", fmt.Sprint(os.Getpid())).Output()
+	if err != nil || len(group) == 0 || strings.TrimSpace(string(group)) == strings.TrimSpace(string(ours)) {
+		t.Errorf("docker rm ran in group %q, and this process is in %q (%v)", group, ours, err)
 	}
 }
 
@@ -272,7 +286,7 @@ func TestAnInterruptedBackupStopsItsHelper(t *testing.T) {
 func TestTheNextBackupSweepsWhatAKilledOneLeft(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
 	writeFile(t, filepath.Join(data, "f"), "hello")
-	fakeDocker(t, nil, fakeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
+	root := filepath.Dir(composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}}))
 
 	dir := t.TempDir()
 	const stamp = "backup_2026-12-22_101112.345"
@@ -281,6 +295,9 @@ func TestTheNextBackupSweepsWhatAKilledOneLeft(t *testing.T) {
 	writeFile(t, filepath.Join(dir, gone[1]), "half")
 
 	oldFolder := "backup_2026-12-01_1011"
+	leftover := "homebutler-backup-0-dead-1"
+	writeFile(t, filepath.Join(root, "leftovers"), leftover+"|0|"+dir+"\n")
+
 	kept := []string{oldFolder, stamp, "mine" + workSuffix, "backup_mine" + partialSuffix, stamp + ".partial", "backup_2026-01-01_101112.345"}
 	writeFile(t, filepath.Join(dir, oldFolder, "volumes", "a.tar.gz"), "x")
 	writeFile(t, filepath.Join(dir, stamp, "volumes", "a.tar.gz"), "x")
@@ -304,6 +321,13 @@ func TestTheNextBackupSweepsWhatAKilledOneLeft(t *testing.T) {
 			t.Errorf("%s was removed, and it is not homebutler's to remove", name)
 		}
 	}
+	if removed, _ := os.ReadFile(filepath.Join(root, "removed")); strings.TrimSpace(string(removed)) != leftover {
+		t.Errorf("removed containers %q, want the one still copying into the folder", removed)
+	}
+	// One of a restore may be in the middle of a swap, which it finishes.
+	if listed, _ := os.ReadFile(filepath.Join(root, "listed")); !strings.Contains(string(listed), "label="+helperLabel+"=backup ") {
+		t.Errorf("looked for helpers with %q, want a backup's only", listed)
+	}
 	want := []string{filepath.Join(dir, oldFolder), filepath.Join(dir, stamp)}
 	if !slices.Equal(res.LeftoverFolders, want) {
 		t.Errorf("leftover folders = %v, want %v", res.LeftoverFolders, want)
@@ -317,7 +341,7 @@ func TestNothingIsSweptWithoutTheLock(t *testing.T) {
 	}
 	data := filepath.Join(t.TempDir(), "data")
 	writeFile(t, filepath.Join(data, "f"), "hello")
-	fakeDocker(t, nil, fakeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
+	composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, lockFileName), nil, 0o000); err != nil {
 		t.Fatal(err)
@@ -526,10 +550,10 @@ func TestListAndLatestKnowACutArchive(t *testing.T) {
 
 // #479.
 func TestStoppedServicesAreBackedUp(t *testing.T) {
-	volumes := fakeDocker(t, nil,
-		fakeContainer{project: "app", service: "db", mounts: []Mount{volume("dbdata", "/db")}},
-		fakeContainer{project: "app", service: "db", oneOff: true, running: true, mounts: []Mount{volume("oneoff", "/db")}},
-		fakeContainer{project: "app", service: "web", running: true},
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "app", service: "db", mounts: []Mount{volume("dbdata", "/db")}},
+		composeContainer{project: "app", service: "db", oneOff: true, running: true, mounts: []Mount{volume("oneoff", "/db")}},
+		composeContainer{project: "app", service: "web", running: true},
 	)
 	writeFile(t, filepath.Join(volumes, "dbdata", "row"), "1")
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
@@ -554,9 +578,9 @@ func TestAStaleStoppedProjectDoesNotFailTheBackup(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
 	writeFile(t, filepath.Join(data, "f"), "hello")
 	const gone, compose = "/nonexistent/old/data", "/nonexistent/old/docker-compose.yml"
-	stale := fakeContainer{project: "old", service: "old", mounts: []Mount{bind(gone, "/d"), volume("nas", "/n")}}
-	fakeDocker(t, map[string]string{"old": compose},
-		stale, fakeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
+	stale := composeContainer{project: "old", service: "old", mounts: []Mount{bind(gone, "/d"), volume("nas", "/n")}}
+	composeDocker(t, map[string]string{"old": compose},
+		stale, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
 
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err != nil {
@@ -580,13 +604,13 @@ func TestAStaleStoppedProjectDoesNotFailTheBackup(t *testing.T) {
 
 	// The same thing on a running service is a mount somebody is using.
 	stale.running = true
-	fakeDocker(t, nil, stale)
+	composeDocker(t, nil, stale)
 	if _, err := Run(t.TempDir(), "", RetentionConfig{}, nil); err == nil {
 		t.Error("a running service's missing folder was passed over")
 	}
 	// And with nothing else to save there is no archive to call complete.
 	stale.running = false
-	fakeDocker(t, nil, stale)
+	composeDocker(t, nil, stale)
 	dir := t.TempDir()
 	if _, err := Run(dir, "", RetentionConfig{}, nil); err == nil || len(leftIn(t, dir)) != 0 {
 		t.Errorf("err = %v, left %v: want a refusal and nothing left", err, leftIn(t, dir))
@@ -603,9 +627,9 @@ func TestAStoppedServiceThisUserCannotReadIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(data, "ssh"), 0o755) })
-	fakeDocker(t, nil,
-		fakeContainer{project: "a", service: "web", running: true},
-		fakeContainer{project: "b", service: "gitea", mounts: []Mount{bind(data, "/data")}})
+	composeDocker(t, nil,
+		composeContainer{project: "a", service: "web", running: true},
+		composeContainer{project: "b", service: "gitea", mounts: []Mount{bind(data, "/data")}})
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -620,9 +644,9 @@ func TestAStoppedServiceThisUserCannotReadIsReported(t *testing.T) {
 }
 
 func TestAnInspectFailureFailsTheBackup(t *testing.T) {
-	volumes := fakeDocker(t, nil,
-		fakeContainer{project: "app", service: "web", running: true},
-		fakeContainer{project: "app", service: "db", running: true})
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "app", service: "web", running: true},
+		composeContainer{project: "app", service: "db", running: true})
 	writeFile(t, filepath.Join(filepath.Dir(volumes), "broken-c1"), "")
 	_, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {
@@ -636,9 +660,9 @@ func TestAnInspectFailureFailsTheBackup(t *testing.T) {
 // A container `docker compose run --rm` made is not in a backup, and is gone
 // before it can be inspected. Asking about it failed the backup of the project.
 func TestAOneOffContainerIsNotAskedAbout(t *testing.T) {
-	volumes := fakeDocker(t, nil,
-		fakeContainer{project: "app", service: "web", running: true},
-		fakeContainer{project: "app", service: "job", running: true, oneOff: true})
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "app", service: "web", running: true},
+		composeContainer{project: "app", service: "job", running: true, oneOff: true})
 	writeFile(t, filepath.Join(filepath.Dir(volumes), "broken-c1"), "")
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err != nil {
@@ -650,9 +674,9 @@ func TestAOneOffContainerIsNotAskedAbout(t *testing.T) {
 }
 
 func TestAContainerReplacedMeanwhileIsReadAgain(t *testing.T) {
-	volumes := fakeDocker(t, nil,
-		fakeContainer{project: "app", service: "db", running: true},
-		fakeContainer{project: "app", service: "web", running: true})
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "app", service: "db", running: true},
+		composeContainer{project: "app", service: "web", running: true})
 	writeFile(t, filepath.Join(filepath.Dir(volumes), "gone-c1"), "")
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err != nil {
@@ -666,11 +690,11 @@ func TestAContainerReplacedMeanwhileIsReadAgain(t *testing.T) {
 func TestAMountIsCopiedOnce(t *testing.T) {
 	shared := []Mount{volume("data", "/data")}
 	own := []Mount{volume("data", "/data"), volume("anon", "/cache")}
-	volumes := fakeDocker(t, nil,
-		fakeContainer{project: "app", service: "web", running: true, mounts: shared},
-		fakeContainer{project: "app", service: "web", running: true, mounts: shared},
-		fakeContainer{project: "app", service: "web", running: true, mounts: own},
-		fakeContainer{project: "app", service: "worker", running: true, mounts: shared})
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "app", service: "web", running: true, mounts: shared},
+		composeContainer{project: "app", service: "web", running: true, mounts: shared},
+		composeContainer{project: "app", service: "web", running: true, mounts: own},
+		composeContainer{project: "app", service: "worker", running: true, mounts: shared})
 	writeFile(t, filepath.Join(volumes, "data", "f"), "1")
 	writeFile(t, filepath.Join(volumes, "anon", "f"), "1")
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
@@ -714,7 +738,7 @@ func TestASocketIsLeftOutAndTheRestIsBackedUp(t *testing.T) {
 	defer l.Close()
 	data := filepath.Join(t.TempDir(), "data")
 	writeFile(t, filepath.Join(data, "f"), "hello")
-	fakeDocker(t, nil, fakeContainer{project: "app", service: "portainer", running: true,
+	composeDocker(t, nil, composeContainer{project: "app", service: "portainer", running: true,
 		mounts: []Mount{bind(sock, "/var/run/docker.sock"), bind("/nonexistent/docker.proxy.sock", "/x.sock"), bind(data, "/data")}})
 
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
@@ -747,7 +771,7 @@ func TestASingleFileComesBackAsThatFile(t *testing.T) {
 	if err := os.Chmod(config, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	fakeDocker(t, nil, fakeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(config, "/config.yml")}})
+	composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(config, "/config.yml")}})
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -779,9 +803,6 @@ func TestASingleFileComesBackAsThatFile(t *testing.T) {
 		if got, _ := os.ReadFile(config); string(got) != "k: v\n" || info.Mode().Perm() != 0o640 {
 			t.Errorf("%s: %q mode %v", when, got, info.Mode())
 		}
-		if got := remaining(t, filepath.Dir(config)); len(got) != 1 {
-			t.Errorf("%s: folder holds %v", when, got)
-		}
 	}
 	writeFile(t, config, "changed")
 	check("over a changed file")
@@ -790,11 +811,15 @@ func TestASingleFileComesBackAsThatFile(t *testing.T) {
 	}
 	check("with its folder gone")
 
+	if got := remaining(t, filepath.Dir(config)); len(got) != 1 {
+		t.Errorf("with its folder gone: folder holds %v", got)
+	}
+
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(config, "inside"), "x")
-	if _, err := Restore(res.Archive, RestoreOptions{AllowBind: []string{config}}); err == nil || !strings.Contains(err.Error(), "was a file when it was backed up") {
+	if _, err := Restore(res.Archive, RestoreOptions{AllowBind: []string{config}}); err == nil || !strings.Contains(err.Error(), "was a file when it was backed up") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Errorf("err = %v, want a refusal to replace a folder with a file", err)
 	}
 }
@@ -802,22 +827,21 @@ func TestASingleFileComesBackAsThatFile(t *testing.T) {
 // Only the file was permitted, so a payload cannot write beside it.
 func TestAFilePayloadHoldsOneFile(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "etc", "config.yml")
-	writeFile(t, target, "before")
 	for name, members := range map[string][]tarMember{
 		"two files": {{name: "config.yml", typeflag: tar.TypeReg, body: "after"}, {name: "evil", typeflag: tar.TypeReg, body: "x"}},
 		"a symlink": {{name: "config.yml", typeflag: tar.TypeSymlink, linkname: "/etc/passwd"}},
+		"nothing":   {},
 	} {
-		payload := filepath.Join(dir, "p.tar.gz")
+		payload, staged := filepath.Join(dir, "p.tar.gz"), filepath.Join(dir, name, "new")
 		writeTarGz(t, payload, members)
-		if err := restoreFile(payload, target, "a.tar.gz"); err == nil {
-			t.Errorf("%s: restored", name)
+		if err := os.Mkdir(filepath.Dir(staged), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		if got, _ := os.ReadFile(target); string(got) != "before" {
-			t.Errorf("%s: target = %q", name, got)
+		if err := unpackFile(context.Background(), payload, staged, nil, nil, nil); err == nil {
+			t.Errorf("%s: unpacked", name)
 		}
-		if got := remaining(t, filepath.Dir(target)); len(got) != 1 {
-			t.Errorf("%s: folder holds %v", name, got)
+		if _, err := os.Stat(filepath.Join(filepath.Dir(staged), "evil")); err == nil {
+			t.Errorf("%s: a second file was written", name)
 		}
 	}
 }
@@ -829,7 +853,7 @@ func TestMountsThatShareAFileNameEachKeepTheirData(t *testing.T) {
 	writeFile(t, filepath.Join(b, "who"), "b")
 	other := filepath.Join(src, "other")
 	writeFile(t, filepath.Join(other, "who"), "other")
-	fakeDocker(t, nil, fakeContainer{project: "app", service: "web", running: true,
+	composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true,
 		mounts: []Mount{bind(a, "/a"), bind(b, "/b"), bind(other, "/o")}})
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err != nil {
@@ -881,17 +905,17 @@ func TestALongPathKeepsItsPlainNameWhileItFits(t *testing.T) {
 func TestEveryProjectKeepsItsComposeFiles(t *testing.T) {
 	src := t.TempDir()
 	files := map[string]string{}
-	var containers []fakeContainer
+	var containers []composeContainer
 	for _, p := range []string{"one", "two", "idle"} {
 		files[p] = filepath.Join(src, p, "docker-compose.yml")
 		writeFile(t, files[p], "# "+p)
 		writeFile(t, filepath.Join(src, p, ".env"), "P="+p)
-		containers = append(containers, fakeContainer{project: p, service: "web-" + p, running: p != "idle"})
+		containers = append(containers, composeContainer{project: p, service: "web-" + p, running: p != "idle"})
 	}
 	extra := filepath.Join(src, "extra", "docker-compose.yml")
 	writeFile(t, extra, "# extra")
 	files["two"] += "," + extra
-	fakeDocker(t, files, containers...)
+	composeDocker(t, files, containers...)
 
 	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
 	if err != nil {
@@ -918,7 +942,7 @@ func TestEveryProjectKeepsItsComposeFiles(t *testing.T) {
 }
 
 func TestARelativeDestination(t *testing.T) {
-	volumes := fakeDocker(t, nil, fakeContainer{project: "app", service: "db", running: true, mounts: []Mount{volume("data", "/data")}})
+	volumes := composeDocker(t, nil, composeContainer{project: "app", service: "db", running: true, mounts: []Mount{volume("data", "/data")}})
 	writeFile(t, filepath.Join(volumes, "data", "row"), "1")
 	t.Chdir(t.TempDir())
 	res, err := Run("bk", "", RetentionConfig{}, nil)

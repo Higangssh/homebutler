@@ -10,13 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
-	"time"
-)
 
-// helperTimeout bounds the docker calls that clear up after a copy. They run
-// when something has already gone wrong, so they must not hang on it.
-const helperTimeout = 30 * time.Second
+	"github.com/Higangssh/homebutler/internal/util"
+)
 
 // typeFile is the manifest's type for a bind mount whose source is one file.
 //
@@ -39,6 +37,14 @@ type LeftOut struct {
 	Reason  string `json:"reason"`
 }
 
+// Reasons for a mount that never held data, so that nothing is missing without
+// it. A restore says nothing about those.
+const (
+	noDataSocket = "a socket holds no data"
+	noDataPipe   = "a named pipe holds no data"
+	noDataDevice = "it is a device, not a file or a folder"
+)
+
 // container is what discovery learned about one container.
 type container struct {
 	ServiceInfo
@@ -59,6 +65,12 @@ type mountCopy struct {
 	// it held data once, as a socket never did.
 	leftOut string
 	lost    bool
+	// ours are the folders at the top of the mount that a restore put there,
+	// and the archive does not hold.
+	ours []string
+	// half is set when the restore that left its staging there had begun to
+	// swap.
+	half bool
 }
 
 // planCopies lists each distinct mount once, in the order it is met. Two
@@ -117,7 +129,7 @@ func uniquePayload(m Mount) string {
 
 // copyMounts writes every mount's payload into volDir. All reading of live
 // data happens inside this call and nowhere else in a backup.
-func copyMounts(ctx context.Context, containers []container, copies map[string]*mountCopy, workDir, volDir string) error {
+func copyMounts(j *job, containers []container, copies map[string]*mountCopy, volDir string) error {
 	done := make(map[*mountCopy]bool, len(copies))
 	for _, c := range containers {
 		for _, m := range c.Mounts {
@@ -126,7 +138,7 @@ func copyMounts(ctx context.Context, containers []container, copies map[string]*
 				continue
 			}
 			done[mc] = true
-			if err := copyMount(ctx, mc, workDir, volDir); err != nil {
+			if err := copyMount(j, mc, volDir); err != nil {
 				return fmt.Errorf("failed to backup mount %s: %w", mc.mount.Name, err)
 			}
 		}
@@ -135,14 +147,14 @@ func copyMounts(ctx context.Context, containers []container, copies map[string]*
 }
 
 // copyMount archives one mount, or records in mc why it did not.
-func copyMount(ctx context.Context, mc *mountCopy, workDir, volDir string) error {
+func copyMount(j *job, mc *mountCopy, volDir string) error {
 	payload := mountArchivePath(mc.mount, volDir)
 	var err error
 	switch mc.mount.Type {
 	case "volume":
-		err = copyVolume(ctx, mc.mount, payload, workDir)
+		err = copyVolume(j, mc, payload)
 	case "bind":
-		err = copyBind(ctx, mc, payload)
+		err = copyBind(j.ctx, mc, payload)
 	case "tmpfs":
 		return nil // in memory: there is nothing to keep, and nothing missing
 	default:
@@ -154,7 +166,7 @@ func copyMount(ctx context.Context, mc *mountCopy, workDir, volDir string) error
 	}
 	// Whatever was written is part of a mount, and must not be packed as one.
 	_ = os.Remove(payload)
-	if ctx.Err() != nil {
+	if j.interrupted() || errors.Is(err, errRestoring) {
 		return err
 	}
 	if !mc.running {
@@ -170,19 +182,119 @@ func copyMount(ctx context.Context, mc *mountCopy, workDir, volDir string) error
 	return err
 }
 
+// whyOurs says what such a folder is, for the list of what was left out.
+func whyOurs(name string) string {
+	if strings.HasPrefix(name, stagePrefix) {
+		return "a restore that was cut off left it there; run that restore again"
+	}
+	return "it is the data an earlier restore replaced; delete it when the app works"
+}
+
+// halfReplaced warns of the mounts a restore was cut off in the middle of
+// swapping. cutOffWarnings knows more, and only of a restore from the folder that
+// is being backed up into.
+func halfReplaced(copies map[string]*mountCopy) []string {
+	var out []string
+	for _, mc := range copies {
+		if mc.half {
+			out = append(out, fmt.Sprintf("a restore was cut off while it was replacing %s, so this backup may hold some of the old data and some of the restored. Run that restore again, then back up again", mountTarget(mc.mount)))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// ourFolders lists the folders at the top of dir that a restore put there.
+func ourFolders(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && ourFolder(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// topOfTar begins an --exclude for something at the top of the folder only. The
+// tar of macOS and FreeBSD takes "./name" for that name at any depth, and has a
+// sign for the start that GNU tar would take for part of the name.
+func topOfTar(ctx context.Context) string {
+	out, err := util.RunCmdContext(ctx, commandTimeout, "tar", "--version")
+	if err == nil && strings.Contains(out.Stdout, "bsdtar") {
+		return "^./"
+	}
+	return "./"
+}
+
+// copyScript archives /source as $1, and prints the folders it leaves out.
+//
+// It does not begin on a volume with the staging of a restore in it that is not
+// named after $1: it prints "asks", and the names, and leaves it to the host to
+// say whether that restore is running; see stageScript. A tar that fails prints
+// the same, for a restore that began meanwhile.
+var copyScript = helperWatchdog + stagingFunc + `cd /source || exit 1
+to=/backup/$1
+dead=" $* "
+set --
+asks=
+for d in ` + stagingGlob + " " + strings.Join(insideGlobs, " ") + `; do
+  if [ ! -d "$d" ] || [ -L "$d" ]; then continue; fi
+  case $d in ` + stagePrefix + `*)
+    staging "$d" || continue
+    if [ -d "$d/old" ]; then echo half; fi
+    case $dead in *" $d "*) ;; *) asks=asks ;; esac ;;
+  esac
+  echo "$d"
+  set -- "$@" --exclude "./$d"
+done
+if [ -n "$asks" ]; then echo asks; exit 0; fi
+tar czf "$to" "$@" . &
+wait $! && exit 0
+for d in ` + stagingGlob + `; do if [ -d "$d" ]; then echo "$d"; fi; done
+exit 1
+`
+
 // copyVolume archives a named volume through a container, since the host
 // cannot be relied on to reach Docker's own folders.
-func copyVolume(ctx context.Context, m Mount, payload, workDir string) error {
-	_, err := runOut(ctx, "docker", "run", "--rm",
-		"--label", helperLabel+"="+workDir,
-		"-v", m.Name+":/source:ro",
-		"-v", filepath.Dir(payload)+":/backup",
-		"alpine",
-		"tar", "czf", "/backup/"+filepath.Base(payload), "-C", "/source", ".")
-	if err != nil {
-		return fmt.Errorf("failed to backup volume %s: %w", m.Name, err)
+func copyVolume(j *job, mc *mountCopy, payload string) error {
+	args := []string{filepath.Base(payload)}
+	for {
+		out, err := j.helper(helperRun{
+			mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"},
+			script: copyScript,
+			args:   args,
+		})
+		names := ourNames(out)
+		if i := slices.IndexFunc(names, restoreRuns); i >= 0 {
+			return fmt.Errorf("%w (it works in %s)", errRestoring, names[i])
+		}
+		if err != nil {
+			return fmt.Errorf("failed to backup volume %s: %w", mc.mount.Name, meanwhile(err))
+		}
+		if !strings.HasSuffix(out, "asks") {
+			mc.ours = names
+			mc.half = slices.Contains(strings.Split(out, "\n"), "half")
+			return nil
+		}
+		if len(args) > 1 {
+			return errRestoring // another one since, and that is no accident
+		}
+		args = append(args, names...)
 	}
-	return nil
+}
+
+// errRestoring fails a backup of data that a restore is replacing. What it read
+// would be old files and restored ones in one archive.
+var errRestoring = errors.New("a homebutler restore is replacing this data; wait for it to finish, then back up again")
+
+// meanwhile turns tar's complaint about a restore's staging, which came or went
+// while it was reading, into what it means.
+func meanwhile(err error) error {
+	if stagingIn.MatchString(err.Error()) {
+		return errRestoring
+	}
+	return err
 }
 
 func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
@@ -192,15 +304,32 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 		// Docker Desktop names the socket by its path inside its own machine,
 		// which is not on this one.
 		if errors.Is(err, fs.ErrNotExist) && strings.HasSuffix(source, ".sock") {
-			mc.leftOut = "a socket holds no data"
+			mc.leftOut = noDataSocket
 			return nil
 		}
 		return fmt.Errorf("bind mount source %s not accessible: %w", source, err)
 	}
 	switch mode := info.Mode(); {
 	case mode.IsDir():
-		if _, err := runOut(ctx, "tar", "czf", payload, "-C", source, "."); err != nil {
-			return fmt.Errorf("failed to backup bind mount %s: %w", source, err)
+		args := []string{"czf", payload}
+		mc.ours = ourFolders(source)
+		for _, name := range mc.ours {
+			if restoreRuns(name) {
+				return fmt.Errorf("%w (it works in %s)", errRestoring, filepath.Join(source, name))
+			}
+			if _, err := os.Lstat(filepath.Join(source, name, "kept")); err == nil && stagingName.MatchString(name) {
+				mc.half = true
+			}
+		}
+		if len(mc.ours) > 0 {
+			top := topOfTar(ctx)
+			for _, name := range mc.ours {
+				args = append(args, "--exclude", top+name)
+			}
+		}
+		out, err := util.RunCmdContext(ctx, commandTimeout, "tar", append(args, "-C", source, ".")...)
+		if err != nil {
+			return fmt.Errorf("failed to backup bind mount %s: %w", source, meanwhile(withReason(err, out.Stderr)))
 		}
 	case mode.IsRegular():
 		if err := packFile(ctx, source, payload); err != nil {
@@ -208,11 +337,11 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 		}
 		mc.mount.Type = typeFile
 	case mode&fs.ModeSocket != 0:
-		mc.leftOut = "a socket holds no data"
+		mc.leftOut = noDataSocket
 	case mode&fs.ModeNamedPipe != 0:
-		mc.leftOut = "a named pipe holds no data"
+		mc.leftOut = noDataPipe
 	default:
-		mc.leftOut = "it is a device, not a file or a folder"
+		mc.leftOut = noDataDevice
 	}
 	return nil
 }
