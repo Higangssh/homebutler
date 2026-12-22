@@ -143,7 +143,7 @@ A `manifest.json` is created with full metadata:
 
 `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A
 service that was stopped has `"stopped": true`, a mount that was copied while
-containers could write to it has `"live": true`, a mount that was left out has the
+containers could write to it, or something else did, has `"live": true`, a mount that was left out has the
 reason under `left_out`, and a mount whose file under `volumes/` is not the one
 its name gives, because two mounts came down to the same file name, has it under
 `payload`. `image_digest` and `image_id` say which build of the image wrote the data,
@@ -613,7 +613,8 @@ ask for: a list of `project`, `service`, `type`, `target` and `reason`.
 `leftover_folders` names work folders an interrupted backup of 1.14.1 or earlier
 left. `warnings` is there when the data itself may not be sound: a restore was cut
 off and left one of these services stopped, or a mount half replaced, or a
-container could not be paused while its data was copied.
+container could not be paused while its data was copied, or something that was not
+paused changed files meanwhile.
 
 ## ⚠️ Important Notes
 
@@ -660,7 +661,9 @@ meanwhile, a database above all, may be damaged in the archive. `backup` names e
 such mount in a warning, with the reason, and in `warnings` in `--json`. The
 manifest marks it with `"live": true`, and a drill says it again. The same goes when
 the copy turns out to be slower than expected: the app goes on when the minute is
-up, and the copy is finished while it runs.
+up, and the copy is finished while it runs. And it goes when `tar` finds that
+something outside those containers, such as a sync program on the host, changed or
+deleted files while it read them.
 
 Choose the limit with `--max-pause 10m`, or in the config file. `0` means no limit,
 so that everything is of one moment however long it takes:

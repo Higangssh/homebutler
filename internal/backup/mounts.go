@@ -76,6 +76,9 @@ type mountCopy struct {
 	users []container
 	// written is whether a running one of them can write to it.
 	written bool
+	// movedOn is set when tar said that files changed or were gone by the time
+	// it read them.
+	movedOn bool
 	// plain leaves the copy uncompressed; see payloadPath.
 	plain bool
 }
@@ -245,6 +248,21 @@ func halfReplaced(copies map[string]*mountCopy) []string {
 	return out
 }
 
+// changedMeanwhile warns of the mounts that something wrote to while they were
+// copied, and marks them, unless they are known to have been copied live. That is
+// mostly a program outside Docker, which nothing pauses.
+func changedMeanwhile(copies map[string]*mountCopy) []string {
+	var out []string
+	for _, mc := range copies {
+		if mc.movedOn && !mc.mount.Live {
+			mc.mount.Live = true
+			out = append(out, fmt.Sprintf("%s: files in there were changed or deleted while they were copied, by something that was not paused for it. One that was written to may be damaged in this backup", mountTarget(mc.mount)))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // ourFolders lists the folders at the top of dir that a restore put there.
 func ourFolders(dir string) []string {
 	entries, _ := os.ReadDir(dir)
@@ -302,6 +320,7 @@ for d in ` + stagingGlob + `; do
 done
 if [ -n "$new" ] || [ ! -s "$said" ] || grep -q '` + stagePrefix + `' "$said"; then exit 1; fi
 if grep -Eqv '` + tarMovedOn + `' "$said"; then exit 1; fi
+echo moved
 `
 
 // tarMovedOn is what a tar says, busybox's, GNU's and that of macOS, about files
@@ -349,6 +368,7 @@ func copyVolume(j *job, mc *mountCopy, payload string) error {
 		if !strings.HasSuffix(out, "asks") {
 			mc.ours = names
 			mc.half = slices.Contains(strings.Split(out, "\n"), "half")
+			mc.movedOn = strings.HasSuffix(out, "moved")
 			return nil
 		}
 		if len(args) > 2 {
@@ -402,7 +422,8 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 			}
 		}
 		out, err := util.RunCmdContext(ctx, commandTimeout, "tar", append(args, "-C", source, ".")...)
-		if err != nil && !onlyMovedOn(err, out.Stderr) {
+		mc.movedOn = onlyMovedOn(err, out.Stderr)
+		if err != nil && !mc.movedOn {
 			return fmt.Errorf("failed to backup bind mount %s: %w", source, meanwhile(withReason(err, out.Stderr)))
 		}
 	case mode.IsRegular():

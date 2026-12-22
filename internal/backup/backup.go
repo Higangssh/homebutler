@@ -36,7 +36,8 @@ type Mount struct {
 	LeftOut string `json:"left_out,omitempty"`
 
 	// Live says that containers which can write to the mount ran while it was
-	// copied, so that a database in it may be damaged.
+	// copied, or that something else wrote to it, so that a database in it may be
+	// damaged.
 	Live bool `json:"live,omitempty"`
 
 	// Payload is the mount's file under volumes/, when it is not the one its
@@ -364,6 +365,7 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 		return nil, stuck, err
 	}
 	warnings = append(warnings, halfReplaced(copies)...)
+	warnings = append(warnings, changedMeanwhile(copies)...)
 
 	services, volumeCount, missing := describeServices(containers, copies)
 	leftOut = append(leftOut, missing...)

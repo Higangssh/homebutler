@@ -31,7 +31,7 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 
 ### 🐛 Fixes
 
-- `backup` failed when an app deleted a file while a mount was copied with the app running, and on Linux when it wrote to one in a bind mount as well. It now goes on, without the deleted file (#480)
+- `backup` failed when an app deleted a file while a mount was copied with the app running, and on Linux when it wrote to one in a bind mount as well. It now goes on, without the deleted file. When what changed the files was not paused for the copy, such as a program on the host, a warning names the mount (#480)
 - `backup drill --all` names the services it did not drill, under `Not drilled` and `not_drilled` in `--json`, over MCP and HTTP. It passed over them, and "2/2 passed" read like the whole archive (#483)
 - An interrupted `backup drill` removes its container, network and copy of the data, and records nothing. Ctrl-C left the app running. What a drill killed with `kill -9` leaves in Docker, the next one removes, and the volumes an image makes for itself go with its container (#483)
 - A second `restore` of the same folder, from another backup folder, is refused until the first has finished. It went ahead when the first had already put its data in place, and if the first then had to put things back, because something had started the container, it moved the second one's data away under "Restore complete". A restore now puts back only what it had replaced itself, and says so when something else has replaced the folder since. A restore of a folder around or right inside one that is being replaced is refused as well (#492)

@@ -570,7 +570,7 @@ func (iso *drillIsolation) warnLive(mounts []Mount) {
 		}
 	}
 	if len(names) > 0 {
-		iso.warn("%s: copied while the app ran, so a file in there that it was writing to may be damaged in this archive. A drill finds that in an SQLite database, and not in others", strings.Join(names, ", "))
+		iso.warn("%s: copied while it could be written to, so a file in there that changed meanwhile may be damaged in this archive. A drill finds that in an SQLite database, and not in others", strings.Join(names, ", "))
 	}
 }
 

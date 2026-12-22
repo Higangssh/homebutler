@@ -260,7 +260,7 @@ func TestADrillSaysWhatWasCopiedLive(t *testing.T) {
 	live, still := volume("media", "/media"), volume("tables", "/data")
 	live.Live = true
 	iso.warnLive([]Mount{live, still, live})
-	if len(iso.warnings) != 1 || !strings.HasPrefix(iso.warnings[0], "media, media: copied while the app ran") {
+	if len(iso.warnings) != 1 || !strings.HasPrefix(iso.warnings[0], "media, media: copied while it could be written to") {
 		t.Errorf("warnings %q", iso.warnings)
 	}
 }

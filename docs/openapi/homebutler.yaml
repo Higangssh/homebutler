@@ -4164,7 +4164,7 @@ components:
           type: array
           items:
             type: string
-          description: Sentences about the data itself, such as a container that could not be paused, a mount that was copied while the app ran because the pause would have been too long, or a restore that was cut off and may have left the data half replaced. Absent when there are none.
+          description: Sentences about the data itself, such as a container that could not be paused, a mount that was copied while the app ran because the pause would have been too long, files that something else changed while they were copied, or a restore that was cut off and may have left the data half replaced. Absent when there are none.
         paused:
           type: array
           items:

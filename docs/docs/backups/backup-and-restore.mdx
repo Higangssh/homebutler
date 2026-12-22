@@ -38,7 +38,7 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
 
 Without `--service`, `backup` covers every service in every project.
 
-With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, a container could not be paused, or copying took longer than an app may be paused. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
+With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, a container could not be paused, copying took longer than an app may be paused, or something that wasn't paused changed files while they were copied. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
 
 ### Apps are paused while they are copied
 
@@ -48,7 +48,7 @@ A database that is written to while its files are copied is archived damaged. Th
 
 **An app is paused for a minute at most, and what would take longer is copied while it runs.** `backup` measures the data first, and tries out how fast it can be copied when there is enough of it to matter. Mounts with a database in them, told by file names such as `PG_VERSION` and `*.db`, are copied first, then the smallest ones. What doesn't fit is copied after the app goes on, so the files a database's rows name are there.
 
-A mount that is copied while the app runs isn't from one moment, and a file that was written to meanwhile, a database above all, may be damaged in the archive. `backup` names each one in a warning, and a [drill](/backups/drill) says so again. The same goes when a copy is slower than expected and the minute is over in the middle of it. To allow a longer pause, pass `--max-pause 10m`, or set it in the config file. `0` means no limit:
+A mount that is copied while the app runs isn't from one moment, and a file that was written to meanwhile, a database above all, may be damaged in the archive. `backup` names each one in a warning, and a [drill](/backups/drill) says so again. The same goes when a copy is slower than expected and the minute is over in the middle of it, and when `tar` finds that something outside those containers, such as a sync program on the host, changed or deleted files while it read them. To allow a longer pause, pass `--max-pause 10m`, or set it in the config file. `0` means no limit:
 
 ```yaml
 backup:
@@ -130,7 +130,7 @@ The manifest for the run above:
 }
 ```
 
-In the manifest, a mount's `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A service that wasn't running has `"stopped": true`, and a mount that was copied while containers could write to it has `"live": true`. `image_digest` and `image_id` name the build of the image that wrote the data, which is the one a [drill](/backups/drill#which-image-runs) starts. An image built on this machine has no digest.
+In the manifest, a mount's `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A service that wasn't running has `"stopped": true`, and a mount that was copied while containers could write to it, or something else did, has `"live": true`. `image_digest` and `image_id` name the build of the image that wrote the data, which is the one a [drill](/backups/drill#which-image-runs) starts. An image built on this machine has no digest.
 
 <Warning title="Compose files from other projects">
 `compose/` has a folder per project with its compose files and `.env` file. With `--service`, that includes every running project and not only the one the service is in. Treat the archive as holding the secrets of every project. Archives from 1.14.1 and earlier have one `compose/` folder without project names, so of two projects' `docker-compose.yml` or `.env` only the last copied is in there.
