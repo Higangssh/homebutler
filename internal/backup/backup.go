@@ -376,7 +376,7 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	}
 	warnings = append(warnings, halfReplaced(copies)...)
 	warnings = append(warnings, changedMeanwhile(copies)...)
-	warnings = append(warnings, warnDevices(j, order)...)
+	warnings = append(warnings, warnDevices(j, order, volDir)...)
 
 	services, volumeCount, missing := describeServices(containers, copies)
 	leftOut = append(leftOut, missing...)

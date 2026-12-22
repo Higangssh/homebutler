@@ -275,6 +275,7 @@ func (c *stillCopy) compress(mc *mountCopy) error {
 	}
 	from := payloadPath(mc, c.volDir)
 	to := mountArchivePath(mc.mount, c.volDir)
+	mc.devices = devicesIn(c.ctx, from)
 	if err := compressFile(c.ctx, from, to, mc.through); err != nil {
 		return fmt.Errorf("compress the copy of mount %s: %w", mc.mount.Name, err)
 	}

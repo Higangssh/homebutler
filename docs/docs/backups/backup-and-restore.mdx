@@ -160,8 +160,8 @@ In `--json` output these are under `left_out`. What you leave out with `--exclud
 Inside a folder or volume that is archived:
 
 - **Sockets** are left out without a word. An app makes its socket again when it starts.
-- **Named pipes** are archived, and a restore or a drill makes them again. On a disk that can't hold one, such as FAT, a restore leaves it out and a warning names it.
-- **Devices** are archived too, but a restore refuses a bind mount with one in it, before it changes anything, and a [drill](/backups/drill) refuses one in a volume as well. The backup names one in a bind mount in a warning. Remove the device, or leave the folder out with `--exclude`, and back up again.
+- **Named pipes** are archived, and a restore or a drill makes them again. On a disk that can't hold one, such as FAT, a restore leaves it out and a warning names it. A pipe in a bind mount that has two names (a hard link) comes back as two pipes where the backup was made with GNU tar, as on most Linux systems.
+- **Devices** are archived too, but a restore refuses a bind mount with one in it, before it changes anything. Remove the device, or leave the folder out with `--exclude`, and back up again. In a volume a restore makes the device again, and only a [drill](/backups/drill) refuses it. The backup names both in a warning.
 
 ### Leave out a large bind mount
 
