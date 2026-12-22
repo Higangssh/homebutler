@@ -7,9 +7,63 @@ description: What changed in each homebutler release from 1.0.0 on, in summary, 
 
 What changed in each release, newest first. The [full changelog](https://github.com/Higangssh/homebutler/blob/main/CHANGELOG.md) in the repository covers every release since 0.1 in detail. To update, see [Upgrading](/running/upgrading).
 
+## 1.15.0
+
+December 22, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+
+- **[`restore`](/backups/backup-and-restore#what-restore-changes) replaces the data instead of unpacking over it.** It checks the whole archive first, stops the containers that use the data, swaps every mount and starts them again. A restored mount holds only what the archive holds, and a mount that can't be swapped puts the others back.
+- **What a restore replaced is kept**, and the output has the command that deletes it. That takes free space: a second copy of a folder, and a second and third copy of a volume. `--no-keep` skips the third.
+- **`restore` says how much came back**, as `status`: `complete`, `partial` or `none`. It exits non-zero when every mount was refused. The data folder of an app you installed with `homebutler install` needs no `--allow-bind`.
+- **A backup is whole or it isn't there.** An interrupted backup [removes what it wrote](/backups/backup-and-restore#when-a-backup-is-interrupted), and an archive that an earlier version cut short is marked `incomplete`, named by [`doctor`](/changes/doctor#backups) and passed over by `backup drill`.
+- **`backup` includes stopped projects and services**, archives a bind mount of a single file, and says [what is not in the archive](/backups/backup-and-restore#what-is-left-out) and why. Compose files are in `compose/<project>/`.
+- **[`homebutler actions`](/cli/actions) lists what homebutler itself did**, which way it was asked for and how it ended. Agents get the same list from [`actions_history`](/mcp/system#actions_history), and a change in [`report`](/changes/report#changes-homebutler-made-itself) that homebutler made says so.
+- **[`install`](/apps/install-apps#install-an-app) waits until the app has run for five seconds without a restart**, and fails when it doesn't.
+- **[`upgrade`](/running/upgrading#how-remote-servers-are-upgraded) replaces the file a server's `bin` names**, where it looked at the `homebutler` on that server's `PATH`.
+- Uninstalling, purging or reinstalling an app through homebutler is no longer recorded as a crash by `watch start`. Gitea installed by root starts.
+
+A database that is written to while `backup` copies it can still be archived damaged. See [Limits of a backup](/backups/backup-and-restore#limits-of-a-backup).
+
+## 1.14.1
+
+December 21, 2026
+
+- A [PM2 alert rule](/monitoring/watch#restart-targets-with-alert-rules) says when PM2 lists no apps at all, which means PM2 lost them or they run under another user or `PM2_HOME`. It said only `not found`.
+- The dashboard's **Chat** section calls a model address hosted whenever the server does, and shows long Telegram user IDs in full.
+
+## 1.14.0
+
+December 21, 2026 · <Badge tone="warning">Check when upgrading</Badge>
+
+- **The dashboard's Config tab is now [Settings](/running/web-dashboard#what-the-dashboard-shows)**, with sections for watch messages, alert rules, the chat, backups, `doctor`'s checks and Proxmox certificates beside the ones it had. A save that `watch` reads only when it starts says **Not running yet** until watch restarts. Rules that run a command and `chat.max_risk` are still changed only in the config file.
+- **Trusting a certificate asks for a typed answer**, and so does adding a Telegram user while `chat.max_risk` is above `read`.
+- **An alert rule with [`kind: systemd` or `kind: pm2`](/monitoring/alerts#systemd-and-pm2-targets) checks that service.** It looked the name up among the Docker containers, so it tripped every time. A restart covers only the targets that are down, and one that systemd or PM2 is already starting is left to it.
+- A rule whose targets [can't be read](/monitoring/alerts#targets-that-cant-be-read) says so, instead of printing `All clear`.
+- **The dashboard picks up hand edits to `config.yaml`** the next time it reads the settings, when it runs with a token.
+
+## 1.13.0
+
+December 20, 2026 · <Badge tone="warning">Check when upgrading</Badge>
+
+- **The dashboard has a [Backup tab](/running/web-dashboard#what-the-dashboard-shows)** that lists, creates, drills and restores archives.
+- **[One backup, drill or restore runs at a time](/backups/backup-and-restore#one-job-at-a-time)** in a backup folder. A second one is refused and names the one that is running. Each docker or tar command they run is stopped after 2 hours.
+- **`backup drill --all` leaves [the record `doctor` reads](/backups/drill#the-record-that-doctor-reads)**, one per app, and `doctor` judges each app by its own newest record. A drill of an app the archive doesn't hold leaves none. `backup drill` finds a Pi-hole that `homebutler install` set up.
+- **`on_incident` and `on_flapping` take effect when `notify_on` isn't set.** See [the flat form](/monitoring/notifications#the-flat-form).
+- **The settings API can change watch, alert rules, the chat, backups and `doctor`'s checks**, with `PUT /api/config/watch`, `/alert-rules`, `/chat`, `/backup` and `/doctor`. Every save is checked against the whole file, so a setting can't land in another item.
+- `doctor` gives the same detail for every certificate it can't read, and doesn't connect to a link-local or cloud metadata address.
+- With a Claude model, the [chat](/monitoring/chat#questions-in-plain-words) asks a busy API again, uses its prompt cache, and no longer takes back facts it had read correctly.
+- `backup.retention.max_bytes` refuses `NaNGB`, `InfGB` and sizes of 8 EiB or more, which had turned into no limit.
+
+## 1.12.1
+
+December 12, 2026
+
+- With a Claude model, every question after one that read a long tool result failed with `anthropic answered 400`. They are answered now.
+- **[Restart loops](/monitoring/watch#detect-restart-loops) are judged in the host's time zone.** Outside UTC, old crashes could count as a loop, or a loop went unnoticed.
+- `docker list`, the dashboard and `docker_list` show `Running · 1m` and `Running · 5m (healthy)`, where they showed `Aboutam` and `5m(healthy)`.
+
 ## 1.12.0
 
-December 7, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+December 7, 2026 · <Badge tone="warning">Check when upgrading</Badge>
 
 - **[Chat from Telegram](/monitoring/chat).** `homebutler chat`, or `chat.enabled` inside `watch start`, answers `/status`, `/report`, `/changes` and `/doctor` for the users in `chat.allowed_users`. Anything above `read` runs only after the person who asked approves it, and nothing above `chat.max_risk` (`read` by default) runs at all. An optional `chat.model` answers questions in plain words, and `chat.digest.at` sends a daily digest. Inside `watch start`, a crash arrives as one chat message with what changed around it and a **Restart** button.
 - **A CPU, memory or disk threshold is reported only once its new level has held for [`alerts.sustain`](/reference/configuration#alerts)**, one minute by default, and so is its recovery. Set `alerts.sustain: 0s` to keep the old behavior.

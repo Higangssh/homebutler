@@ -313,9 +313,9 @@ Stops an installed app and removes its containers. The app folder and its volume
 | `data_preserved` | boolean or null, optional | `true` when the app's data stays on disk and `false` when it was deleted. Present for `uninstalled` and `purged`. |
 | `warning` | string, optional | Present when part of the app's data is in Docker volumes outside the app directory. |
 | `issues` | array of strings, optional | Why the install was refused. Present only when `status` is `failed`. |
-| `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Present only when `status` is `installed`. |
-| `port` | string, optional | Host port the app was published on. Present only when `status` is `installed`. |
-| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Present only when `status` is `installed`. |
+| `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Set only by [`install_app`](#install_app). |
+| `port` | string, optional | Host port the app was published on. Set only by [`install_app`](#install_app). |
+| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Set only by [`install_app`](#install_app). |
 
 <Accordion title="Examples">
 
@@ -365,9 +365,9 @@ Stops an installed app and deletes everything: containers, config and volumes. N
 | `kept_volumes` | array of strings, optional | Volumes that still exist after the purge. Present only when not empty. |
 | `unchecked_volumes` | array of strings, optional | Volumes Docker couldn't be asked about. Present only when not empty. |
 | `issues` | array of strings, optional | Why the install was refused. Present only when `status` is `failed`. |
-| `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Present only when `status` is `installed`. |
-| `port` | string, optional | Host port the app was published on. Present only when `status` is `installed`. |
-| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Present only when `status` is `installed`. |
+| `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Set only by [`install_app`](#install_app). |
+| `port` | string, optional | Host port the app was published on. Set only by [`install_app`](#install_app). |
+| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Set only by [`install_app`](#install_app). |
 
 <Accordion title="Examples">
 
