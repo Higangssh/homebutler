@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -269,10 +270,11 @@ func (s *Server) SetMaxRisk(risk capability.Risk) error {
 // readModeTools are tools above read that a server whose ceiling is below their
 // class still offers, with the arguments that keep them from changing anything.
 // That is a server with --max-risk read, and for a destructive one also a server
-// with write, which would otherwise offer less than a read-only one. report is classed write
-// because it saves a snapshot; with no_save it compares against the last one
-// saved, by cron or by hand, and writes nothing. Without it a read-only agent
-// could not be asked the one question homebutler exists to answer.
+// with write, which would otherwise offer less than a read-only one. report is
+// classed write because it saves a snapshot; with no_save it compares against
+// the last one saved, by cron or by hand, and writes nothing. Without it a
+// read-only agent could not be asked the one question homebutler exists to
+// answer.
 var readModeTools = map[string]map[string]any{
 	"report": {"no_save": true},
 	// It asks the registry and docker, and pulls nothing.
@@ -347,6 +349,13 @@ func (s *Server) listedTools() []toolDef {
 			if desc := readModeDescriptions[d.Name]; desc != "" {
 				d.Description = desc
 			}
+			props := maps.Clone(d.InputSchema.Properties)
+			for arg, v := range forced {
+				p := props[arg]
+				p.Description = fmt.Sprintf("Always %v on this server, whatever is sent", v)
+				props[arg] = p
+			}
+			d.InputSchema.Properties = props
 		}
 		out = append(out, d)
 	}
