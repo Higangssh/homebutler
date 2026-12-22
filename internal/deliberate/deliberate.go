@@ -30,6 +30,9 @@
 // rather than name is not matched to the watched name, and a docker daemon
 // whose clock runs behind this machine's, as Docker Desktop's, colima's or a
 // remote one can, puts the action's own kill and death before its start.
+//
+// The records are this user's. What a backup, restore or update of another user
+// is doing is in shared.go; a restart or stop of theirs is reported.
 package deliberate
 
 import (
@@ -373,7 +376,7 @@ func ClaimDeath(container string, died, runStarted, killed time.Time) (string, b
 			return action, true
 		}
 	}
-	return "", false
+	return claimShared(container, died, killed)
 }
 
 var mu sync.Mutex

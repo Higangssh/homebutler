@@ -104,6 +104,12 @@ func Collect(cfg *config.Config, fns CollectFuncs) (*Inventory, error) {
 		inv.Warnings = append(inv.Warnings, CollectorDocker+": "+err.Error())
 		inv.Failed = append(inv.Failed, CollectorDocker)
 	} else {
+		var others deliberate.Look
+		for _, c := range containers {
+			if c.State == "paused" && !inv.HeldStill[c.Name] {
+				_, inv.HeldStill[c.Name] = others.Held(c.Name, c.State)
+			}
+		}
 		inv.Containers = containers
 		inv.ImageIDs = collectImageIDs(inv, fns.ImageIDsFn)
 	}

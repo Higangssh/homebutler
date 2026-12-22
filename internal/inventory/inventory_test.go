@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/system"
@@ -456,5 +457,30 @@ func TestCollectLeavesFailedEmptyOnSuccess(t *testing.T) {
 	}
 	if strings.Contains(string(data), "failed_collectors") {
 		t.Errorf("an empty Failed must not appear in JSON\n%s", data)
+	}
+}
+
+// A backup of another user leaves no note here, and says in docker what it has.
+func TestCollect_KnowsWhatABackupOfAnotherUserHasPaused(t *testing.T) {
+	saved := deliberate.SharedHolds
+	t.Cleanup(func() { deliberate.SharedHolds = saved })
+	asked := 0
+	deliberate.SharedHolds = func() []deliberate.SharedHold {
+		asked++
+		return []deliberate.SharedHold{{By: "backup", Containers: []string{"db", "web"}}}
+	}
+	collect := func(state string) map[string]bool {
+		fns := fakeFuncs([]docker.Container{{Name: "db", State: state}, {Name: "theirs", State: state}, {Name: "web", State: "exited"}}, nil, nil, nil)
+		inv, err := Collect(&config.Config{}, fns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inv.HeldStill
+	}
+	if held := collect("paused"); !held["db"] || held["theirs"] || held["web"] || asked != 1 {
+		t.Errorf("held %v, asked %d times", held, asked)
+	}
+	if collect("running"); asked != 1 {
+		t.Error("asked although nothing is paused")
 	}
 }

@@ -72,6 +72,12 @@ func (s *still) pause(users []dataUser) (live map[string]string) {
 	if s.over || len(users) == 0 {
 		return nil
 	}
+	// First, since it can take a moment.
+	s.tell(users)
+	if s.interrupted() {
+		s.untell()
+		return nil
+	}
 	live = map[string]string{}
 	var pairs []string
 	users = slices.DeleteFunc(users, func(u dataUser) bool {
@@ -194,6 +200,7 @@ func (s *still) resume() {
 	s.held = nil
 	s.saved()
 	s.saved = nil
+	s.untell()
 }
 
 // waiting is whether any container is held, and ranOut whether they were resumed
