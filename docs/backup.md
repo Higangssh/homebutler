@@ -397,7 +397,10 @@ database. The one thing left out is what an earlier restore had put in the folde
 when a version before this one backed it up with that still there; a warning names
 it. The folder itself gets the owner and mode it had when it was backed up.
 Without root, the files get back a group you are in and folders their setgid and
-sticky bits; for the rest, a warning says to restore again with `sudo`. A
+sticky bits; for the rest, a warning says to restore again with `sudo`. There is no
+warning for files that were root's: without root they become yours, which an app
+that runs as root in its container can still read. To give them back to root, as with
+an archive that a container had to read for you, run `sudo homebutler restore`. A
 mount of a single file is replaced the same way, under stopped containers.
 
 A mount the archive does not hold is left as it is, and is not counted under
