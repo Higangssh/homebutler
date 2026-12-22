@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/install"
@@ -16,11 +17,18 @@ func newBackupCmd() *cobra.Command {
 	var service string
 	var backupTo string
 	var exclude []string
+	var noPause bool
+	var maxPause time.Duration
 
 	cmd := &cobra.Command{
 		Use:   "backup",
 		Short: "Backup all Docker service volumes",
 		Long: `Backup Docker service volumes to a tar archive, stopped services included.
+
+The containers that write to a project's data are paused while it is copied, so
+that its files come from one moment, and resumed right after. What would take
+longer than --max-pause is copied while the apps go on writing, and named in a
+warning; --no-pause copies everything like that.
 
 Use --service to backup a specific service only.
 Use --to to specify a custom backup destination.`,
@@ -32,6 +40,13 @@ Use --to to specify a custom backup destination.`,
 				return err
 			}
 
+			if maxPause < 0 {
+				return fmt.Errorf("--max-pause %s is less than nothing; 0 means no limit, and --no-pause pauses nothing", maxPause)
+			}
+			if !cmd.Flags().Changed("max-pause") {
+				maxPause = cfg.BackupMaxPause()
+			}
+
 			backupDir := backupTo
 			if backupDir == "" {
 				backupDir = cfg.ResolveBackupDir()
@@ -40,19 +55,34 @@ Use --to to specify a custom backup destination.`,
 			ctx, stop := untilInterrupted()
 			defer stop()
 
-			done := beginAction("backup_create", map[string]any{"service": service, "to": backupTo})
-			result, err := backup.RunContext(ctx, backupDir, service, cfg.ResolveBackupRetention(), exclude)
+			done := beginAction("backup_create", map[string]any{"service": service, "to": backupTo, "no_pause": noPause})
+			result, err := backup.RunContext(ctx, backupDir, backup.Options{
+				Service:   service,
+				Exclude:   exclude,
+				Retention: cfg.ResolveBackupRetention(),
+				NoPause:   noPause || !cfg.BackupPauses(),
+				MaxPause:  maxPause,
+			})
 			done(err == nil)
-			if err != nil {
-				return err
+			// The archive can be there and something after it have failed.
+			// Then both are shown.
+			if result != nil {
+				if err := output(result, jsonOutput); err != nil {
+					return err
+				}
 			}
-			return output(result, jsonOutput)
+			return err
 		},
 	}
 
 	cmd.Flags().StringVar(&service, "service", "", "Backup a specific service only")
 	cmd.Flags().StringVar(&backupTo, "to", "", "Custom backup destination")
 	cmd.Flags().StringSliceVar(&exclude, "exclude", nil, "Host path not to archive; repeatable. Covers bind mounts at or under it")
+
+	cmd.Flags().BoolVar(&noPause, "no-pause", false,
+		"Copy the data while the apps go on writing to it. A database can then be archived damaged. backup.pause: false in the config does the same")
+	cmd.Flags().DurationVar(&maxPause, "max-pause", 0,
+		"How long the containers of an app are paused at most, such as 5m, or 0 for as long as the copy takes (default backup.max_pause in the config, or 1m)")
 
 	cmd.AddCommand(newBackupListCmd())
 	cmd.AddCommand(newDrillCmd())

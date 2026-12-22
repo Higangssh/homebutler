@@ -1267,7 +1267,7 @@ paths:
         - Backups
       operationId: createBackup
       summary: Create backup
-      description: 'Archives the volumes of the Docker compose services, running or stopped, into your backup directory. What it could not archive is named in `left_out`. Protection: token. Volumes are read while the containers run, so an archive is not proof it restores: [Run backup drill](/reference/api/backups/run-backup-drill) is.'
+      description: 'Archives the volumes of the Docker compose services, running or stopped, into your backup directory. What it could not archive is named in `left_out`. Protection: token. The containers that write to a project''s data are paused while it is copied, unless `no_pause` or `backup.pause: false` says otherwise, and for no longer than `backup.max_pause`, one minute by default. An archive is not proof it restores: [Run backup drill](/reference/api/backups/run-backup-drill) is.'
       x-protection: token
       security:
         - bearerAuth: []
@@ -4090,6 +4090,9 @@ components:
           items:
             type: string
           description: Mount sources to leave out of the archive.
+        no_pause:
+          type: boolean
+          description: Copy the data while the apps go on writing to it, instead of pausing the containers for the copy. A database can then be archived damaged.
     PruneResult:
       type: object
       required:
@@ -4161,9 +4164,26 @@ components:
           type: array
           items:
             type: string
-          description: Sentences about the data itself, such as a restore that was cut off and may have left it half replaced. Absent when there are none.
+          description: Sentences about the data itself, such as a container that could not be paused, a mount that was copied while the app ran because the pause would have been too long, files that something else changed while they were copied, or a restore that was cut off and may have left the data half replaced. Absent when there are none.
+        paused:
+          type: array
+          items:
+            $ref: '#/components/schemas/PausedContainer'
+          description: The containers that stood still while their data was copied. Absent when none did.
         pruned:
           $ref: '#/components/schemas/PruneResult'
+    PausedContainer:
+      type: object
+      required:
+        - container
+        - seconds
+      properties:
+        container:
+          type: string
+          description: The container's name.
+        seconds:
+          type: number
+          description: For how long it was paused.
     BackupLeftOut:
       type: object
       required:
@@ -4297,6 +4317,14 @@ components:
         logs:
           type: string
           description: The booted container's logs, when the drill failed.
+        image:
+          type: string
+          description: The image the app was started from. It is the one the backup was taken from unless `warnings` says otherwise. Absent when the drill stopped before that.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: What this drill did not test, or not on the same image, and which data the backup copied while the app ran. Absent when there is nothing to say.
     DrillReport:
       type: object
       required:
@@ -4319,6 +4347,21 @@ components:
         failed:
           type: integer
           description: Drills that failed.
+        not_drilled:
+          type: array
+          items:
+            type: object
+            required:
+              - service
+              - reason
+            properties:
+              service:
+                type: string
+                description: The service's name in the archive.
+              reason:
+                type: string
+                description: Why no drill was run for it.
+          description: Services in the archive that were not drilled. Absent when there are none.
     RestoreRequest:
       type: object
       required:

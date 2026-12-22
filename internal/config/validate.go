@@ -995,6 +995,7 @@ func (r *ValidationResult) checkWatch(cfg *Config) {
 
 func (r *ValidationResult) checkBackupDir(cfg *Config) {
 	r.checkBackupRetention(cfg)
+	r.checkBackupPause(cfg)
 
 	configured := cfg.Backup.Dir
 	if configured == "" {
@@ -1038,6 +1039,19 @@ func (r *ValidationResult) checkBackupRetention(cfg *Config) {
 		r.add(SeverityError, "backup",
 			fmt.Sprintf("backup.retention.max_bytes: %v.", err),
 			"Write a number and a unit, like 20GB or 500MB. Retention will not run until this parses.")
+	}
+}
+
+// checkBackupPause catches a limit that would not be used.
+func (r *ValidationResult) checkBackupPause(cfg *Config) {
+	limit := strings.TrimSpace(cfg.Backup.MaxPause)
+	if limit == "" {
+		return
+	}
+	if d, err := time.ParseDuration(limit); err != nil || d < 0 {
+		r.add(SeverityError, "backup",
+			fmt.Sprintf("backup.max_pause: %q is not a duration.", limit),
+			fmt.Sprintf("Write a number and a unit, like 90s or 10m, or 0 for no limit. Until then %s is used.", backup.DefaultMaxPause))
 	}
 }
 

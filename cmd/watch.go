@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
+	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/chat"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/report"
@@ -278,6 +279,9 @@ while 'homebutler watch start' is running.`,
 			dir, err := watch.WatchDir()
 			if err != nil {
 				return err
+			}
+			for _, said := range backup.ResumeCutOff() {
+				fmt.Fprintln(os.Stderr, said)
 			}
 			targets, err := watch.LoadTargets(dir)
 			if err != nil {

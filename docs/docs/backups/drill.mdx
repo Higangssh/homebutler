@@ -5,7 +5,7 @@ description: Boot an app from a backup archive on its own network and port, chec
 
 # Backup drill
 
-`homebutler backup drill` starts a second copy of an app from a backup archive and requires the copy to answer an HTTP health check. A passing drill shows that the archive unpacks and the app runs on its data. You need the `docker` CLI and an archive made by [`homebutler backup`](/backups/backup-and-restore).
+`homebutler backup drill` starts a second copy of an app from a backup archive and requires the copy to answer an HTTP health check. A passing drill shows that the archive unpacks, its SQLite databases are sound, and the app runs on its data. You need the `docker` CLI and an archive made by [`homebutler backup`](/backups/backup-and-restore).
 
 ## Run a drill
 
@@ -20,6 +20,7 @@ homebutler backup drill uptime-kuma
 
   📦 Backup: /home/you/backups/backup_2026-10-25_111645.532.tar.gz
   📏 Size: 28.2 KB
+  🐳 Image: louislam/uptime-kuma@sha256:3d632903e6af34139a37f18055c4f1bfd9b7205ae1138f1e5e8940ddc1d176f9
   🔐 Integrity: ✅ tar valid (6 files)
 
   🚀 Boot: ✅ container started in 2s
@@ -34,7 +35,7 @@ The app name is the Compose service name in the archive, and it has to be one of
 | Flag | What it does |
 | --- | --- |
 | `--archive <path>` | Drills that archive instead of the newest one in the backup folder. |
-| `--all` | Drills every app in the archive that has a health check, in alphabetical order. Takes no app name. |
+| `--all` | Drills every app in the archive that has a health check, in alphabetical order, and names the services that have none. Takes no app name. |
 | `--json` | Prints the result as JSON. |
 
 The newest archive is the last one in the folder when sorted by file name, which is the order of the timestamps in the names. An archive that was cut short is passed over, with a warning that names it.
@@ -77,16 +78,39 @@ error: no health check defined for "notes"
 2. Reads `manifest.json` and finds the app in it.
 3. Creates a Docker network named `drill-net-<id>` and asks the operating system for a free host port.
 4. Unpacks each of the app's mounts into a temporary folder.
-5. Starts the app's image, as recorded in the manifest, in a container named `drill-<app>-<id>`. The container joins the new network, mounts the unpacked folders at the original container paths, and publishes the health check's container port on the free host port. Some apps get one more setting. The first three don't work without it:
+5. Runs SQLite's `PRAGMA integrity_check` on every SQLite database in that folder, found by the first bytes of the file. A damaged one fails the drill, and the app isn't started. See [The SQLite check](#the-sqlite-check).
+6. Starts the image the backup was taken from in a container named `drill-<app>-<id>`. The container joins the new network, mounts the unpacked folders at the original container paths, and publishes the health check's container port on the free host port, on `127.0.0.1` only. Another machine can't reach the copy. Some apps get one more setting. The first three don't work without it:
    - `speedtest-tracker` gets the `APP_KEY` from the compose file or the `.env` file in the archive. When neither has it, the drill fails and says so.
    - `filebrowser` runs as the `user:` in its compose file, which owns its database.
    - `pi-hole` gets the `NET_ADMIN` capability, which its DHCP server needs.
    - `mealie`, `speedtest-tracker` and `stirling-pdf` get the `PUID` and `PGID` from the compose file when it has them, so that the unpacked data stays that user's.
-6. Waits up to 60 seconds for the container to run. The container exiting early ends the wait with a failure.
-7. Requests the health check path on `localhost`, every 2 seconds, until the app gives the answer in the table. An app that sets up or migrates a database before it answers gets three minutes, and the others 30 seconds. The container exiting ends the wait with a failure.
-8. Removes the container, the network and the temporary folder, whether the drill passed or failed. When the app gave the unpacked data to another user, a short-lived `alpine` container removes it, and a warning names the folder if that fails.
+7. Waits up to 60 seconds for the container to run. The container exiting early ends the wait with a failure.
+8. Requests the health check path on `localhost`, every 2 seconds, until the app gives the answer in the table. An app that sets up or migrates a database before it answers gets three minutes, and the others 30 seconds. The container exiting ends the wait with a failure.
+9. Removes the container, the network and the temporary folder, whether the drill passed, failed, or was interrupted with Ctrl-C, `SIGTERM` or a closed terminal. When the app gave the unpacked data to another user, a short-lived `alpine` container removes it, and a warning names the folder if that fails.
 
-The running copy of the app isn't touched. The image has to be on the machine or pullable, because the drill starts it by name from the manifest.
+The running copy of the app isn't touched. An interrupted drill exits with status 1 and leaves no record. A drill that was killed with `kill -9` leaves its container and network behind, and the next drill on the same backup folder removes them.
+
+A drill also clears the temporary folder of copies that earlier drills left there, in folders named `homebutler-drill-*`. A drill that was killed leaves one, and 1.15.0 and earlier left one after each drill of an app that gives its data to a user of its own, when homebutler ran without root. A folder is removed only when it belongs to the user running the drill, no running drill holds it, and no container mounts it. One from 1.15.0 or earlier must also be older than a day. Only the current temporary folder is searched, so copies made with another `TMPDIR` go when a drill runs with that one.
+
+### Which image runs
+
+The archive records the image each service ran on, as `image_digest` and `image_id` in its manifest. The drill uses exactly that image, and pulls it by its digest when it isn't on the machine any more. The `Image` line and the `image` field of the JSON output say which one ran.
+
+When that image can't be had, the drill runs what the image's name means today and says so in a warning. This happens when:
+
+- the machine is offline, or the registry has removed the digest
+- the image was built on this machine, so it has no digest, and was deleted since
+- the archive was made by 1.15.0 or earlier, which doesn't record the build
+
+### The SQLite check
+
+The check runs in a short-lived `alpine` container without a network. The `sqlite3` program comes from Alpine's package repository, fetched once per drill by another container that doesn't see your data. Nothing is installed on the host.
+
+The drill goes on, with a warning, when a database couldn't be checked:
+
+- the program couldn't be fetched, for example because the machine is offline
+- the database uses functions that only its app has, as Plex's does
+- a damaged file isn't named `.db`, `.db3`, `.sqlite` or `.sqlite3`, such as `db.sqlite3.old`. An app may have put it aside for that reason
 
 Jellyfin doesn't start with less than 2 GiB free, and the drill unpacks into the temporary folder. Where `/tmp` is held in memory and is smaller than that, name another folder: `TMPDIR=/var/tmp homebutler backup drill jellyfin`.
 
@@ -147,12 +171,13 @@ homebutler backup drill uptime-kuma --json
   "health_status": 200,
   "health_port": "46437",
   "passed": true,
+  "image": "louislam/uptime-kuma@sha256:3d632903e6af34139a37f18055c4f1bfd9b7205ae1138f1e5e8940ddc1d176f9",
   "total_seconds": 25,
   "drilled_at": "2026-10-25T18:18:22Z"
 }
 ```
 
-`error` and `logs` appear only on a failure. `logs` holds the last 20 lines of the drill container's output.
+`warnings` is a list of what this drill didn't test, or not on the same image, and is left out when there is nothing to say. `error` and `logs` appear only on a failure. `logs` holds the last 20 lines of the drill container's output.
 
 ### Drill every app
 
@@ -174,11 +199,13 @@ homebutler backup drill --all
 error: 1 of 2 apps did not come back from the backup
 ```
 
-With `--json`, the output holds `results`, one entry per app in the shape above, and the counts `total`, `passed` and `failed`.
+With `--json`, the output holds `results`, one entry per app in the shape above, and the counts `total`, `passed` and `failed`. `not_drilled` lists the services in the archive that no drill was run for, each with `service` and `reason`. In the text they are under `Not drilled`. They don't change the exit code.
 
 ## What a drill proves
 
-A passing drill proves three things: the archive can be read, the app's image starts with the archived data mounted, and the app answers its health check the way it does when it works.
+A passing drill proves four things: the archive can be read, the SQLite databases in the app's data are sound, the app's image starts with that data mounted, and the app answers its health check the way it does when it works. Where a warning says that a database wasn't checked, or that another image ran, that part isn't proven.
+
+Databases of other kinds, such as PostgreSQL and MariaDB, aren't checked. When the backup [copied a mount while the app ran](/backups/backup-and-restore#apps-are-paused-while-they-are-copied), a warning names it, because a database like that in it may be damaged even though the drill passes.
 
 It doesn't prove that your data is in the archive. An app that starts on an empty database answers its health check too. Apart from the settings named under [What a drill does](#what-a-drill-does), the drill starts the image with the archived mounts and nothing else. Other environment variables, extra ports and other settings from your compose file aren't applied, so an app that needs them to start fails the drill even when the archive is good.
 

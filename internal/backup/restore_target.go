@@ -106,10 +106,12 @@ type bindTarget struct {
 	inPlace     bool
 	mountPoint  bool
 	madeParent  string // topmost folder created to hold the target
-	stageDir    string // the new folder; for a file or when inPlace, what holds it
+	stageDir    string // holds the new data, and stays until the restore is over
 	keptPath    string
-	keptDone    bool // the old folder has been renamed to keptPath
-	placed      bool // the staged folder has been renamed to path
+	keptDone    bool        // the old folder has been renamed to keptPath
+	placed      bool        // the staged data has been renamed to path
+	put         os.FileInfo // what it was, for undo to know it by
+	hold        *os.File    // it, open; see holdOpen
 	earlierKept []string
 	lostOwner   int // a user the archive gives files to and this one cannot
 	lostGroup   int // the same for a group
@@ -131,13 +133,10 @@ func (b *bindTarget) place() place { return place{paths: []string{b.path}} }
 
 func (b *bindTarget) spareOld() { b.noKeep = false }
 
-// newRoot is the staged folder or file that takes the target's place.
-func (b *bindTarget) newRoot() string {
-	if b.inPlace || b.file {
-		return filepath.Join(b.stageDir, "new")
-	}
-	return b.stageDir
-}
+// newRoot is the staged folder or file that takes the target's place. It is not
+// stageDir itself: that one is what tells another restore that this one is at
+// work, and it can still have to put things back after the swap.
+func (b *bindTarget) newRoot() string { return filepath.Join(b.stageDir, "new") }
 
 func (b *bindTarget) prepare(j *job) error {
 	parent := filepath.Dir(b.path)
@@ -217,21 +216,37 @@ func (b *bindTarget) prepare(j *job) error {
 			return b.asRoot("cannot write to "+b.path, err)
 		}
 	}
+	if err := b.otherRestore(); err != nil {
+		return err
+	}
+	// Not before: what a restore that still runs has kept is no earlier one's.
 	b.earlierKept = b.keptBefore()
-	return b.otherRestore()
+	return nil
 }
 
-// otherRestore refuses a target another restore is at work on. This one has made
-// its own staging by now, so of two that start together at least one sees the
-// other.
+// otherRestore refuses a target another restore is at work on, or on a folder
+// around it, or right inside it. This one has made its own staging by now, so of
+// two that start together at least one sees the other.
 func (b *bindTarget) otherRestore() error {
-	for folder, prefix := range map[string]string{filepath.Dir(b.path): "." + filepath.Base(b.path), b.path: ""} {
+	running := func(folder string, is func(name string) bool) error {
 		entries, _ := os.ReadDir(folder)
 		for _, e := range entries {
+			// Its staging is ".<name>" and then what stagingName is, beside the
+			// target, or only the second, inside it.
 			at := filepath.Join(folder, e.Name())
-			if name, ok := strings.CutPrefix(e.Name(), prefix); ok && at != b.stageDir && restoreRuns(name) {
+			i := strings.LastIndex(e.Name(), stagePrefix)
+			if i >= 0 && at != b.stageDir && is(e.Name()[:i]) && restoreRuns(e.Name()[i:]) {
 				return otherRestore(at)
 			}
+		}
+		return nil
+	}
+	if err := running(b.path, func(string) bool { return true }); err != nil {
+		return err
+	}
+	for at := b.path; at != filepath.Dir(at); at = filepath.Dir(at) {
+		if err := running(filepath.Dir(at), func(name string) bool { return name == "" || name == "."+filepath.Base(at) }); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -321,10 +336,8 @@ func (b *bindTarget) stage(j *job) error {
 		flushFilesystem(root)
 		return nil
 	}
-	if b.inPlace {
-		if err := os.Mkdir(root, 0o700); err != nil {
-			return err
-		}
+	if err := os.Mkdir(root, 0o700); err != nil {
+		return err
 	}
 	if err := b.unpack(j, b.payload, root, b.path); err != nil {
 		return err
@@ -523,7 +536,10 @@ func (b *bindTarget) swap(j *job) error {
 		}
 		b.keptPath, b.keptDone = kept, true
 	}
-	if err := os.Rename(b.newRoot(), b.path); err != nil {
+	if b.put, b.hold, err = holdOpen(b.newRoot()); err != nil {
+		return err
+	}
+	if err := moveEntry(b.newRoot(), b.path); err != nil {
 		return b.asRoot("cannot put the restored data at "+b.path, err)
 	}
 	b.placed = true
@@ -570,8 +586,23 @@ func (b *bindTarget) skipsLostFound(e os.DirEntry) bool {
 	return b.mountPoint && e.Name() == "lost+found"
 }
 
+func (b *bindTarget) letGo() {
+	if b.hold != nil {
+		_ = b.hold.Close()
+		b.hold = nil
+	}
+}
+
+// undo moves away only what this restore put there. Another one is refused while
+// this one runs, but it may not have been able to see it.
 func (b *bindTarget) undo(*job) error {
+	defer b.letGo()
 	if b.inPlace {
+		for _, kept := range b.keptBefore() {
+			if kept != b.keptPath && !slices.Contains(b.earlierKept, kept) {
+				return fmt.Errorf("another restore has replaced it since, and kept what was there in %s", kept)
+			}
+		}
 		if b.placed {
 			if err := moveEntries(b.path, b.newRoot(), b.staysInside); err != nil {
 				return err
@@ -590,8 +621,16 @@ func (b *bindTarget) undo(*job) error {
 		return nil
 	}
 	if b.placed {
-		if err := os.Rename(b.path, b.newRoot()); err != nil {
+		switch now, err := os.Lstat(b.path); {
+		case os.IsNotExist(err):
+		case err != nil:
 			return err
+		case !os.SameFile(now, b.put):
+			return errors.New("something else has replaced it since")
+		default:
+			if err := moveEntry(b.path, b.newRoot()); err != nil {
+				return err
+			}
 		}
 		b.placed = false
 	}
@@ -605,6 +644,7 @@ func (b *bindTarget) undo(*job) error {
 }
 
 func (b *bindTarget) finish(*job) error {
+	b.letGo()
 	if b.noKeep && b.keptPath != "" {
 		if err := removeTree(b.keptPath); err != nil {
 			return err // still listed as kept
@@ -617,20 +657,17 @@ func (b *bindTarget) finish(*job) error {
 			})
 		}
 	}
-	if b.file {
-		return removeTree(b.stageDir)
-	}
-	if !b.inPlace {
-		return nil
-	}
-	if entries, err := os.ReadDir(b.keptPath); err == nil && len(entries) == 0 {
-		_ = os.Remove(b.keptPath)
-		b.keptPath = ""
+	if b.inPlace {
+		if entries, err := os.ReadDir(b.keptPath); err == nil && len(entries) == 0 {
+			_ = os.Remove(b.keptPath)
+			b.keptPath = ""
+		}
 	}
 	return removeTree(b.stageDir)
 }
 
 func (b *bindTarget) discard(*job) error {
+	b.letGo()
 	var err error
 	if b.stageDir != "" {
 		err = removeTree(b.stageDir)

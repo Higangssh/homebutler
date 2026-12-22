@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -256,21 +255,6 @@ func TestADrillTakesTheAppKeyFromTheArchive(t *testing.T) {
 	}
 }
 
-func stderrOf(t *testing.T, f func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := os.Stderr
-	os.Stderr = w
-	defer func() { os.Stderr = saved }()
-	f()
-	w.Close()
-	out, _ := io.ReadAll(r)
-	return string(out)
-}
-
 // These images give their data to PUID, or to a user of their own without one.
 func TestADrillRunsAnAppAsTheUserItsDataBelongsTo(t *testing.T) {
 	for _, app := range []string{"mealie", "stirling-pdf", "speedtest-tracker"} {
@@ -326,11 +310,16 @@ func TestADrillLeavesNoCopyOfTheData(t *testing.T) {
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 		archive := composeArchive(t, "mealie", nil)
-		said := stderrOf(t, func() {
-			if _, err := RunDrill("mealie", DrillOptions{Archive: archive}); err != nil {
-				t.Error(err)
+		result, err := RunDrill("mealie", DrillOptions{Archive: archive})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said string
+		for _, w := range result.Warnings {
+			if strings.Contains(w, "a drill's copy") {
+				said = w
 			}
-		})
+		}
 		left, _ := filepath.Glob(tmp + "/homebutler-drill-*")
 		if helperWorks && (len(left) > 0 || said != "") {
 			t.Errorf("the drill left %v and said %q", left, said)

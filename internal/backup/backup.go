@@ -35,20 +35,46 @@ type Mount struct {
 	// for that: a socket, or a folder a stopped service no longer has.
 	LeftOut string `json:"left_out,omitempty"`
 
+	// Live says that containers which can write to the mount ran while it was
+	// copied, or that something else wrote to it, so that a database in it may be
+	// damaged.
+	Live bool `json:"live,omitempty"`
+
 	// Payload is the mount's file under volumes/, when it is not the one its
 	// name gives. Two mounts can come down to the same file name, and then
 	// neither uses it. Read it through mountArchivePath only.
 	Payload string `json:"payload,omitempty"`
+
+	writable bool // by the container it was read from
 }
 
 // ServiceInfo holds container and mount info for a compose service.
 type ServiceInfo struct {
-	Name      string  `json:"name"`
-	Container string  `json:"container"`
-	Image     string  `json:"image"`
-	Mounts    []Mount `json:"mounts"`
+	Name      string `json:"name"`
+	Container string `json:"container"`
+	Image     string `json:"image"`
+	// ImageDigest is the image as its registry knows it, name@sha256:…, and
+	// ImageID as Docker on this machine does. Image alone is a name, and what
+	// it means changes.
+	ImageDigest string  `json:"image_digest,omitempty"`
+	ImageID     string  `json:"image_id,omitempty"`
+	Mounts      []Mount `json:"mounts"`
 	// Stopped says the container was not running when it was backed up.
 	Stopped bool `json:"stopped,omitempty"`
+}
+
+// Options is what a backup can be asked for besides where to put it.
+type Options struct {
+	// Service backs up only the named service when set.
+	Service string
+	// Exclude lists host paths whose bind mounts are left out.
+	Exclude   []string
+	Retention RetentionConfig
+	// NoPause copies the data while the apps go on writing to it.
+	NoPause bool
+	// MaxPause is how long the containers of an app may stand still, and 0 for as
+	// long as it takes. Data that takes longer is copied while they run.
+	MaxPause time.Duration
 }
 
 // Manifest describes a backup archive.
@@ -97,6 +123,10 @@ type BackupResult struct {
 	// unpacked by hand has the same name.
 	LeftoverFolders []string `json:"leftover_folders,omitempty"`
 
+	// Paused names the containers that stood still while their data was copied,
+	// and for how long. Absent when none did.
+	Paused []PausedContainer `json:"paused,omitempty"`
+
 	// Warnings are sentences about the data itself: the archive holds what was
 	// there, and what was there may not be sound.
 	Warnings []string `json:"warnings,omitempty"`
@@ -128,9 +158,14 @@ type ComposeProject struct {
 // writes incidents at this resolution for the same reason.
 const archiveStampLayout = "2006-01-02_150405.000"
 
-// Run is RunContext for a caller that has nothing to stop it with.
-func Run(backupDir, service string, retention RetentionConfig, exclude []string) (*BackupResult, error) {
-	return RunContext(context.Background(), backupDir, service, retention, exclude)
+// Run is RunContext for a caller that does not handle signals itself, or gives
+// up waiting for what it started: one that asks this process to stop ends the
+// backup, and WaitIdle waits until it has.
+func Run(backupDir string, opts Options) (*BackupResult, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer catchSignals(nil, cancel)()
+	return RunContext(ctx, backupDir, opts)
 }
 
 // RunContext performs a backup of all (or filtered) Docker services.
@@ -139,10 +174,16 @@ func Run(backupDir, service string, retention RetentionConfig, exclude []string)
 // every way out, ctx being cancelled included, what it had written is removed.
 // What a killed run could not remove, the next one does.
 //
+// While containers are paused it takes the signals that ask this process to stop
+// as well, so that none ends it before they go on.
+//
 // Retention is applied after the archive is written and only if writing it
 // succeeded. Pruning before, or on the way out of a failure, would delete
 // history to make room for a backup that does not exist.
-func RunContext(ctx context.Context, backupDir, service string, retention RetentionConfig, exclude []string) (*BackupResult, error) {
+//
+// A result can come with an error: the archive is written, and something after
+// it failed. The error says both.
+func RunContext(ctx context.Context, backupDir string, opts Options) (*BackupResult, error) {
 	// docker takes a relative path after -v for the name of a volume.
 	backupDir, err := filepath.Abs(backupDir)
 	if err != nil {
@@ -154,22 +195,31 @@ func RunContext(ctx context.Context, backupDir, service string, retention Retent
 	}
 	defer release()
 	j := newJob(ctx, "backup", backupDir)
+	defer j.cancel(nil)
 	var oldFolders []string
 	if held {
 		oldFolders = sweepLeftovers(j, backupDir)
 	}
+	resumed := ResumeCutOff()
 
-	result, err := writeBackup(j, backupDir, service, exclude, held)
+	result, stuck, err := writeBackup(j, backupDir, opts, held)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, errors.New("the backup was interrupted, and what it had written was removed")
+		if ctx.Err() != nil || errors.Is(context.Cause(j.ctx), ErrInterrupted) {
+			err = errors.New("the backup was interrupted, and what it had written was removed")
+		}
+		if also := append(resumed, stuck...); len(also) > 0 {
+			err = &followedError{cause: err, also: also}
 		}
 		return nil, err
 	}
 	result.LeftoverFolders = oldFolders
+	result.Warnings = append(resumed, result.Warnings...)
+	if len(stuck) > 0 {
+		return result, fmt.Errorf("backup written to %s, but %s", result.Archive, strings.Join(stuck, "; "))
+	}
 
-	if !retention.IsZero() {
-		pruned, err := Prune(backupDir, retention)
+	if !opts.Retention.IsZero() {
+		pruned, err := Prune(backupDir, opts.Retention)
 		if err != nil {
 			// The backup itself is on disk and valid. Failing the command now
 			// would report a backup that succeeded as a failure, so the
@@ -181,16 +231,17 @@ func RunContext(ctx context.Context, backupDir, service string, retention Retent
 	return result, nil
 }
 
-// writeBackup makes one archive in backupDir, or nothing.
-func writeBackup(j *job, backupDir, service string, exclude []string, held bool) (*BackupResult, error) {
-	ctx := j.ctx
+// writeBackup makes one archive in backupDir, or nothing. stuck names containers
+// that it paused and could not resume, whether it made one or not.
+func writeBackup(j *job, backupDir string, opts Options, held bool) (result *BackupResult, stuck []string, err error) {
+	ctx, service, exclude := j.ctx, opts.Service, opts.Exclude
 	projects, err := listComposeProjects(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list compose projects: %w", err)
+		return nil, nil, fmt.Errorf("failed to list compose projects: %w", err)
 	}
 
 	if len(projects) == 0 {
-		return nil, fmt.Errorf("no docker compose projects found")
+		return nil, nil, fmt.Errorf("no docker compose projects found")
 	}
 
 	// Create timestamped backup directory.
@@ -202,7 +253,7 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 	// an existing backup is the one outcome that must not happen quietly, and
 	// the stamp makes it unlikely rather than impossible.
 	if _, err := os.Stat(archivePath); err == nil {
-		return nil, fmt.Errorf("a backup already exists at %s; refusing to overwrite it", archivePath)
+		return nil, nil, fmt.Errorf("a backup already exists at %s; refusing to overwrite it", archivePath)
 	}
 	volDir := filepath.Join(workDir, "volumes")
 	composeDir := filepath.Join(workDir, "compose")
@@ -223,15 +274,15 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 	}
 	if err != nil {
 		if util.IsPermissionError(err) {
-			return nil, util.NewHintError("cannot create backup dir "+backupDir, err, backupHint(backupDir, service))
+			return nil, nil, util.NewHintError("cannot create backup dir "+backupDir, err, backupHint(backupDir, service))
 		}
-		return nil, fmt.Errorf("failed to create backup dir: %w", err)
+		return nil, nil, fmt.Errorf("failed to create backup dir: %w", err)
 	}
 	if err := os.MkdirAll(composeDir, 0o755); err != nil {
 		if util.IsPermissionError(err) {
-			return nil, util.NewHintError("cannot create compose dir "+composeDir, err, backupHint(backupDir, service))
+			return nil, nil, util.NewHintError("cannot create compose dir "+composeDir, err, backupHint(backupDir, service))
 		}
-		return nil, fmt.Errorf("failed to create compose dir: %w", err)
+		return nil, nil, fmt.Errorf("failed to create compose dir: %w", err)
 	}
 
 	var containers []container
@@ -240,7 +291,7 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 	for _, proj := range projects {
 		found, err := inspectProject(ctx, proj, service)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		containers = append(containers, found.wanted...)
 
@@ -252,7 +303,7 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 		}
 		missing, err := copyComposeFiles(proj.ConfigFile, filepath.Join(composeDir, sanitizeName(proj.Name)))
 		if err != nil {
-			return nil, fmt.Errorf("backup compose files: %w", err)
+			return nil, nil, fmt.Errorf("backup compose files: %w", err)
 		}
 		if len(found.wanted) > 0 {
 			for i := range missing {
@@ -264,9 +315,9 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 
 	if len(containers) == 0 {
 		if service != "" {
-			return nil, fmt.Errorf("service %q not found in any compose project", service)
+			return nil, nil, fmt.Errorf("service %q not found in any compose project", service)
 		}
-		return nil, fmt.Errorf("no services found to back up")
+		return nil, nil, fmt.Errorf("no services found to back up")
 	}
 	// Whoever looks a service up by name takes the first of that name, and an
 	// old stopped project can have one called the same as a running one's.
@@ -296,15 +347,30 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 		}
 	}
 
-	if err := copyMounts(j, containers, copies, volDir); err != nil {
-		return nil, err
+	// Whatever takes time and can be done while the apps run is done by now, or
+	// here: the copy is what they wait for.
+	order := copyOrder(containers, copies)
+	recordImages(ctx, containers)
+	var paused []PausedContainer
+	if opts.NoPause {
+		markLive(order)
+		err = copyMounts(j, order, volDir)
+	} else if err = j.beforePausing(order); err == nil {
+		var still *stillCopy
+		still, err = j.copyStill(order, volDir, opts.MaxPause)
+		paused, stuck = still.paused, still.stuck
+		warnings = append(warnings, still.warnings...)
+	}
+	if err != nil {
+		return nil, stuck, err
 	}
 	warnings = append(warnings, halfReplaced(copies)...)
+	warnings = append(warnings, changedMeanwhile(copies)...)
 
 	services, volumeCount, missing := describeServices(containers, copies)
 	leftOut = append(leftOut, missing...)
 	if len(services) == 0 {
-		return nil, fmt.Errorf("nothing left to back up: %s of service %s: %s", missing[0].Target, missing[0].Service, missing[0].Reason)
+		return nil, stuck, fmt.Errorf("nothing left to back up: %s of service %s: %s", missing[0].Target, missing[0].Service, missing[0].Reason)
 	}
 
 	var unmatched []string
@@ -324,14 +390,14 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 	}
 	manifestData, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal manifest: %w", err)
+		return nil, stuck, fmt.Errorf("failed to marshal manifest: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(workDir, "manifest.json"), manifestData, 0o644); err != nil {
-		return nil, fmt.Errorf("failed to write manifest: %w", err)
+		return nil, stuck, fmt.Errorf("failed to write manifest: %w", err)
 	}
 
 	if err := writeArchive(ctx, workDir, name, archivePath); err != nil {
-		return nil, fmt.Errorf("failed to create archive: %w", err)
+		return nil, stuck, fmt.Errorf("failed to create archive: %w", err)
 	}
 
 	// Get archive size
@@ -353,8 +419,9 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 		Skipped:           skipped,
 		UnmatchedExcludes: unmatched,
 		LeftOut:           leftOut,
+		Paused:            paused,
 		Warnings:          warnings,
-	}, nil
+	}, stuck, nil
 }
 
 func backupHint(backupDir, service string) string {
@@ -498,6 +565,7 @@ func readContainers(ctx context.Context, proj ComposeProject) ([]container, erro
 // dockerInspectResult is the subset of docker inspect JSON we need.
 type dockerInspectResult struct {
 	Name   string `json:"Name"`
+	Image  string `json:"Image"` // its ID
 	Config struct {
 		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
@@ -511,6 +579,7 @@ type dockerInspectResult struct {
 		Name        string `json:"Name"`
 		Source      string `json:"Source"`
 		Destination string `json:"Destination"`
+		RW          bool   `json:"RW"`
 	} `json:"Mounts"`
 }
 
@@ -543,6 +612,7 @@ func inspectContainer(ctx context.Context, containerID string) (*container, erro
 			Type:        m.Type,
 			Source:      m.Source,
 			Destination: m.Destination,
+			writable:    m.RW,
 		}
 		if m.Type == "volume" {
 			mt.Name = m.Name
@@ -557,6 +627,7 @@ func inspectContainer(ctx context.Context, containerID string) (*container, erro
 			Name:      name,
 			Container: containerID,
 			Image:     r.Config.Image,
+			ImageID:   r.Image,
 			Mounts:    mounts,
 			Stopped:   !r.State.Running,
 		},

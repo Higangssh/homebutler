@@ -70,8 +70,18 @@ func (s *Server) handleDockerStop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config()
-	done := begin("backup_create", map[string]any{"service": bodyString(r, "service")})
-	result, err := backup.Run(cfg.ResolveBackupDir(), bodyString(r, "service"), cfg.ResolveBackupRetention(), bodyStrings(r, "exclude"))
+	// After a signal the server stops waiting for this request before the
+	// backup has ended, and the ledger still has to get its end.
+	defer backup.KeepAlive()()
+	noPause := bodyBool(r, "no_pause")
+	done := begin("backup_create", map[string]any{"service": bodyString(r, "service"), "no_pause": noPause})
+	result, err := backup.Run(cfg.ResolveBackupDir(), backup.Options{
+		Service:   bodyString(r, "service"),
+		Exclude:   bodyStrings(r, "exclude"),
+		Retention: cfg.ResolveBackupRetention(),
+		NoPause:   noPause || !cfg.BackupPauses(),
+		MaxPause:  cfg.BackupMaxPause(),
+	})
 	done(err == nil)
 	if err != nil {
 		backupFailed(w, err)
@@ -81,6 +91,7 @@ func (s *Server) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
+	defer backup.KeepAlive()() // as for a restore: a drill has things to remove
 	opts := backup.DrillOptions{
 		BackupDir: s.config().ResolveBackupDir(),
 		Archive:   bodyString(r, "archive"),

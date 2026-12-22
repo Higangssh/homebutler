@@ -37,6 +37,10 @@ type dataUser struct {
 	swarm      bool
 	helper     string // the job it is a helper of, for a homebutler container
 	mounts     []userMount
+
+	// How it can be reached: its addresses and names on its networks, and the
+	// ports of the host it is published on.
+	addresses, aliases, published []string
 }
 
 type userMount struct {
@@ -67,6 +71,16 @@ type containerState struct {
 		Source string `json:"Source"`
 		RW     bool   `json:"RW"`
 	} `json:"Mounts"`
+	NetworkSettings struct {
+		Ports map[string][]struct {
+			HostPort string `json:"HostPort"`
+		} `json:"Ports"`
+		Networks map[string]struct {
+			IPAddress         string   `json:"IPAddress"`
+			GlobalIPv6Address string   `json:"GlobalIPv6Address"`
+			Aliases           []string `json:"Aliases"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
 }
 
 // inspectContainers reads containers by ID. One that is gone by the time it is
@@ -118,6 +132,15 @@ func (j *job) inspectContainers(ids []string) ([]dataUser, error) {
 				continue
 			}
 			u.mounts = append(u.mounts, um)
+		}
+		for _, bindings := range s.NetworkSettings.Ports {
+			for _, b := range bindings {
+				u.published = append(u.published, b.HostPort)
+			}
+		}
+		for _, n := range s.NetworkSettings.Networks {
+			u.addresses = append(u.addresses, n.IPAddress, n.GlobalIPv6Address)
+			u.aliases = append(u.aliases, n.Aliases...)
 		}
 		users = append(users, u)
 	}
@@ -216,6 +239,20 @@ func (j *job) usersOf(ids []string, targets []place) (users, all []dataUser, err
 		// one restoring it.
 		all = slices.DeleteFunc(all, func(u dataUser) bool { return strings.HasPrefix(u.ID, self) })
 	}
+	if targets, err = j.findPaths(all, targets); err != nil {
+		return nil, nil, err
+	}
+	for _, u := range all {
+		if u.usesAny(targets) {
+			users = append(users, u)
+		}
+	}
+	return users, all, nil
+}
+
+// findPaths fills in where the volumes among the containers' mounts and the
+// targets are on the host, and returns the targets with that.
+func (j *job) findPaths(all []dataUser, targets []place) ([]place, error) {
 	targets = append([]place(nil), targets...)
 	var places []*place
 	for i := range targets {
@@ -227,15 +264,26 @@ func (j *job) usersOf(ids []string, targets []place) (users, all []dataUser, err
 			places = append(places, &all[i].mounts[k].place)
 		}
 	}
-	if err := j.addVolumePaths(places); err != nil {
+	return targets, j.addVolumePaths(places)
+}
+
+// everyone returns every container that is up, this process's own included, and
+// the targets as writesTo takes them.
+func (j *job) everyone(targets []place) (all []dataUser, places []place, err error) {
+	out, err := j.docker("ps", "-q", "--no-trunc")
+	if err != nil {
 		return nil, nil, err
 	}
-	for _, u := range all {
-		if u.usesAny(targets) {
-			users = append(users, u)
-		}
+	if all, err = j.inspectContainers(strings.Fields(out)); err != nil {
+		return nil, nil, err
 	}
-	return users, all, nil
+	places, err = j.findPaths(all, targets)
+	return all, places, err
+}
+
+// writesTo reports whether a container can change what is in a target.
+func (u dataUser) writesTo(target place) bool {
+	return slices.ContainsFunc(u.mounts, func(m userMount) bool { return m.writable && m.uses(target) })
 }
 
 // up is a container docker keeps running, including one it is about to start
@@ -327,7 +375,7 @@ func startOrder(users []dataUser) []dataUser {
 
 // selfContainer is the ID, or its start, of the container this process runs
 // in, and empty when it runs on the host.
-func selfContainer() string {
+var selfContainer = func() string {
 	if data, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
 		sc := bufio.NewScanner(strings.NewReader(string(data)))
 		for sc.Scan() {
@@ -352,7 +400,10 @@ func (u dataUser) why() string {
 
 // canStop says why a container cannot be stopped and started again, or "".
 func (u dataUser) canStop() string {
+	by, going, _ := deliberate.Held(u.Name, u.run)
 	switch {
+	case u.status == "paused" && by == "backup" && going:
+		return fmt.Sprintf("a homebutler backup is copying the same data and has paused container %s; wait for it to finish, then restore again", u.Name)
 	case u.helper != "":
 		return fmt.Sprintf("another homebutler %s is using the same data (container %s); wait for it to finish, then restore again", u.helper, u.Name)
 	case u.status == "paused":

@@ -79,6 +79,13 @@ func output(data any, jsonOut bool) error {
 		fmt.Printf("  Services: %s\n", strings.Join(v.Services, ", "))
 		fmt.Printf("  Volumes:  %d\n", v.Volumes)
 		fmt.Printf("  Size:     %s\n", v.Size)
+		if len(v.Paused) > 0 {
+			var each []string
+			for _, p := range v.Paused {
+				each = append(each, fmt.Sprintf("%s for %.1fs", p.Container, p.Seconds))
+			}
+			fmt.Printf("  Paused:   %s\n", strings.Join(each, ", "))
+		}
 		if p := v.Pruned; p != nil && len(p.Removed) > 0 {
 			// Named individually. Deleting a backup can be deleting the last
 			// copy of something, so which ones went is not a detail.

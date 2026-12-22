@@ -11,6 +11,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/inventory"
 	"github.com/Higangssh/homebutler/internal/ports"
@@ -341,6 +342,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkSystem(r, cfg, inv)
 	checkUpdates(r, fns.UpdatesFn())
 	checkContainers(r, inv)
+	checkCutOffPauses(r, inv)
 	checkPublicPorts(r, inv.Ports)
 	checkBackups(r, cfg, fns.BackupListFn, opts)
 	checkDockerSocketMounts(r, inv, fns.InspectFn)
@@ -407,7 +409,7 @@ func checkSystem(r *Result, cfg *config.Config, inv *inventory.Inventory) {
 func checkContainers(r *Result, inv *inventory.Inventory) {
 	var stopped []string
 	for _, c := range inv.Containers {
-		if c.State != "running" {
+		if c.State != "running" && (c.State != "paused" || !inv.HeldStill[c.Name]) {
 			stopped = append(stopped, c.Name)
 		}
 	}
@@ -514,6 +516,30 @@ func checkCutOffRestores(r *Result, backupDir string) {
 			fmt.Sprintf("Run the same restore again: it finishes the job and starts them. If you have put this right yourself, delete %s.", c.Note),
 			c.Command)
 	}
+}
+
+// checkCutOffPauses says which containers a backup that was killed left paused.
+// Most are resumed on the spot, and the rest by the next backup or by watch, so
+// this is for a machine where neither has run since.
+func checkCutOffPauses(r *Result, inv *inventory.Inventory) {
+	paused := map[string]bool{}
+	for _, c := range inv.Containers {
+		paused[c.Name] = c.State == "paused"
+	}
+	var names []string
+	for _, p := range deliberate.Pauses() {
+		if !p.Going && paused[p.Container] {
+			names = append(names, p.Container)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	r.add(SeverityFail, "backup", "A backup that was cut off left containers paused",
+		fmt.Sprintf("%s stood still while its data was copied, and the backup was killed before it could resume it. A paused app does not answer.", strings.Join(names, ", ")),
+		"Resume them. The next backup does so too, and so does watch while it runs.",
+		"docker unpause "+strings.Join(names, " "))
 }
 
 // checkDrills asks the one backup question the rest of this file cannot: has

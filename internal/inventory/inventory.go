@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/system"
@@ -22,7 +23,11 @@ type Inventory struct {
 	// ImageIDs is the image each container runs, keyed by container ID, for
 	// the same reason and with the same reader as Processes.
 	ImageIDs map[string]string `json:"-"`
-	Warnings []string          `json:"warnings,omitempty"`
+	// HeldStill are the containers that a backup had paused when they were
+	// listed, by name. It resumes them in a moment, so for a reader that looks
+	// for what is down they are running.
+	HeldStill map[string]bool `json:"-"`
+	Warnings  []string        `json:"warnings,omitempty"`
 	// Failed names the collectors that did not answer, so a reader can ask
 	// which part of the snapshot is missing rather than matching on the
 	// prefix of a warning string. Warnings stays the human-readable list;
@@ -93,7 +98,8 @@ func Collect(cfg *config.Config, fns CollectFuncs) (*Inventory, error) {
 	inv.System = info
 
 	// Docker: best-effort.
-	containers, err := fns.DockerListFn()
+	var containers []docker.Container
+	inv.HeldStill = deliberate.PausedDuring(func() { containers, err = fns.DockerListFn() })
 	if err != nil {
 		inv.Warnings = append(inv.Warnings, CollectorDocker+": "+err.Error())
 		inv.Failed = append(inv.Failed, CollectorDocker)

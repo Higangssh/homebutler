@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"gopkg.in/yaml.v3"
@@ -781,6 +782,39 @@ watch:
 	// PruneIncidents understands.
 	if cfg.Watch.Retention.MaxIncidents != 0 {
 		t.Errorf("max_incidents = %d, want 0 (unlimited)", cfg.Watch.Retention.MaxIncidents)
+	}
+}
+
+func TestABackupPausesUnlessTheConfigSaysNo(t *testing.T) {
+	for text, want := range map[string]bool{"": true, "backup:\n  dir: /b\n": true, "backup:\n  pause: true\n": true, "backup:\n  pause: false\n": false} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.BackupPauses() != want {
+			t.Errorf("%q: pauses %v, want %v", text, !want, want)
+		}
+	}
+}
+
+func TestAnAppIsPausedForAMinuteUnlessTheConfigSaysOtherwise(t *testing.T) {
+	for limit, want := range map[string]time.Duration{"": time.Minute, "10m": 10 * time.Minute, "0": 0, "0s": 0, "ten minutes": time.Minute, "-5m": time.Minute} {
+		cfg := &Config{Backup: BackupConfig{MaxPause: limit}}
+		if got := cfg.BackupMaxPause(); got != want {
+			t.Errorf("max_pause %q: %v, want %v", limit, got, want)
+		}
+		r := &ValidationResult{}
+		r.checkBackupPause(cfg)
+		if bad := limit == "ten minutes" || limit == "-5m"; (len(r.Findings) != 0) != bad {
+			t.Errorf("max_pause %q: findings %+v", limit, r.Findings)
+		}
+	}
+	if (*Config)(nil).BackupMaxPause() != time.Minute {
+		t.Error("without a config there is no limit")
 	}
 }
 

@@ -6,7 +6,7 @@
 actions_history risk=read args=[limit:integer server:string]
 alerts risk=read args=[server:string]
 alerts_history risk=read args=[server:string]
-backup_create risk=write args=[exclude:array<string> server:string service:string to:string]
+backup_create risk=write args=[exclude:array<string> no_pause:boolean server:string service:string to:string]
 backup_drill risk=write args=[all:boolean app:string archive:string server:string]
 backup_list risk=read args=[server:string]
 backup_restore risk=destructive args=[archive:string server:string service:string] required=[archive]
@@ -364,6 +364,9 @@ backup.BackupResult.left_out?.target:string
 backup.BackupResult.left_out?.type:string
 backup.BackupResult.left_out?:[]LeftOut
 backup.BackupResult.leftover_folders?:[]string
+backup.BackupResult.paused?.container:string
+backup.BackupResult.paused?.seconds:float64
+backup.BackupResult.paused?:[]PausedContainer
 backup.BackupResult.pruned?.freed_bytes?:int64
 backup.BackupResult.pruned?.incomplete?:[]string
 backup.BackupResult.pruned?.kept:int
@@ -385,11 +388,13 @@ backup.DrillResult.error?:string
 backup.DrillResult.file_count:int
 backup.DrillResult.health_port:string
 backup.DrillResult.health_status:int
+backup.DrillResult.image?:string
 backup.DrillResult.integrity:bool
 backup.DrillResult.logs?:string
 backup.DrillResult.passed:bool
 backup.DrillResult.size:string
 backup.DrillResult.total_seconds:int
+backup.DrillResult.warnings?:[]string
 backup.ListEntry.created_at:string
 backup.ListEntry.incomplete?:bool
 backup.ListEntry.name:string

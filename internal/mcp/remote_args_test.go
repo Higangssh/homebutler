@@ -193,3 +193,14 @@ func TestWatchAddLeavesUnitOffWhenUnset(t *testing.T) {
 		t.Fatalf("unit not sent as --unit nginx.service: %q", sent)
 	}
 }
+
+// --no-pause is newer than the remote may be, and one without it refuses the
+// flag, so it is sent only when it was asked for.
+func TestNoPauseIsSentOnlyWhenAsked(t *testing.T) {
+	if sent := sendFor(t, "backup_create", map[string]any{"no_pause": true}); !slices.Contains(sent, "--no-pause") {
+		t.Errorf("sent %q, want --no-pause", sent)
+	}
+	if sent := sendFor(t, "backup_create", map[string]any{"no_pause": false}); slices.Contains(sent, "--no-pause") {
+		t.Errorf("sent %q to a remote that may not know the flag", sent)
+	}
+}

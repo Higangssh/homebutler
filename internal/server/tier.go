@@ -67,6 +67,11 @@ func bodyString(r *http.Request, key string) string {
 	return v
 }
 
+func bodyBool(r *http.Request, key string) bool {
+	v, _ := bodyFields(r)[key].(bool)
+	return v
+}
+
 // bodyStrings reads a JSON array of strings from the request body, and takes a
 // bare string as a list of one.
 func bodyStrings(r *http.Request, key string) []string {

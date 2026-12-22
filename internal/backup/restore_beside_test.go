@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // This file is about what a restore meets that is not the app's and not its own:
@@ -141,7 +143,11 @@ func TestTwoRestoresOfOneBindMountDoNotMix(t *testing.T) {
 		bind(s.path("data"), "/data"), {Type: typeFile, Name: conf, Source: conf},
 	}}}})
 	writeFile(t, conf, "new")
-	for _, other := range []string{".app.yml" + live, ".data" + live, "data/" + live} {
+	for _, other := range []string{
+		".app.yml" + live, ".data" + live, "data/" + live,
+		// Of a restore of a folder around it, and of one inside it.
+		live, "../.srv" + live, "../" + live, "data/.sub" + live,
+	} {
 		tree(t, s.path(other), map[string]string{"new": "of the other"})
 		_, err := s.restore()
 		if err == nil || !strings.Contains(err.Error(), "another homebutler restore is replacing the same data, in "+s.path(other)+"; wait for it to finish; nothing was changed") {
@@ -152,6 +158,12 @@ func TestTwoRestoresOfOneBindMountDoNotMix(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantContents(t, s.dir, "app.yml=new data/f=old")
+	}
+
+	// That of a neighbour is none of its business.
+	tree(t, s.path(".database"+live), nil)
+	if _, err := s.restore(); err != nil {
+		t.Error(err)
 	}
 
 	// And one it cannot see, in the same second: no name is given out twice.
@@ -184,7 +196,7 @@ func TestABackupOfAHalfReplacedMountSaysSo(t *testing.T) {
 
 	data := tree(t, t.TempDir(), map[string]string{"f": "1", cut + "/kept": insidePrefix + "20261222-101500"})
 	composeDocker(t, nil, composeContainer{project: "p", service: "web", mounts: []Mount{bind(data, "/data")}})
-	result, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	result, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +392,7 @@ func TestABackupOfWhatACutOffRestoreLeftSaysSo(t *testing.T) {
 	writeJournal(dir, journal{Restores: []journalEntry{
 		{Archive: "a.tar.gz", Pid: os.Getpid(), Stopped: []dataUser{{ID: id, Name: "p-web-1"}, {ID: fullID("b"), Name: "elsewhere"}}},
 	}})
-	result, err := Run(dir, "", RetentionConfig{}, nil)
+	result, err := Run(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +400,7 @@ func TestABackupOfWhatACutOffRestoreLeftSaysSo(t *testing.T) {
 		!strings.Contains(result.Warnings[0], "homebutler restore "+filepath.Join(dir, "a.tar.gz")) {
 		t.Errorf("warnings = %q", result.Warnings)
 	}
-	if result, err = Run(dir, "db", RetentionConfig{}, nil); err != nil || len(result.Warnings) != 0 {
+	if result, err = Run(dir, Options{Service: "db"}); err != nil || len(result.Warnings) != 0 {
 		t.Errorf("err = %v, warned %q about a service it did not stop", err, result.Warnings)
 	}
 }
@@ -701,5 +713,153 @@ func TestAFileReplacedMeanwhileIsNotMovedAside(t *testing.T) {
 	if info, err := os.Stat(conf); err != nil || !info.IsDir() || app.status != "running" {
 		t.Errorf("%v, %v; app %s", info, err, app.status)
 	}
+	wantNothingLeft(t, s.dir)
+}
+
+// changeMeanwhile restores a site whose container something else starts as soon
+// as the new data is in place, so that the restore has to put the old back, and
+// runs do right before that.
+func changeMeanwhile(t *testing.T, s site, do func()) error {
+	t.Helper()
+	app := &fakeContainer{id: fullID("a"), name: "app", status: "running", started: "2026-12-01T00:00:00Z", mounts: []map[string]any{bindOf(s.path("data"), true)}}
+	d := useDocker(t, app)
+	done := false
+	d.on["ps"] = func([]string) error {
+		if _, err := os.Lstat(s.path("data/app.db-wal")); done || app.status == "running" || !os.IsNotExist(err) {
+			return nil
+		}
+		done = true
+		do()
+		app.status, app.started = "running", "2026-12-01T00:00:09Z"
+		return nil
+	}
+	_, err := s.restore()
+	if !done {
+		t.Fatalf("the data was never in place: %v", err)
+	}
+	if app.status != "running" {
+		t.Error("the app was left stopped")
+	}
+	return err
+}
+
+// The first restore's staging was gone once the new folder was in place. A
+// second one from another backup folder then went ahead and said "Restore
+// complete", and the first, which had to put things back, moved its data away.
+func TestASecondRestoreWaitsForTheFirstToFinish(t *testing.T) {
+	s := oneSite(t)
+	other := s
+	other.archive = filepath.Join(t.TempDir(), "a.tar.gz")
+	data, err := os.ReadFile(s.archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, other.archive, string(data))
+
+	var second error
+	err = changeMeanwhile(t, s, func() {
+		saved := execDocker
+		execDocker = noDocker
+		defer func() { execDocker = saved }()
+		_, second = other.restore()
+	})
+	if second == nil || !strings.Contains(second.Error(), "another homebutler restore is replacing the same data") {
+		t.Errorf("the second: %v", second)
+	}
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("the first: %v", err)
+	}
+	wantContents(t, s.dir, "data/"+strings.ReplaceAll(oneNew, " ", " data/"))
+	wantNothingLeft(t, s.dir)
+}
+
+func TestPuttingBackMovesNothingOfAnybodyElseAway(t *testing.T) {
+	t.Run("a folder", func(t *testing.T) {
+		s := oneSite(t)
+		err := changeMeanwhile(t, s, func() { s.rewrite(t, "data", map[string]string{"f": "of another"}) })
+		if err == nil || !strings.Contains(err.Error(), "something else has replaced it since") || !strings.Contains(err.Error(), "its old data is in "+s.path("data")+keptInfix) {
+			t.Fatalf("err = %v", err)
+		}
+		wantContents(t, s.path("data"), "f=of another")
+		_, kept, _ := strings.Cut(err.Error(), "its old data is in ")
+		wantContents(t, strings.Fields(kept)[0], oneNew)
+	})
+	t.Run("gone", func(t *testing.T) {
+		s := oneSite(t)
+		err := changeMeanwhile(t, s, func() { _ = os.RemoveAll(s.path("data")) })
+		if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+			t.Errorf("err = %v", err)
+		}
+		wantContents(t, s.path("data"), oneNew)
+	})
+	t.Run("a folder that cannot be renamed", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a folder this user cannot write to")
+		}
+		s := oneSite(t)
+		if err := os.Chmod(s.dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(s.dir, 0o755) })
+		theirs := insidePrefix + "20300101-000000"
+		err := changeMeanwhile(t, s, func() { writeFile(t, s.path("data/"+theirs+"/f"), "x") })
+		if err == nil || !strings.Contains(err.Error(), "another restore has replaced it since, and kept what was there in "+s.path("data/"+theirs)) {
+			t.Fatalf("err = %v", err)
+		}
+		if data, _ := os.ReadFile(s.path("data/app.db")); string(data) != "old" {
+			t.Errorf("app.db is %q, want it left as it was", data)
+		}
+	})
+}
+
+func TestWhatARunningRestoreKeptIsNoEarlierOnes(t *testing.T) {
+	live, dead := liveRestore(t)
+	for staging, want := range map[string]int{live: 0, dead: 1} {
+		s := oneSite(t)
+		tree(t, s.path(".data"+staging), nil)
+		tree(t, s.path("data"+keptInfix+"20300101-000000"), map[string]string{"f": "x"})
+		b := &bindTarget{path: s.path("data"), asRoot: func(_ string, err error) error { return err }}
+		if err := b.prepare(newJob(context.Background(), "restore", t.TempDir())); (err != nil) != (want == 0) {
+			t.Errorf("err = %v", err)
+		}
+		if got := b.kept(); len(got) != want {
+			t.Errorf("beside %s it named %+v", staging, got)
+		}
+	}
+}
+
+// A folder its owner has made read-only cannot change parents as it is.
+func TestAReadOnlyFolderIsRestoredAndPutBack(t *testing.T) {
+	s := newSite(t, map[string]map[string]string{"data": {"app.db": "old"}}, "data")
+	repack := func(mode os.FileMode) {
+		if err := os.Chmod(s.path("data"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repack(0o555)
+	payload := payloadOf(s.path("data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
+	if _, err := util.RunCmd("tar", "czf", payload, "-C", s.path("data"), "."); err != nil {
+		t.Fatal(err)
+	}
+	s.pack(t, Manifest{Services: []ServiceInfo{{Name: "s", Mounts: []Mount{bind(s.path("data"), "/data")}}}})
+	repack(0o755)
+	writeFile(t, s.path("data/app.db-wal"), "log")
+
+	if err := changeMeanwhile(t, s, func() {}); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("err = %v", err)
+	}
+	wantContents(t, s.path("data"), "app.db-wal=log app.db=old")
+	wantNothingLeft(t, s.dir)
+
+	useDocker(t)
+	if _, err := s.restore(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(s.path("data"))
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o555) {
+		t.Errorf("%v, %v", info.Mode(), err)
+	}
+	wantContents(t, s.path("data"), "app.db=old")
+	repack(0o755)
 	wantNothingLeft(t, s.dir)
 }

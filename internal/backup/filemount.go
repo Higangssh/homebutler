@@ -47,8 +47,11 @@ func packFileOnce(ctx context.Context, source, payload string) error {
 		return err
 	}
 	defer out.Close()
-	gz := gzip.NewWriter(out)
-	tw := tar.NewWriter(gz)
+	var to io.WriteCloser = out
+	if strings.HasSuffix(payload, ".gz") {
+		to = gzip.NewWriter(out)
+	}
+	tw := tar.NewWriter(to)
 	if err := tw.WriteHeader(hdr); err != nil {
 		return err
 	}
@@ -64,8 +67,10 @@ func packFileOnce(ctx context.Context, source, payload string) error {
 	if err := tw.Close(); err != nil {
 		return err
 	}
-	if err := gz.Close(); err != nil {
-		return err
+	if to != out {
+		if err := to.Close(); err != nil {
+			return err
+		}
 	}
 	return out.Close()
 }
