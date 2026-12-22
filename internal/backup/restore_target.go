@@ -111,6 +111,7 @@ type bindTarget struct {
 	keptDone    bool        // the old folder has been renamed to keptPath
 	placed      bool        // the staged data has been renamed to path
 	put         os.FileInfo // what it was, for undo to know it by
+	hold        *os.File    // it, open; see holdOpen
 	earlierKept []string
 	lostOwner   int // a user the archive gives files to and this one cannot
 	lostGroup   int // the same for a group
@@ -535,7 +536,7 @@ func (b *bindTarget) swap(j *job) error {
 		}
 		b.keptPath, b.keptDone = kept, true
 	}
-	if b.put, err = os.Lstat(b.newRoot()); err != nil {
+	if b.put, b.hold, err = holdOpen(b.newRoot()); err != nil {
 		return err
 	}
 	if err := moveEntry(b.newRoot(), b.path); err != nil {
@@ -585,9 +586,17 @@ func (b *bindTarget) skipsLostFound(e os.DirEntry) bool {
 	return b.mountPoint && e.Name() == "lost+found"
 }
 
+func (b *bindTarget) letGo() {
+	if b.hold != nil {
+		_ = b.hold.Close()
+		b.hold = nil
+	}
+}
+
 // undo moves away only what this restore put there. Another one is refused while
 // this one runs, but it may not have been able to see it.
 func (b *bindTarget) undo(*job) error {
+	defer b.letGo()
 	if b.inPlace {
 		for _, kept := range b.keptBefore() {
 			if kept != b.keptPath && !slices.Contains(b.earlierKept, kept) {
@@ -635,6 +644,7 @@ func (b *bindTarget) undo(*job) error {
 }
 
 func (b *bindTarget) finish(*job) error {
+	b.letGo()
 	if b.noKeep && b.keptPath != "" {
 		if err := removeTree(b.keptPath); err != nil {
 			return err // still listed as kept
@@ -657,6 +667,7 @@ func (b *bindTarget) finish(*job) error {
 }
 
 func (b *bindTarget) discard(*job) error {
+	b.letGo()
 	var err error
 	if b.stageDir != "" {
 		err = removeTree(b.stageDir)

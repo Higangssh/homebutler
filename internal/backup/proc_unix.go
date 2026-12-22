@@ -43,6 +43,25 @@ func linkedFile(info os.FileInfo) string {
 	return fmt.Sprint(st.Dev, ":", st.Ino)
 }
 
+// holdOpen says what a file or folder is, and keeps it open. A filesystem gives
+// the number of a deleted one to the next one made, ext4 at once, so that
+// os.SameFile takes a replacement for the original; it can't while the original
+// is open. One that this user may not read is known by its number alone.
+func holdOpen(path string) (os.FileInfo, *os.File, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return info, nil, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return info, nil, nil
+	}
+	return info, f, nil
+}
+
 // sameFilesystem reports whether two files are on one device.
 func sameFilesystem(a, b os.FileInfo) bool {
 	x, ok1 := a.Sys().(*syscall.Stat_t)
