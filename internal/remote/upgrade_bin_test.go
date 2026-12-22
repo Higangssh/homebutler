@@ -33,6 +33,13 @@ func printsVersion(v string) string { return "echo 'homebutler " + v + " (built 
 
 func newBinServer(t *testing.T, bin string) binServer {
 	t.Helper()
+	return newBinServerReleasing(t, bin, printsVersion("9.9.9"))
+}
+
+// newBinServerReleasing has release as the binary in release 9.9.9. The
+// server's PATH starts with a folder "path" in its home.
+func newBinServerReleasing(t *testing.T, bin, release string) binServer {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the server side is a POSIX shell")
 	}
@@ -41,11 +48,18 @@ func newBinServer(t *testing.T, bin string) binServer {
 	}
 	home := t.TempDir()
 	server := startTestSSHServerIO(t, func(cmd string, stdin io.Reader, stdout, stderr io.Writer) uint32 {
-		c := exec.Command("/bin/sh", "-c", cmd)
-		c.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		c := exec.CommandContext(t.Context(), "/bin/sh", "-c", cmd)
+		c.Env = []string{"HOME=" + home, "PATH=" + home + "/path:/usr/bin:/bin"}
 		c.Dir = home
-		c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
+		c.Stdout, c.Stderr = stdout, stderr
 		c.WaitDelay = 2 * time.Second
+		// Copied here and not by Run, which would wait for the client to
+		// close its end after the command is gone. sshd does not.
+		in, err := c.StdinPipe()
+		if err != nil {
+			return 1
+		}
+		go func() { _, _ = io.Copy(in, stdin); _ = in.Close() }()
 		if err := c.Run(); err != nil {
 			return 1
 		}
@@ -54,7 +68,7 @@ func newBinServer(t *testing.T, bin string) binServer {
 	t.Cleanup(server.cleanup)
 	writeKnownHostsForTest(t, server)
 
-	archive := createTarGz(t, "homebutler", []byte(printsVersion("9.9.9")))
+	archive := createTarGz(t, "homebutler", []byte(release))
 	sum := sha256.Sum256(archive)
 	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "checksums.txt") {
@@ -192,6 +206,49 @@ func TestUpgradeSaysWhenItCannotUpgradeTheBin(t *testing.T) {
 			t.Error("bin was run as shell code")
 		}
 	})
+}
+
+// What is checked afterwards is the file that was written. Without bin, the
+// version command goes on to ~/.local/bin when the one on the PATH fails, so
+// a new binary that did not run there passed as the other one.
+func TestUpgradeChecksTheFileItWrote(t *testing.T) {
+	s := newBinServerReleasing(t, "", "exit 1\n")
+	s.write(t, "path/homebutler", printsVersion("1.0.0"))
+	s.write(t, ".local/bin/homebutler", printsVersion("9.9.9"))
+	got := RemoteUpgrade(s.cfg, "9.9.9")
+	if got.Status != "error" || got.PrevVersion != "1.0.0" || !strings.Contains(got.Message, "verification failed") {
+		t.Errorf("%+v", got)
+	}
+	if s.read(t, "path/homebutler") != "exit 1\n" {
+		t.Error("the one on the PATH was not the one replaced")
+	}
+}
+
+// A line break ends the header that names the file to scp, which wrote the
+// rest of the name into the file and could wait for ever for more. Space at
+// the end is lost from what the shell answers, which then names another file.
+func TestUpgradeRefusesABinItCannotNameToTheServer(t *testing.T) {
+	for _, bin := range []string{"~/a\nb", "~/homebutler ", "~/homebutler\n"} {
+		t.Run(strconv.Quote(bin), func(t *testing.T) {
+			s := newBinServer(t, bin)
+			file := strings.TrimPrefix(bin, "~/")
+			s.write(t, "homebutler", printsVersion("2.0.0"))
+			s.write(t, file, printsVersion("1.0.0"))
+			done := make(chan *UpgradeResult, 1)
+			go func() { done <- RemoteUpgrade(s.cfg, "9.9.9") }()
+			select {
+			case got := <-done:
+				if got.Status != "error" || got.PrevVersion != "1.0.0" || !strings.Contains(got.Message, "line break") {
+					t.Errorf("%+v", got)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("upgrade did not return")
+			}
+			if s.read(t, file) != printsVersion("1.0.0") || s.read(t, "homebutler") != printsVersion("2.0.0") {
+				t.Error("a file was written over")
+			}
+		})
+	}
 }
 
 // A failure that names the version of the server's homebutler names the one

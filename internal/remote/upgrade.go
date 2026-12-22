@@ -289,6 +289,12 @@ func remoteInstallPath(client *ssh.Client, server *config.ServerConfig) (string,
 	if server.BinPath == "" {
 		return remoteWhich(client)
 	}
+	// Space around the path is lost from the shell's answer below, which then
+	// names another file. A line break inside it ends the header scp reads,
+	// and the rest of the name goes into the file ahead of the binary.
+	if strings.TrimSpace(server.BinPath) != server.BinPath || strings.Contains(server.BinPath, "\n") {
+		return "", fmt.Errorf("bin is %q for this server, and upgrade cannot replace a file with a line break in its name or a space around it; nothing was written", server.BinPath)
+	}
 	bin, err := quotePath(server.BinPath)
 	if err != nil {
 		return "", err
