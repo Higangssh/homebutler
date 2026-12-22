@@ -12,7 +12,7 @@ func lockApps(containers []container) (release func(), err error) {
 	for _, c := range containers {
 		for _, m := range c.Mounts {
 			if m.Type == "bind" {
-				paths = append(paths, m.Source)
+				paths = append(paths, hostPath(m.Source))
 			}
 		}
 	}
