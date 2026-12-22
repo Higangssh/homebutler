@@ -324,6 +324,12 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	// old stopped project can have one called the same as a running one's.
 	sort.SliceStable(containers, func(i, j int) bool { return containers[i].running && !containers[j].running })
 
+	release, err := lockApps(containers)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+
 	// Only under the lock: without it, such a restore may be running.
 	var warnings []string
 	if held {

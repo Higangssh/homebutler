@@ -1,0 +1,103 @@
+---
+title: update
+description: "Updates an app homebutler installed on this machine, and puts the old version and its data back when the new one does not work."
+---
+
+# homebutler update
+
+Updates an app homebutler installed on this machine, and puts the old version and its data back when the new one does not work.
+
+```bash
+homebutler update <app> [flags]
+```
+
+It takes the image the tag in the app's compose file names now, copies the app's data while the app is stopped, and starts the new version. When that version does not answer its health check, or stops working within half a minute after it did, the old image and the copy of the data both go back. The compose file is never written.
+
+The app is down while its data is copied. There is no `--server`, and an app you installed another way is refused. To update homebutler itself, see [`upgrade`](/cli/upgrade).
+
+For what is checked, what is refused and where everything is kept, see [Install apps](/apps/install-apps#update-an-app).
+
+| Argument | Description |
+| --- | --- |
+| `app` | App name, as you installed it. |
+
+## Flags
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--dry-run` | boolean | `false` | Only say whether there is another image and whether homebutler would update to it. Asks the registry, pulls nothing and changes nothing. |
+| `--undo` | boolean | `false` | After an update that was [cut off](/apps/install-apps#if-an-update-was-cut-off): put the old version and the data from before back, whatever the new version does now. Not for an update that ended. |
+| `--wait` | duration | the app's own | How long the new version may take to answer, such as `15m` for one that migrates a large database. |
+
+## Exit codes
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `0` | `updated`, `unchanged`, `available` | The new version works, there was nothing newer, or a dry run found another image. |
+| `1` | - | The command was given wrongly, such as an unknown flag. |
+| `2` | `refused` | The app was left as it was. Also when an update had been cut off after the new version started and that one doesn't work now: whether to undo it is yours to decide. |
+| `3` | `not_updated` | Given up before the new version started. The old version runs, unless something else stopped it. |
+| `4` | `rolled_back` | The new version did not work or could not be started, or the update was interrupted or undone. The old version runs, on the data from before. |
+| `5` | `rollback_failed` | The old version could not be brought back. The app needs you. |
+
+`--json` prints the same fields as the [`install_update`](/mcp/install#install_update) tool. Progress goes to standard error.
+
+A run that finds an update that was cut off sees to that one and begins no new one, so it can end with `3` or `4` with the app in order. Run it again to update.
+
+To stop an update from a script, send it `SIGTERM`. A shell starts a job with `&` so that it ignores `SIGINT`, and homebutler keeps to that.
+
+## Examples
+
+See whether there is another image.
+
+```bash
+homebutler update vaultwarden --dry-run
+```
+
+```text
+The registry has another image for vaultwarden.
+
+  vaultwarden: vaultwarden/server:latest
+    runs 1.35.0 (sha256:18f45ced4d6f)
+    new  sha256:0d812b61e2f9
+
+  Nothing was pulled or changed. To update: homebutler update vaultwarden
+  The app is down while its data is copied, and goes back to this version if the new one does not work.
+```
+
+Update it.
+
+```bash
+homebutler update vaultwarden
+```
+
+```text
+✅ vaultwarden was updated.
+
+  vaultwarden: vaultwarden/server:latest
+    was 1.35.0 (sha256:18f45ced4d6f)
+    now 1.36.0 (sha256:0d812b61e2f9)
+
+  It was down for 11s.
+  It answers its health check. That does not show that everything in it works, so have a look.
+  Its data from before the update is in /home/you/.homebutler/apps/vaultwarden/.update/20261222-103403.876/snapshot
+  That takes 20.0 KB and stays, like the old image, until the next update.
+```
+
+A new version that does not start is undone.
+
+```text
+⚠️  vaultwarden was not updated. The old version runs again, on the data from before.
+  Why:  the new version did not work: container vaultwarden keeps restarting, last with exit code 7
+  Next: Wait for another release, since homebutler update vaultwarden would try this one again. What the new version said is in /home/you/.homebutler/apps/vaultwarden/.update/20261222-103519.091/failed.log
+
+  vaultwarden: vaultwarden/server:latest
+    runs 1.35.0 (sha256:18f45ced4d6f)
+    new  1.36.0 (sha256:0d812b61e2f9)
+
+  It was away for 15s, and answers its health check again.
+
+  What was written from 2026-12-22 10:35:30 to 2026-12-22 10:35:33 is not in the live data. It is kept, and nothing deletes it but a purge:
+    /home/you/.homebutler/apps/vaultwarden/.update/20261222-103519.091/failed
+error: vaultwarden was not updated: the old version is back, with its data
+```

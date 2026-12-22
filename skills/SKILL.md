@@ -66,10 +66,12 @@ homebutler mcp
 - `watch_add`, `watch_check`, `watch_remove`
 - `proxmox_guest_start`, `proxmox_guest_reboot`
 
-**Destructive (4)** — ask first.
+**Destructive (5)** — ask first.
 
 - `backup_restore` — overwrites volumes with an archive
 - `docker_stop`, `install_purge` — stops a service, deletes its data
+- `install_update` — stops an app, updates it, and undoes that when the new
+  version does not work. `dry_run: true` only looks, and needs no permission
 - `proxmox_guest_shutdown`
 
 ### What the classes mean for you
@@ -296,7 +298,30 @@ homebutler install <app>
 homebutler install status <app>
 homebutler install uninstall <app>
 homebutler install purge <app>
+homebutler update <app> --dry-run    # is there another image, and could it be updated?
+homebutler update <app>
 ```
+
+`update` takes a minute or more, and the app is down for part of it. Run the dry
+run first and show the operator the answer. An `available` update is not a
+request to install it. Afterwards read `status`, not only whether the call came
+back: `refused`, `not_updated`, `rolled_back` and `rollback_failed` all mean the
+app was not updated. Then:
+
+- `updated` means the new version answers its health check. Say that, not that
+  everything works, and ask the operator to look at the app.
+- `rolled_back` means what was written while the new version ran is no longer in
+  the app. Say so, with the two times and the folder in `kept`.
+- `rollback_failed` means the app needs a person now. Pass on `reason` and `next`
+  and do not try to repair its data yourself.
+- Do not run the same update again after `rolled_back`: it pulls the same image.
+- `recovered` means the call saw to an earlier update that had been cut off, and
+  began no new one. If it is `refused` then, the operator decides: do not run
+  `homebutler update <app> --undo` unasked, since it takes what was written since
+  out of the app.
+
+Never do it by hand with `docker compose pull` and `up` instead: there is no way
+back from that when the new version has changed the data.
 
 ## Output and config
 

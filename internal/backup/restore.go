@@ -267,6 +267,11 @@ func Restore(archivePath string, opts RestoreOptions) (*RestoreResult, error) {
 	if opts.Service != "" && len(r.result.Services) == 0 {
 		return nil, fmt.Errorf("service %q not found in backup archive", opts.Service)
 	}
+	free, err := r.lockApps()
+	if err != nil {
+		return nil, j.unchanged(err)
+	}
+	defer free()
 	if err := r.replace(); err != nil {
 		return nil, err
 	}

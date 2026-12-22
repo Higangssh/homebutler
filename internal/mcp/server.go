@@ -2,11 +2,13 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -29,6 +31,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/remote"
 	"github.com/Higangssh/homebutler/internal/report"
 	"github.com/Higangssh/homebutler/internal/system"
+	"github.com/Higangssh/homebutler/internal/update"
 	"github.com/Higangssh/homebutler/internal/util"
 	"github.com/Higangssh/homebutler/internal/wake"
 	"github.com/Higangssh/homebutler/internal/watch"
@@ -264,20 +267,25 @@ func (s *Server) SetMaxRisk(risk capability.Risk) error {
 	return nil
 }
 
-// readModeTools are tools above read that a read-only server still offers, with
-// the arguments that keep them from changing anything. report is classed write
-// because it saves a snapshot; with no_save it compares against the last one
-// saved, by cron or by hand, and writes nothing. Without it a read-only agent
-// could not be asked the one question homebutler exists to answer.
+// readModeTools are tools above read that a server whose ceiling is below their
+// class still offers, with the arguments that keep them from changing anything.
+// That is a server with --max-risk read, and for a destructive one also a server
+// with write, which would otherwise offer less than a read-only one. report is
+// classed write because it saves a snapshot; with no_save it compares against
+// the last one saved, by cron or by hand, and writes nothing. Without it a
+// read-only agent could not be asked the one question homebutler exists to
+// answer.
 var readModeTools = map[string]map[string]any{
 	"report": {"no_save": true},
+	// It asks the registry and docker, and pulls nothing.
+	"install_update": {"dry_run": true},
 }
 
-// readModeDescriptions replace a readModeTools entry's description in a
-// read-only server's tools/list. The registry's says what the arguments do,
-// and in read mode the arguments it describes are overridden.
+// readModeDescriptions replace a readModeTools entry's description where the
+// arguments are forced. The registry's says what those arguments do.
 var readModeDescriptions = map[string]string{
-	"report": "Generate a butler-style health report with snapshot comparison, warnings, notable changes, and suggested actions. This server was started with --max-risk read, so it never saves a snapshot: it compares against the last one saved, by cron or by hand, and no_save and keep are ignored",
+	"report":         "Generate a butler-style health report with snapshot comparison, warnings, notable changes, and suggested actions. This server was started with --max-risk read, so it never saves a snapshot: it compares against the last one saved, by cron or by hand, and no_save and keep are ignored",
+	"install_update": "Say whether the registry has another image for an app homebutler installed, and whether homebutler would update it. The --max-risk this server was started with keeps it from updating anything, so it only looks: every call is a dry run, whatever dry_run says, and nothing is pulled, stopped or changed. status is available, unchanged or refused; reason and next say why and what to do",
 }
 
 // allowed reports whether name may be listed and called, and the arguments to
@@ -303,10 +311,8 @@ func (s *Server) allowedFor(name string, risk capability.Risk) (bool, map[string
 	if rank <= riskRank[s.maxRisk] {
 		return true, nil
 	}
-	if s.maxRisk == capability.RiskRead {
-		if forced, ok := readModeTools[name]; ok {
-			return true, forced
-		}
+	if forced, ok := readModeTools[name]; ok {
+		return true, forced
 	}
 	return false, nil
 }
@@ -343,6 +349,13 @@ func (s *Server) listedTools() []toolDef {
 			if desc := readModeDescriptions[d.Name]; desc != "" {
 				d.Description = desc
 			}
+			props := maps.Clone(d.InputSchema.Properties)
+			for arg, v := range forced {
+				p := props[arg]
+				p.Description = fmt.Sprintf("Always %v on this server, whatever is sent", v)
+				props[arg] = p
+			}
+			d.InputSchema.Properties = props
 		}
 		out = append(out, d)
 	}
@@ -391,9 +404,9 @@ func (s *Server) Run() error {
 
 		s.handleRequest(&req)
 
-		// A signal that arrives during a restore is taken by the restore, so
-		// that it can put things back. It was still meant to end this process.
-		if backup.StopRequested() {
+		// A signal that arrives during a restore or an update is taken by that,
+		// so that it can put things back. It was still meant to end this process.
+		if backup.StopRequested() || update.StopRequested() {
 			return backup.ErrInterrupted
 		}
 	}
@@ -1019,6 +1032,20 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 			Warning: carried.UninstallWarning(appName, appDir),
 		}, nil
 
+	case "install_update":
+		appName, ok := requireString(args, "app")
+		if !ok {
+			return nil, fmt.Errorf("missing required parameter: app")
+		}
+		// Not for a dry run or a refusal, neither of which is an action.
+		done := func(bool) {}
+		result := updateApp(context.Background(), appName, update.Options{
+			DryRun: boolArg(args, "dry_run"),
+			Begin:  func() { done = s.begin(name, args) },
+		})
+		done(result.Status.Good())
+		return result, nil
+
 	case "install_purge":
 		appName := stringArg(args, "app")
 		if err := install.ValidateAppName(appName); err != nil {
@@ -1056,6 +1083,9 @@ var scanNetwork = network.ScanWithTimeout
 // purgeApp is install.Purge, held in a variable so a test can answer for
 // Docker with a volume that was kept.
 var purgeApp = install.Purge
+
+// updateApp is update.Run, for the same reason.
+var updateApp = update.Run
 
 // installApp, uninstallApp and preCheckApp are install.Install, Uninstall and
 // PreCheck, for the same reason: a test can answer with state an earlier

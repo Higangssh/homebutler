@@ -47,6 +47,8 @@ var tools = map[string]spec{
 	"install_app":       {args: []string{"app", "port"}, target: []string{"app"}},
 	"install_uninstall": {args: []string{"app"}, target: []string{"app"}},
 	"install_purge":     {args: []string{"app"}, target: []string{"app"}},
+	// A dry run is no action, so what is recorded never was one.
+	"install_update": {args: []string{"app"}, omits: []string{"dry_run"}, target: []string{"app"}},
 
 	"proxmox_guest_start":    guest,
 	"proxmox_guest_reboot":   guest,

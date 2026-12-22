@@ -12,7 +12,7 @@ func TestATakenPortNamesWhoHasIt(t *testing.T) {
 	const hint = ".\n    Use --port <number> to pick a different port"
 	for _, tt := range []struct{ name, process, ps, want string }{
 		{"free", "", "web\t0.0.0.0:8080->80/tcp", ""},
-		{"nobody can say", unknownProcess, "", "port 18441 is already in use" + hint},
+		{"nobody can say", unknownProcess, "", "port 18441 is already in use by another process" + hint},
 		{"a process", "nginx (PID 456)", "", "port 18441 is already in use by nginx (PID 456)" + hint},
 		{"a container on loopback", unknownProcess, "db\t5432/tcp\nweb\t127.0.0.1:18441->80/tcp", `port 18441 is already in use by container "web"` + hint},
 		// What holds the port for it is Docker's own process.

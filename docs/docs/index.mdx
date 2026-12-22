@@ -38,7 +38,7 @@ A report that only compares counts sees the same number of containers before and
 - **Diagnoses common problems.** [`doctor`](/changes/doctor) checks disk and memory pressure, stopped containers, ports open on every interface, and backups that are missing or never tested. Each finding names the command to run next.
 - **Catches crashes.** [`watch`](/monitoring/watch) saves the logs from before and after a restart, classifies the cause (OOM, panic, segfault), and detects restart loops.
 - **Proves backups restore.** [`backup drill`](/backups/drill) boots an archive as a second copy of the app and requires an HTTP health check to pass.
-- **Installs apps.** [`install`](/apps/install-apps) deploys 15 self-hosted apps, such as Uptime Kuma, Jellyfin, and Pi-hole, with a generated `docker-compose.yml`.
+- **Installs apps.** [`install`](/apps/install-apps) deploys 15 self-hosted apps, such as Uptime Kuma, Jellyfin, and Pi-hole, with a generated `docker-compose.yml`, and [`update`](/apps/install-apps#update-an-app) updates one and puts the old version and its data back when the new one doesn't work.
 - **Reaches more than one machine.** [Multi-server](/running/multi-server) runs the commands that take `--server` on remote servers over SSH, and [Proxmox VE](/apps/proxmox) endpoints are read through the Proxmox API.
 
 ## The ways in

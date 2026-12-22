@@ -12,6 +12,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/inventory"
 	"github.com/Higangssh/homebutler/internal/registry"
 )
@@ -315,10 +316,14 @@ func checkImageUpdates(r *Result, cfg *config.Config, inv *inventory.Inventory, 
 		if c.retagged {
 			detail += " The tag already names a different image on this machine, so it may have been pulled and the container not recreated."
 		}
+		action, command := "Pull and recreate it when you choose to. doctor does not pull or restart anything.", ""
+		if app := installedAs(c.name); app != "" {
+			action = "See whether homebutler would update it. Without --dry-run it does, and puts the old version and its data back when the new one does not work. doctor does not pull or restart anything."
+			command = "homebutler update " + app + " --dry-run"
+		}
 		r.add(SeverityInfo, "docker",
 			fmt.Sprintf("%s: %s now names a different image in the registry", c.name, c.reference),
-			detail+" "+checkedAgo(res.CheckedAt, now),
-			"Pull and recreate it when you choose to. doctor does not pull or restart anything.", "")
+			detail+" "+checkedAgo(res.CheckedAt, now), action, command)
 	}
 
 	addImageSummary(r, current, oldest, now, skipped)
@@ -327,6 +332,16 @@ func checkImageUpdates(r *Result, cfg *config.Config, inv *inventory.Inventory, 
 			err.Error()+". Until this is fixed every doctor run asks the registries again, which spends Docker Hub's anonymous limit.",
 			"Make ~/.homebutler/registry writable by this user.", "")
 	}
+}
+
+// installedAs is the app homebutler installed that a container belongs to, or "".
+func installedAs(container string) string {
+	for _, app := range install.InstalledApps() {
+		if install.Registry[app].ContainerName() == container {
+			return app
+		}
+	}
+	return ""
 }
 
 // confirmedFor reports whether res was found, fresh, to disagree with one of

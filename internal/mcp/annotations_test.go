@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/capability"
@@ -10,6 +11,7 @@ import (
 type listedTool struct {
 	Description string
 	Annotations map[string]any
+	InputSchema capability.Schema
 }
 
 // listedTools decodes tools/list loosely, so a key that is present and a key
@@ -24,9 +26,10 @@ func listedToolsFor(t *testing.T, risk capability.Risk) map[string]listedTool {
 	raw, _ := json.Marshal(resp.Result)
 	var list struct {
 		Tools []struct {
-			Name        string         `json:"name"`
-			Description string         `json:"description"`
-			Annotations map[string]any `json:"annotations"`
+			Name        string            `json:"name"`
+			Description string            `json:"description"`
+			Annotations map[string]any    `json:"annotations"`
+			InputSchema capability.Schema `json:"inputSchema"`
 		} `json:"tools"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
@@ -34,7 +37,7 @@ func listedToolsFor(t *testing.T, risk capability.Risk) map[string]listedTool {
 	}
 	got := map[string]listedTool{}
 	for _, tool := range list.Tools {
-		got[tool.Name] = listedTool{tool.Description, tool.Annotations}
+		got[tool.Name] = listedTool{tool.Description, tool.Annotations, tool.InputSchema}
 	}
 	return got
 }
@@ -115,6 +118,17 @@ func TestEveryReadModeToolHasAReadModeDescription(t *testing.T) {
 	for name := range readModeTools {
 		if readModeDescriptions[name] == "" {
 			t.Errorf("%s is offered in read mode with forced arguments and has no read-mode description", name)
+		}
+	}
+	listed, full := listedToolsFor(t, capability.RiskRead), listedToolsFor(t, capability.RiskDestructive)
+	for name, forced := range readModeTools {
+		for arg := range forced {
+			if got := listed[name].InputSchema.Properties[arg].Description; !strings.Contains(got, "Always true") {
+				t.Errorf("%s: %s is described as %q", name, arg, got)
+			}
+			if got := full[name].InputSchema.Properties[arg].Description; strings.Contains(got, "Always true") {
+				t.Errorf("%s: a server that may run it says the same", name)
+			}
 		}
 	}
 }

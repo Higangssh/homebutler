@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/mcp"
 	"github.com/Higangssh/homebutler/internal/testhome"
+	"github.com/Higangssh/homebutler/internal/update"
 )
 
 // TestHelperCommand runs homebutler with the arguments after "--", in a home
@@ -31,6 +33,13 @@ func TestHelperCommand(t *testing.T) {
 		if a == "--" {
 			os.Args = append([]string{"homebutler"}, os.Args[i+1:]...)
 			break
+		}
+	}
+	// An update asks too much of docker for one that only says yes.
+	if status := os.Getenv("HOMEBUTLER_TEST_UPDATE"); status != "" {
+		updateApp = func(_ context.Context, app string, opts update.Options) update.Result {
+			opts.Begin()
+			return update.Result{App: app, Status: update.Status(status)}
 		}
 	}
 	rootCmd.SetArgs(os.Args[1:])
@@ -117,6 +126,7 @@ func TestEveryWriteCommandLeavesOneRecord(t *testing.T) {
 		"install_app":            {"", []string{"install", "uptime-kuma"}, ledger.ResultOK},
 		"install_uninstall":      {"", []string{"install", "uninstall", "uptime-kuma"}, ledger.ResultFailed},
 		"install_purge":          {"", []string{"install", "purge", "uptime-kuma"}, ledger.ResultFailed},
+		"install_update":         {"", []string{"update", "uptime-kuma"}, ledger.ResultFailed},
 		"proxmox_guest_start":    {proxmoxConfig, guest("start"), ledger.ResultOK},
 		"proxmox_guest_reboot":   {proxmoxConfig, guest("reboot"), ledger.ResultOK},
 		"proxmox_guest_shutdown": {proxmoxConfig, guest("shutdown"), ledger.ResultOK},
@@ -131,7 +141,7 @@ func TestEveryWriteCommandLeavesOneRecord(t *testing.T) {
 			if !ok {
 				t.Fatal("add the command that does this to commands")
 			}
-			got, out, err := runHomebutler(t, command.config, nil, command.args...)
+			got, out, err := runHomebutler(t, command.config, []string{"HOMEBUTLER_TEST_UPDATE=" + string(update.RolledBack)}, command.args...)
 			if len(got) != 1 {
 				t.Fatalf("%d records, want 1\n%s", len(got), out)
 			}
@@ -162,6 +172,9 @@ func TestWhatDidNotRunLeavesNoRecord(t *testing.T) {
 		says string // why it did not run, or "" when it is not an action
 	}{
 		{[]string{"install", "uptime-kuma", "--dry-run"}, ""},
+		{[]string{"update", "uptime-kuma", "--dry-run"}, "not an app homebutler installed"},
+		{[]string{"update", "uptime-kuma"}, "not an app homebutler installed"},
+		{[]string{"update", "../SEKRET"}, "was not updated"},
 		{withGuest("--vmid", "100"), "confirmation required"},
 		{withGuest("--vmid", "0", "--confirm"), "VMID"},
 		{[]string{"docker", "restart"}, "accepts 1 arg"},

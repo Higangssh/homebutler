@@ -21,6 +21,10 @@ import (
 // It is about one run: the last one the container had. Once the container has
 // run again, whoever started it, the hold means nothing.
 //
+// A hold with no run is about the container's name, whatever has it: an update
+// replaces the container, and tries the new one before it is sure of it. Such a
+// hold ends with the process that made it.
+//
 // A pause is a hold too: a backup freezes the containers that write to the data
 // while it copies it.
 type hold struct {
@@ -203,16 +207,31 @@ func Release(container string) {
 }
 
 // Held reports whether a container that is down, and whose last run started at
-// run, is held, by what, and whether that job is still going. One that was
-// killed never starts the container again, and the data it was working on may
-// be half replaced, so its hold still counts.
+// run, is held, by what, and whether that job is still going. run is zero for a
+// container that is not there. A job that was killed never starts the container
+// again, and the data it was working on may be half replaced, so its hold still
+// counts.
 func Held(container string, run time.Time) (by string, going, held bool) {
 	p, ok := holdPath(container)
 	var h hold
-	if !ok || !readInto(p, &h) || !sameRun(h.Run, run) {
+	if !ok || !readInto(p, &h) {
 		return "", false, false
 	}
-	return h.By, h.going(container), true
+	going = h.going(container)
+	if h.Run.IsZero() && going {
+		return h.By, true, true
+	}
+	if h.Run.IsZero() || !sameRun(h.Run, run) {
+		return "", false, false
+	}
+	return h.By, going, true
+}
+
+// trying reports a hold on whatever has the container's name: the job is finding
+// out whether it stays up, and says so itself when it does not.
+func trying(container string) (by string, ok bool) {
+	by, going, held := Held(container, time.Time{})
+	return by, going && held
 }
 
 // mine are the containers this process has a hold on. homebutler in a container

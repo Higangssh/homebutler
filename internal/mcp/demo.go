@@ -22,6 +22,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/report"
 	"github.com/Higangssh/homebutler/internal/schema"
 	"github.com/Higangssh/homebutler/internal/system"
+	"github.com/Higangssh/homebutler/internal/update"
 	"github.com/Higangssh/homebutler/internal/wake"
 	"github.com/Higangssh/homebutler/internal/watch"
 )
@@ -325,6 +326,13 @@ func (s *Server) executeDemoTool(name string, args map[string]any) (any, error) 
 		}
 		return InstallResult{Status: install.OutcomeUninstalled, App: app, DataPreserved: demoBool(true)}, nil
 
+	case "install_update":
+		app := stringArg(args, "app")
+		if _, ok := install.Registry[app]; !ok {
+			return nil, fmt.Errorf("unknown app %q, use install_list to see available apps", app)
+		}
+		return demoUpdate(app, boolArg(args, "dry_run")), nil
+
 	case "install_purge":
 		app := stringArg(args, "app")
 		if _, ok := install.Registry[app]; !ok {
@@ -338,6 +346,23 @@ func (s *Server) executeDemoTool(name string, args map[string]any) (any, error) 
 }
 
 func demoBool(value bool) *bool { return &value }
+
+func demoUpdate(app string, dryRun bool) update.Result {
+	r := update.Result{
+		App: app, Status: update.Updated, Running: update.New, Answers: demoBool(true), DownSeconds: 6,
+		Services: []update.Image{{
+			Service: app, Image: app + ":latest",
+			Before: "sha256:" + strings.Repeat("1a", 32), BeforeVersion: "1.4.0",
+			After: "sha256:" + strings.Repeat("2b", 32), AfterVersion: "1.5.0",
+		}},
+		Snapshot: "/home/demo/.homebutler/apps/" + app + "/.update/20260101-090000.000/snapshot", SnapshotBytes: 48 << 20,
+	}
+	if dryRun {
+		r.Status, r.Running, r.DownSeconds, r.Snapshot, r.SnapshotBytes = update.Available, update.Old, 0, "", 0
+		r.Services[0].AfterVersion = "" // only the digest is known before a pull
+	}
+	return r
+}
 
 // demoDockerStats mirrors demoDocker's containers so the two tools do not
 // describe different machines.

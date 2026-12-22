@@ -586,13 +586,11 @@ func PreCheck(app App, port string) []string {
 	process := checkPortInUse(port)
 	container := publishedBy(port)
 	if process != "" || container != "" {
-		by := ""
+		by := process
 		if container != "" {
-			by = fmt.Sprintf(" by container %q", container)
-		} else if process != unknownProcess {
-			by = " by " + process
+			by = fmt.Sprintf("container %q", container)
 		}
-		issues = append(issues, fmt.Sprintf("port %s is already in use%s.\n"+
+		issues = append(issues, fmt.Sprintf("port %s is already in use by %s.\n"+
 			"    Use --port <number> to pick a different port", port, by))
 	}
 
@@ -694,7 +692,7 @@ func publishedBy(port string) string {
 
 // unknownProcess is what portInUseBy answers for a port that is taken by
 // something it cannot name, as an ordinary user cannot on Linux.
-const unknownProcess = "unknown process"
+const unknownProcess = "another process"
 
 // portInUseBy names what listens on a port, and is "" when nothing does.
 func portInUseBy(port string) string {
@@ -720,7 +718,7 @@ func portInUseBy(port string) string {
 	out, err = util.RunCmd("sh", "-c",
 		fmt.Sprintf("ss -tlnp 2>/dev/null | grep ':%s ' | head -1 || true", port))
 	if err == nil && out != "" {
-		return unknownProcess
+		return ssHolderName(out)
 	}
 
 	return ""
@@ -796,6 +794,12 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", composeFile)
 		return carried, nil
 	}
+
+	lock, err := lockSettled(app.Name, "an install")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
 
 	if app.AppKey {
 		key, err := appKey(app, composeFile)
@@ -1039,11 +1043,15 @@ func Uninstall(appName string) (Carryover, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return carried, fmt.Errorf("%s is not installed", appName)
 	}
+	lock, err := lockSettled(appName, "an uninstall")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
 
 	// down removes the container, and with it the only record of which
 	// anonymous volumes held an older install's state, so copy that first.
 	if app, ok := Registry[appName]; ok {
-		var err error
 		carried, err = carryOverState(app, appDir)
 		if err != nil {
 			return carried, fmt.Errorf("did not remove %s's container: %w", appName, err)
@@ -1099,6 +1107,12 @@ func Purge(appName string) (PurgeResult, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return PurgeResult{}, fmt.Errorf("%s is not installed", appName)
 	}
+	// Whatever an update that was cut off left goes with the rest.
+	lock, err := LockApp(appName, "a purge")
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	defer lock.Release()
 
 	// Read before the containers go, since they are what names the volumes.
 	// Best effort: a purge that cannot list them still removes them.
@@ -1151,8 +1165,9 @@ func Purge(appName string) (PurgeResult, error) {
 	if err := removeInstalled(appName); err != nil {
 		return PurgeResult{}, err
 	}
+	RemoveRollbackImages(appName, "")
 	// Try normal remove first
-	err := os.RemoveAll(appDir)
+	err = os.RemoveAll(appDir)
 	if err != nil {
 		// Docker may create files as root — try passwordless sudo
 		_, sudoErr := util.RunCmd("sudo", "-n", "rm", "-rf", appDir)
@@ -1178,6 +1193,27 @@ func Purge(appName string) (PurgeResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// RollbackImages is the repository an update keeps the image it replaced under,
+// so that neither docker image prune nor a tag that moves can take it. With -a,
+// prune takes every image no container uses, this one too; a rollback then pulls
+// it again by its digest.
+func RollbackImages(appName string) string { return "homebutler-rollback/" + appName }
+
+// RemoveRollbackImages removes the names of an app's kept images, and with them
+// the images nothing else uses, except those of the update with this ID. Best
+// effort: one that is left takes disk and nothing more.
+func RemoveRollbackImages(appName, except string) {
+	out, err := dockerStdout("image", "ls", "--format", "{{.Tag}}", RollbackImages(appName))
+	if err != nil {
+		return
+	}
+	for _, tag := range strings.Fields(out) {
+		if except == "" || !strings.HasPrefix(tag, except+"-") {
+			_, _ = dockerCmd("image", "rm", RollbackImages(appName)+":"+tag)
+		}
+	}
 }
 
 // anonymousVolumeID is what Docker names an anonymous volume.
@@ -1439,4 +1475,22 @@ func aggregateState(declared []string, containers []composeContainer) string {
 		return best[declared[0]]
 	}
 	return strings.Join(down, ", ")
+}
+
+// ssHolderName names the process holding a port from `ss -tlnp` output.
+// The users:(("name",pid=...,fd=...)) field is only present when the
+// caller may see the owning process; without it, say so plainly instead
+// of returning a phrase that reads as "in use by in use" (#495).
+func ssHolderName(out string) string {
+	const marker = `users:(("`
+	i := strings.Index(out, marker)
+	if i < 0 {
+		return unknownProcess
+	}
+	rest := out[i+len(marker):]
+	j := strings.Index(rest, `"`)
+	if j <= 0 {
+		return unknownProcess
+	}
+	return rest[:j]
 }
