@@ -116,8 +116,10 @@ case "$1 $2" in
 		exit 125
 	fi
 	exec tar czf "$dest/${4#/backup/}" -C "$root/vol/$name" . ;;
-"ps -aq") [ -e "$root/hanging" ] && echo helper1 ;;
-"rm -f") echo "$3" >>"$root/removed" ;;
+"ps -aq") if [ -e "$root/hanging" ]; then echo helper1; fi ;;
+"rm -f")
+	if [ -e "$root/rm-killed" ]; then rm "$root/rm-killed"; kill -HUP $$; fi
+	rm -f "$root/hanging"; echo "$3" >>"$root/removed" ;;
 *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `, 0o755)
@@ -239,6 +241,8 @@ func TestAnInterruptedBackupStopsItsHelper(t *testing.T) {
 	root := filepath.Dir(volumes)
 	writeFile(t, filepath.Join(volumes, "data", "row"), "1")
 	writeFile(t, filepath.Join(root, "hang"), "")
+	// A second signal from the closing terminal ends the first `docker rm`.
+	writeFile(t, filepath.Join(root, "rm-killed"), "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -379,14 +379,30 @@ func sweepLeftovers(ctx context.Context, dir string) (oldFolders []string) {
 const helperLabel = "homebutler.backup-work"
 
 // stopHelpers removes the containers still copying into workDir. Failing to is
-// not worth failing over: they read a volume and write a file that is about to
-// be deleted.
+// a warning: they read a volume and write a file that is about to be deleted.
+//
+// It looks again after removing them. A closing terminal can send a second
+// signal to everything in it, which homebutler listens for and the docker
+// client doing the removing does not.
 func stopHelpers(ctx context.Context, workDir string) {
-	ids, err := util.RunCmdContext(ctx, helperTimeout, "docker", "ps", "-aq", "--filter", "label="+helperLabel+"="+workDir)
-	if err != nil {
-		return
+	var err error
+	for range 4 {
+		var ids util.CmdOutput
+		ids, err = util.RunCmdContext(ctx, helperTimeout, "docker", "ps", "-aq", "--filter", "label="+helperLabel+"="+workDir)
+		if err != nil {
+			continue
+		}
+		found := strings.Fields(ids.Stdout)
+		if len(found) == 0 {
+			return
+		}
+		for _, id := range found {
+			var out util.CmdOutput
+			out, err = util.RunCmdContext(ctx, helperTimeout, "docker", "rm", "-f", id)
+			err = withReason(err, out.Stderr)
+		}
 	}
-	for _, id := range strings.Fields(ids.Stdout) {
-		_, _ = util.RunCmdContext(ctx, helperTimeout, "docker", "rm", "-f", id)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: a container copying a volume may still be running (find it with docker ps --filter label=%s): %v\n", helperLabel, err)
 	}
 }
