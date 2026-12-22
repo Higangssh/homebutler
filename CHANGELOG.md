@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.16.0](https://github.com/Higangssh/homebutler/compare/v1.15.0...v1.16.0) - 2026-12-23
+## [Unreleased]
 
 ### 📝 Documentation
 

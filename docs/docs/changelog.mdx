@@ -17,6 +17,7 @@ December 23, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning"
 - **`backup drill --all` names the services it didn't drill**, and an interrupted drill cleans up after itself.
 - **A backup archive is readable by its owner only.** A user who isn't root can back up apps whose files belong to another user, such as Gitea and Pi-hole.
 - **[One job at a time](/backups/backup-and-restore#one-job-at-a-time) runs on an installed app.** A second one is refused and names the first.
+- **Run `backup` as the user that runs `watch start` and the alert rules.** Under another user those take the pause for a container that is down, and a rule with `action: restart` can restart the app in the middle of the copy. The lock on an app holds only between commands of the same user as well.
 - **[Homepage and Speedtest Tracker](/apps/install-apps#app-specific-notes) work after `homebutler install`.** Homepage answered `HTTP 400` at every address, and Speedtest Tracker never served its page. Install them again to fix one that is there.
 - **`watch` tells more of homebutler's own work from a crash.** An update or a restore is not an incident, [`watch check`](/monitoring/watch#check-once) knows what homebutler did in the last eight days, and a container that a killed restart or restore left down is reported.
 - `restore` and `backup drill` accept an archive with a named pipe in it, and `backup` warns about a device, which can't be restored.
