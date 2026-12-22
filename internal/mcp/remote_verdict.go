@@ -1,6 +1,10 @@
 package mcp
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/Higangssh/homebutler/internal/backup"
+)
 
 // failingVerdicts are the tools whose command prints its whole answer under
 // --json and then exits non-zero because the answer is a failure. Locally
@@ -24,6 +28,12 @@ var failingVerdicts = map[string]func([]byte) bool{
 		}
 		var passed bool
 		return json.Unmarshal(doc["passed"], &passed) == nil && !passed
+	},
+	// restore exits non-zero when every mount was refused, and the refusals
+	// are the answer.
+	"backup_restore": func(out []byte) bool {
+		var result backup.RestoreResult
+		return json.Unmarshal(out, &result) == nil && result.NothingRestored()
 	},
 	"notify_test": func(out []byte) bool {
 		var results []struct {

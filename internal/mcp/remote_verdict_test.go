@@ -38,6 +38,7 @@ func TestAFailingVerdictFromAServerIsTheAnswer(t *testing.T) {
 		{"backup_drill", map[string]any{"app": "web"}, `{"app":"web","archive":"","passed":false,"error":"no backup found"}`},
 		{"backup_drill", map[string]any{"all": true}, `{"results":[{"app":"web","passed":false}],"total":1,"passed":0,"failed":1}`},
 		{"notify_test", nil, `[{"channel":"webhook","sent":false,"error":"dial tcp: connection refused"},{"channel":"ntfy","sent":true}]`},
+		{"backup_restore", map[string]any{"archive": "/b/a.tar.gz"}, `{"archive":"/b/a.tar.gz","refused":[{"reason":"not permitted","service":"n","target":"/srv/n","type":"bind"}],"restored":[],"services":["n"],"status":"none","volumes":0}`},
 	}
 	for _, tc := range cases {
 		exitingRemote(t, tc.out+"\n", "error: it failed\n")
@@ -71,6 +72,8 @@ func TestOtherFailingExitsStayErrors(t *testing.T) {
 		{"backup_drill", map[string]any{"app": "web"}, `{"app":"web","passed":true}`},
 		{"backup_drill", map[string]any{"all": true}, `{"results":[],"total":0,"passed":0,"failed":0}`},
 		{"notify_test", nil, `[{"channel":"ntfy","sent":true}]`},
+		// The data came back and a container did not: that is the error.
+		{"backup_restore", map[string]any{"archive": "/b/a.tar.gz"}, `{"archive":"/b/a.tar.gz","services":["n"],"volumes":1,"status":"complete","restored":[{"service":"n","type":"volume","target":"n"}]}`},
 		{"notify_test", nil, `{"error":"no notification channel"}`},
 		// Not JSON at all: the reason is what there is.
 		{"backup_drill", map[string]any{"app": "web"}, "Drill: web\n  failed\n"},

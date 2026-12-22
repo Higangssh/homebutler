@@ -366,13 +366,26 @@ backup.ListEntry.name:string
 backup.ListEntry.path:string
 backup.ListEntry.size:string
 backup.RestoreResult.archive:string
+backup.RestoreResult.kept?.earlier?:bool
+backup.RestoreResult.kept?.path?:string
+backup.RestoreResult.kept?.target:string
+backup.RestoreResult.kept?.volume?:string
+backup.RestoreResult.kept?:[]KeptData
 backup.RestoreResult.refused?.reason:string
 backup.RestoreResult.refused?.service:string
 backup.RestoreResult.refused?.target:string
 backup.RestoreResult.refused?.type:string
 backup.RestoreResult.refused?:[]RefusedMount
+backup.RestoreResult.restored.service:string
+backup.RestoreResult.restored.target:string
+backup.RestoreResult.restored.type:string
+backup.RestoreResult.restored:[]RestoredMount
 backup.RestoreResult.services:[]string
+backup.RestoreResult.started?:[]string
+backup.RestoreResult.status:string
+backup.RestoreResult.stopped?:[]string
 backup.RestoreResult.volumes:int
+backup.RestoreResult.warnings?:[]string
 docker.ActionResult.action:string
 docker.ActionResult.container:string
 docker.ActionResult.status:string
@@ -803,6 +816,7 @@ watch.kind: docker systemd pm2
 watch.crash.category: oom segfault sigterm panic dependency fatal_error timeout error clean_restart unknown
 watch.crash.confidence: high medium low
 docker.action.status: ok
+backup.restore.status: complete partial none
 install.status: installed failed uninstalled purged
 wake.status: sent
 proxmox.guest.action: start shutdown reboot

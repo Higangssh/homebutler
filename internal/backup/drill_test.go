@@ -501,10 +501,18 @@ func TestRestoreMountBindExtractsArchive(t *testing.T) {
 		t.Skipf("tar not available: %v", err)
 	}
 
-	target := filepath.Join(dir, "target")
-	err := restoreMount(Mount{Type: "bind", Name: "data", Source: target}, volDir, "backup.tar.gz")
+	// A target is resolved by the time it is made; see refuseMount.
+	target, err := resolvePath(filepath.Join(dir, "target"))
 	if err != nil {
-		t.Fatalf("restoreMount() error = %v", err)
+		t.Fatal(err)
+	}
+	j := startJob("restore", volDir)
+	defer j.end()
+	b := &bindTarget{path: target, payload: archivePath, asRoot: (&restorer{job: j}).needsRoot}
+	for _, step := range []func(*job) error{b.prepare, b.stage, b.keep, b.swap, b.finish} {
+		if err := step(j); err != nil {
+			t.Fatalf("restoring %s: %v", target, err)
+		}
 	}
 
 	data, err := os.ReadFile(filepath.Join(target, "hello.txt"))

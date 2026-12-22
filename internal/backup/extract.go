@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,26 +31,50 @@ import (
 // tar does, and it means an archive that tried to escape still reports success
 // while having restored less than it said it would.
 func extractTarGz(archivePath, dest string) error {
+	_, err := extractTree(context.Background(), archivePath, dest, extractOptions{})
+	return err
+}
+
+// extractOptions is what differs between unpacking an archive to look at it
+// and unpacking one mount to stand where the original stood.
+type extractOptions struct {
+	// asOriginal gives dest itself the owner and mode of the archive's "./"
+	// entry, and keeps setuid, setgid and sticky bits when running as root.
+	// Without it a folder that had gone missing came back as root:root 0755,
+	// and an app running as another user could not write to it.
+	asOriginal bool
+	// dirMade is called for each directory the archive names, as it is made
+	// and before anything is put in it.
+	dirMade func(rel, path string)
+	// lostOwner is called with an owner the archive records and this user
+	// cannot give back, which only root can.
+	lostOwner func(uid int)
+}
+
+// extractTree is extractTarGz with a way to stop it and the options above. It
+// reports whether the archive had a "./" entry, the only record of what the
+// top directory looked like.
+func extractTree(ctx context.Context, archivePath, dest string, opts extractOptions) (hasRoot bool, err error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
-		return fmt.Errorf("open archive %s: %w", archivePath, err)
+		return false, fmt.Errorf("open archive %s: %w", archivePath, err)
 	}
 	defer f.Close()
 
-	gz, err := gzip.NewReader(f)
+	gz, err := gzip.NewReader(&stoppableReader{ctx, f})
 	if err != nil {
-		return fmt.Errorf("read archive %s: %w", archivePath, err)
+		return false, fmt.Errorf("read archive %s: %w", archivePath, err)
 	}
 	defer gz.Close()
 
 	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", dest, err)
+		return false, fmt.Errorf("create %s: %w", dest, err)
 	}
 	// Resolved once: dest is created above, so it exists, and every member is
 	// compared against where it really is rather than how it was spelled.
 	destReal, err := filepath.EvalSymlinks(dest)
 	if err != nil {
-		return fmt.Errorf("resolve %s: %w", dest, err)
+		return false, fmt.Errorf("resolve %s: %w", dest, err)
 	}
 
 	// Directory modes are applied after everything is written. A directory
@@ -69,6 +95,14 @@ func extractTarGz(archivePath, dest string) error {
 	// dropped ownership would break the setups most likely to need it.
 	restoreOwner := os.Geteuid() == 0
 
+	modeOf := func(hdr *tar.Header) os.FileMode {
+		mode := hdr.FileInfo().Mode()
+		if opts.asOriginal && restoreOwner {
+			return mode & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+		}
+		return mode.Perm()
+	}
+
 	tr := tar.NewReader(gz)
 	for {
 		hdr, err := tr.Next()
@@ -76,36 +110,55 @@ func extractTarGz(archivePath, dest string) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("read archive %s: %w", archivePath, err)
+			return false, fmt.Errorf("read archive %s: %w", archivePath, err)
+		}
+
+		if !restoreOwner && opts.lostOwner != nil && hdr.Uid != os.Geteuid() {
+			opts.lostOwner(hdr.Uid)
 		}
 
 		target, err := memberTarget(hdr.Name, destReal)
 		if err != nil {
-			return fmt.Errorf("archive %s: %w", archivePath, err)
+			return false, fmt.Errorf("archive %s: %w", archivePath, err)
 		}
 		if target == destReal {
-			continue // the "./" entry tar writes for the root of the tree
+			// The "./" entry tar writes for the root of the tree.
+			if opts.asOriginal && hdr.Typeflag == tar.TypeDir {
+				hasRoot = true
+				dirs = append(dirs, deferredDir{target, modeOf(hdr), hdr.ModTime, hdr.Uid, hdr.Gid})
+			}
+			continue
 		}
 
 		switch hdr.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, 0o755); err != nil {
-				return fmt.Errorf("create directory %s: %w", target, err)
+				return false, fmt.Errorf("create directory %s: %w", target, err)
 			}
-			dirs = append(dirs, deferredDir{target, hdr.FileInfo().Mode().Perm(), hdr.ModTime, hdr.Uid, hdr.Gid})
+			if opts.dirMade != nil {
+				opts.dirMade(strings.TrimPrefix(target, destReal+string(filepath.Separator)), target)
+			}
+			dirs = append(dirs, deferredDir{target, modeOf(hdr), hdr.ModTime, hdr.Uid, hdr.Gid})
 		case tar.TypeReg:
 			body, skip, err := memberBody(tr, filepath.Base(target))
 			if err != nil {
-				return fmt.Errorf("archive %s: read %q: %w", archivePath, hdr.Name, err)
+				return false, fmt.Errorf("archive %s: read %q: %w", archivePath, hdr.Name, err)
 			}
 			if skip {
 				continue
 			}
 			if err := writeMember(body, target, hdr.FileInfo().Mode().Perm()); err != nil {
-				return err
+				return false, err
 			}
 			if err := applyMetadata(target, hdr.ModTime, hdr.Uid, hdr.Gid, restoreOwner); err != nil {
-				return err
+				return false, err
+			}
+			// After the owner is set, because changing a file's owner clears
+			// its setuid and setgid bits.
+			if mode := modeOf(hdr); mode != mode.Perm() {
+				if err := os.Chmod(target, mode); err != nil {
+					return false, fmt.Errorf("set mode on %s: %w", target, err)
+				}
 			}
 		case tar.TypeSymlink:
 			// The link target is not checked, because a backup can legitimately
@@ -114,17 +167,17 @@ func extractTarGz(archivePath, dest string) error {
 			// destination goes through it is refused by memberTarget, which
 			// resolves before it compares.
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("create directory for %s: %w", target, err)
+				return false, fmt.Errorf("create directory for %s: %w", target, err)
 			}
 			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("replace %s: %w", target, err)
+				return false, fmt.Errorf("replace %s: %w", target, err)
 			}
 			if err := os.Symlink(hdr.Linkname, target); err != nil {
-				return fmt.Errorf("create symlink %s: %w", target, err)
+				return false, fmt.Errorf("create symlink %s: %w", target, err)
 			}
 			if restoreOwner {
 				if err := os.Lchown(target, hdr.Uid, hdr.Gid); err != nil {
-					return fmt.Errorf("set owner on %s: %w", target, err)
+					return false, fmt.Errorf("set owner on %s: %w", target, err)
 				}
 			}
 		case tar.TypeLink:
@@ -133,37 +186,59 @@ func extractTarGz(archivePath, dest string) error {
 			// path outside it.
 			source, err := memberTarget(hdr.Linkname, destReal)
 			if err != nil {
-				return fmt.Errorf("archive %s: hard link %q: %w", archivePath, hdr.Name, err)
+				return false, fmt.Errorf("archive %s: hard link %q: %w", archivePath, hdr.Name, err)
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("create directory for %s: %w", target, err)
+				return false, fmt.Errorf("create directory for %s: %w", target, err)
 			}
 			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("replace %s: %w", target, err)
+				return false, fmt.Errorf("replace %s: %w", target, err)
 			}
 			if err := os.Link(source, target); err != nil {
-				return fmt.Errorf("create hard link %s: %w", target, err)
+				return false, fmt.Errorf("create hard link %s: %w", target, err)
 			}
 		default:
 			// Device nodes, FIFOs and sockets. A volume backup has no reason to
 			// carry one, creating them is privileged, and dropping them quietly
 			// would mean a restore that says it succeeded while omitting part of
 			// the archive. Naming what was found is more useful than either.
-			return fmt.Errorf("archive %s: refusing member %q of unsupported type %q",
+			return false, fmt.Errorf("archive %s: refusing member %q of unsupported type %q",
 				archivePath, hdr.Name, string(hdr.Typeflag))
 		}
+	}
+
+	// The tar ends before the gzip does, and what is left holds the checksum
+	// of everything read above. Without reading on to it, a file damaged on
+	// disk unpacks into different bytes and no error. Bytes after the end of
+	// the gzip stream are padding some tools add, and are let be.
+	if _, err := io.Copy(io.Discard, gz); err != nil && !errors.Is(err, gzip.ErrHeader) {
+		return false, fmt.Errorf("read archive %s: %w", archivePath, err)
 	}
 
 	// Deepest first, so a directory made read-only cannot block the one inside it.
 	for i := len(dirs) - 1; i >= 0; i-- {
 		if err := os.Chmod(dirs[i].path, dirs[i].mode); err != nil {
-			return fmt.Errorf("set mode on %s: %w", dirs[i].path, err)
+			return false, fmt.Errorf("set mode on %s: %w", dirs[i].path, err)
 		}
 		if err := applyMetadata(dirs[i].path, dirs[i].modTime, dirs[i].uid, dirs[i].gid, restoreOwner); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return hasRoot, nil
+}
+
+// stoppableReader fails with the context's error once it is done, so a long
+// unpack ends at the next read rather than at the end of the archive.
+type stoppableReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (s *stoppableReader) Read(p []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.r.Read(p)
 }
 
 // applyMetadata restores the modification time, and the ownership when there is

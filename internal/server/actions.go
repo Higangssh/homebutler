@@ -75,9 +75,11 @@ func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 	// No AllowBind, for the same reason the MCP tool has none: nothing in a
 	// browser can name a host path it is permitted to write to, so a bind
-	// mount the archive declares is refused and reported.
+	// mount the archive declares is refused and reported, unless it is the
+	// data folder of an app homebutler installed here.
 	result, err := backup.Restore(bodyString(r, "archive"), backup.RestoreOptions{
 		Service: bodyString(r, "service"),
+		AppData: install.DataMounts(),
 	})
 	if err != nil {
 		backupFailed(w, err)

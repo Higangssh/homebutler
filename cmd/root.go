@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/remote"
 	"github.com/Higangssh/homebutler/internal/system"
@@ -292,5 +293,9 @@ func Execute(version, buildDate string) error {
 	// So a remote command that fails for being older than this one can say
 	// which two versions are involved.
 	remote.LocalVersion = version
-	return formatCommandError(rootCmd.Execute())
+	err := rootCmd.Execute()
+	// The dashboard stops waiting for its requests after a few seconds, and a
+	// restore among them may be starting containers again.
+	backup.WaitIdle()
+	return formatCommandError(err)
 }

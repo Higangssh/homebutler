@@ -182,5 +182,9 @@ func (s *Server) demoBackupRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "archive not found: "+bodyString(r, "archive"))
 		return
 	}
-	writeJSON(w, backup.RestoreResult{Archive: archive.Path, Services: demoBackupServices, Volumes: 7})
+	result := backup.RestoreResult{Archive: archive.Path, Services: demoBackupServices, Volumes: 7, Status: backup.RestoreComplete}
+	for _, svc := range demoBackupServices {
+		result.Restored = append(result.Restored, backup.RestoredMount{Service: svc, Type: "volume", Target: svc + "_data"})
+	}
+	writeJSON(w, result)
 }

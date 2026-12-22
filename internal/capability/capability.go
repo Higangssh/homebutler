@@ -929,7 +929,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Method: "POST", Path: "/api/backup/restore", Protection: ProtectionTokenAndName, Target: "backup_list"},
 		Tool: Definition{
 			Name:        "backup_restore",
-			Description: "Restore Docker volumes from a backup archive, overwriting the data the app is running on. Destructive: confirm intent before calling. Bind mounts declared by the archive are always refused here, because an agent has no way to name a host path it may write to",
+			Description: "Restore Docker volumes from a backup archive, replacing the data the app is running on. Containers using that data are stopped and started again, and what was replaced is kept where the result says. Destructive: confirm intent before calling. Read status before reporting success: complete, partial or none. A bind mount the archive declares is refused here, because an agent has no way to name a host path it may write to, unless it is the data folder of an app homebutler installed on that machine",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{

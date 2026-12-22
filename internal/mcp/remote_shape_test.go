@@ -74,11 +74,14 @@ var remoteRecordings = map[string][]remoteRecording{
 		{release: "1.7.0", args: map[string]any{"container": "web"}, out: "Removed \"web\" from watch list.\n"},
 		{args: map[string]any{"container": "web"}, out: `{"container":"web","removed":true}`},
 	},
-	"notify_test":    {{out: `[{"channel":"telegram","sent":true}]`}},
-	"backup_create":  {{out: `{"archive":"/b/backup.tar.gz","services":["web"],"size":"1.0 MB","volumes":1}`}},
-	"backup_list":    {{release: "1.5.0", out: `[]`}},
-	"backup_drill":   {{args: map[string]any{"app": "web"}, out: `{"app":"web","archive":"/b/backup.tar.gz","passed":true}`}},
-	"backup_restore": {{args: map[string]any{"archive": "/b/backup.tar.gz"}, out: `{"archive":"/b/backup.tar.gz","services":["web"],"volumes":1}`}},
+	"notify_test":   {{out: `[{"channel":"telegram","sent":true}]`}},
+	"backup_create": {{out: `{"archive":"/b/backup.tar.gz","services":["web"],"size":"1.0 MB","volumes":1}`}},
+	"backup_list":   {{release: "1.5.0", out: `[]`}},
+	"backup_drill":  {{args: map[string]any{"app": "web"}, out: `{"app":"web","archive":"/b/backup.tar.gz","passed":true}`}},
+	"backup_restore": {
+		{release: "1.14.1", args: map[string]any{"archive": "/b/backup.tar.gz"}, out: `{"archive":"/b/backup.tar.gz","services":["web"],"volumes":1}`},
+		{args: map[string]any{"archive": "/b/backup.tar.gz"}, out: `{"archive":"/b/backup.tar.gz","services":["web"],"volumes":1,"status":"complete","restored":[{"service":"web","type":"volume","target":"web_data"}],"kept":[{"target":"web_data","volume":"web_data.before-restore-20261222-030000-ab12"}],"stopped":["web-1"],"started":["web-1"]}`},
+	},
 }
 
 // answerType is the type a tool's local answer has, as ToolOutputs records it.

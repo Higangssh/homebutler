@@ -264,7 +264,10 @@ func (s *Server) executeDemoTool(name string, args map[string]any) (any, error) 
 		if !ok {
 			return nil, fmt.Errorf("missing required parameter: archive")
 		}
-		return map[string]any{"archive": archive, "services": []string{"demo"}, "volumes": 1}, nil
+		return backup.RestoreResult{
+			Archive: archive, Services: []string{"demo"}, Volumes: 1, Status: backup.RestoreComplete,
+			Restored: []backup.RestoredMount{{Service: "demo", Type: "volume", Target: "demo_data"}},
+		}, nil
 	case "proxmox_script_list":
 		// Static catalog compiled into the binary; demo mode answers it
 		// truthfully rather than inventing scripts that would drift from it.
