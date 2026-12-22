@@ -241,6 +241,33 @@ func TestARuleDoesNotRestartWhatABackupIsAboutToPause(t *testing.T) {
 	}
 }
 
+// A container can die while it is paused. The rule trips on every check then, and
+// has to say why it does nothing about it.
+func TestARuleSaysWhyItDoesNotRestartWhatDiedInABackup(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	restarts := dockerWith(t, map[string]string{"app": "exited", "web": "running"})
+	sharedHold(t, "backup", "app,web")
+	rule := Rule{Name: "heal", Metric: "container", Watch: []string{"app", "web"}, Action: "restart"}
+	out := evaluateOnce(rule)
+	if !strings.Contains(out, `Not acted on: a homebutler backup is at work on "app"`) || strings.Contains(out, `"web"`) || restarts() != "" {
+		t.Errorf("during a backup: restarted %q and said\n%s", restarts(), out)
+	}
+	sharedHold(t, "", "")
+	if out := evaluateOnce(rule); restarts() != "app web" || strings.Contains(out, "Not acted on") {
+		t.Errorf("after it: restarted %q and said\n%s", restarts(), out)
+	}
+
+	// Paused between the list and the restart, by somebody else.
+	restarts = dockerWith(t, map[string]string{"app": "exited"})
+	if err := os.WriteFile(filepath.Join(fakeDockerDir(), "next"), []byte("id\tapp\timage\tstatus\tpaused\t\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule.Watch = []string{"app"}
+	if out := evaluateOnce(rule); !strings.Contains(out, "docker unpause app") || restarts() != "" {
+		t.Errorf("paused just now: restarted %q and said\n%s", restarts(), out)
+	}
+}
+
 func TestWatchStartLeavesAJobOfAnotherUserAlone(t *testing.T) {
 	useRunner(t, &fakeRunner{})
 	check := func(prev *prevState, state string) string {
