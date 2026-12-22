@@ -26,6 +26,9 @@ var (
 // whether its drill is running, and none runs for a day.
 const oldDrillTempAge = 24 * time.Hour
 
+// effectiveUser is who this process is. A test replaces it.
+var effectiveUser = os.Geteuid
+
 // drillTemps keeps a folder from being looked at between its making and its lock.
 var drillTemps sync.Mutex
 
@@ -118,7 +121,7 @@ func isLeftoverTemp(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	if uid, ok := ownerOf(info); ok && uid != os.Geteuid() {
+	if uid, ok := ownerOf(info); ok && uid != effectiveUser() {
 		return false
 	}
 	if id == nil {

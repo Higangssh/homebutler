@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -119,5 +120,29 @@ func TestADrillRemovesWhatEarlierOnesLeftInTheTemporaryFolder(t *testing.T) {
 		if err := remove(); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// The temporary folder is everybody's, and root may remove anything in it.
+func TestADrillLeavesTheTemporaryFoldersOfOtherUsers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a file has no uid there")
+	}
+	dir := filepath.Join(t.TempDir(), "homebutler-drill-mounts-3226129951")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	when := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(dir, when, when); err != nil {
+		t.Fatal(err)
+	}
+	if !isLeftoverTemp(dir) {
+		t.Fatal("not taken for a leftover of this user")
+	}
+	saved := effectiveUser
+	effectiveUser = func() int { return os.Geteuid() + 1 }
+	t.Cleanup(func() { effectiveUser = saved })
+	if isLeftoverTemp(dir) {
+		t.Error("taken for a leftover, and it is another user's")
 	}
 }
