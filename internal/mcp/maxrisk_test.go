@@ -51,7 +51,10 @@ func expectedNames(keep func(capability.Capability) bool) []string {
 func TestEachCeilingListsWhatTheRegistrySays(t *testing.T) {
 	cases := map[capability.Risk]func(capability.Capability) bool{
 		capability.RiskDestructive: func(capability.Capability) bool { return true },
-		capability.RiskWrite:       func(c capability.Capability) bool { return c.Risk != capability.RiskDestructive },
+		capability.RiskWrite: func(c capability.Capability) bool {
+			_, forced := readModeTools[c.Tool.Name]
+			return c.Risk != capability.RiskDestructive || forced
+		},
 		capability.RiskRead: func(c capability.Capability) bool {
 			_, forced := readModeTools[c.Tool.Name]
 			return c.Risk == capability.RiskRead || forced

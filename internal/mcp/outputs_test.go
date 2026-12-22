@@ -59,6 +59,7 @@ var demoArgs = map[string]map[string]any{
 	"install_status":         {"app": "uptime-kuma"},
 	"install_uninstall":      {"app": "uptime-kuma"},
 	"install_purge":          {"app": "uptime-kuma"},
+	"install_update":         {"app": "uptime-kuma"},
 	"proxmox_node":           {"node": "pve"},
 	"proxmox_tasks":          {"node": "pve"},
 	"proxmox_task_status":    {"endpoint": "pve", "node": "pve", "upid": "UPID:pve:0"},
@@ -259,7 +260,7 @@ func requiredKeys(t reflect.Type) []string {
 			out = append(out, requiredKeys(f.Type)...)
 			continue
 		}
-		if name == "-" || strings.Contains(opts, "omitempty") {
+		if name == "-" || strings.Contains(opts, "omitempty") || strings.Contains(opts, "omitzero") {
 			continue
 		}
 		if name == "" {

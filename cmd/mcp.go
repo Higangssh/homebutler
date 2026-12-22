@@ -32,7 +32,7 @@ func newMCPCmd() *cobra.Command {
 
 	cmd.Flags().BoolVar(&demo, "demo", false, "Run with realistic demo data")
 	cmd.Flags().StringVar(&maxRisk, "max-risk", string(capability.RiskDestructive),
-		"Highest tool risk to offer: read, write or destructive. With read, an agent can look but this server changes nothing; report runs without saving a snapshot")
+		"Highest tool risk to offer: read, write or destructive. With read, an agent can look but this server changes nothing; report runs without saving a snapshot, and install_update only as a dry run")
 
 	return cmd
 }

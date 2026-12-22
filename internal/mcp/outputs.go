@@ -14,6 +14,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"github.com/Higangssh/homebutler/internal/report"
 	"github.com/Higangssh/homebutler/internal/system"
+	"github.com/Higangssh/homebutler/internal/update"
 	"github.com/Higangssh/homebutler/internal/wake"
 	"github.com/Higangssh/homebutler/internal/watch"
 )
@@ -75,6 +76,7 @@ var ToolOutputs = map[string]any{
 	"install_status":    InstallStatusResult{},
 	"install_uninstall": InstallResult{},
 	"install_purge":     InstallResult{},
+	"install_update":    update.Result{},
 
 	"config_validate":  ConfigValidateResult{},
 	"inventory_export": InventoryExportResult{},
