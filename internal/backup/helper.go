@@ -95,8 +95,8 @@ func newJob(ctx context.Context, what, folder string) *job {
 	return &job{ctx: ctx, what: what, folder: folder, id: strconv.Itoa(os.Getpid()) + "-" + randomHex(4), end: func() {}}
 }
 
-// startJob begins a restore, which a signal stops. The caller holds the folder's lock
-// and calls end when everything has been put back or finished.
+// startJob begins a restore, which a signal stops. The caller holds the lock of
+// the folder and calls end when everything has been put back or finished.
 func startJob(what, folder string) *job {
 	release := KeepAlive()
 	ctx, cancel := context.WithCancel(context.Background())
