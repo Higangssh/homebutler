@@ -64,8 +64,23 @@ func TestSeveralActionsInARow(t *testing.T) {
 		"two restores": {[]act{
 			{"stop", -60, none, 10, 11, false}, restart(-60, 12),
 			{"stop", 12.9, none, 20, 21, false}, restart(12.9, 22)}, 22.9, true},
-		"uninstall and install":         {[]act{{"uninstall", -60, none, 10, 11, false}, {"install", none, none, 20, 21, false}}, 20.9, true},
-		"stop, uninstall and install":   {[]act{{"stop", -60, none, 10, 11, false}, {"uninstall", none, -60, 12, 13, false}, {"install", none, none, 20, 21, false}}, 20.9, true},
+		"uninstall and install":       {[]act{{"uninstall", -60, none, 10, 11, false}, {"install", none, none, 20, 21, false}}, 20.9, true},
+		"stop, uninstall and install": {[]act{{"stop", -60, none, 10, 11, false}, {"uninstall", none, -60, 12, 13, false}, {"install", none, none, 20, 21, false}}, 20.9, true},
+		"two reinstalls": {[]act{
+			{"uninstall", -60, none, 10, 11, false}, {"install", none, none, 20, 21, false},
+			{"uninstall", 20.9, none, 30, 31, false}, {"install", none, none, 40, 41, false}}, 40.9, true},
+		"a crash between two reinstalls": {[]act{
+			{"uninstall", -60, none, 10, 11, false}, {"install", none, none, 20, 21, false},
+			{"uninstall", none, 20.9, 40, 41, false}, {"install", none, none, 50, 51, false}}, 50.9, false},
+		"and the second uninstall failed": {[]act{
+			{"uninstall", -60, none, 10, 11, false}, {"install", none, none, 20, 21, false},
+			{"uninstall", none, 20.9, 40, 41, true}, {"install", none, none, 50, 51, false}}, 50.9, false},
+		"a crash of one made by hand": {[]act{
+			{"uninstall", -60, none, 10, 11, false},
+			{"uninstall", none, 20.9, 40, 41, true}, {"install", none, none, 50, 51, false}}, 50.9, false},
+		"an install that failed first": {[]act{
+			{"uninstall", -60, none, 10, 11, false}, {"install", none, none, 20, 21, true},
+			{"install", none, none, 30, 31, false}}, 30.9, true},
 		"an install after a crash":      {[]act{{"install", none, -60, 20, 21, false}}, 20.9, false},
 		"uninstall, by hand, a restart": {[]act{{"uninstall", -60, none, 10, 11, false}, {"restart", none, none, 20, 21, false}}, 20.9, false},
 	} {

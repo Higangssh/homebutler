@@ -38,8 +38,9 @@ func (r record) startsAgain() bool {
 }
 
 // leadsTo reports whether next found the container as r left it, with no other
-// run in between. Both have succeeded, and next is the later one.
-func (r record) leadsTo(next record) bool {
+// run in between. Both have succeeded, next is the later one, and between are
+// the records of the time from one to the other.
+func (r record) leadsTo(next record, between []record) bool {
 	if r.Failed || next.Failed {
 		return false
 	}
@@ -52,7 +53,13 @@ func (r record) leadsTo(next record) bool {
 		last := next.last()
 		return !last.IsZero() && sameRun(last, r.last())
 	}
-	// The container was removed, and next made another.
+	// The container was removed, and next made another. No run tells the two
+	// belong together, so there must have been no container in between.
+	for _, b := range between {
+		if !b.last().IsZero() || b.startsAgain() && !b.Failed {
+			return false
+		}
+	}
 	return next.last().IsZero() && next.startsAgain() && next.Action != "restart"
 }
 
@@ -132,8 +139,8 @@ func Acting(since time.Time) map[string]bool {
 			}
 			ours := !r.Run.IsZero()
 			r.Failed = false // how it ended does not matter to how it began
-			for _, before := range rs[:i] {
-				ours = ours || !before.startsAgain() && before.leadsTo(r)
+			for j, before := range rs[:i] {
+				ours = ours || !before.startsAgain() && before.leadsTo(r, rs[j+1:i])
 			}
 			out[name] = out[name] || ours
 		}

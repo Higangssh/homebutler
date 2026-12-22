@@ -295,7 +295,7 @@ func Started(container string, prevRun, at time.Time) (string, bool) {
 	for i, r := range rs {
 		reached[i] = !r.Failed && !r.Run.IsZero() && sameRun(r.Run, prevRun)
 		for j := 0; j < i && !reached[i]; j++ {
-			reached[i] = reached[j] && rs[j].leadsTo(r)
+			reached[i] = reached[j] && rs[j].leadsTo(r, rs[j+1:i])
 		}
 		if reached[i] && r.startsAgain() && r.covers(at) {
 			return r.Action, true
