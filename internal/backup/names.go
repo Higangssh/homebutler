@@ -5,9 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-
-	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // Names of what a restore leaves on disk. The staging name is hidden and
@@ -40,11 +37,15 @@ var (
 	jobID       = regexp.MustCompile(`^` + idPattern + `$`)
 	keptStamp   = regexp.MustCompile(`^` + keptPattern + `$`)
 	tempName    = regexp.MustCompile(`^` + regexp.QuoteMeta(tempPrefix) + `(` + idPattern + `)-\d+$`)
+	lockName    = regexp.MustCompile(`^` + regexp.QuoteMeta(tempPrefix) + `(` + idPattern + `)\.lock$`)
 	stagingIn   = regexp.MustCompile(regexp.QuoteMeta(stagePrefix) + idPattern)
+	// helperName is the name job.helper gives a container.
+	helperName = regexp.MustCompile(`^homebutler-(backup|restore|drill)-` + idPattern + `-\d+$`)
 )
 
 // ourFolder reports whether a restore gives this name to a folder inside a
-// mount: its staging, or the old data of a mount it could not rename.
+// mount: its staging, or the old data of a mount it could not rename. A file or
+// a link of such a name is the app's, and whoever asks looks at that first.
 func ourFolder(name string) bool {
 	return stagingName.MatchString(name) || insideName.MatchString(name)
 }
@@ -59,26 +60,14 @@ var (
 	}()
 	stagingFunc = `
 staging() {
+  if [ ! -d "$1" ] || [ -L "$1" ]; then return 1; fi
   case $1 in ` + stagingGlob + `) ;; *) return 1 ;; esac
   id=${1#` + stagePrefix + `}
   case ${id%-*} in *[!0-9]*) return 1 ;; esac
 }
 `
-	// notInside is for find, and noInside for tar.
-	notInside = func() string {
-		var b strings.Builder
-		for _, g := range insideGlobs {
-			b.WriteString(" ! -name '" + g + "'")
-		}
-		return b.String()
-	}()
-	noInside = func() string {
-		var b strings.Builder
-		for _, g := range insideGlobs {
-			b.WriteString(" --exclude './" + g + "'")
-		}
-		return b.String()
-	}()
+	// notInside is the same for find.
+	notInside = ` ! \( -type d \( -name '` + strings.Join(insideGlobs, `' -o -name '`) + `' \) \)`
 )
 
 // ourNames picks from what a script printed the names it may have: one a line,
@@ -88,20 +77,9 @@ func ourNames(out string) []string {
 	return slices.DeleteFunc(strings.Split(out, "\n"), func(name string) bool { return !ourFolder(name) })
 }
 
-// restoring has the ids of the restores that run in this process.
-var restoring sync.Map
-
 // restoreRuns reports whether the restore that gave a staging folder its name is
-// still running. ownerRuns answers for a process number alone, which is enough
-// to leave something be. This is asked before a job is refused, and a number
-// that has gone to another program since would refuse it for good.
+// still running; see holdRestore.
 func restoreRuns(staging string) bool {
 	m := stagingName.FindStringSubmatch(filepath.Base(staging))
-	if m == nil {
-		return false
-	}
-	if _, here := restoring.Load(m[1]); here {
-		return true
-	}
-	return ownerRuns(m[1]) && util.SameProgram(pidOf(m[1]))
+	return m != nil && restoreHeld(m[1])
 }

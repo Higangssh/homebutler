@@ -218,6 +218,22 @@ func (b *bindTarget) prepare(j *job) error {
 		}
 	}
 	b.earlierKept = b.keptBefore()
+	return b.otherRestore()
+}
+
+// otherRestore refuses a target another restore is at work on. This one has made
+// its own staging by now, so of two that start together at least one sees the
+// other.
+func (b *bindTarget) otherRestore() error {
+	for folder, prefix := range map[string]string{filepath.Dir(b.path): "." + filepath.Base(b.path), b.path: ""} {
+		entries, _ := os.ReadDir(folder)
+		for _, e := range entries {
+			at := filepath.Join(folder, e.Name())
+			if name, ok := strings.CutPrefix(e.Name(), prefix); ok && at != b.stageDir && restoreRuns(name) {
+				return otherRestore(at)
+			}
+		}
+	}
 	return nil
 }
 
@@ -450,8 +466,8 @@ func (b *bindTarget) keep(*job) error {
 			if info, err := os.Lstat(from); err == nil && info.IsDir() && insideName.MatchString(filepath.Base(from)) {
 				// A name the app has written again since stays in from,
 				// which is reported as kept by an earlier restore.
-				taken := func(name string) bool {
-					_, err := os.Lstat(filepath.Join(b.path, name))
+				taken := func(e os.DirEntry) bool {
+					_, err := os.Lstat(filepath.Join(b.path, e.Name()))
 					return err == nil
 				}
 				if err := moveEntries(from, b.path, taken); err != nil {
@@ -495,11 +511,14 @@ func (b *bindTarget) swap(j *job) error {
 		return fmt.Errorf("%s was replaced while the restore ran", b.path)
 	}
 	if b.existed {
-		kept, err := unusedName(b.path + keptInfix + stamp)
+		kept, err := unusedName(b.path+keptInfix+stamp, b.file)
 		if err != nil {
-			return err
+			return b.asRoot("cannot move "+b.path+" aside", err)
 		}
 		if err := os.Rename(b.path, kept); err != nil {
+			if b.file {
+				_ = os.Remove(kept) // the empty one from unusedName
+			}
 			return b.asRoot("cannot move "+b.path+" aside", err)
 		}
 		b.keptPath, b.keptDone = kept, true
@@ -513,7 +532,7 @@ func (b *bindTarget) swap(j *job) error {
 
 // swapInside swaps the contents of a folder that cannot be renamed.
 func (b *bindTarget) swapInside(stamp string) error {
-	kept, err := unusedName(filepath.Join(b.path, insidePrefix+stamp))
+	kept, err := unusedName(filepath.Join(b.path, insidePrefix+stamp), false)
 	if err != nil {
 		return err
 	}
@@ -542,13 +561,13 @@ func (b *bindTarget) swapInside(stamp string) error {
 }
 
 // staysInside are the entries of an in-place target that are not its data.
-func (b *bindTarget) staysInside(name string) bool {
-	return ourFolder(name) || b.skipsLostFound(name)
+func (b *bindTarget) staysInside(e os.DirEntry) bool {
+	return e.IsDir() && ourFolder(e.Name()) || b.skipsLostFound(e)
 }
 
 // skipsLostFound leaves the folder fsck uses at the top of a disk alone.
-func (b *bindTarget) skipsLostFound(name string) bool {
-	return b.mountPoint && name == "lost+found"
+func (b *bindTarget) skipsLostFound(e os.DirEntry) bool {
+	return b.mountPoint && e.Name() == "lost+found"
 }
 
 func (b *bindTarget) undo(*job) error {
@@ -645,14 +664,24 @@ func (b *bindTarget) kept() []keptCopy {
 }
 
 // unusedName is base, or base with a number, whichever is free. rename would
-// replace an empty folder of that name without a word.
-func unusedName(base string) (string, error) {
+// replace an empty folder of that name without a word, and a file whatever is in
+// it. A restore that this one cannot see could take the name meanwhile, so for a
+// file it is taken here, with an empty one for the rename to replace.
+func unusedName(base string, file bool) (string, error) {
 	for i := 1; i < 100; i++ {
 		name := base
 		if i > 1 {
 			name = fmt.Sprintf("%s-%d", base, i)
 		}
-		if _, err := os.Lstat(name); os.IsNotExist(err) {
+		if file {
+			f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err == nil {
+				return name, f.Close()
+			}
+			if !os.IsExist(err) {
+				return "", err
+			}
+		} else if _, err := os.Lstat(name); os.IsNotExist(err) {
 			return name, nil
 		}
 	}
@@ -661,13 +690,13 @@ func unusedName(base string) (string, error) {
 
 // moveEntries renames everything in from into to, except what skip names. An
 // entry whose name is taken there stays, and is an error.
-func moveEntries(from, to string, skip func(name string) bool) error {
+func moveEntries(from, to string, skip func(os.DirEntry) bool) error {
 	entries, err := os.ReadDir(from)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if skip != nil && skip(e.Name()) {
+		if skip != nil && skip(e) {
 			continue
 		}
 		src, dst := filepath.Join(from, e.Name()), filepath.Join(to, e.Name())

@@ -68,6 +68,9 @@ type mountCopy struct {
 	// ours are the folders at the top of the mount that a restore put there,
 	// and the archive does not hold.
 	ours []string
+	// half is set when the restore that left its staging there had begun to
+	// swap.
+	half bool
 }
 
 // planCopies lists each distinct mount once, in the order it is met. Two
@@ -187,6 +190,20 @@ func whyOurs(name string) string {
 	return "it is the data an earlier restore replaced; delete it when the app works"
 }
 
+// halfReplaced warns of the mounts a restore was cut off in the middle of
+// swapping. cutOffWarnings knows more, and only of a restore from the folder that
+// is being backed up into.
+func halfReplaced(copies map[string]*mountCopy) []string {
+	var out []string
+	for _, mc := range copies {
+		if mc.half {
+			out = append(out, fmt.Sprintf("a restore was cut off while it was replacing %s, so this backup may hold some of the old data and some of the restored. Run that restore again, then back up again", mountTarget(mc.mount)))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // ourFolders lists the folders at the top of dir that a restore put there.
 func ourFolders(dir string) []string {
 	entries, _ := os.ReadDir(dir)
@@ -225,6 +242,7 @@ for d in ` + stagingGlob + " " + strings.Join(insideGlobs, " ") + `; do
   if [ ! -d "$d" ] || [ -L "$d" ]; then continue; fi
   case $d in ` + stagePrefix + `*)
     staging "$d" || continue
+    if [ -d "$d/old" ]; then echo half; fi
     case $dead in *" $d "*) ;; *) asks=asks ;; esac ;;
   esac
   echo "$d"
@@ -248,14 +266,15 @@ func copyVolume(j *job, mc *mountCopy, payload string) error {
 			args:   args,
 		})
 		names := ourNames(out)
-		if slices.ContainsFunc(names, restoreRuns) {
-			return errRestoring
+		if i := slices.IndexFunc(names, restoreRuns); i >= 0 {
+			return fmt.Errorf("%w (it works in %s)", errRestoring, names[i])
 		}
 		if err != nil {
 			return fmt.Errorf("failed to backup volume %s: %w", mc.mount.Name, meanwhile(err))
 		}
 		if !strings.HasSuffix(out, "asks") {
 			mc.ours = names
+			mc.half = slices.Contains(strings.Split(out, "\n"), "half")
 			return nil
 		}
 		if len(args) > 1 {
@@ -294,8 +313,13 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 	case mode.IsDir():
 		args := []string{"czf", payload}
 		mc.ours = ourFolders(source)
-		if slices.ContainsFunc(mc.ours, restoreRuns) {
-			return errRestoring
+		for _, name := range mc.ours {
+			if restoreRuns(name) {
+				return fmt.Errorf("%w (it works in %s)", errRestoring, filepath.Join(source, name))
+			}
+			if _, err := os.Lstat(filepath.Join(source, name, "kept")); err == nil && stagingName.MatchString(name) {
+				mc.half = true
+			}
 		}
 		if len(mc.ours) > 0 {
 			top := topOfTar(ctx)

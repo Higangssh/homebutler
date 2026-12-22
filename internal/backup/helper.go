@@ -95,7 +95,7 @@ func newJob(ctx context.Context, what, folder string) *job {
 	return &job{ctx: ctx, what: what, folder: folder, id: strconv.Itoa(os.Getpid()) + "-" + randomHex(4), end: func() {}}
 }
 
-// startJob begins a job that a signal stops. The caller holds the folder's lock
+// startJob begins a restore, which a signal stops. The caller holds the folder's lock
 // and calls end when everything has been put back or finished.
 func startJob(what, folder string) *job {
 	release := KeepAlive()
@@ -130,11 +130,9 @@ func startJob(what, folder string) *job {
 	}()
 
 	j := newJob(ctx, what, folder)
-	if what == "restore" {
-		restoring.Store(j.id, true)
-	}
+	letGo := holdRestore(j.id)
 	j.end = sync.OnceFunc(func() {
-		restoring.Delete(j.id)
+		letGo()
 		close(done)
 		signal.Stop(ch)
 		signal.Stop(pipe)
@@ -153,11 +151,12 @@ func randomHex(n int) string {
 }
 
 // ownerRuns reports whether the process that made something named with a job's
-// id may still be using it. An id carries its pid. This process is not
-// counted: a job looks for leftovers before it creates anything itself.
+// id may still be using it. An id carries its pid. That of this process counts
+// only for a restore that is running: a job looks for leftovers before it creates
+// anything itself.
 func ownerRuns(id string) bool {
 	n := pidOf(id)
-	return n != os.Getpid() && util.ProcessAlive(n)
+	return restoreHeld(id) || (n != os.Getpid() && util.ProcessAlive(n))
 }
 
 // pidOf is the process number in a job's id, or 0.

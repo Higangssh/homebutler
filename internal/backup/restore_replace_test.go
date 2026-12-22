@@ -26,6 +26,7 @@ import (
 // not the developer's own.
 func init() {
 	execDocker = noDocker
+	restoreLocks = os.TempDir()
 	deliberate.Dir = func() (string, error) {
 		return filepath.Join(os.TempDir(), "homebutler-test-deliberate"), nil
 	}
@@ -524,7 +525,9 @@ func TestAContainerThatCannotBeStoppedStopsTheRestore(t *testing.T) {
 		"swarm service": func(c *fakeContainer, _ *fakeDocker) {
 			c.labels = map[string]string{"com.docker.swarm.service.name": "x"}
 		},
-		"another homebutler restore": func(c *fakeContainer, _ *fakeDocker) { c.labels = map[string]string{helperLabel: "restore"} },
+		"another homebutler restore": func(c *fakeContainer, _ *fakeDocker) {
+			c.name, c.labels = "homebutler-restore-77-0000000a-2", map[string]string{helperLabel: "restore"}
+		},
 		"permission to stop": func(_ *fakeContainer, d *fakeDocker) {
 			d.on["stop"] = func(args []string) error {
 				if args[1] == "c2" {

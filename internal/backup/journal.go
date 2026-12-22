@@ -117,15 +117,20 @@ func writeJournal(folder string, n journal) {
 	if err != nil {
 		return
 	}
-	// Made anew, and never opened when it is there already: with sudo, a link
-	// the folder's owner put in its place would be written through.
+	_ = writeAnew(path, data)
+}
+
+// writeAnew writes a file in the backup folder without ever opening one that is
+// there already: with sudo, a link the folder's owner put in its place would be
+// written through.
+func writeAnew(path string, data []byte) error {
 	tmp := path + ".tmp"
 	_ = os.Remove(tmp)
-	// Readable by others: a restore run with sudo writes it, and the doctor
-	// that has to find it runs as the user whose folder this is.
+	// Readable by others: a job run with sudo writes it, and the doctor that has
+	// to find it runs as the user whose folder this is.
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
-		return
+		return err
 	}
 	_, err = f.Write(data)
 	if err = errors.Join(err, f.Close()); err == nil {
@@ -134,6 +139,7 @@ func writeJournal(folder string, n journal) {
 	if err != nil {
 		_ = os.Remove(tmp)
 	}
+	return err
 }
 
 // noteStopped adds containers to this restore's entry in the note. An earlier
@@ -242,7 +248,7 @@ func cutOffWarnings(folder string, containers []container) []string {
 }
 
 func folderHeld(folder string) bool {
-	f, err := os.Open(filepath.Join(folder, lockFileName))
+	f, err := openPlain(filepath.Join(folder, lockFileName), os.O_RDONLY, 0)
 	if err != nil {
 		return false
 	}

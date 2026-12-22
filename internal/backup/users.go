@@ -91,7 +91,10 @@ func (j *job) inspectContainers(ids []string) ([]dataUser, error) {
 			status:     s.State.Status,
 			autoRemove: s.HostConfig.AutoRemove,
 			swarm:      s.Config.Labels["com.docker.swarm.service.name"] != "",
-			helper:     s.Config.Labels[helperLabel],
+		}
+		// The label alone could be an image's.
+		if m := helperName.FindStringSubmatch(u.Name); m != nil && s.Config.Labels[helperLabel] == m[1] {
+			u.helper = m[1]
 		}
 		u.run, _ = time.Parse(time.RFC3339Nano, s.State.StartedAt)
 		// As docker.Stop records it: only a run that is going has a start

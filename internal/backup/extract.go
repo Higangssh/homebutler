@@ -50,7 +50,7 @@ type extractOptions struct {
 	// dirMade is called for each directory the archive names, as it is made
 	// and before anything is put in it.
 	dirMade func(rel, path string)
-	// leaveOut is asked about each name at the top of the archive. What it
+	// leaveOut is asked about each folder at the top of the archive. What it
 	// answers true for is not unpacked, nor anything in it.
 	leaveOut func(top string) bool
 	// lostOwner is called with an owner the archive records and this user
@@ -148,8 +148,8 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 		}
 
 		if opts.leaveOut != nil {
-			top, _, _ := strings.Cut(strings.TrimPrefix(target, destReal+string(filepath.Separator)), string(filepath.Separator))
-			if opts.leaveOut(top) {
+			top, _, folder := strings.Cut(strings.TrimPrefix(target, destReal+string(filepath.Separator)), string(filepath.Separator))
+			if (folder || hdr.Typeflag == tar.TypeDir) && opts.leaveOut(top) {
 				continue
 			}
 		}

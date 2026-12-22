@@ -165,6 +165,7 @@ func TestVolumeSwapScripts(t *testing.T) {
 		target = tree(t, filepath.Join(t.TempDir(), "target"), map[string]string{
 			"db": "new", "db-wal": "new", ".hidden": "new", "dir/f": "new", "-dash": "new",
 			insidePrefix + "plan/todo":              "new", // the app's, for all its name
+			insidePrefix + "20250101-000000":        "new", // and so is a file
 			".homebutler-restore-1-0000000a/new/db": "old", ".homebutler-restore-1-0000000a/new/.conf": "old", ".homebutler-restore-1-0000000a/new/sub/x": "old",
 		})
 		if err := os.Chmod(filepath.Join(target, ".homebutler-restore-1-0000000a", "new"), 0o711); err != nil {
@@ -179,7 +180,7 @@ func TestVolumeSwapScripts(t *testing.T) {
 			return err
 		}
 	}
-	const before = "-dash=new .hidden=new " + insidePrefix + "plan/todo=new db=new db-wal=new dir/f=new"
+	const before = "-dash=new .hidden=new " + insidePrefix + "20250101-000000=new " + insidePrefix + "plan/todo=new db=new db-wal=new dir/f=new"
 	visible := func(t *testing.T, target string) string {
 		var out []string
 		entries, err := os.ReadDir(target)
@@ -348,13 +349,26 @@ func TestVolumeStageAndKeepScripts(t *testing.T) {
 			// A swap that was cut off in its first half, and one after it.
 			stagePrefix + "7-0000000a/old/dir/f": "new", stagePrefix + "7-0000000a/old/db": "a copy the app has made anew",
 			stagePrefix + "8-0000000a/old/db": "kept elsewhere", stagePrefix + "8-0000000a/swapping": "",
+			// The app's: a file and a link of such names.
+			insidePrefix + "20250101-000000": "new", "elsewhere/f": "new",
 		})
+		link := stagePrefix + "9-0000000a"
+		if err := os.Symlink("elsewhere", filepath.Join(dir, "target", link)); err != nil {
+			t.Fatal(err)
+		}
 		if out, err := run(t, keepScript, dir, nil, own, keptUnfinished); err != nil || out != "" {
 			t.Fatalf("%v: %s", err, out)
 		}
-		const mine = insidePrefix + "plan/todo=new "
-		wantContents(t, filepath.Join(dir, "kept"), ".hidden=new "+mine+stagePrefix+"notes/readme=new db=new dir/f=new")
-		wantContents(t, filepath.Join(dir, "target"), ".hidden=new "+insidePrefix+"20260101-000000/db=older "+mine+own+"/new/db=old "+stagePrefix+"notes/readme=new db=new dir/f=new")
+		for _, at := range []string{"kept", "target"} {
+			at = filepath.Join(dir, at, link)
+			if to, err := os.Readlink(at); err != nil || to != "elsewhere" {
+				t.Errorf("the app's link is now %q, %v", to, err)
+			}
+			_ = os.Remove(at)
+		}
+		const file, mine, rest = insidePrefix + "20250101-000000=new ", insidePrefix + "plan/todo=new ", stagePrefix + "notes/readme=new db=new dir/f=new elsewhere/f=new"
+		wantContents(t, filepath.Join(dir, "kept"), ".hidden=new "+file+mine+rest)
+		wantContents(t, filepath.Join(dir, "target"), ".hidden=new "+file+insidePrefix+"20260101-000000/db=older "+mine+own+"/new/db=old "+rest)
 	})
 	t.Run("keep of an empty volume", func(t *testing.T) {
 		dir := keepSite(t, map[string]string{own + "/new/db": "old"})

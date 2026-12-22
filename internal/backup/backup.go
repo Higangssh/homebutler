@@ -207,12 +207,21 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 	volDir := filepath.Join(workDir, "volumes")
 	composeDir := filepath.Join(workDir, "compose")
 
-	defer func() {
-		if rmErr := os.RemoveAll(workDir); rmErr != nil {
-			fmt.Fprintf(os.Stderr, "warning: failed to clean up temp dir %s: %v\n", workDir, rmErr)
-		}
-	}()
-	if err := os.MkdirAll(volDir, 0o755); err != nil {
+	// The name can be guessed. A folder or a link that is there already is
+	// somebody else's, and is neither written to nor removed.
+	err = os.MkdirAll(backupDir, 0o755)
+	if err == nil {
+		err = os.Mkdir(workDir, 0o755)
+	}
+	if err == nil {
+		defer func() {
+			if rmErr := os.RemoveAll(workDir); rmErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: failed to clean up temp dir %s: %v\n", workDir, rmErr)
+			}
+		}()
+		err = os.Mkdir(volDir, 0o755)
+	}
+	if err != nil {
 		if util.IsPermissionError(err) {
 			return nil, util.NewHintError("cannot create backup dir "+backupDir, err, backupHint(backupDir, service))
 		}
@@ -290,6 +299,7 @@ func writeBackup(j *job, backupDir, service string, exclude []string, held bool)
 	if err := copyMounts(j, containers, copies, volDir); err != nil {
 		return nil, err
 	}
+	warnings = append(warnings, halfReplaced(copies)...)
 
 	services, volumeCount, missing := describeServices(containers, copies)
 	leftOut = append(leftOut, missing...)

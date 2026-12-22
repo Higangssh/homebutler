@@ -353,12 +353,17 @@ containers, the archive and the whole command, until that restore has run. It
 reads this from `.homebutler-restore.json` in the backup folder, so it does not
 know of a restore from an archive kept elsewhere. If you put things right by hand,
 delete that file. A backup into that folder warns that the data may be half
-replaced.
+replaced, and so does one into any other folder when it finds a volume, or a
+folder that is replaced from the inside, that the restore had begun to swap.
 
 A backup and a restore of the same volume do not mix, whatever folders the
 archives are in. A backup that meets a restore at work fails and says so, and a
-restore does not start on a volume that a backup is reading or another restore is
-replacing.
+restore does not start on a volume that a backup is reading, or on a volume,
+folder or file that another restore is replacing. homebutler knows a running
+restore by a lock file in `/tmp`, `homebutler-restore-<id>.lock`. One that has
+another `/tmp`, in a container or a systemd unit with `PrivateTmp=yes`, is not
+seen that way. Two that overlap then can fail with an error from `tar` or `rm`
+instead, so run one at a time there.
 
 ### What was replaced is kept
 
@@ -526,8 +531,8 @@ homebutler backup --json
 `left_out` is there when something is not in the archive that `--exclude` did not
 ask for: a list of `project`, `service`, `type`, `target` and `reason`.
 `leftover_folders` names work folders an interrupted backup of 1.14.1 or earlier
-left. `warnings` is there when the data itself may not be sound: a restore from
-this folder was cut off and left one of these services stopped.
+left. `warnings` is there when the data itself may not be sound: a restore was cut
+off and left one of these services stopped, or a mount half replaced.
 
 ## ⚠️ Important Notes
 

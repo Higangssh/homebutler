@@ -770,13 +770,20 @@ func (r *restorer) keptSentence() string {
 	return ". The data it replaced is in " + strings.Join(at, ", ")
 }
 
-// sweepTemp removes that folder of a run that was killed. It holds a copy of
-// everything in the archive.
+// sweepTemp removes what a run that was killed left in the temporary folders:
+// a copy of everything in the archive, and its lock file.
 func sweepTemp() {
 	entries, _ := os.ReadDir(os.TempDir())
 	for _, e := range entries {
 		if m := tempName.FindStringSubmatch(e.Name()); m != nil && e.IsDir() && !ownerRuns(m[1]) {
 			_ = removeTree(filepath.Join(os.TempDir(), e.Name()))
+		}
+	}
+	entries, _ = os.ReadDir(restoreLocks)
+	for _, e := range entries {
+		// Not when its process lives: it may be about to lock it.
+		if m := lockName.FindStringSubmatch(e.Name()); m != nil && !util.ProcessAlive(pidOf(m[1])) && !restoreHeld(m[1]) {
+			_ = os.Remove(filepath.Join(restoreLocks, e.Name()))
 		}
 	}
 }

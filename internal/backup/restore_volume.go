@@ -159,8 +159,9 @@ func checkPayload(ctx context.Context, file string, leaveOut func(top string) bo
 		// Only noted. stageScript has tar leave these out, so every member is
 		// held to the rules below.
 		if rest, ok := strings.CutPrefix(hdr.Name, "./"); ok {
-			top, _, _ := strings.Cut(rest, "/")
-			leaveOut(top)
+			if top, _, folder := strings.Cut(rest, "/"); folder || hdr.Typeflag == tar.TypeDir {
+				leaveOut(top)
+			}
 		}
 		if links[name] {
 			// Whether tar replaces the link or writes through it is up to
@@ -205,7 +206,7 @@ shift
 mkdir -m 700 "$own"
 found=
 for d in ` + stagingGlob + `; do
-  if [ ! -d "$d" ] || [ "$d" = "$own" ] || ! staging "$d"; then continue; fi
+  if [ "$d" = "$own" ] || ! staging "$d"; then continue; fi
   case $dead in
   *" $d "*) if [ ! -e "$d/old" ]; then rm -rf -- "$d"; fi ;;
   *) echo "$d"; found=1 ;;
@@ -229,11 +230,15 @@ func (v *volumeTarget) stage(j *job) error {
 		}
 		for _, name := range found {
 			if restoreRuns(name) || slices.Contains(dead, name) {
-				return errors.New("another homebutler restore is replacing the same data; wait for it to finish")
+				return otherRestore(name)
 			}
 		}
 		dead = append(dead, found...)
 	}
+}
+
+func otherRestore(staging string) error {
+	return fmt.Errorf("another homebutler restore is replacing the same data, in %s; wait for it to finish", staging)
 }
 
 // unpack runs stageScript, and returns the staging it stopped at.
@@ -263,8 +268,10 @@ func (v *volumeTarget) unpack(j *job, dead []string) (found []string, err error)
 var keepScript = helperWatchdog + stagingFunc + `(
 set -e -o pipefail
 cd /target
+own=$1
+note=$2
 for d in ` + stagingGlob + `; do
-  if [ ! -d "$d" ] || [ "$d" = "$1" ] || ! staging "$d"; then continue; fi
+  if [ "$d" = "$own" ] || ! staging "$d"; then continue; fi
   if [ -d "$d/old" ] && [ ! -e "$d/swapping" ]; then
     for e in "$d"/old/* "$d"/old/.[!.]* "$d"/old/..?*; do
       n=${e##*/}
@@ -273,12 +280,16 @@ for d in ` + stagingGlob + `; do
   fi
   rm -rf -- "$d"
 done
-if [ -z "$2" ]; then exit 0; fi
-if [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name "$1"` + notInside + ` | head -n 1)" ]; then echo empty; exit 0; fi
-echo "homebutler was copying old data here when it was stopped. The copy is not complete, and the volume it came from was not changed. This volume can be removed." > "/kept/$2"
-tar cf - --exclude "./$1"` + noInside + ` . | tar xf - --numeric-owner -C /kept
+if [ -z "$note" ]; then exit 0; fi
+if [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name "$own"` + notInside + ` | head -n 1)" ]; then echo empty; exit 0; fi
+echo "homebutler was copying old data here when it was stopped. The copy is not complete, and the volume it came from was not changed. This volume can be removed." > "/kept/$note"
+set -- --exclude "./$own"
+for d in ` + strings.Join(insideGlobs, " ") + `; do
+  if [ -d "$d" ] && [ ! -L "$d" ]; then set -- "$@" --exclude "./$d"; fi
+done
+tar cf - "$@" . | tar xf - --numeric-owner -C /kept
 sync -f /kept 2>/dev/null || sync
-rm "/kept/$2"
+rm "/kept/$note"
 ) &
 wait $!
 `

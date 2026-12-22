@@ -87,21 +87,162 @@ func TestABackupBesideARestoreIsNotTakenForAnApp(t *testing.T) {
 }
 
 // liveRestore gives the name of the staging of a restore that runs, and of one
-// that does not although its process number is in use.
+// that does not although this very process made it and lives on.
 func liveRestore(t *testing.T) (live, dead string) {
-	id := strconv.Itoa(os.Getpid()) + "-0a0a0a0a"
-	restoring.Store(id, true)
-	t.Cleanup(func() { restoring.Delete(id) })
-	return stagePrefix + id, stagePrefix + strconv.Itoa(os.Getppid()) + "-0b0b0b0b"
+	pid := strconv.Itoa(os.Getpid())
+	t.Cleanup(holdRestore(pid + "-0a0a0a0a"))
+	return stagePrefix + pid + "-0a0a0a0a", stagePrefix + pid + "-0b0b0b0b"
 }
 
-func TestAnotherProgramWithTheProcessNumberIsNotARestore(t *testing.T) {
-	live, dead := liveRestore(t)
-	if !restoreRuns(live) {
+// A restore asked of `homebutler mcp` that could not clean up locked every other
+// homebutler out of the volume until that process ended, and so did a folder the
+// app had named after a process number.
+func TestARestoreRunsForAsLongAsItsJob(t *testing.T) {
+	j := startJob("restore", t.TempDir())
+	if !restoreRuns(stagePrefix + j.id) {
 		t.Error("a restore of this process is not known")
 	}
-	if runtime.GOOS != "windows" && restoreRuns(dead) {
-		t.Error("the program that ran the tests was taken for a restore")
+	j.end()
+	if restoreRuns(stagePrefix + j.id) {
+		t.Error("runs on after its end")
+	}
+	if _, err := os.Lstat(restoreLock(j.id)); !os.IsNotExist(err) {
+		t.Errorf("its lock file is left: %v", err)
+	}
+
+	// kill -9 leaves the file and lets go of the lock.
+	killed := strconv.Itoa(os.Getppid()) + "-0c0c0c0c"
+	writeFile(t, restoreLock(killed), "")
+	t.Cleanup(func() { _ = os.Remove(restoreLock(killed)) })
+	for _, id := range []string{killed, "1-0a0a0a0a", "4294967297-0a0a0a0a", "4294967295-0a0a0a0a"} {
+		if restoreRuns(stagePrefix + id) {
+			t.Errorf("%s was taken for a restore that runs", id)
+		}
+	}
+	gone := "999999999-0c0c0c0c"
+	writeFile(t, restoreLock(gone), "")
+	sweepTemp()
+	if _, err := os.Lstat(restoreLock(gone)); !os.IsNotExist(err) {
+		t.Errorf("the lock file of a killed restore is left: %v", err)
+	}
+}
+
+// The second of two restores of one file could replace what the first had kept
+// of the original, and both named it as kept.
+func TestTwoRestoresOfOneBindMountDoNotMix(t *testing.T) {
+	live, _ := liveRestore(t)
+	s := newSite(t, map[string]map[string]string{"data": {"f": "old"}}, "data")
+	conf, volumes := s.path("app.yml"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes")
+	writeFile(t, conf, "old")
+	if err := packFile(context.Background(), conf, payloadOf(conf, volumes)); err != nil {
+		t.Fatal(err)
+	}
+	s.pack(t, Manifest{Services: []ServiceInfo{{Name: "s", Mounts: []Mount{
+		bind(s.path("data"), "/data"), {Type: typeFile, Name: conf, Source: conf},
+	}}}})
+	writeFile(t, conf, "new")
+	for _, other := range []string{".app.yml" + live, ".data" + live, "data/" + live} {
+		tree(t, s.path(other), map[string]string{"new": "of the other"})
+		_, err := s.restore()
+		if err == nil || !strings.Contains(err.Error(), "another homebutler restore is replacing the same data, in "+s.path(other)+"; wait for it to finish; nothing was changed") {
+			t.Errorf("beside %s: err = %v", other, err)
+		}
+		wantContents(t, s.path(other), "new=of the other")
+		if err := os.RemoveAll(s.path(other)); err != nil {
+			t.Fatal(err)
+		}
+		wantContents(t, s.dir, "app.yml=new data/f=old")
+	}
+
+	// And one it cannot see, in the same second: no name is given out twice.
+	base := filepath.Join(t.TempDir(), "f")
+	for _, want := range []string{base, base + "-2", base + "-3"} {
+		if got, err := unusedName(base, true); err != nil || got != want {
+			t.Errorf("got %s, %v; want %s", got, err, want)
+		}
+	}
+}
+
+// A killed restore leaves a volume half replaced, and only the staging says so
+// to a backup into another folder.
+func TestABackupOfAHalfReplacedMountSaysSo(t *testing.T) {
+	const cut, unused = stagePrefix + "812-0a1b2c3d", stagePrefix + "813-0a1b2c3d"
+	for name, want := range map[string]bool{cut + "/old/f": true, unused + "/new/f": false, insidePrefix + "20261222-101500/old/f": false} {
+		source := tree(t, t.TempDir(), map[string]string{"f": "1", name: "x"})
+		saved := execDocker
+		execDocker = func(_ context.Context, _ io.Reader, args ...string) (string, error) {
+			at := slices.Index(args, copyScript)
+			return inDir(t, copyScript, map[string]string{"/source": source, "/backup/": t.TempDir() + "/"}, args[at+2:]...), nil
+		}
+		mc := &mountCopy{mount: volume("v", "/v")}
+		err := copyMount(newJob(context.Background(), "backup", t.TempDir()), mc, t.TempDir())
+		execDocker = saved
+		if err != nil || mc.half != want {
+			t.Errorf("%s: half = %v, %v; want %v", name, mc.half, err, want)
+		}
+	}
+
+	data := tree(t, t.TempDir(), map[string]string{"f": "1", cut + "/kept": insidePrefix + "20261222-101500"})
+	composeDocker(t, nil, composeContainer{project: "p", service: "web", mounts: []Mount{bind(data, "/data")}})
+	result, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "cut off while it was replacing "+data) {
+		t.Errorf("warnings = %q", result.Warnings)
+	}
+}
+
+// A backup archives a file of such a name, since a restore only makes folders.
+// The restore then left it out.
+func TestAFileNamedLikeOurFoldersIsRestored(t *testing.T) {
+	const kept, staging = insidePrefix + "20250101-000000", stagePrefix + "999999-0123abcd"
+	all := func(v string) string { return kept + "=" + v + " " + staging + "=" + v }
+	fresh := func() site {
+		s := newSite(t, map[string]map[string]string{"data": {kept: "old", staging: "old"}}, "data")
+		s.rewrite(t, "data", map[string]string{kept: "new", staging: "new"})
+		return s
+	}
+	s := fresh()
+	left := &claimList{}
+	payload := payloadOf(s.path("data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
+	if _, err := checkPayload(context.Background(), payload, left.leaveOut); err != nil || len(left.leftOut) != 0 {
+		t.Errorf("a volume would be restored without %v (%v)", left.leftOut, err)
+	}
+	check := func(s site) {
+		t.Helper()
+		result, err := s.restore()
+		if err != nil || len(result.Kept) != 1 {
+			t.Fatalf("%+v, %v", result, err)
+		}
+		wantContents(t, result.Kept[0].Path, all("new"))
+		if err := os.RemoveAll(result.Kept[0].Path); err != nil {
+			t.Fatal(err)
+		}
+		wantContents(t, s.path("data"), all("old"))
+	}
+	check(s)
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	s = fresh()
+	if err := os.Chmod(s.dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(s.dir, 0o755) })
+	check(s)
+}
+
+// An image or a compose file can set any label. Such a container was waited for
+// instead of being stopped.
+func TestAnAppWithTheHelperLabelIsAnApp(t *testing.T) {
+	s, d, app := volumeSite(t)
+	app.labels = map[string]string{helperLabel: "backup"}
+	if _, err := s.restore(); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.called("stop c1")) != 1 || app.status != "running" {
+		t.Errorf("stops %v, app %s", d.called("stop"), app.status)
 	}
 }
 
@@ -121,14 +262,11 @@ func TestARestoreLeavesTheStagingOfARunningOneAlone(t *testing.T) {
 		return d, err
 	}
 	d, err := stage(live)
-	if err == nil || !strings.Contains(err.Error(), "another homebutler restore is replacing the same data; wait for it to finish; nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "another homebutler restore is replacing the same data, in "+live+"; wait for it to finish; nothing was changed") {
 		t.Errorf("err = %v", err)
 	}
 	if d.ranScript(stageScript) != 1 || len(d.called("stop")) != 0 {
 		t.Error("went on beside a running restore")
-	}
-	if runtime.GOOS == "windows" {
-		return // cannot tell one program from another
 	}
 	if d, err = stage(dead); err != nil || d.ranScript(stageScript) != 2 {
 		t.Errorf("err = %v after %d tries, want the dead one's folder named and the payload unpacked", err, d.ranScript(stageScript))
@@ -164,20 +302,18 @@ func TestABackupBesideARestoreSaysSo(t *testing.T) {
 			t.Errorf("%s: err = %v, left out %q", name, err, mc.leftOut)
 		}
 	}
-	if runtime.GOOS != "windows" {
-		mc, err := copyIt(func(args []string) (string, error) {
-			if !slices.Contains(args, dead) {
-				return dead + "\nasks", nil
-			}
-			return dead, nil
-		})
-		if err != nil || !slices.Equal(mc.ours, []string{dead}) {
-			t.Errorf("after a killed restore: %v, left out %v", err, mc.ours)
+	mc, err := copyIt(func(args []string) (string, error) {
+		if !slices.Contains(args, dead) {
+			return dead + "\nasks", nil
 		}
+		return dead, nil
+	})
+	if err != nil || !slices.Equal(mc.ours, []string{dead}) {
+		t.Errorf("after a restore that ended: %v, left out %v", err, mc.ours)
 	}
 
 	folder := tree(t, t.TempDir(), map[string]string{"f": "1", live + "/new/f": "2"})
-	mc := &mountCopy{mount: bind(folder, "/data"), running: true}
+	mc = &mountCopy{mount: bind(folder, "/data"), running: true}
 	if err := copyMount(newJob(context.Background(), "backup", t.TempDir()), mc, t.TempDir()); !errors.Is(err, errRestoring) {
 		t.Errorf("a folder: %v", err)
 	}
