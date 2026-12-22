@@ -10,6 +10,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/install"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"github.com/Higangssh/homebutler/internal/watch"
 )
@@ -21,8 +22,31 @@ import (
 // does not carry its own gate, because a gate per handler is a gate the next
 // handler forgets.
 
+// begin records an action in the ledger as asked for from the dashboard. A
+// handler calls it right before what changes something: the token and the
+// confirmation were checked where the route is registered, so a request
+// refused there leaves no record.
+func begin(tool string, args map[string]any, containers ...string) func(ok bool) {
+	return ledger.Begin(ledger.Origin{Via: ledger.ViaDashboard}, tool, args, containers...).End
+}
+
+// refused answers for an argument the call would not accept, with what the
+// call itself answers. It is asked before begin, so that what was refused is
+// not recorded as an action that failed.
+func refused(w http.ResponseWriter, err error) bool {
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
+	return err != nil
+}
+
 func (s *Server) handleDockerRestart(w http.ResponseWriter, r *http.Request) {
+	if refused(w, docker.CheckName(r.PathValue("name"))) {
+		return
+	}
+	done := begin("docker_restart", map[string]any{"name": r.PathValue("name")})
 	result, err := docker.Restart(r.PathValue("name"))
+	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -31,7 +55,12 @@ func (s *Server) handleDockerRestart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDockerStop(w http.ResponseWriter, r *http.Request) {
+	if refused(w, docker.CheckName(r.PathValue("name"))) {
+		return
+	}
+	done := begin("docker_stop", map[string]any{"name": r.PathValue("name")})
 	result, err := docker.Stop(r.PathValue("name"))
+	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -41,7 +70,9 @@ func (s *Server) handleDockerStop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config()
+	done := begin("backup_create", map[string]any{"service": bodyString(r, "service")})
 	result, err := backup.Run(cfg.ResolveBackupDir(), bodyString(r, "service"), cfg.ResolveBackupRetention(), bodyStrings(r, "exclude"))
+	done(err == nil)
 	if err != nil {
 		backupFailed(w, err)
 		return
@@ -56,7 +87,9 @@ func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
 	}
 	app := bodyString(r, "app")
 	if app == "" {
+		done := begin("backup_drill", map[string]any{"all": true, "archive": opts.Archive})
 		report, err := backup.RunDrillAll(opts)
+		done(err == nil && report.Failed == 0)
 		if err != nil {
 			backupFailed(w, err)
 			return
@@ -64,7 +97,12 @@ func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, report)
 		return
 	}
+	if refused(w, backup.CheckDrillable(app)) {
+		return
+	}
+	done := begin("backup_drill", map[string]any{"app": app, "archive": opts.Archive})
 	result, err := backup.RunDrill(app, opts)
+	done(err == nil && result.Passed)
 	if err != nil {
 		backupFailed(w, err)
 		return
@@ -76,9 +114,11 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 	// No AllowBind, for the same reason the MCP tool has none: nothing in a
 	// browser can name a host path it is permitted to write to, so a bind
 	// mount the archive declares is refused and reported.
+	done := begin("backup_restore", map[string]any{"archive": bodyString(r, "archive"), "service": bodyString(r, "service")})
 	result, err := backup.Restore(bodyString(r, "archive"), backup.RestoreOptions{
 		Service: bodyString(r, "service"),
 	})
+	done(err == nil)
 	if err != nil {
 		backupFailed(w, err)
 		return
@@ -115,7 +155,12 @@ func (s *Server) handleInstallApp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, installResponse{Status: install.OutcomeFailed, App: app.Name, Port: port, Issues: issues})
 		return
 	}
+	if refused(w, install.ValidatePort(port)) {
+		return
+	}
+	done := begin("install_app", map[string]any{"app": name, "port": port})
 	carried, err := installApp(app, install.InstallOptions{Port: port})
+	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -130,8 +175,13 @@ func (s *Server) handleInstallApp(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleInstallUninstall(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
+	if refused(w, install.ValidateAppName(name)) {
+		return
+	}
 	appDir := install.GetInstalledPath(name)
+	done := begin("install_uninstall", map[string]any{"app": name}, install.ContainerIDs(name)...)
 	carried, err := uninstallApp(name)
+	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -145,7 +195,12 @@ func (s *Server) handleInstallUninstall(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleInstallPurge(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
+	if refused(w, install.ValidateAppName(name)) {
+		return
+	}
+	done := begin("install_purge", map[string]any{"app": name}, install.ContainerIDs(name)...)
 	result, err := purgeApp(name)
+	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -203,9 +258,11 @@ func (s *Server) handleWatchAdd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	done := begin("watch_add", map[string]any{"container": container, "kind": kind, "unit": bodyString(r, "unit")})
 	added, err := watch.AddTarget(dir, watch.Target{
 		Container: container, Kind: kind, Unit: bodyString(r, "unit"),
 	})
+	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -220,7 +277,9 @@ func (s *Server) handleWatchRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	done := begin("watch_remove", map[string]any{"container": name})
 	removed, err := watch.RemoveTarget(dir, name)
+	done(err == nil && removed)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -279,7 +338,12 @@ func (s *Server) proxmoxGuestAction(action proxmox.GuestAction) http.HandlerFunc
 			writeError(w, http.StatusBadRequest, "node and type are required: a guest is addressed explicitly, never guessed")
 			return
 		}
+		if refused(w, proxmox.ValidateGuestAction(node, guestType, vmid, action)) {
+			return
+		}
+		done := begin("proxmox_guest_"+string(action), map[string]any{"endpoint": endpoint.Name, "node": node, "type": guestType, "vmid": vmid})
 		upid, err := client.ActOnGuest(context.Background(), node, guestType, vmid, action)
+		done(err == nil)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return

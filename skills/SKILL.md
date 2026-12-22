@@ -37,7 +37,7 @@ homebutler mcp
 
 ### The tools
 
-**Read (28)** — nothing changes; see what a read still exposes, below.
+**Read (29)** — nothing changes; see what a read still exposes, below.
 
 - `system_status`, `processes`, `open_ports`, `alerts`, `alerts_history`
 - `doctor` — health, exposure, backup age and readiness, as findings
@@ -45,6 +45,12 @@ homebutler mcp
 - `docker_list`, `docker_logs`, `docker_stats`, `docker_top`, `docker_inspect`
 - `backup_list`, `install_list`, `install_status`
 - `watch_list`, `watch_history`
+- `actions_history` — what homebutler itself did, which way it was asked, and
+  how it ended; `claimed_client` is a client's own name for itself. A missing
+  entry proves nothing: another user's homebutler, such as a root watch
+  service, keeps its own list, old entries are dropped, and an action whose
+  record could not be written still ran. `unfinished` is still running, killed,
+  or ended without its end being written, so check before repeating it
 - `incident_context` — one incident with the changes between the last report
   before it and the first after, split into changes to that container and
   everything else; any of them may have come after the incident

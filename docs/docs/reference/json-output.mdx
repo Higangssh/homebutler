@@ -107,6 +107,8 @@ Treat a count as trustworthy only when its collector isn't in `failed_collectors
 | Crash `category` | `oom`, `segfault`, `sigterm`, `panic`, `dependency`, `fatal_error`, `timeout`, `error`, `clean_restart`, `unknown` |
 | Crash `confidence` | `high`, `medium`, `low` |
 | Install `status` | `installed`, `failed`, `uninstalled`, `purged` |
+| `actions` `via` | `mcp`, `chat`, `dashboard`, `cli`, `rule` |
+| `actions` `result` | `ok`, `failed`, `unfinished` |
 | Proxmox guest action | `start`, `shutdown`, `reboot` |
 
 New words can be added in a minor release. A word is removed or renamed only in a major release, so branch on the words you know and handle the others as unknown.

@@ -1,0 +1,72 @@
+---
+title: actions
+description: "Lists what homebutler itself did on the server, which way each action was asked for, and how it ended."
+---
+
+# homebutler actions
+
+Lists what homebutler itself did on the server, which way each action was asked for, and how it ended.
+
+```bash
+homebutler actions [flags]
+```
+
+The newest action comes first. The same list is the MCP tool [`actions_history`](/mcp/system#actions_history).
+
+## Flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--limit` | `20` | Shows only the most recent N actions. `0` shows all. |
+
+`--json`, `--server` and `--all` work as in [every other command that takes them](/cli).
+
+## Examples
+
+```bash
+homebutler actions
+```
+
+```text
+TIME                 ACTION          TARGET    RESULT      VIA
+2026-12-22 10:03:54  docker_restart  web       unfinished  cli
+2026-12-22 10:03:54  docker_stop     old-app   failed      mcp (client says it is "some-agent 2")
+2026-12-22 10:03:51  docker_restart  web       ok          cli
+```
+
+## How to read it
+
+| Column | Meaning |
+| --- | --- |
+| `ACTION` | The MCP tool's name, whichever way the action was asked for. An alert rule also has `systemd_restart`, `pm2_restart` and `exec`. |
+| `RESULT` | `ok`: homebutler's command succeeded. For a Proxmox guest action that is the task being accepted, and for `wake` the packet being sent.<br />`failed`: it returned an error, a drill didn't pass, or a test notification didn't reach every channel.<br />`unfinished`: no end was recorded, so it is still running, its process was killed, or its end couldn't be written. Check before you repeat it. |
+| `VIA` | `mcp`, `chat`, `dashboard`, `cli`, or `rule` with the alert rule's name. An MCP client's name is what that client called itself. Nothing verifies it. |
+
+A target with a space in it, or anything else that could pass for the next column, is printed in quotes.
+
+**A change that isn't in the list proves nothing about who made it.** An agent with a shell can run `docker` itself, and homebutler may have made the change without an entry here:
+
+- Another user's homebutler made it, such as a `watch` service running as root. Each user has a list of their own.
+- The entry was old enough to be dropped.
+- The record couldn't be written. The action runs anyway.
+- It is something that is never recorded. See below.
+
+## What is recorded
+
+Everything classed `write` or `destructive` in the [MCP tools](/mcp#risk-classes), from any of the five, with these exceptions:
+
+- Saving a `report` snapshot. It changes nothing on the server, and run from cron it would be most of the list.
+- `watch check`, for the same reasons.
+- Demo mode, `install --dry-run`, and calls homebutler refused, such as one above `--max-risk`, without its confirmation, or with a name that isn't a valid one. An action on something that isn't there is recorded, as `failed`.
+
+Commands with no MCP tool, such as `deploy`, `upgrade` and `trust`, aren't recorded, and neither are settings saved in the dashboard.
+
+Each tool has a list of arguments that are safe to write, such as a container's name. No other argument is written. The ones that are, such as a backup folder, an archive's path or a broadcast address, are written as they were given, even when the action then fails, so don't put a secret in a path. The text of an error isn't either, and an `exec` rule is recorded by the rule's name, never its command.
+
+## Where it is kept
+
+`~/.homebutler/actions/actions.jsonl`, readable only by its owner. At 5 MB it moves to `actions.jsonl.1`, replacing the one before. Each user has their own: a `watch` service running as root records under root's home, so run `sudo -H homebutler actions` to see what its rules did.
+
+If the file can't be written, homebutler prints a warning on stderr and performs the action anyway. When the reason is a file that belongs to somebody else, as after a `sudo homebutler` that kept your `HOME`, the warning and `homebutler actions` name the owner and the command that gives it back to you. homebutler doesn't change the owner itself. The [chat's audit log](/monitoring/chat) is a separate file with a stricter rule.
+
+An action sent with `--server` is recorded on the server that ran it, not here, and `VIA` there says `sent from another server` beside the origin it had here. That server believes what it is told, as it does a client's name. A server whose homebutler has no `actions` command yet records nothing, and an action sent from one is recorded as plain `cli`, whoever asked for it there.

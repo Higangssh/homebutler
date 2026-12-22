@@ -69,6 +69,10 @@ type ChangeLine struct {
 	Target string `json:"target"`
 	Detail string `json:"detail,omitempty"`
 	Text   string `json:"text"`
+	// Origin is the action of homebutler's own that made this change. Absent
+	// is not "a person did it": it is that no action recorded here is known
+	// to have.
+	Origin *Origin `json:"origin,omitempty"`
 }
 
 // Finding is one thing that needs attention. Kind says what it is about, so a
@@ -239,6 +243,7 @@ func DefaultCollectFuncs() CollectFuncs {
 
 // Run collects current state, compares against previous snapshot, and produces a report.
 func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Report, error) {
+	began := now()
 	var readAt time.Time
 	if collect := fns.ProcessesFn; collect != nil {
 		fns.ProcessesFn = func() ([]system.ProcessInfo, error) {
@@ -269,6 +274,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Report, error) {
 	unreadable := err != nil && !errors.Is(err, errNoSnapshots)
 
 	report := buildReport(snap, prev)
+	addOrigins(report, prev, snap, began)
 	if unreadable {
 		report.Warnings = append(report.Warnings, "the previous snapshot could not be read, so nothing was compared: "+err.Error())
 	}

@@ -77,7 +77,7 @@ The `api_key` is kept the way `notify.telegram.bot_token` is. A config holding o
 
 homebutler does not follow redirects from the model API. A redirect would send the key and the conversation to an address you did not configure, and whether a model is local is decided about `base_url`. A redirect is reported as an error naming the address that sent it; set `base_url` to the address the API answers at.
 
-**Which model.** A frontier model from Anthropic or OpenAI is recommended. Each question means choosing the right tool out of up to 45 and filling in its arguments, and that is where smaller models slip: they call the wrong tool, or propose a restart nobody asked for, which is one more thing for you to decline. A local model works, and keeps everything on your network, at the cost of more of those slips.
+**Which model.** A frontier model from Anthropic or OpenAI is recommended. Each question means choosing the right tool out of up to 46 and filling in its arguments, and that is where smaller models slip: they call the wrong tool, or propose a restart nobody asked for, which is one more thing for you to decline. A local model works, and keeps everything on your network, at the cost of more of those slips.
 
 ### What the model can do
 
@@ -120,7 +120,7 @@ A model that is not on your network sees your question and what the tools return
 - `watch_history` and `incident_context` are offered without `include_logs`, and a call that sets it is refused.
 - Any result field holding captured output (`logs`, `pre_logs`, `post_logs`) is replaced with a note before the result is sent. This covers the incidents an approved `watch_check` returns and a failed `backup_drill`'s logs.
 
-At `max_risk: read`, a hosted model can call these 28 tools: `alerts`, `alerts_history`, `backup_list`, `config_validate`, `docker_inspect`, `docker_list`, `docker_stats`, `docker_top`, `doctor`, `incident_context` (without logs), `install_list`, `install_status`, `inventory_export`, `inventory_scan`, `network_scan`, `open_ports`, `processes`, `proxmox_guests`, `proxmox_node`, `proxmox_script_command`, `proxmox_script_list`, `proxmox_status`, `proxmox_task_status`, `proxmox_tasks`, `report` (never saving a snapshot), `system_status`, `watch_history` (without logs) and `watch_list`. A higher `max_risk` adds the tools of that class as proposals; their results are sent after you approve them, with logs withheld.
+At `max_risk: read`, a hosted model can call these 29 tools: `actions_history`, `alerts`, `alerts_history`, `backup_list`, `config_validate`, `docker_inspect`, `docker_list`, `docker_stats`, `docker_top`, `doctor`, `incident_context` (without logs), `install_list`, `install_status`, `inventory_export`, `inventory_scan`, `network_scan`, `open_ports`, `processes`, `proxmox_guests`, `proxmox_node`, `proxmox_script_command`, `proxmox_script_list`, `proxmox_status`, `proxmox_task_status`, `proxmox_tasks`, `report` (never saving a snapshot), `system_status`, `watch_history` (without logs) and `watch_list`. A higher `max_risk` adds the tools of that class as proposals; their results are sent after you approve them, with logs withheld.
 
 **A local model** may read logs. A model counts as local when:
 

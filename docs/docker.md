@@ -71,7 +71,7 @@ services:
       - "8080:8080"
     volumes:
       - ./config:/config                 # config.yaml, written by the settings screen
-      - homebutler-state:/root/.homebutler  # snapshots and incidents
+      - homebutler-state:/root/.homebutler  # snapshots, incidents, actions
       - ~/.ssh:/root/.ssh:ro             # key and known_hosts, read-only
     restart: unless-stopped
 
@@ -84,7 +84,7 @@ volumes:
 | Mount | Why |
 | --- | --- |
 | `/config` | `config.yaml`. Read-write, because the settings screen writes to it |
-| `/root/.homebutler` | Snapshots and watch incidents. On a volume, or a restart turns "what changed" into "everything is new" |
+| `/root/.homebutler` | Snapshots, watch incidents and the record of what homebutler did. On a volume, or a restart turns "what changed" into "everything is new" |
 | `/root/.ssh` | The key that reaches your servers, and `known_hosts`. Read-only: nothing in here should be adding to your trusted hosts |
 
 ## The token is not optional here

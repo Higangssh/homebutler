@@ -54,8 +54,8 @@ ssh-copy-id user@remote-host
 ## Usage
 
 `--server` and `--all` reach another machine from `status`, `alerts`,
-`ports`, `processes`, `report`, `doctor`, `wake`, `network scan`, the `docker`
-commands, `backup`, `backup list`, `backup drill`, `restore` and `deploy`.
+`ports`, `processes`, `report`, `actions`, `doctor`, `wake`, `network scan`,
+the `docker` commands, `backup`, `backup list`, `backup drill`, `restore` and `deploy`.
 `upgrade` takes `--all`, which is what it does anyway. Every other command
 runs on this machine only and refuses both flags rather than ignoring them:
 
@@ -95,7 +95,7 @@ $ homebutler alerts --all
 📡 rpi5         OK       | CPU    0% | Mem    5% | Disk   18% /
 ```
 
-It runs `status`, `alerts`, `doctor`, `report`, `processes`, `ports`,
+It runs `status`, `alerts`, `doctor`, `report`, `actions`, `processes`, `ports`,
 `docker list`, `docker stats`, `backup list` and `network scan`. Each server is
 asked for JSON, whether or not you passed `--json`, and the line is read from
 that answer. A reading the answer did not carry is shown as `-`, not `0%`, and
@@ -115,6 +115,14 @@ Everything else is refused with `--all`. `docker restart`, `docker stop`,
 `report --all` saves a snapshot on every server, as `report` does on one; add
 `--no-save` to compare without saving. `backup drill --all` is not the
 multi-server flag: it drills every app in one archive.
+
+An action sent with `--server`, or with a tool's `server` argument, is recorded
+on the server that ran it and not here, with the origin it had here:
+`homebutler actions --server rpi` shows it as `mcp, sent from another server`.
+A server on a release from before the record runs the action and records
+nothing. The other way round, an action sent from such a release is recorded on
+the server as plain `cli`, even when an MCP client asked for it: the release
+that sent it did not say.
 
 ## Upgrade
 

@@ -274,7 +274,9 @@ func newProxmoxGuestActionCmd(action proxmox.GuestAction) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			done := beginAction("proxmox_guest_"+string(action), map[string]any{"endpoint": endpoint.Name, "node": node, "type": guestType, "vmid": vmid})
 			upid, err := client.ActOnGuest(context.Background(), node, guestType, vmid, action)
+			done(err == nil)
 			if err != nil {
 				return fmt.Errorf("submit Proxmox guest %s for endpoint %q node %q %s VMID %d: %w", action, endpoint.Name, node, guestType, vmid, err)
 			}

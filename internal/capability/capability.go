@@ -867,6 +867,22 @@ var Registry = []Capability{
 		},
 	},
 	{
+		Risk:    RiskRead,
+		Targets: []TargetKind{TargetLocal, TargetServer},
+		HTTP:    HTTP{Absent: AbsentNoViewYet},
+		Tool: Definition{
+			Name:        "actions_history",
+			Description: "List what homebutler itself did on this machine, newest first: the tool, its target, whether it was asked for over MCP, in the chat, in the dashboard, on the command line or by an alert rule, and how it ended. claimed_client is what an MCP client called itself, which nothing verifies. unfinished means no end was recorded: the action is still running, its process was killed, or its end could not be written. A change with no entry here proves nothing about who made it, and homebutler may still have: each user has a list of their own, so a watch service running as root keeps another one, the oldest entries are dropped, an action whose record could not be written is missing, and report snapshots, watch checks, deploy, upgrade and saved settings are never listed",
+			InputSchema: Schema{
+				Type: "object",
+				Properties: map[string]Property{
+					"limit":  {Type: "integer", Description: "Most recent N actions (default: 20, 0 for all)"},
+					"server": {Type: "string", Description: "Remote server name from config (optional, runs locally if omitted)"},
+				},
+			},
+		},
+	},
+	{
 		Risk:    RiskWrite,
 		Erases:  ErasesSomething, // prunes older archives when retention is configured
 		Targets: []TargetKind{TargetLocal, TargetServer},

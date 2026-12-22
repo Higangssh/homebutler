@@ -182,6 +182,20 @@ changes rather than from counts:
 A count could not say which port or which container, and a port that changed
 hands without changing the count produced no action at all.
 
+## Changes homebutler made itself
+
+A container change that an action in `homebutler actions` made carries it, as
+`(by homebutler: docker_restart via cli)` in the terminal and as `origin` in
+`--json`. The name matching is not enough: the action has to have succeeded
+between the two snapshots, be one that causes that kind of change, and have been
+running at the time docker says the container started, stopped or was created.
+A restart also has to have found it not running, or something else had already
+brought it back, and an uninstall or purge has to have found that very
+container there. When two could have done it, neither is named.
+
+No origin means no recorded action is known to have made the change. It does
+not mean a person did.
+
 ## The window
 
 The header names the snapshot being compared against:

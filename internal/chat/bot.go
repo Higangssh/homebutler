@@ -315,7 +315,7 @@ func (b *Bot) logOnce(key, format string, args ...any) {
 // be what stops the monitors.
 func (b *Bot) Run(ctx context.Context) error {
 	b.logf("answering %d allowed user(s) in private chats on Telegram, max_risk %s, audit log %s",
-		len(b.allowed), b.maxRisk, b.audit.path)
+		len(b.allowed), b.maxRisk, b.audit.file.Path)
 	if b.llm != nil {
 		where := "hosted: tools that return container logs are not offered to it"
 		if b.model.Local {
