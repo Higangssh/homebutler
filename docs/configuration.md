@@ -276,6 +276,9 @@ Default: `~/.homebutler/backups/`
 Run `homebutler config validate` after changing this — a mistyped key here is
 dropped silently, and backups keep going to the default location.
 
+`backup.pause: false` copies the data while the apps go on writing to it, instead
+of pausing them for the copy. See [docs/backup.md](backup.md#apps-stand-still-while-they-are-copied).
+
 ## Certificates
 
 ```yaml

@@ -784,6 +784,22 @@ watch:
 	}
 }
 
+func TestABackupPausesUnlessTheConfigSaysNo(t *testing.T) {
+	for text, want := range map[string]bool{"": true, "backup:\n  dir: /b\n": true, "backup:\n  pause: true\n": true, "backup:\n  pause: false\n": false} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.BackupPauses() != want {
+			t.Errorf("%q: pauses %v, want %v", text, !want, want)
+		}
+	}
+}
+
 // docs/backup.md has documented `backup: dir:` all along while the schema only
 // had the top-level `backup_dir`, so a config copied from the documentation
 // parsed without complaint and then wrote to the home directory. Someone

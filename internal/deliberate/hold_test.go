@@ -50,3 +50,46 @@ func TestAHoldIsAboutTheRunItEnded(t *testing.T) {
 		t.Error("wrote outside its folder")
 	}
 }
+
+func TestAPauseIsKnownUntilItIsReleased(t *testing.T) {
+	useTempDir(t)
+	Hold("stopped", "restore", oldRun)
+	note := HoldPaused("app", "backup", oldRun)
+	if _, err := os.Stat(note); err != nil {
+		t.Fatalf("the note %q: %v", note, err)
+	}
+	if by, going, held := Held("app", oldRun); by != "backup" || !going || !held {
+		t.Errorf("held = %q %v %v", by, going, held)
+	}
+	got := Pauses()
+	if len(got) != 1 || got[0].Container != "app" || got[0].By != "backup" || !got[0].Run.Equal(oldRun) || !got[0].Going {
+		t.Errorf("pauses = %+v, want app alone: a stopped container is not paused", got)
+	}
+
+	// Whoever lists the containers may do so just before the pause ends, or just
+	// before it begins.
+	if during := PausedDuring(func() { Release("app") }); !during["app"] {
+		t.Error("a pause that ended meanwhile was missed")
+	}
+	if during := PausedDuring(func() { HoldPaused("app", "backup", oldRun) }); !during["app"] {
+		t.Error("a pause that began meanwhile was missed")
+	}
+
+	GiveUp("app")
+	if got := Pauses(); len(got) != 1 || got[0].Going {
+		t.Errorf("pauses = %+v, want one that nobody ends", got)
+	}
+	if during := PausedDuring(func() {}); during["app"] {
+		t.Error("a container that stays paused counts as running")
+	}
+}
+
+// homebutler is process 1 in a container, before and after it was killed.
+func TestAHoldOfAnEarlierProcessWithTheSamePidIsNotGoing(t *testing.T) {
+	useTempDir(t)
+	HoldPaused("app", "backup", oldRun)
+	mine.Delete("app")
+	if _, going, held := Held("app", oldRun); going || !held {
+		t.Errorf("going %v, held %v, want a hold that nobody ends", going, held)
+	}
+}

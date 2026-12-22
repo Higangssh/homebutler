@@ -22,6 +22,7 @@ type composeContainer struct {
 	project, service string
 	running, oneOff  bool
 	mounts           []Mount
+	readOnly         []string // names of the mounts it cannot write to
 }
 
 // composeDocker puts a docker on PATH that knows these containers. A volume is a
@@ -57,13 +58,16 @@ func composeDocker(t *testing.T, configFiles map[string]string, containers ...co
 		if c.running {
 			up[c.project] = append([]string{line}, up[c.project]...)
 		}
-		var mounts []map[string]string
+		var mounts []map[string]any
 		for _, m := range c.mounts {
-			mounts = append(mounts, map[string]string{"Type": m.Type, "Name": m.Name, "Source": m.Source, "Destination": m.Destination})
+			mounts = append(mounts, map[string]any{"Type": m.Type, "Name": m.Name, "Source": m.Source, "Destination": m.Destination, "RW": !slices.Contains(c.readOnly, m.Name)})
 		}
+		status := map[bool]string{true: "running", false: "exited"}[c.running]
 		answer, err := json.Marshal([]map[string]any{{
+			"Id":    id,
 			"Name":  "/" + c.project + "-" + c.service,
-			"State": map[string]any{"Running": c.running},
+			"Image": "sha256:" + c.service,
+			"State": map[string]any{"Running": c.running, "Status": status, "StartedAt": "2026-12-01T00:00:00Z"},
 			"Config": map[string]any{"Image": "app:1", "Env": []string{"DB_PASSWORD=hunter2"}, "Labels": map[string]string{
 				"com.docker.compose.service": c.service,
 				"com.docker.compose.oneoff":  oneOff,
@@ -84,6 +88,13 @@ func composeDocker(t *testing.T, configFiles map[string]string, containers ...co
 		}
 		write(name, string(data), 0o644)
 	}
+	var allUp []string
+	for _, lines := range up {
+		for _, line := range lines {
+			allUp = append(allUp, strings.Split(line, "|")[1])
+		}
+	}
+	write("ps-q", strings.Join(allUp, "\n")+"\n", 0o644)
 	for project := range ids {
 		write("ps-"+project, strings.Join(up[project], "\n")+"\n", 0o644)
 		write("ps-"+project+"--all", strings.Join(ids[project], "\n")+"\n", 0o644)
@@ -99,6 +110,16 @@ for arg; do case $arg in --all) all=--all ;; label=com.docker.compose.project=*)
 case "$1 $2" in
 "compose ls") echo 'level=warning msg="a warning"' >&2; cat "$root/ls$all" ;;
 "ps --all") cat "$root/ps-$project$all" ;;
+"ps -q") cat "$root/ps-q" ;;
+"inspect --type")
+	shift 3
+	printf '['; sep=
+	for id; do printf '%s' "$sep"; sed -e 's/^\[//' -e 's/\]$//' "$root/inspect-$id"; sep=,; done
+	printf ']' ;;
+"volume inspect") echo '[]' ;;
+"context inspect") echo unix:///var/run/docker.sock ;;
+"image inspect") echo sha256:helper ;;
+"pause "*|"unpause "*) echo "$1 $2 $(ls "$root/runs" 2>/dev/null)" >>"$root/pauses" ;;
 "inspect "*)
 	if [ -e "$root/gone-$2" ]; then rm "$root/gone-$2"; echo "error: no such object: $2" >&2; exit 1; fi
 	if [ -e "$root/broken-$2" ]; then echo '[{"Env":["DB_PASSWORD=hunter2"]}]'; echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
@@ -185,7 +206,7 @@ func TestABackupIsWholeUnderItsNameAndLeavesNothingElse(t *testing.T) {
 	composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
 
 	dir := t.TempDir()
-	res, err := Run(dir, "", RetentionConfig{}, nil)
+	res, err := Run(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +270,7 @@ func TestAFailedBackupLeavesNothing(t *testing.T) {
 		composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true,
 			mounts: []Mount{bind(data, "/data"), bind("/nonexistent/gone", "/gone")}})
 		dir := t.TempDir()
-		if _, err := Run(dir, "", RetentionConfig{}, nil); err == nil || !strings.Contains(err.Error(), "--exclude /nonexistent/gone") {
+		if _, err := Run(dir, Options{}); err == nil || !strings.Contains(err.Error(), "--exclude /nonexistent/gone") {
 			t.Fatalf("err = %v, want it to say how to get past the mount", err)
 		}
 		if got := leftIn(t, dir); len(got) != 0 {
@@ -293,7 +314,7 @@ func TestAnInterruptedBackupStopsItsHelper(t *testing.T) {
 		cancel()
 	}()
 	dir := t.TempDir()
-	_, err := RunContext(ctx, dir, "", RetentionConfig{}, nil)
+	_, err := RunContext(ctx, dir, Options{})
 	if err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Fatalf("err = %v, want it to say it was interrupted", err)
 	}
@@ -336,7 +357,7 @@ func TestTheNextBackupSweepsWhatAKilledOneLeft(t *testing.T) {
 	writeFile(t, filepath.Join(dir, kept[4]), "x")
 	writeFile(t, filepath.Join(dir, kept[5], "holiday.jpg"), "x") // no volumes/, so not ours to mention
 
-	res, err := Run(dir, "", RetentionConfig{}, nil)
+	res, err := Run(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +399,7 @@ func TestNothingIsSweptWithoutTheLock(t *testing.T) {
 	}
 	work := "backup_2026-12-22_101112.345" + workSuffix
 	writeFile(t, filepath.Join(dir, work, "volumes", "a.tar.gz"), "half")
-	if _, err := Run(dir, "", RetentionConfig{}, nil); err != nil {
+	if _, err := Run(dir, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(leftIn(t, dir), work) {
@@ -586,7 +607,7 @@ func TestStoppedServicesAreBackedUp(t *testing.T) {
 		composeContainer{project: "app", service: "web", running: true},
 	)
 	writeFile(t, filepath.Join(volumes, "dbdata", "row"), "1")
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +633,7 @@ func TestAStaleStoppedProjectDoesNotFailTheBackup(t *testing.T) {
 	composeDocker(t, map[string]string{"old": compose},
 		stale, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(data, "/data")}})
 
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,14 +656,14 @@ func TestAStaleStoppedProjectDoesNotFailTheBackup(t *testing.T) {
 	// The same thing on a running service is a mount somebody is using.
 	stale.running = true
 	composeDocker(t, nil, stale)
-	if _, err := Run(t.TempDir(), "", RetentionConfig{}, nil); err == nil {
+	if _, err := Run(t.TempDir(), Options{}); err == nil {
 		t.Error("a running service's missing folder was passed over")
 	}
 	// And with nothing else to save there is no archive to call complete.
 	stale.running = false
 	composeDocker(t, nil, stale)
 	dir := t.TempDir()
-	if _, err := Run(dir, "", RetentionConfig{}, nil); err == nil || len(leftIn(t, dir)) != 0 {
+	if _, err := Run(dir, Options{}); err == nil || len(leftIn(t, dir)) != 0 {
 		t.Errorf("err = %v, left %v: want a refusal and nothing left", err, leftIn(t, dir))
 	}
 }
@@ -660,7 +681,7 @@ func TestAStoppedServiceThisUserCannotReadIsReported(t *testing.T) {
 	composeDocker(t, nil,
 		composeContainer{project: "a", service: "web", running: true},
 		composeContainer{project: "b", service: "gitea", mounts: []Mount{bind(data, "/data")}})
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +699,7 @@ func TestAnInspectFailureFailsTheBackup(t *testing.T) {
 		composeContainer{project: "app", service: "web", running: true},
 		composeContainer{project: "app", service: "db", running: true})
 	writeFile(t, filepath.Join(filepath.Dir(volumes), "broken-c1"), "")
-	_, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	_, err := Run(t.TempDir(), Options{})
 	if err == nil || !strings.Contains(err.Error(), "Cannot connect to the Docker daemon") {
 		t.Fatalf("err = %v, want docker's own reason", err)
 	}
@@ -694,7 +715,7 @@ func TestAOneOffContainerIsNotAskedAbout(t *testing.T) {
 		composeContainer{project: "app", service: "web", running: true},
 		composeContainer{project: "app", service: "job", running: true, oneOff: true})
 	writeFile(t, filepath.Join(filepath.Dir(volumes), "broken-c1"), "")
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +729,7 @@ func TestAContainerReplacedMeanwhileIsReadAgain(t *testing.T) {
 		composeContainer{project: "app", service: "db", running: true},
 		composeContainer{project: "app", service: "web", running: true})
 	writeFile(t, filepath.Join(filepath.Dir(volumes), "gone-c1"), "")
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,7 +748,7 @@ func TestAMountIsCopiedOnce(t *testing.T) {
 		composeContainer{project: "app", service: "worker", running: true, mounts: shared})
 	writeFile(t, filepath.Join(volumes, "data", "f"), "1")
 	writeFile(t, filepath.Join(volumes, "anon", "f"), "1")
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,7 +792,7 @@ func TestASocketIsLeftOutAndTheRestIsBackedUp(t *testing.T) {
 	composeDocker(t, nil, composeContainer{project: "app", service: "portainer", running: true,
 		mounts: []Mount{bind(sock, "/var/run/docker.sock"), bind("/nonexistent/docker.proxy.sock", "/x.sock"), bind(data, "/data")}})
 
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -802,7 +823,7 @@ func TestASingleFileComesBackAsThatFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{bind(config, "/config.yml")}})
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +906,7 @@ func TestMountsThatShareAFileNameEachKeepTheirData(t *testing.T) {
 	writeFile(t, filepath.Join(other, "who"), "other")
 	composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true,
 		mounts: []Mount{bind(a, "/a"), bind(b, "/b"), bind(other, "/o")}})
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -947,7 +968,7 @@ func TestEveryProjectKeepsItsComposeFiles(t *testing.T) {
 	files["two"] += "," + extra
 	composeDocker(t, files, containers...)
 
-	res, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	res, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -961,7 +982,7 @@ func TestEveryProjectKeepsItsComposeFiles(t *testing.T) {
 		}
 	}
 
-	res, err = Run(t.TempDir(), "web-one", RetentionConfig{}, nil)
+	res, err = Run(t.TempDir(), Options{Service: "web-one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -975,7 +996,7 @@ func TestARelativeDestination(t *testing.T) {
 	volumes := composeDocker(t, nil, composeContainer{project: "app", service: "db", running: true, mounts: []Mount{volume("data", "/data")}})
 	writeFile(t, filepath.Join(volumes, "data", "row"), "1")
 	t.Chdir(t.TempDir())
-	res, err := Run("bk", "", RetentionConfig{}, nil)
+	res, err := Run("bk", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

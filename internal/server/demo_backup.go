@@ -30,6 +30,12 @@ var demoBackupServices = []string{"vaultwarden", "gitea", "uptime-kuma", "grafan
 // what a drill of every app in the archive runs.
 var demoDrillApps = []string{"vaultwarden", "gitea", "uptime-kuma"}
 
+// demoPaused is how long each of the services stood still for the copy.
+var demoPaused = []backup.PausedContainer{
+	{Container: "vaultwarden", Seconds: 1.2}, {Container: "gitea", Seconds: 8.4}, {Container: "uptime-kuma", Seconds: 2.1},
+	{Container: "grafana", Seconds: 1.6}, {Container: "prometheus", Seconds: 21.7},
+}
+
 func demoArchive(at time.Time, size string) backup.ListEntry {
 	// Local time, as backup.Run names a real one.
 	name := "backup_" + at.Format("2006-01-02_150405.000") + ".tar.gz"
@@ -99,6 +105,7 @@ func (s *Server) demoBackupCreate(w http.ResponseWriter, r *http.Request) {
 		Volumes:  7,
 		Size:     entry.Size,
 		Pruned:   pruned,
+		Paused:   demoPaused,
 	})
 }
 

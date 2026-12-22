@@ -63,7 +63,7 @@ The response is an array with one entry per archive:
 
 <Badge tone="warning">write</Badge>
 
-Backs up the volumes and bind mounts of Docker Compose services, running or stopped, into one `.tar.gz` archive. Read `left_out` in the answer: it names what the archive doesn't hold. Volumes are read while the containers run, so a database that is mid-write can land inconsistent. An archive is not evidence that it restores: run [`backup_drill`](#backup_drill) for that.
+Backs up the volumes and bind mounts of Docker Compose services, running or stopped, into one `.tar.gz` archive. Read `left_out` in the answer: it names what the archive doesn't hold. The containers that write to a project's data are [paused while it is copied](/backups/backup-and-restore#apps-are-paused-while-they-are-copied), so an app stands still for as long as its data takes to copy. An archive is not evidence that it restores: run [`backup_drill`](#backup_drill) for that.
 
 #### Arguments
 
@@ -71,6 +71,7 @@ Backs up the volumes and bind mounts of Docker Compose services, running or stop
 | --- | --- | --- |
 | `exclude` | array of strings | Host paths to leave out. A bind mount at or under one of the paths is not archived. The paths are recorded in the archive manifest, so a later restore can tell a mount that was left out from one that never existed. A single string is accepted as a list of one. A path with a comma in it is sent as one path. |
 | `service` | string | Name of one Compose service to back up. Without it, every service of every Compose project on the machine is included. A name that no project has returns `service "<name>" not found in any compose project`. |
+| `no_pause` | boolean | Copy the data while the apps go on writing to it. No app stands still, and a database can be archived damaged. Without it, `backup.pause` in the config decides, which pauses unless it is `false`. Sent to a server on 1.15.0 or earlier it is an error, and that server doesn't pause anything. |
 | `to` | string | Directory to write the archive to. Defaults to `backup_dir` from the config, or `~/.homebutler/backups`. |
 | `server` | string | Server from your config to run on. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
 
@@ -97,7 +98,10 @@ Backs up the volumes and bind mounts of Docker Compose services, running or stop
 | `left_out[].target` | string | The host path or volume name. |
 | `left_out[].reason` | string | Why, such as `a socket holds no data`. |
 | `leftover_folders` | array of strings, optional | Folders in the backup directory that look like ones an interrupted backup of 1.14.1 or earlier left. homebutler doesn't remove them. |
-| `warnings` | array of strings, optional | Sentences about the data itself, such as a restore that was cut off and may have left it half replaced. Left out when there are none. |
+| `paused` | array of objects, optional | The containers that stood still while their data was copied. Left out when none did. |
+| `paused[].container` | string | The container's name. |
+| `paused[].seconds` | number | For how long it was paused. |
+| `warnings` | array of strings, optional | Sentences about the data itself, such as a container that could not be paused, or a restore that was cut off and may have left the data half replaced. Left out when there are none. |
 
 <Accordion title="Examples">
 

@@ -52,6 +52,8 @@ alerts:
 
 # Backup directory (optional)
 # backup_dir: /mnt/nas/backups/homebutler
+# backup:
+#   pause: false   # copy the data while the apps write to it; a database can be archived damaged
 
 # Web dashboard
 web:

@@ -22,20 +22,43 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
   Services: notes
   Volumes:  2
   Size:     2.1 KB
+  Paused:   notes-app-notes-1 for 0.3s
 ```
 
-`Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except the ones that were left out. The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
+`Paused` names the containers that [stood still while their data was copied](#apps-are-paused-while-they-are-copied). `Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except the ones that were left out. The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
 
 | Flag | Value | What it does |
 | --- | --- | --- |
 | `--service` | A Compose service name | Backs up only services with that name. The name is matched in every project, so two projects that both have a service called `web` are both backed up. |
 | `--to` | A folder | Writes the archive there instead of the backup folder. The folder is created if it doesn't exist. |
 | `--exclude` | A host path | Leaves out bind mounts at or under that path. Repeat the flag for more paths. |
+| `--no-pause` | None | Copies the data while the apps go on writing to it. A database can then be archived damaged. |
 | `--json` | None | Prints the result as JSON. |
 
 Without `--service`, `backup` covers every service in every project.
 
-With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, and `warnings` when a [restore that was cut off](#when-a-restore-stops-partway) may have left the data half replaced. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
+With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, or a container could not be paused. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
+
+### Apps are paused while they are copied
+
+A database that is written to while its files are copied is archived damaged. This goes for PostgreSQL, MySQL and MongoDB, and for the SQLite file inside many apps. So `backup` pauses the containers that can write to a project's data, copies it, and resumes them. All of a project's writers stand still until the last of its mounts is copied, so that a database and the files its rows name are of one moment. A container that writes to the same data from another project is paused with them. Containers that keep no data, or only read it, run on.
+
+**A paused app doesn't answer.** Requests wait, and may time out. The data is compressed as it is read, which took 16 to 33 seconds for each GB on a two-core arm64 virtual machine. To make it shorter, leave out what is large and not a database with `--exclude`, back up one `--service`, or mount a media library read-only (`:ro`) in the apps that only read it.
+
+To copy the data while the apps go on writing, as 1.15.0 and earlier did, pass `--no-pause`, or set it in the config file:
+
+```yaml
+backup:
+  pause: false
+```
+
+What can't be paused is copied while it runs and named in a warning: the container homebutler runs in, one whose network it uses, a socket proxy it reaches Docker through, and a container Docker refuses to pause, such as a rootless one without cgroup v2. A container you had paused yourself stays paused.
+
+The containers go on when the backup fails or is interrupted, and when a copy makes no progress for two minutes. After a `kill -9`, a small process that homebutler started resumes them two seconds later. Where that was killed too, as `systemd` does with a whole unit, the next `backup` or `watch check` resumes them, and so does a running `watch start`. `doctor` names them with the `docker unpause` command. These have to run as the user the backup ran as.
+
+`watch` and the [alert rules](/monitoring/alerts) take a pause by a backup for neither a crash nor a stop, as long as they run as the same user. A rule with `action: restart` that runs as another user can restart a paused container in the middle of the copy, and the backup then says so in a warning.
+
+Docker doesn't run the health check of a paused container, and calls it `unhealthy` from the pause until the first check after it, which can be a minute. A tool that restarts unhealthy containers, such as autoheal, would restart it, and a proxy that asks Docker, such as Traefik, sends it no requests until then.
 
 ### What goes into the archive
 
@@ -305,27 +328,13 @@ Each docker or tar command these jobs run is stopped after 2 hours, so a docker 
 
 ## Limits of a backup
 
-<Warning title="Databases can be inconsistent">
-`backup` copies files while containers keep running. It doesn't pause or stop anything, so a database that is written to during the copy can be archived damaged. `Backup complete` is printed either way, and a [drill](/backups/drill) can pass on it. This goes for PostgreSQL, MySQL and MongoDB, and for the SQLite file inside many apps. Stop the project with `docker compose stop` first (not `down`: a project without containers isn't backed up), pause the container for the copy, or take a native dump:
+- **A database is copied as a power cut would leave it:** its files come from one moment, because [the app is paused for the copy](#apps-are-paused-while-they-are-copied), and a database recovers from that. A dump made with the database's own tool stays the most reliable. Replace `<user>` and `<database>` with your PostgreSQL user and database:
 
-```bash
-docker pause postgres
-homebutler backup --service postgres
-docker unpause postgres
-```
+  ```bash
+  docker exec postgres pg_dump -U <user> <database> > dump.sql
+  ```
 
-An [alert rule](/monitoring/alerts#alert-rules) with `action: restart` restarts a container you stopped or paused, so stop `homebutler watch` until the backup is done.
-
-For a native dump, run the database's own dump tool in the container, then back up. Replace `<user>` and `<database>` with your PostgreSQL user and database:
-
-```bash
-docker exec postgres pg_dump -U <user> <database> > dump.sql
-homebutler backup
-```
-
-`dump.sql` is written on the host, in the current folder. It goes into the archive only when that folder is a bind mount the backup covers.
-</Warning>
-
+  `dump.sql` is written on the host, in the current folder. It goes into the archive only when that folder is a bind mount the backup covers.
 - **Not in the archive:** Docker images, container logs, Docker networks, and system files outside Docker. Compose recreates networks and pulls images again.
 - **Not encrypted:** the archive holds volume contents and `.env` files, which can include passwords and API keys. Only you can read the file: its mode is `0600`, and with `sudo` it belongs to the owner of the backup folder. Archives from 1.15.0 and earlier have the mode your `umask` gave them, usually readable by every user; `chmod 600` them. Encrypt archives before they leave the machine, for example with `gpg --symmetric`.
 - **Not proven by writing it:** an archive that was never restored may not come back. [Backup drill](/backups/drill) boots an app from the archive to check, and [Scheduled backups](/backups/scheduled) runs both on a timer.

@@ -16,11 +16,16 @@ func newBackupCmd() *cobra.Command {
 	var service string
 	var backupTo string
 	var exclude []string
+	var noPause bool
 
 	cmd := &cobra.Command{
 		Use:   "backup",
 		Short: "Backup all Docker service volumes",
 		Long: `Backup Docker service volumes to a tar archive, stopped services included.
+
+The containers that write to a project's data are paused while it is copied, so
+that its files come from one moment, and resumed right after. --no-pause copies
+them while the apps go on writing.
 
 Use --service to backup a specific service only.
 Use --to to specify a custom backup destination.`,
@@ -40,19 +45,31 @@ Use --to to specify a custom backup destination.`,
 			ctx, stop := untilInterrupted()
 			defer stop()
 
-			done := beginAction("backup_create", map[string]any{"service": service, "to": backupTo})
-			result, err := backup.RunContext(ctx, backupDir, service, cfg.ResolveBackupRetention(), exclude)
+			done := beginAction("backup_create", map[string]any{"service": service, "to": backupTo, "no_pause": noPause})
+			result, err := backup.RunContext(ctx, backupDir, backup.Options{
+				Service:   service,
+				Exclude:   exclude,
+				Retention: cfg.ResolveBackupRetention(),
+				NoPause:   noPause || !cfg.BackupPauses(),
+			})
 			done(err == nil)
-			if err != nil {
-				return err
+			// The archive can be there and something after it have failed.
+			// Then both are shown.
+			if result != nil {
+				if err := output(result, jsonOutput); err != nil {
+					return err
+				}
 			}
-			return output(result, jsonOutput)
+			return err
 		},
 	}
 
 	cmd.Flags().StringVar(&service, "service", "", "Backup a specific service only")
 	cmd.Flags().StringVar(&backupTo, "to", "", "Custom backup destination")
 	cmd.Flags().StringSliceVar(&exclude, "exclude", nil, "Host path not to archive; repeatable. Covers bind mounts at or under it")
+
+	cmd.Flags().BoolVar(&noPause, "no-pause", false,
+		"Copy the data while the apps go on writing to it. A database can then be archived damaged. backup.pause: false in the config does the same")
 
 	cmd.AddCommand(newBackupListCmd())
 	cmd.AddCommand(newDrillCmd())

@@ -85,6 +85,6 @@ To drill only some apps, name them instead: `backup drill vaultwarden`. The apps
 ## Limits of the schedule
 
 - **Archives are not encrypted.** Keep the backup folder readable by the cron user only. See [Limits of a backup](/backups/backup-and-restore#limits-of-a-backup).
-- **Databases need care.** `backup` doesn't pause containers. A database written to at 03:00 can end up inconsistent in the archive.
+- **Apps stand still while they are copied.** `backup` pauses the containers that write to the data, and they don't answer until it is copied. Pick an hour when nobody uses them, and see [how long it takes](/backups/backup-and-restore#apps-are-paused-while-they-are-copied).
 - **Drills need the image.** The drill starts the image recorded in the archive. A host without that image pulls it during the drill, or fails the drill when it is offline.
 - **Archives written with `--to` aren't drilled.** `backup drill --all` reads the newest archive in the configured backup folder. Set `backup.dir` instead of using `--to` in the entry. See [Choose where backups go](/backups/backup-and-restore#choose-where-backups-go).

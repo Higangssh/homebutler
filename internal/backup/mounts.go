@@ -71,6 +71,8 @@ type mountCopy struct {
 	// half is set when the restore that left its staging there had begun to
 	// swap.
 	half bool
+	// users are the containers that have it.
+	users []container
 }
 
 // planCopies lists each distinct mount once, in the order it is met. Two
@@ -84,9 +86,10 @@ func planCopies(containers []container) map[string]*mountCopy {
 			key := mountKey(m)
 			if have, ok := copies[key]; ok {
 				have.running = have.running || c.running
+				have.users = append(have.users, c)
 				continue
 			}
-			mc := &mountCopy{mount: m, running: c.running}
+			mc := &mountCopy{mount: m, running: c.running, users: []container{c}}
 			copies[key] = mc
 			// Compared without case: the backup folder can be on a disk where
 			// Data.tar.gz and data.tar.gz are one file.
@@ -127,21 +130,35 @@ func uniquePayload(m Mount) string {
 	return readable + "." + hex.EncodeToString(sum[:6]) + archiveSuffix
 }
 
-// copyMounts writes every mount's payload into volDir. All reading of live
-// data happens inside this call and nowhere else in a backup.
-func copyMounts(j *job, containers []container, copies map[string]*mountCopy, volDir string) error {
-	done := make(map[*mountCopy]bool, len(copies))
+// copyOrder lists what is to be copied, in the order the containers have it.
+func copyOrder(containers []container, copies map[string]*mountCopy) []*mountCopy {
+	var order []*mountCopy
+	listed := make(map[*mountCopy]bool, len(copies))
 	for _, c := range containers {
 		for _, m := range c.Mounts {
-			mc := copies[mountKey(m)]
-			if done[mc] || mc.mount.Excluded {
-				continue
-			}
-			done[mc] = true
-			if err := copyMount(j, mc, volDir); err != nil {
-				return fmt.Errorf("failed to backup mount %s: %w", mc.mount.Name, err)
+			if mc := copies[mountKey(m)]; !listed[mc] && !mc.mount.Excluded {
+				listed[mc] = true
+				order = append(order, mc)
 			}
 		}
+	}
+	return order
+}
+
+// copyMounts writes every mount's payload into volDir. All reading of live
+// data happens in copyOne and nowhere else in a backup.
+func copyMounts(j *job, order []*mountCopy, volDir string) error {
+	for _, mc := range order {
+		if err := copyOne(j, mc, volDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyOne(j *job, mc *mountCopy, volDir string) error {
+	if err := copyMount(j, mc, volDir); err != nil {
+		return fmt.Errorf("failed to backup mount %s: %w", mc.mount.Name, err)
 	}
 	return nil
 }

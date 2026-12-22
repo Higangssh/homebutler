@@ -12,6 +12,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/inventory"
 	"github.com/Higangssh/homebutler/internal/notify"
@@ -544,4 +545,34 @@ func findingFor(t *testing.T, r *Result, category string) Finding {
 	}
 	t.Fatalf("no %s finding in %+v", category, r.Findings)
 	return Finding{}
+}
+
+func TestAPauseByABackupIsNotAStoppedContainer(t *testing.T) {
+	records := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return records, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+	run := func() []Finding {
+		t.Helper()
+		fns := doctorFuncs(healthyStatus(), []docker.Container{{Name: "db", State: "paused"}}, nil, nil, nil)
+		r, err := Run(&config.Config{BackupDir: t.TempDir()}, fns, Options{Now: fixedNow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Findings
+	}
+	const stopped, cutOff = "1 container(s) are stopped", "A backup that was cut off left containers paused"
+
+	deliberate.HoldPaused("db", "backup", fixedNow)
+	if f := run(); findTitle(f, stopped) != nil || findTitle(f, cutOff) != nil {
+		t.Errorf("a running backup's pause was reported: %+v", f)
+	}
+	deliberate.GiveUp("db")
+	if f := findTitle(run(), cutOff); f == nil || f.Severity != SeverityFail || f.Command != "docker unpause db" {
+		t.Errorf("after a killed backup: %+v", f)
+	}
+	deliberate.Release("db")
+	if f := run(); findTitle(f, stopped) == nil || findTitle(f, cutOff) != nil {
+		t.Errorf("paused by somebody else: %+v", f)
+	}
 }

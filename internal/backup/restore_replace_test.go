@@ -27,6 +27,7 @@ import (
 func init() {
 	execDocker = noDocker
 	restoreLocks = os.TempDir()
+	startResumer = func([]string) func() { return func() {} }
 	deliberate.Dir = func() (string, error) {
 		return filepath.Join(os.TempDir(), "homebutler-test-deliberate"), nil
 	}
@@ -43,6 +44,8 @@ type fakeContainer struct {
 	autoRemove       bool
 	network          string
 	labels           map[string]string
+
+	published, address, alias string
 }
 
 func volumeOf(name string) map[string]any {
@@ -112,7 +115,22 @@ func (f *fakeDocker) exec(_ context.Context, _ io.Reader, args ...string) (strin
 			}
 		}
 		return strings.Join(ids, "\n"), nil
+	case "pause", "unpause":
+		return "", f.pause(args[0], f.find(args[1]))
+	case "context", "events", "image", "pull":
 	case "inspect":
+		if at := slices.Index(args, "--format"); at > 0 {
+			c := f.find(args[len(args)-1])
+			for _, named := range f.containers {
+				if named.name == args[len(args)-1] {
+					c = named
+				}
+			}
+			if c == nil {
+				return "", errors.New("exit status 1: Error: No such container: " + args[len(args)-1])
+			}
+			return strings.NewReplacer("{{.Id}}", c.id, "{{.State.Status}}", c.status, "{{.State.StartedAt}}", c.started).Replace(args[at+1]), nil
+		}
 		out := []map[string]any{}
 		for _, id := range args[3:] {
 			if c := f.find(id); c != nil {
@@ -121,6 +139,10 @@ func (f *fakeDocker) exec(_ context.Context, _ io.Reader, args ...string) (strin
 					"State":      map[string]any{"Status": c.status, "StartedAt": c.started},
 					"Config":     map[string]any{"Labels": c.labels},
 					"HostConfig": map[string]any{"AutoRemove": c.autoRemove, "NetworkMode": c.network},
+					"NetworkSettings": map[string]any{
+						"Ports":    map[string]any{"2375/tcp": []map[string]string{{"HostPort": c.published}}},
+						"Networks": map[string]any{"net": map[string]any{"IPAddress": c.address, "Aliases": []string{c.alias}}},
+					},
 				})
 			}
 		}
@@ -163,6 +185,24 @@ func (f *fakeDocker) start(c *fakeContainer) {
 	f.runs++
 	c.status = "running"
 	c.started = time.Date(2027, 1, 1, 0, 0, f.runs, 0, time.UTC).Format(time.RFC3339Nano)
+}
+
+// pause pauses or resumes a container, with docker's words when it cannot.
+func (f *fakeDocker) pause(how string, c *fakeContainer) error {
+	from, to := "running", "paused"
+	if how == "unpause" {
+		from, to = to, from
+	}
+	switch {
+	case c.status == from:
+		c.status = to
+		return nil
+	case c.status == "paused":
+		return fmt.Errorf("exit status 1: Error response from daemon: container %s is already paused", c.id)
+	case how == "unpause" && c.status == "running":
+		return fmt.Errorf("exit status 1: Error response from daemon: Container %s is not paused", c.id)
+	}
+	return fmt.Errorf("exit status 1: Error response from daemon: Container %s is not running", c.id)
 }
 
 func (f *fakeDocker) called(prefix string) []string {
@@ -522,6 +562,10 @@ func TestAContainerThatCannotBeStoppedStopsTheRestore(t *testing.T) {
 	cases := map[string]func(*fakeContainer, *fakeDocker){
 		"was started with --rm": func(c *fakeContainer, _ *fakeDocker) { c.autoRemove = true },
 		"is paused":             func(c *fakeContainer, _ *fakeDocker) { c.status = "paused" },
+		"wait for it to finish": func(c *fakeContainer, _ *fakeDocker) {
+			c.status, c.started = "paused", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
+			deliberate.HoldPaused(c.name, "backup", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+		},
 		"swarm service": func(c *fakeContainer, _ *fakeDocker) {
 			c.labels = map[string]string{"com.docker.swarm.service.name": "x"}
 		},

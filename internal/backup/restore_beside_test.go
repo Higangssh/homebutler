@@ -184,7 +184,7 @@ func TestABackupOfAHalfReplacedMountSaysSo(t *testing.T) {
 
 	data := tree(t, t.TempDir(), map[string]string{"f": "1", cut + "/kept": insidePrefix + "20261222-101500"})
 	composeDocker(t, nil, composeContainer{project: "p", service: "web", mounts: []Mount{bind(data, "/data")}})
-	result, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	result, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestABackupOfWhatACutOffRestoreLeftSaysSo(t *testing.T) {
 	writeJournal(dir, journal{Restores: []journalEntry{
 		{Archive: "a.tar.gz", Pid: os.Getpid(), Stopped: []dataUser{{ID: id, Name: "p-web-1"}, {ID: fullID("b"), Name: "elsewhere"}}},
 	}})
-	result, err := Run(dir, "", RetentionConfig{}, nil)
+	result, err := Run(dir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestABackupOfWhatACutOffRestoreLeftSaysSo(t *testing.T) {
 		!strings.Contains(result.Warnings[0], "homebutler restore "+filepath.Join(dir, "a.tar.gz")) {
 		t.Errorf("warnings = %q", result.Warnings)
 	}
-	if result, err = Run(dir, "db", RetentionConfig{}, nil); err != nil || len(result.Warnings) != 0 {
+	if result, err = Run(dir, Options{Service: "db"}); err != nil || len(result.Warnings) != 0 {
 		t.Errorf("err = %v, warned %q about a service it did not stop", err, result.Warnings)
 	}
 }

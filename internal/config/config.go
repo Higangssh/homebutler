@@ -291,6 +291,15 @@ func hasMappingKey(node *yaml.Node, key string) bool {
 type BackupConfig struct {
 	Dir       string                 `yaml:"dir,omitempty"`
 	Retention backup.RetentionConfig `yaml:"retention,omitempty"`
+	// Pause is whether containers are paused while their data is copied. Unset
+	// is yes.
+	Pause *bool `yaml:"pause,omitempty"`
+}
+
+// BackupPauses reports whether a backup pauses containers while it copies their
+// data, which it does unless the operator said no.
+func (c *Config) BackupPauses() bool {
+	return c == nil || c.Backup.Pause == nil || *c.Backup.Pause
 }
 
 // ResolveBackupRetention returns the configured retention policy, which is

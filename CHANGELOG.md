@@ -4,13 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-**`install speedtest-tracker` gave a container that never served its page, and a backup drill passed for apps that were not working; now it is installed with the key it needs, and every app homebutler installs has a health check that a broken one fails.**
+**A database that was written to during a backup was archived damaged, under "Backup complete", `install speedtest-tracker` gave a container that never served its page, and a backup drill passed for apps that were not working; now the apps stand still while their data is copied, speedtest-tracker is installed with the key it needs, and every app homebutler installs has a health check that a broken one fails.**
+
+`backup --no-pause` and `backup.pause: false` leave them running.
+
+Before upgrading, look at what your scheduled backup covers: every app that writes to its data now stops answering until that data is copied, 16 to 33 seconds for each GB on the machine this was measured on. An app with a large media folder it can write to waits for all of it, unless the folder is left out with `--exclude`.
 
 ### ⚠️ Behavior changes
 
+- **`backup` pauses the containers that can write to the data while it copies it, and resumes them right after.** With constant writes, 17 of 20 backups by 1.15.0 held a damaged SQLite file and 15 a damaged Postgres, and the other 3 failed; of 20 with this change none did either. All containers that write to a project's data stand still until the last of its mounts is copied, so that a database and the files its rows name are of one moment, and so does a container of another project that writes to the same data. A paused app does not answer, and Docker calls one that has a health check `unhealthy` from the pause until the next check after it, so a tool that restarts unhealthy containers, such as autoheal, would restart it. `Paused` in the output and `paused` in `--json`, `backup_create` and `POST /api/backup` say which stood still and for how many seconds. A copy made this way is what a power cut would leave, and a database recovers from that; a dump made with its own tool stays the most reliable. `--no-pause`, `no_pause` over MCP and HTTP, and `backup.pause: false` copy the data as before (#480)
+- **A container that cannot be paused is copied while it runs, and named under `warnings`**: one that Docker refuses to pause, the one homebutler runs in, one whose network it uses, and a socket proxy that it reaches Docker through. A container somebody else had paused stays paused (#480)
+- `backup` fails before it pauses anything when the backup folder has less space free than the last backup of the same services took. It used to start, and fail when the disk was full (#480)
+- `backup --json` prints the result as well when the archive was written and something after it failed, such as retention. It printed only the error
 - **`backup drill --all` drills five more apps**: `filebrowser`, `it-tools`, `stirling-pdf`, `speedtest-tracker` and `mealie` had no health check, so it passed over them without a word. A schedule that runs it can now fail for one of them, and takes longer. An archive of `speedtest-tracker` without an `APP_KEY` fails: the app does not start without one
 - **A drill can fail where it passed**, because some apps answered it with `200` while they were broken. `nginx-proxy-manager` passed with the app behind its page down, `pi-hole` with its DNS server down, and `jellyfin` could while it was still migrating its database. `portainer` is asked over HTTPS on 9443, the port homebutler publishes, and not on 9000 any more; a Portainer older than 2.9 has no 9443. An app that sets up or migrates a database gets three minutes to answer instead of 30 seconds, and a container that exits fails the drill at once
 - **A backup archive is readable by its owner only.** It holds compose files and `.env` files, with the passwords in them, and had the mode the umask gave it, usually `0644`. It is now `0600`, and with `sudo` it belongs to the owner of the folder it is written to. A job that copies archives as another user can't read new ones. Archives that are there keep their mode: `chmod 600` them
+
+### ✨ Features
+
+- Containers are resumed when a backup fails, is interrupted, or makes no progress for two minutes, and after a `kill -9` by a small process that outlives it. Where that was killed too, the next `backup`, `watch check` or running `watch start` resumes them, and `doctor` names them with the `docker unpause` command (#480)
+- An alert rule with `action: restart`, `watch`, `doctor` and `report` take a container that a backup has paused for one that is running, when they run as the user the backup runs as (#480)
 
 ### 🐛 Fixes
 

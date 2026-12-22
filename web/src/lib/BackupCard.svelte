@@ -308,7 +308,7 @@
       <p class="progress" role="status">
         <span class="spinner" aria-hidden="true"></span>
         {#if busy === 'create'}
-          Creating a backup. Volumes are read while the apps run, so a large one takes a few minutes.
+          Creating a backup. An app is paused while its data is copied, so it doesn't answer until that is done.
         {:else}
           Running a drill. Each app boots on its own network from the newest archive, which can take a few minutes.
         {/if}
@@ -333,6 +333,9 @@
           {/if}
           {#if created.skipped?.length}
             Left out: {created.skipped.join(', ')}.
+          {/if}
+          {#if created.paused?.length}
+            Paused for the copy: {created.paused.map(p => `${p.container} for ${p.seconds}s`).join(', ')}.
           {/if}
         </p>
         {#if created.left_out?.length}

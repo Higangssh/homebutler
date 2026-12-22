@@ -880,7 +880,12 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 			backupDir = s.cfg.ResolveBackupDir()
 		}
 		return recordedAs(s.begin(name, args), func() (any, error) {
-			return backup.Run(backupDir, stringArg(args, "service"), s.cfg.ResolveBackupRetention(), stringSliceArg(args, "exclude"))
+			return backup.Run(backupDir, backup.Options{
+				Service:   stringArg(args, "service"),
+				Exclude:   stringSliceArg(args, "exclude"),
+				Retention: s.cfg.ResolveBackupRetention(),
+				NoPause:   boolArg(args, "no_pause") || !s.cfg.BackupPauses(),
+			})
 		})
 	case "backup_list":
 		return backup.List(s.cfg.ResolveBackupDir())
@@ -1222,6 +1227,11 @@ func (s *Server) executeRemote(srv *config.ServerConfig, tool string, args map[s
 		// the flag before archiving anything.
 		for _, path := range stringSliceArg(args, "exclude") {
 			remoteArgs = append(remoteArgs, "--exclude="+sliceFlagValue(path))
+		}
+		// Newer than 1.15.0. An older remote does not pause anything, and
+		// refuses the flag.
+		if boolArg(args, "no_pause") {
+			remoteArgs = append(remoteArgs, "--no-pause")
 		}
 	case "backup_drill":
 		remoteArgs = []string{"backup", "drill", "--json"}

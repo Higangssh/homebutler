@@ -57,6 +57,9 @@ The temporary container is removed immediately after (`--rm`), and ends by itsel
 
 A mount that several containers share is copied once.
 
+The containers that can write to the data are paused meanwhile; see
+[Apps stand still while they are copied](#apps-stand-still-while-they-are-copied).
+
 #### What is left out, and said
 
 Some mounts cannot be in an archive. They are printed under `Not in the archive`,
@@ -494,6 +497,7 @@ backup:
   retention:
     max_archives: 7      # keep the 7 newest
     max_bytes: 20GB      # and no more than 20GB in total
+  pause: true            # false copies the data while the apps write to it
 ```
 
 Default location: `~/.homebutler/backups/`
@@ -557,42 +561,86 @@ homebutler backup --json
   "archive": "/home/user/.homebutler/backups/backup_2026-03-11_1830.tar.gz",
   "services": ["postgres", "jellyfin", "pihole"],
   "volumes": 5,
-  "size": "2.5 GB"
+  "size": "2.5 GB",
+  "paused": [{"container": "postgres", "seconds": 4.1}]
 }
 ```
+
+`paused` lists the containers that stood still while their data was copied, and
+for how long.
 
 `left_out` is there when something is not in the archive that `--exclude` did not
 ask for: a list of `project`, `service`, `type`, `target` and `reason`.
 `leftover_folders` names work folders an interrupted backup of 1.14.1 or earlier
 left. `warnings` is there when the data itself may not be sound: a restore was cut
-off and left one of these services stopped, or a mount half replaced.
+off and left one of these services stopped, or a mount half replaced, or a
+container could not be paused while its data was copied.
 
 ## ⚠️ Important Notes
 
-### Database consistency
+### Apps stand still while they are copied
 
-homebutler copies volume files as-is. It does **not** automatically stop or pause containers during backup. For most services (config files, media libraries, etc.) this is perfectly fine.
+A database that is written to while its files are copied is archived damaged:
+some of its files, or some parts of one file, are older than others. That is
+PostgreSQL, MySQL and MongoDB, and also the SQLite file inside many apps, such as
+Vaultwarden, Uptime Kuma and Gitea. So `backup` pauses the containers that can
+write to a project's data (`docker pause`), copies it, and resumes them. All of a
+project's writers stand still until the last of its mounts is copied, because the
+rows of a database and the uploaded files they name belong together. A container
+that writes to the same data from another project, or from none, is paused with
+them, and two projects that write to each other's data are copied as one.
+Containers that keep no data, or only read it, run on.
 
-However, a **database** may be written to during the backup, and the copy can then be damaged. That is PostgreSQL, MySQL and MongoDB, and also the SQLite file inside many apps, such as Vaultwarden, Uptime Kuma and Gitea. `backup` prints `Backup complete` either way, and `backup drill` can pass on such an archive.
-
-**Recommended approach for databases:**
+A paused copy is what a power cut would leave: a database recovers from that. A
+dump made with the database's own tool stays the most reliable:
 
 ```bash
-# Option A: Pause the container (brief freeze, no downtime)
-docker pause postgres
-homebutler backup --service postgres
-docker unpause postgres
-
-# Option B: Stop the project. Its stopped services are in the archive;
-# after `docker compose down` they would not be
-docker compose stop
-homebutler backup
-docker compose start
-
-# Option C: Use native database dump (most reliable)
 docker exec postgres pg_dump -U myuser mydb > dump.sql
-homebutler backup  # backs up everything else
 ```
+
+**A paused app does not answer.** Requests wait, and may time out. How long is up
+to the size of the data, because it is compressed as it is read: between 16 and
+33 seconds for each GB on the two-core arm64 virtual machine this was measured
+on. The output says how long each container stood still. To make it shorter, leave
+out what is large and not a database with `--exclude`, back up one `--service`, or
+mount a media library read-only (`:ro`) in the apps that only read it: what no
+container can write to is copied while everything runs.
+
+`--no-pause` copies the data while the apps go on writing, as 1.15.0 and earlier
+did, and so does this in the config file:
+
+```yaml
+backup:
+  pause: false
+```
+
+What cannot be paused is copied while it runs, and named under `warnings`:
+
+- the container homebutler itself runs in, one whose network it uses, and a
+  socket proxy that it reaches Docker through. homebutler cannot tell every
+  arrangement of proxies, so use `--no-pause` if yours has another one between
+- a container Docker refuses to pause, such as a rootless one without cgroup v2
+
+A container you had paused yourself stays paused.
+
+The containers go on when the backup fails, on Ctrl-C, `SIGTERM` and a closed
+terminal, and when a copy makes no progress for two minutes. When homebutler is
+killed with `kill -9`, a small process it started resumes them two seconds later.
+Where that was killed too, as `systemd` does with a whole unit, the next `backup`,
+`watch check`, and `watch start` within a minute resume them, and `doctor` names
+them with the `docker unpause` command. All of these have to run as the user the
+backup ran as.
+
+`watch` and the alert rules take a pause by a backup for neither a crash nor a
+stop. Those of another user cannot know of it: an alert rule with
+`action: restart` that runs as root can restart a container that a backup of yours
+has paused. The backup then says that something else resumed it.
+
+Docker does not run the health check of a paused container, and calls it
+`unhealthy` from the pause until the first check after it, which can be a minute.
+A tool that restarts unhealthy containers, such as autoheal, would restart it, and
+a proxy that asks Docker, such as Traefik, sends it no requests until then. Use
+`--no-pause` where that is worse than a copy that may be damaged.
 
 ### Security
 

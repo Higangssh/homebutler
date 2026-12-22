@@ -352,7 +352,7 @@ func TestAVolumeIsCopiedWithoutWhatARestoreLeftInIt(t *testing.T) {
 func TestABackupSaysWhichOldCopiesItLeavesOut(t *testing.T) {
 	source := tree(t, filepath.Join(t.TempDir(), "data"), oursAndNot)
 	composeDocker(t, nil, composeContainer{project: "p", service: "web", running: true, mounts: []Mount{bind(source, "/data")}})
-	result, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	result, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

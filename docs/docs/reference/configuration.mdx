@@ -259,6 +259,7 @@ Where backups go and how many to keep. See [Backup and restore](/backups/backup-
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `dir` | string | `~/.homebutler/backups` | Backup folder. A warning appears when neither it nor its parent exists. |
+| `pause` | boolean | `true` | Pause the containers that write to the data [while it is copied](/backups/backup-and-restore#apps-are-paused-while-they-are-copied). `false` copies it while they run, as `backup --no-pause` does. |
 | `retention.max_archives` | integer | `0` | Archives to keep. `0` keeps all. A negative number warns. |
 | `retention.max_bytes` | string | none | Size cap for the folder, such as `500MB` or `20GB`. Units `B`, `K`, `M`, `G`, `T` with an optional `B` or `iB`. An unparseable size is an error. |
 

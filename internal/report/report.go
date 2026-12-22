@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -344,20 +345,33 @@ func timeBetween(prev, snap *Snapshot) time.Duration {
 	return to.Sub(from)
 }
 
+// withoutPauses shows a container that a backup has paused as running, which it is
+// again in a moment. Otherwise a report taken during a nightly backup says that
+// apps went down, and the next one that they came back.
+func withoutPauses(inv *inventory.Inventory) []docker.Container {
+	out := slices.Clone(inv.Containers)
+	for i := range out {
+		if out[i].State == "paused" && inv.HeldStill[out[i].Name] {
+			out[i].State = "running"
+		}
+	}
+	return out
+}
+
 func buildSnapshot(inv *inventory.Inventory) *Snapshot {
 	kept, owned := splitOwnedProcesses(inv.Processes)
 	snap := &Snapshot{
 		Timestamp:  now().UTC().Format(time.RFC3339),
 		ServerName: inv.ServerName,
 		System:     inv.System,
-		Containers: inv.Containers,
+		Containers: withoutPauses(inv),
 		ImageIDs:   inv.ImageIDs,
 		Ports:      inv.Ports,
 		Processes:  processIdentities(kept),
 		Warnings:   inv.Warnings,
 		Failed:     inv.Failed,
 	}
-	for _, c := range inv.Containers {
+	for _, c := range snap.Containers {
 		switch c.State {
 		case "running":
 			snap.RunningCount++

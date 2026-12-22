@@ -212,6 +212,16 @@ describe('the backup card', () => {
     expect(box.getAttribute('placeholder')).toBeNull();
   });
 
+  it('says which containers stood still for a backup, and for how long', async () => {
+    createBackup.mockResolvedValue({
+      archive: '/home/you/backups/new.tar.gz', services: ['gitea'], volumes: 1, size: '1 GB',
+      paused: [{ container: 'gitea-db-1', seconds: 8.4 }, { container: 'gitea-web-1', seconds: 8.3 }],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Create backup' }).click();
+    expect(await screen.findByText(/Paused for the copy: gitea-db-1 for 8.4s, gitea-web-1 for 8.3s\./)).toBeTruthy();
+  });
+
   // The busy state used to live in the card, and a tab switch unmounts it:
   // coming back offered Create again while the first one was still running.
   it('a backup still running when the card comes back keeps every action held', async () => {
