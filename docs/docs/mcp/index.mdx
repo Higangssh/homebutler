@@ -17,13 +17,13 @@ An MCP client sends `tools/call` with the tool's `name` and its `arguments`. The
 ```
 
 ```json
-{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"container\":\"web\",\"lines\":\"2\",\"logs\":\"listening on 18102\\nlistening on 18102\"}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"1.15.0"}}}}
+{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"container\":\"web\",\"lines\":\"2\",\"logs\":\"listening on 18102\\nlistening on 18102\"}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"1.16.0"}}}}
 ```
 
 The pages in this tab show the parsed JSON inside `text`, not the envelope. When a tool fails, the content item holds the error message as plain text and the result has `"isError": true`. A failed call is a normal response, not a JSON-RPC error:
 
 ```json
-{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"failed to stop missing: Error response from daemon: No such container: missing"}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"1.15.0"}}}}
+{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"failed to stop missing: Error response from daemon: No such container: missing"}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"1.16.0"}}}}
 ```
 
 Arguments are checked by the tool, not by the transport. A missing required argument returns `missing required parameter: <name>`, with these exceptions: `watch_add` and `watch_remove` return `container is required`; `install_status`, `install_uninstall` and `install_purge` return `app name must not be empty`; `install_app` returns `unknown app ""`; and `proxmox_guest_start`, `proxmox_guest_reboot`, `proxmox_guest_shutdown` and `proxmox_task_status` return `missing or invalid required parameter: <name>`. A tool name that doesn't exist returns `unknown tool: <name>`. A number can be sent as a string, and a boolean as `"true"`; the tool converts it. The Proxmox guest actions are the exception: their `vmid` must be a number and `confirm` the boolean `true`.
@@ -38,7 +38,7 @@ Every tool is classed `read`, `write` or `destructive`. The classes are frozen s
 | `write` (13) | `backup_create`, `backup_drill`, `docker_restart`, `install_app`, `install_uninstall`, `notify_test`, `proxmox_guest_reboot`, `proxmox_guest_start`, `report`, `wake`, `watch_add`, `watch_check`, `watch_remove` | Changes something, or sends something out of the machine, such as a snapshot, a restart, a message or a packet. |
 | `destructive` (5) | `backup_restore`, `docker_stop`, `install_purge`, `install_update`, `proxmox_guest_shutdown` | Overwrites data, deletes data, or stops a service. |
 
-`report` is `write` because it saves a snapshot. A server started with [`--max-risk read`](/agents/read-only-mode) offers `report` anyway and runs it without saving. It also offers `install_update`, as a dry run only.
+`report` is `write` because it saves a snapshot. A server started with [`--max-risk read`](/agents/read-only-mode) offers `report` anyway and runs it without saving. With `read` or `write`, a server also offers `install_update`, as a dry run only.
 
 Inside a container, tools that read the machine they run on refuse a call that leaves out `server` or names a `local: true` server. See [Run in a container](/running/container#what-the-container-cant-do).
 

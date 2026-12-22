@@ -172,7 +172,7 @@ printf '%s\n' \
 The first response names the server, and the second lists the tools:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"homebutler","version":"1.15.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"homebutler","version":"1.16.0"}}}
 ```
 
 <Check title="The server works when">The third response holds the machine's CPU, memory and disk figures as a JSON string in `result.content[0].text`.</Check>
@@ -207,7 +207,7 @@ These `write` tools are annotated destructive because of what one call can remov
 | `backup_drill` | Prunes drill records past the newest 50. |
 | `install_app` | Rewrites an existing `docker-compose.yml`, including your edits to it. |
 
-Under `--max-risk read`, `report` is annotated as a read, and its description says it never saves a snapshot.
+Under `--max-risk read`, `report` is annotated as a read, and its description says it never saves a snapshot. `install_update` is annotated as a read under `read` and `write`, because it is always a dry run there.
 
 The server doesn't send `idempotentHint` or `openWorldHint`, so a client reads the spec's defaults: not idempotent, and may reach things outside the machine. Neither default fits a whole class. Calling `docker_stop` twice does nothing more, while `docker_restart` twice restarts twice. `network_scan` pings the subnet and `notify_test` posts to a chat service, while `docker_list` asks only Docker.
 

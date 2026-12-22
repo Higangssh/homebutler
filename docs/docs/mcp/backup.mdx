@@ -63,7 +63,7 @@ The response is an array with one entry per archive:
 
 <Badge tone="warning">write</Badge>
 
-Backs up the volumes and bind mounts of Docker Compose services, running or stopped, into one `.tar.gz` archive. Read `left_out` in the answer: it names what the archive doesn't hold. The containers that write to a project's data are [paused while it is copied](/backups/backup-and-restore#apps-are-paused-while-they-are-copied), so an app stands still for as long as its data takes to copy, but no longer than `backup.max_pause` in the config, one minute by default. What would take longer is copied while the app runs and named in `warnings`. An archive is not evidence that it restores: run [`backup_drill`](#backup_drill) for that.
+Backs up the volumes and bind mounts of Docker Compose services, running or stopped, into one `.tar.gz` archive. Read `left_out` in the answer: it names what the archive doesn't hold. The containers that write to a project's data are [paused while it is copied](/backups/backup-and-restore#apps-are-paused-while-they-are-copied), so an app stands still for as long as its data takes to copy, but no longer than `backup.max_pause` in the config, one minute by default. What would take longer is copied while the app runs and named in `warnings`. An archive is not evidence that it restores: run [`backup_drill`](#backup_drill) for that. A backup and a restore are refused while homebutler works on an app whose data they cover, and until an update of it that was cut off is finished, when homebutler runs as the user who installed the app. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
 
 #### Arguments
 
@@ -119,12 +119,18 @@ Response:
 
 ```json
 {
-  "archive": "/home/you/.homebutler/backups/backup_2026-10-25_112651.222.tar.gz",
+  "archive": "/home/you/.homebutler/backups/backup_2026-12-22_123141.976.tar.gz",
   "services": [
     "vaultwarden"
   ],
   "volumes": 1,
-  "size": "1.6 KB"
+  "size": "9.7 KB",
+  "paused": [
+    {
+      "container": "vaultwarden",
+      "seconds": 0.1
+    }
+  ]
 }
 ```
 
@@ -161,7 +167,7 @@ Response:
 }
 ```
 
-With `backup.retention.max_archives: 2` in the config, the response also reports what retention removed:
+With `backup.retention.max_archives: 2` in the config, the response also reports what retention removed. This one is shortened: `paused` is removed.
 
 Arguments:
 
@@ -270,18 +276,18 @@ Response:
 ```json
 {
   "app": "vaultwarden",
-  "archive": "/home/you/.homebutler/backups/backup_2026-10-25_114141.174.tar.gz",
-  "size": "1.7 KB",
-  "file_count": 9,
+  "archive": "/home/you/.homebutler/backups/backup_2026-12-22_123141.976.tar.gz",
+  "size": "9.7 KB",
+  "file_count": 7,
   "integrity": true,
   "booted": true,
-  "boot_seconds": 0,
+  "boot_seconds": 2,
   "health_status": 200,
-  "health_port": "37753",
+  "health_port": "34207",
   "passed": true,
-  "image": "vaultwarden/server@sha256:76d46d32ba4120b022e0a69487f9fd79fc52e2765b1650c5c51a5dd912a3c288",
-  "total_seconds": 1,
-  "drilled_at": "2026-10-25T18:41:51Z"
+  "total_seconds": 5,
+  "image": "vaultwarden/server@sha256:7a0aa23c0947be3582898deb5170ea4359493ed9a76af2badf60a7eb45ac36af",
+  "drilled_at": "2026-12-22T12:33:26Z"
 }
 ```
 
@@ -315,7 +321,7 @@ Response:
 }
 ```
 
-Drill every drillable service in an archive:
+Drill every drillable service in an archive. The response is shortened: `image` is removed.
 
 Arguments:
 

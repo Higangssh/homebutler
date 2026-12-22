@@ -184,7 +184,7 @@ homebutler install purge uptime-kuma
 
 ## Update an app
 
-`homebutler update` takes the image the tag in the app's compose file names now. It works for the apps `homebutler install` put on this machine, and never writes the compose file.
+`homebutler update` takes the image the tag in the app's compose file names now. It works for the apps `homebutler install` put on this machine, on Linux and macOS, and never writes the compose file.
 
 ```bash
 homebutler update vaultwarden --dry-run
@@ -212,7 +212,7 @@ When homebutler itself is killed or the machine goes down, run `homebutler updat
 - **The new version had been started:** it may have been in use since. When it works, the update is finished.
 - **It had been started and doesn't work now,** or can't start because its port is taken: homebutler changes nothing and says why. Put that right and run the command again, or run `homebutler update <app> --undo`. That puts the old version back on the data from before the update. Everything written since is then in `failed/`, and not in the app.
 
-[`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `backup` and `restore` leave the app alone until it is finished or undone.
+[`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `install uninstall`, `backup` and `restore` are refused until it is finished or undone, when they run as the same user. `install purge` still works, and removes the app with all of its data.
 
 Exit codes and all the output are on the [`update`](/cli/update) page.
 
@@ -220,7 +220,8 @@ Exit codes and all the output are on the [`update`](/cli/update) page.
 
 An update starts only where homebutler can go back. It changes nothing and says what to do when, among other things:
 
-- the app isn't running, or doesn't answer its health check already
+- the app isn't running, is paused, or doesn't answer its health check already
+- another homebutler command works on the app
 - the compose file was changed since the app was started, or names an image by digest, or one built on this machine
 - the app can write to a Docker volume or to a folder that isn't its own, or another container uses its data
 - a file in the data can't be copied and moved back, such as one made immutable with `chattr +i`
@@ -279,6 +280,13 @@ Image tags are `latest` except where noted. Data folders are under `~/.homebutle
 - **Pi-hole and AdGuard Home:** port 53 must be free on the host. On Linux, `systemd-resolved` often holds it, and the pre-check suggests `sudo systemctl disable --now systemd-resolved`. Installing one while the other is installed is reported as a problem, because two DNS servers on one host conflict. Point your devices or router at the host's IP address once the app runs.
 - **Gitea:** it doesn't run as root. When root installs it, it runs as uid and gid 1000, or as the owner of the data that is already in its folder.
 - **Speedtest Tracker:** it needs an `APP_KEY` to encrypt with. `install` generates one and writes it into the compose file, which only you can read, and `--dry-run` doesn't print it. Installing again keeps the key that is there, because what is encrypted with it can't be read with another. `purge` deletes the key with the data. To move the app to another machine, take its compose file out of the backup archive, which holds the key too, and put it in `~/.homebutler/apps/speedtest-tracker/` before you run `install` there. Installed by root, the app runs as uid and gid 911, or as the owner of the data that is already in its folder.
+
+  One that homebutler 1.15.0 or earlier installed has no key, and its container runs without serving a page. Install it again, with the same `--port` if you used one:
+
+  ```bash
+  homebutler install uninstall speedtest-tracker
+  homebutler install speedtest-tracker
+  ```
 - **Homepage:** it answers `HTTP 400` (`Host validation failed`) at every host name and port that isn't in `HOMEPAGE_ALLOWED_HOSTS` in its compose file. `install` writes these there, each with the port you chose: `localhost`, `127.0.0.1`, the server's host name, that name with `.local`, and its IPv4 addresses, without those of Docker's own networks.
 
   To add another, such as an address that changed, a DNS name or a reverse proxy's domain, edit that line and start the app again. Write entries in lower case, with commas and no spaces between them, and with the port as it is in the browser's address bar: `nas.example.com:3010`, but only `home.example.com` for a proxy on port 80 or 443.

@@ -230,7 +230,8 @@ past the newest 50) and `install_app` (which rewrites an existing
 reason.
 
 In read mode `report` is annotated as a read, and its description says it
-never saves a snapshot, because it runs as `no_save` there.
+never saves a snapshot, because it runs as `no_save` there. `install_update` is
+annotated as a read under both `read` and `write`, where it is always a dry run.
 
 `idempotentHint` and `openWorldHint` are not sent, so a client reads the spec's
 defaults: not idempotent, and may reach things outside the machine. Neither is

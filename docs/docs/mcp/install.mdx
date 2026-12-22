@@ -8,6 +8,8 @@ sidebar_position: 7
 
 The install tools manage the self-hosted apps that homebutler can install with Docker Compose. None of them accepts `server`: they act on the machine that runs the MCP server. See [Install apps](/apps/install-apps) for the commands.
 
+While another homebutler command works on the same app, `install_app`, `install_uninstall` and `install_purge` return an error that names it, and `install_update` answers `refused`. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
+
 <Tool>
 
 ### install_list
