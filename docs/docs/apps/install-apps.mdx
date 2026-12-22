@@ -200,7 +200,7 @@ The dry run asks the registry whether there is another image, pulls nothing and 
 
 A container that starts is often not enough to know, and an old image alone is not a way back: a new version can change the data in a way the old one can't read. That is why both go back together. What the check can't show is that everything in the new version works, so have a look at the app afterward.
 
-While an update runs, `watch` and its self-healing leave the app alone, when both run as the same user. A `homebutler watch` or an [alert rule](/monitoring/alerts) that runs as another user, such as root, records the update as an incident, and a rule with `action: restart` can start the app while its data is copied. The update is then given up. Stop that one for the update.
+While an update runs, `watch start` and its self-healing leave the app alone, whichever user they run as. For another user's, the update runs a small `alpine` container [that says so](/backups/backup-and-restore#apps-are-paused-while-they-are-copied), as long as Docker has that image or can pull it. With 1.16.0 on either side, a `homebutler watch` or an [alert rule](/monitoring/alerts) that runs as another user, such as root, records the update as an incident, and a rule with `action: restart` can start the app while its data is copied. The update is then given up. Upgrade both, or stop that one for the update. [`watch check`](/monitoring/watch#check-once) knows only updates by its own user, and records another one as a restart.
 
 Ctrl-C and a closed terminal undo an update and leave the old version running. To stop one that a script started in the background, send it `SIGTERM`: a shell makes a background job ignore `SIGINT`.
 
@@ -212,7 +212,7 @@ When homebutler itself is killed or the machine goes down, run `homebutler updat
 - **The new version had been started:** it may have been in use since. When it works, the update is finished.
 - **It had been started and doesn't work now,** or can't start because its port is taken: homebutler changes nothing and says why. Put that right and run the command again, or run `homebutler update <app> --undo`. That puts the old version back on the data from before the update. Everything written since is then in `failed/`, and not in the app.
 
-[`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `install uninstall`, `backup` and `restore` are refused until it is finished or undone, when they run as the same user. `install purge` still works, and removes the app with all of its data.
+[`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `install uninstall`, `backup` and `restore` are refused until it is finished or undone. A `backup` or `restore` that runs as root is refused as well, but not in 1.16.0. `install purge` still works, and removes the app with all of its data.
 
 Exit codes and all the output are on the [`update`](/cli/update) page.
 

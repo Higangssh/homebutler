@@ -440,10 +440,10 @@ exit non-zero.
 The same happens when something else starts one of the containers during step 4:
 cron, a systemd unit, a person. It would go on writing to the old folder, so the
 swap is taken back and the error names the container. homebutler's own alert rules
-wait for a restore that runs as the same user. A homebutler that runs as another
-user, such as a `watch` service running as root next to a restore run as you, does
-not know of the restore, and a rule of its with `action: restart` is a usual
-cause. Stop it for the restore. A container started with `--rm` that is gone again
+wait for a restore, whichever user it runs as. Those of 1.16.0 and earlier wait only
+for one that runs as the same user: a `watch` service running as root next to a
+restore run as you does not know of the restore, and a rule of its with
+`action: restart` is a usual cause. Upgrade it, or stop it for the restore. A container started with `--rm` that is gone again
 by the end of the swap is not seen.
 
 `kill -9` or a power cut from step 3 on leaves the containers stopped, and some
@@ -744,9 +744,18 @@ them with the `docker unpause` command. All of these have to run as the user the
 backup ran as.
 
 `watch` and the alert rules take a pause by a backup for neither a crash nor a
-stop. Those of another user cannot know of it: an alert rule with
-`action: restart` that runs as root can restart a container that a backup of yours
-has paused. The backup then says that something else resumed it.
+stop, whichever user they and the backup run as. While containers are paused,
+homebutler runs a small container, `homebutler-hold-<id>`, whose labels name them.
+It has no network and none of your data, runs the `alpine` image, and ends with the
+backup, also when that is killed. Where Docker does not have that image and cannot
+pull it, the backup goes on without, and the watchers of other users report the
+pause. An alert rule does not restart a paused container either way: it says to
+resume it with `docker unpause`.
+
+1.16.0 does not know that container and does not start one. When either side is
+1.16.0, a watcher of another user reports the pause, and a rule of 1.16.0 with
+`action: restart` that runs as root restarts a container that a backup of yours has
+paused. The backup then says that something else resumed it. Upgrade both.
 
 Docker does not run the health check of a paused container, and calls it
 `unhealthy` from the pause until the first check after it, which can be a minute.

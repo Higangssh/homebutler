@@ -265,7 +265,7 @@ App names are exact. Use a name from the list, such as `pi-hole`.
 error: an update (pid 3181, since 2026-12-22T12:32:41Z) is already running on vaultwarden; wait for it to finish, then try again
 ```
 
-Another homebutler command works on the same app. The message names it, with its process ID and when it started. Wait until it has ended. A backup or restore that runs as another user than the one who installed the app gets no such message, so don't run one during an update. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
+Another homebutler command works on the same app. The message names it, with its process ID and when it started. Wait until it has ended. It says `another homebutler job` when that one runs as another user. In 1.16.0, a backup or restore that runs as another user than the one who installed the app gets no such message, so don't run one during an update there. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
 
 ### `an update of ... was cut off`
 
@@ -273,7 +273,7 @@ Another homebutler command works on the same app. The message names it, with its
 error: an update of vaultwarden was cut off (checking). Run homebutler update vaultwarden first: that finishes or undoes it
 ```
 
-homebutler was killed, or the machine went down, in the middle of an update. Run `homebutler update vaultwarden`. It finishes that update or undoes it, or says what you have to decide, and begins no new one. See [If an update was cut off](/apps/install-apps#if-an-update-was-cut-off).
+homebutler was killed, or the machine went down, in the middle of an update. Run `homebutler update vaultwarden`. It finishes that update or undoes it, or says what you have to decide, and begins no new one. When another user installed the app, the message names its folder. Run the command as that user. See [If an update was cut off](/apps/install-apps#if-an-update-was-cut-off).
 
 ### Homepage answers `Host validation failed`
 
