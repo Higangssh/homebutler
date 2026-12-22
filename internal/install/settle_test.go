@@ -20,8 +20,8 @@ type moment struct {
 
 // withContainers answers for an installed app whose services are at moments[0]
 // at the first look, moments[1] at the second, and at the last one from then
-// on, and makes the waits short.
-func withContainers(t *testing.T, services []string, moments ...map[string]moment) {
+// on, and makes the waits short. It returns the number of looks taken.
+func withContainers(t *testing.T, services []string, moments ...map[string]moment) *int {
 	t.Helper()
 	looks := 0
 	const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
@@ -52,6 +52,7 @@ func withContainers(t *testing.T, services []string, moments ...map[string]momen
 		return strings.Join(lines, "\n"), nil
 	}
 	shortWaits(t)
+	return &looks
 }
 
 func shortWaits(t *testing.T) {
@@ -112,6 +113,29 @@ func TestAnInstallIsCompleteOnlyOnceTheAppStaysUp(t *testing.T) {
 	}
 }
 
+// Still running at the next look is not staying up: the run has to have lasted
+// settleFor. It never does here, however slowly the test runs.
+func TestARunShorterThanTheWaitIsNotComplete(t *testing.T) {
+	up := moment{status: "running"}
+	withContainers(t, []string{"app"}, one(up, up, up, moment{"running", 3, 0})...)
+	settleFor, settleLimit = time.Hour, time.Hour
+	var notUp *NotUpError
+	if err := settle(Registry["uptime-kuma"]); !errors.As(err, &notUp) || notUp.Restarts != 3 {
+		t.Errorf("got %v, want the 3 restarts that followed", err)
+	}
+}
+
+// Nothing starts an exited container again, so there is nothing to wait for.
+func TestAnExitedAppIsReportedAtOnce(t *testing.T) {
+	looks := withContainers(t, []string{"app"}, one(moment{"exited", 0, 1})...)
+	if err := settle(Registry["uptime-kuma"]); err == nil {
+		t.Fatal("an exited app was called complete")
+	}
+	if *looks != 1 {
+		t.Errorf("looked %d times", *looks)
+	}
+}
+
 func TestAnAppThatCouldNotBeCheckedIsNotCalledComplete(t *testing.T) {
 	withInstalledCompose(t, "uptime-kuma", fakeCompose{})
 	shortWaits(t)
@@ -144,6 +168,17 @@ func TestLogLinesCannotSteerTheTerminal(t *testing.T) {
 	dockerCmd = func(...string) (string, error) { return "a\x1b[2J\rb\nc", nil }
 	if got := (&NotUpError{Container: "x"}).Logs(); len(got) != 2 || got[0] != "a[2Jb" || got[1] != "c" {
 		t.Errorf("%q", got)
+	}
+}
+
+// The CLI prints its heading for the log only when there are lines under it.
+func TestAnAppThatLoggedNothingHasNoLogLines(t *testing.T) {
+	withInstalledCompose(t, "uptime-kuma", fakeCompose{})
+	for _, out := range []string{"", " \n\n", "\x1b\r\n"} {
+		dockerCmd = func(...string) (string, error) { return out, nil }
+		if got := (&NotUpError{Container: "x"}).Logs(); len(got) != 0 {
+			t.Errorf("%q gave %q", out, got)
+		}
 	}
 }
 

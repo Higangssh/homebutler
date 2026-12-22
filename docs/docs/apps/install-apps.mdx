@@ -60,7 +60,7 @@ If the image isn't on the machine yet, Docker pulls it while the command runs.
 error: it-tools was started and did not stay up: restarting, 4 restarts, last exit code 3
 ```
 
-`install` doesn't wait for an app's health check, which can take minutes. An app that runs for longer than that before it fails, or that keeps running without doing its work, is still called complete.
+`install` doesn't wait for an app's health check, which can take minutes. An app that runs for more than five seconds before it fails, or that keeps running without doing its work, is still called complete.
 
 | Flag | What it does |
 | --- | --- |

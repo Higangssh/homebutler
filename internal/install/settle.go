@@ -77,8 +77,8 @@ func (e *NotUpError) Issue() string {
 		e.Error(), e.Container, e.App)
 }
 
-// Logs is the last lines Container printed, or nothing when Docker did not
-// say.
+// Logs is the last lines Container printed, or nothing when it printed none
+// or Docker did not say.
 func (e *NotUpError) Logs() []string {
 	out, err := dockerCmd("logs", "--tail", logLines, e.Container)
 	if err != nil {
@@ -91,7 +91,10 @@ func (e *NotUpError) Logs() []string {
 		}
 		return r
 	}, out)
-	return strings.Split(strings.TrimSpace(out), "\n")
+	if out = strings.TrimSpace(out); out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
 }
 
 // settle returns nil once every service of the app has run for settleFor

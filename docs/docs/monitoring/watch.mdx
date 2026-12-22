@@ -47,7 +47,7 @@ app               docker     2026-10-25 11:25:16    0          2026-10-25 11:25:
 cron.service              systemd    2026-10-25 11:25:16    -          -
 ```
 
-A restart or stop that homebutler performs itself, through `homebutler docker restart`, MCP, the dashboard, the chat or an alert rule, is not a crash, and neither is removing an app with `homebutler install uninstall` or `purge`, or installing over one and so replacing its container. homebutler notes each action in `~/.homebutler/watch/deliberate/`, and the monitors skip the death and start it caused. `watch start` prints a line instead of recording an incident:
+A restart or stop that homebutler performs itself, through `homebutler docker restart`, MCP, the dashboard, the chat or an alert rule, is not a crash, and neither is removing an app with `homebutler install uninstall` or `purge`, or installing again over one that keeps crashing, which replaces its container. homebutler notes each action in `~/.homebutler/watch/deliberate/`, and the monitors skip the death and start it caused. `watch start` prints a line instead of recording an incident:
 
 ```text
 [docker-monitor] web stopped for a restart asked for through homebutler; not an incident

@@ -75,3 +75,43 @@ func TestEndingAnAppIsNotACrash(t *testing.T) {
 		}
 	}
 }
+
+// The stop before an earlier install's state is copied out is announced too.
+// The down after it finds the container stopped, so nothing else would be.
+func TestStoppingAnAppToCopyItsStateIsNotACrash(t *testing.T) {
+	f := &fakeDocker{ids: "abc123\n", mounts: legacyMounts}
+	appDir, compose := withScriptedDocker(t, f)
+	writeLegacyInstall(t, appDir)
+	dir := t.TempDir()
+	savedDir := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = savedDir })
+
+	id := strings.Repeat("a", 64)
+	state := "running"
+	var stopped time.Time
+	dockerCmd = func(args ...string) (string, error) {
+		if strings.Join(args, " ") == compose+" stop" {
+			state, stopped = "exited", time.Now()
+		}
+		return f.run(args...)
+	}
+	dockerStdout = func(args ...string) (string, error) {
+		switch {
+		case slices.Contains(args, "ps"):
+			return id, nil
+		case args[0] == "inspect":
+			return id + "|/filebrowser|" + state + "|0|2026-12-22T04:00:00Z|0", nil
+		}
+		return "", nil
+	}
+	if _, err := Uninstall("filebrowser"); err != nil {
+		t.Fatal(err)
+	}
+	if stopped.IsZero() {
+		t.Fatal("the container was not stopped")
+	}
+	if action, ok := deliberate.ClaimDeath("filebrowser", stopped, time.Time{}, stopped); !ok || action != "stop" {
+		t.Errorf("the stop's death excused=%v as %q", ok, action)
+	}
+}

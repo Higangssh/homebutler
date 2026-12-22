@@ -802,7 +802,8 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 	}
 
 	// Run docker compose up, which replaces a container that is still here
-	// from an earlier install when the compose file has changed.
+	// from an earlier install when the compose file has changed. PreCheck
+	// refuses an app that is up, so it is one that is crash-looping.
 	if err := endContainers("install", replaced, "compose", "-f", composeFile, "up", "-d"); err != nil {
 		return carried, fmt.Errorf("failed to start %s: %w", app.Name, err)
 	}
