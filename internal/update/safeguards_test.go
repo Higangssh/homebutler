@@ -172,6 +172,181 @@ func TestNothingNewerRunsTheNewest(t *testing.T) {
 	}
 }
 
+// The new version has to keep working, and one that fails right after its first
+// answer or restarts all the time is not it.
+func TestOneGoodAnswerIsNotEnough(t *testing.T) {
+	for broken, says := range map[string]string{"stops": "exited with code 4", "loops": "keeps restarting"} {
+		w := newWorld(t, broken)
+		res := w.update(Options{})
+		w.settled(t, res)
+		if res.Status != RolledBack || !strings.Contains(res.Reason, says) {
+			t.Errorf("%s: %+v", broken, res)
+		}
+	}
+	w := newWorld(t, "")
+	w.wrong = "sha256:bad"
+	res := w.update(Options{Step: func(s State) {
+		if s == RollingBack {
+			w.wrong = ""
+		}
+	}})
+	w.settled(t, res)
+	if res.Status != RolledBack || !strings.Contains(res.Reason, "another image than") {
+		t.Errorf("another image: %+v", res)
+	}
+}
+
+func TestTheNewVersionIsTheImageThatWasPulled(t *testing.T) {
+	w := newWorld(t, "")
+	w.update(Options{})
+	if !slices.Contains(w.log, "compose up -d --pull never --no-build --force-recreate") {
+		t.Errorf("compose may fetch or build something else:\n%s", strings.Join(w.log, "\n"))
+	}
+}
+
+// With its container still there, a reboot between the two could start the new
+// version on the only copy of the old data.
+func TestNoContainerIsLeftWhenTheDataMoves(t *testing.T) {
+	w := newWorld(t, "migrates")
+	moved := false
+	toDisk = func(f *os.File) error {
+		if filepath.Base(f.Name()) == failedDir {
+			moved = true
+			if len(w.boxes) > 0 {
+				t.Error("the new version's container is still there")
+			}
+		}
+		return nil
+	}
+	w.settled(t, w.update(Options{}))
+	if !moved {
+		t.Error("the test did not see the data move")
+	}
+}
+
+func TestTooLittleDisk(t *testing.T) {
+	w := newWorld(t, "")
+	freeSpace = func(string) (int64, error) { return spare / 2, nil }
+	if res := w.update(Options{}); res.Status != Refused || !strings.Contains(res.Reason, "a copy of its data takes") || res.Next == "" {
+		t.Errorf("result = %+v", res)
+	}
+	// The pull itself can fill it.
+	freeSpace = func(string) (int64, error) { return 10 * spare, nil }
+	w.pull = func() error {
+		freeSpace = func(string) (int64, error) { return spare / 2, nil }
+		return nil
+	}
+	res := w.update(Options{})
+	w.settled(t, res)
+	if res.Status != NotUpdated || !strings.Contains(res.Reason, "a copy of its data takes") || w.images[imgName] != oldID {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestWhatElseIsRefused(t *testing.T) {
+	const pinned = "vaultwarden/server@sha256:0123"
+	for name, c := range map[string]struct {
+		set  func(*world)
+		says string
+	}{
+		"pinned":          {func(w *world) { w.image, w.boxes[0].Config.Image = pinned, pinned }, "pinned by digest"},
+		"built by it":     {func(w *world) { w.build = true }, "is built on this machine"},
+		"a link for data": {hideBehindLink, "is a link or cannot be read"},
+		"no lock": {func(w *world) {
+			if err := os.Mkdir(filepath.Join(w.dir, "..", "."+appName+".lock"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "could not lock"},
+	} {
+		if name == "a link for data" && os.Geteuid() == 0 {
+			continue // root can read behind it
+		}
+		w := newWorld(t, "")
+		c.set(w)
+		if res := w.update(Options{}); res.Status != Refused || !strings.Contains(res.Reason, c.says) || res.Next == "" {
+			t.Errorf("%s: %+v, want a refusal that says %q", name, res, c.says)
+		}
+	}
+}
+
+// hideBehindLink makes the data a link to where this user cannot look.
+func hideBehindLink(w *world) {
+	real, err := filepath.EvalSymlinks(w.dir) // /var is a link on a Mac
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.boxes[0].Mounts[0].Source = filepath.Join(real, "data")
+	closed := filepath.Join(w.dir, "closed")
+	if err := errors.Join(os.Mkdir(closed, 0o755), os.Rename(filepath.Join(w.dir, "data"), filepath.Join(closed, "in")),
+		os.Symlink(filepath.Join(closed, "in"), filepath.Join(w.dir, "data")), os.Chmod(closed, 0)); err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+}
+
+func TestSomethingElseTouchesTheApp(t *testing.T) {
+	w := newWorld(t, "")
+	w.pull = func() error { w.boxes[0].State.Status = "exited"; return nil }
+	if res := w.update(Options{}); res.Status != NotUpdated || res.Running != None || !strings.Contains(res.Reason, "restarted or stopped by something else") {
+		t.Errorf("stopped during the pull: %+v", res)
+	}
+
+	w = newWorld(t, "")
+	flush = func(string) error {
+		if by, _, held := deliberate.Held(appName, w.boxes[0].State.StartedAt); by != "update" || !held {
+			t.Error("self-healing may start the app while its data is copied")
+		}
+		w.boot(w.boxes[0])
+		return nil
+	}
+	res := w.update(Options{})
+	w.settled(t, res)
+	if res.Status != NotUpdated || !strings.Contains(res.Reason, "while its data was being copied") {
+		t.Errorf("started during the copy: %+v", res)
+	}
+}
+
+// The next docker compose up would otherwise be the update this one was not.
+func TestAFailedPullLeavesTheNameWhereItWas(t *testing.T) {
+	w := newWorld(t, "")
+	w.pull = func() error { w.images[imgName] = newID; return errors.New("the second image is not there") }
+	if res := w.update(Options{}); res.Status != NotUpdated || w.images[imgName] != oldID {
+		t.Errorf("%s names %s: %+v", imgName, w.images[imgName], res)
+	}
+}
+
+func TestAnotherImageIsNotTakenForTheOldOne(t *testing.T) {
+	w := newWorld(t, "migrates")
+	w.digestHas = "sha256:bad"
+	res := w.update(Options{Step: func(s State) {
+		if s == Checking {
+			w.pruneAll()
+		}
+	}})
+	if res.Status != RollbackFailed || !strings.Contains(res.Reason, "is another image than the one the app ran") || res.Running != None {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+// A removal that is cut off must not leave half a copy under a snapshot's name.
+func TestASnapshotIsWholeOrGone(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove everything")
+	}
+	j := fileJob{Dir: t.TempDir(), ID: "20260101-000000.000"}
+	stuck := j.path(snapshotDir, "data")
+	if err := errors.Join(os.MkdirAll(stuck, 0o755), os.WriteFile(filepath.Join(stuck, "f"), nil, 0o644), os.Chmod(stuck, 0o555)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(j.path(copyingDir, "data"), 0o755) })
+	if err := j.drop(); err == nil {
+		t.Fatal("the test removed it")
+	}
+	if exists(j.path(snapshotDir)) {
+		t.Error("what is left of it is still called a snapshot")
+	}
+}
+
 // A note is a file in the app's folder, and its words are paths and images.
 func TestANoteThatNamesOtherThingsIsNotActedOn(t *testing.T) {
 	const id = "20260101-000000.000"
