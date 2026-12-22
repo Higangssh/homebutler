@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/backup"
+	"github.com/Higangssh/homebutler/internal/capability"
 	"github.com/Higangssh/homebutler/internal/watch"
 	"gopkg.in/yaml.v3"
 )
@@ -82,7 +83,7 @@ func (r *ValidationResult) add(severity, field, message, hint string) {
 }
 
 // topLevelKeys mirrors the yaml tags on Config, in the order they are reported.
-var topLevelKeys = []string{"servers", "proxmox", "wake", "alerts", "notify", "watch", "backup", "backup_dir", "web", "chat", "certificates", "doctor"}
+var topLevelKeys = []string{"servers", "proxmox", "wake", "alerts", "notify", "watch", "backup", "backup_dir", "web", "chat", "mcp", "certificates", "doctor"}
 
 // Validate resolves the config the same way every other command does, then
 // reports what it found without applying it. It never contacts a remote
@@ -127,13 +128,13 @@ func Validate(explicit string) *ValidationResult {
 
 	// Lenient decode: exactly what Load() ends up with at runtime, so the
 	// value checks below judge the config the commands will actually use.
-	cfg := newDefaultConfig()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
+	cfg, err := decode(data)
+	if err != nil {
 		r.add(SeverityError, "", fmt.Sprintf("Invalid YAML: %v", err),
 			"Fix the syntax error above; nothing else can be checked until the file parses.")
 		return r
 	}
-	cfg.Path = path
+	cfg.Path, cfg.Source = path, source
 
 	// Shape errors were already reported by the decode above; anything that
 	// fails here just yields an empty map and no presence information.
@@ -156,6 +157,7 @@ func Validate(explicit string) *ValidationResult {
 	r.checkCertificates(cfg)
 	r.checkDoctor(cfg)
 	r.checkChat(cfg)
+	r.checkMCP(cfg)
 
 	r.Valid = r.Errors() == 0
 	return r
@@ -567,6 +569,17 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 			line += " · digest at " + d.At
 		}
 		return line
+
+	case "mcp":
+		switch {
+		case !present:
+			return "not set"
+		case len(cfg.MCPProblems()) > 0:
+			return "has a problem · homebutler mcp refuses to change anything"
+		case cfg.MCP.Approval.Risk() == capability.RiskDestructive:
+			return "asks on Telegram before destructive tools"
+		}
+		return "asks on Telegram before write and destructive tools"
 
 	case "doctor":
 		u := cfg.Doctor.ImageUpdates

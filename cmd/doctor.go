@@ -47,7 +47,7 @@ server's own config decides, because the check runs there.`,
 				// refusal it can name has to reach the checks rather than the
 				// exit code. LoadForDiagnosis differs from Load only in the
 				// permission refusal, so succeeding here means that was it.
-				permissive, perr := config.LoadForDiagnosis(config.Resolve(cfgPath))
+				permissive, perr := config.LoadForDiagnosis(cfgPath)
 				if perr != nil {
 					return err
 				}

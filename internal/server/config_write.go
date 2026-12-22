@@ -334,6 +334,7 @@ func (s *Server) applySave(w http.ResponseWriter, revision string, patch config.
 		writeError(w, http.StatusInternalServerError, "saved, but the file could not be read back")
 		return false
 	}
+	reloaded.Source = s.config().Source
 	s.cfg.Store(reloaded)
 	s.loadedRevision.Store(&next)
 

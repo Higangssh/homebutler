@@ -930,6 +930,7 @@ func (s *Server) configForEditing() (cfg *config.Config, revision, loadError str
 	if err != nil {
 		return cfg, "", config.DescribeLoadError(err)
 	}
+	fresh.Source = cfg.Source
 	s.cfg.Store(fresh)
 	s.loadedRevision.Store(&rev)
 	return fresh, s.revisionToken(rev), ""
