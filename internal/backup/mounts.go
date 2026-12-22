@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -291,11 +292,42 @@ for d in ` + stagingGlob + " " + strings.Join(insideGlobs, " ") + `; do
   set -- "$@" --exclude "./$d"
 done
 if [ -n "$asks" ]; then echo asks; exit 0; fi
-tar "$how" "$to" "$@" . &
+said=$(mktemp)
+tar "$how" "$to" "$@" . 2>"$said" &
 wait $! && exit 0
-for d in ` + stagingGlob + `; do if [ -d "$d" ]; then echo "$d"; fi; done
-exit 1
+cat "$said" >&2
+new=
+for d in ` + stagingGlob + `; do
+  if [ -d "$d" ]; then case $dead in *" $d "*) ;; *) echo "$d"; new=new ;; esac; fi
+done
+if [ -n "$new" ] || [ ! -s "$said" ] || grep -q '` + stagePrefix + `' "$said"; then exit 1; fi
+if grep -Eqv '` + tarMovedOn + `' "$said"; then exit 1; fi
 `
+
+// tarMovedOn is what a tar says, busybox's, GNU's and that of macOS, about files
+// that an app deleted or wrote to while it was reading them. It fails then, with
+// everything else in the archive, and an app that runs does that all the time.
+const tarMovedOn = `^tar: (` +
+	`\.(/.*)?: ([A-Za-z ]+: )?No such file or directory|` +
+	`can.t (open|stat) .\./.*: No such file or directory|` +
+	`\.(/.*)?: ([Ff]ile changed as we read it|File removed before we read it|File shrank by [0-9]+ bytes; padding with zeros)|` +
+	`([Ee]xiting with failure status due to|[Ee]rror exit delayed from) previous errors\.?)$`
+
+var tarMovedOnLine = regexp.MustCompile(tarMovedOn)
+
+// onlyMovedOn reports whether a tar failed for nothing else.
+func onlyMovedOn(err error, stderr string) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || stderr == "" || stagingIn.MatchString(stderr) {
+		return false
+	}
+	for line := range strings.Lines(stderr) {
+		if !tarMovedOnLine.MatchString(strings.TrimSpace(line)) {
+			return false
+		}
+	}
+	return true
+}
 
 // copyVolume archives a named volume through a container, since the host
 // cannot be relied on to reach Docker's own folders.
@@ -370,7 +402,7 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 			}
 		}
 		out, err := util.RunCmdContext(ctx, commandTimeout, "tar", append(args, "-C", source, ".")...)
-		if err != nil {
+		if err != nil && !onlyMovedOn(err, out.Stderr) {
 			return fmt.Errorf("failed to backup bind mount %s: %w", source, meanwhile(withReason(err, out.Stderr)))
 		}
 	case mode.IsRegular():
