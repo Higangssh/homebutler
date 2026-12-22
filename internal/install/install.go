@@ -1133,6 +1133,7 @@ func Purge(appName string) (PurgeResult, error) {
 	if err := removeInstalled(appName); err != nil {
 		return PurgeResult{}, err
 	}
+	RemoveRollbackImages(appName, "")
 	// Try normal remove first
 	err = os.RemoveAll(appDir)
 	if err != nil {
@@ -1160,6 +1161,25 @@ func Purge(appName string) (PurgeResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// RollbackImages is the repository an update keeps the image it replaced under,
+// so that neither a prune nor a tag that moves can take it.
+func RollbackImages(appName string) string { return "homebutler-rollback/" + appName }
+
+// RemoveRollbackImages removes the names of an app's kept images, and with them
+// the images nothing else uses, except those of the update with this ID. Best
+// effort: one that is left takes disk and nothing more.
+func RemoveRollbackImages(appName, except string) {
+	out, err := dockerStdout("image", "ls", "--format", "{{.Tag}}", RollbackImages(appName))
+	if err != nil {
+		return
+	}
+	for _, tag := range strings.Fields(out) {
+		if except == "" || !strings.HasPrefix(tag, except+"-") {
+			_, _ = dockerCmd("image", "rm", RollbackImages(appName)+":"+tag)
+		}
+	}
 }
 
 // anonymousVolumeID is what Docker names an anonymous volume.
