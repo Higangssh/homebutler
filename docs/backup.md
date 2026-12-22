@@ -237,13 +237,60 @@ have restored from is the one that did not come back.
 
 When you run `homebutler restore ./backup.tar.gz`:
 
-1. Extracts the archive to a temp directory
-2. Reads `manifest.json` to understand what was backed up
-3. Restores **named volumes** using the reverse pattern (alpine container + `tar xzf`)
-4. Restores **bind mounts** to host paths you named with `--allow-bind`
-5. Restores compose files to their original location
+1. Extracts the archive to a temp directory and reads `manifest.json`
+2. Unpacks every selected mount next to the data it will replace, and reads each
+   one to its checksum. The apps keep running, and nothing they use has changed
+3. Stops the running containers that use that data, whichever Compose project
+   they belong to
+4. Swaps every mount, setting the old data aside
+5. Starts the containers it stopped, and prints where the old data is
+
+A mount that was restored holds what the archive holds and nothing else: a
+`-wal` file or a table written after the backup does not stay beside the restored
+database. The folder itself gets the owner and mode it had when it was backed up.
+Compose files stay in the archive; extract `compose/` yourself if you need them.
 
 Use `--service <name>` to restore only a specific service.
+
+### If it fails or is interrupted
+
+A damaged archive or a full disk is found in step 2, so everything stays as it
+was. A mount that fails in step 4 takes the others back with it. Ctrl-C,
+`SIGTERM` and a closed terminal undo the step, start the containers again and
+exit non-zero.
+
+`kill -9` or a power cut from step 3 on leaves the containers stopped, and some
+mounts may be swapped and others not. Run the same restore again: it cleans up,
+restores every mount and starts the containers the first run had stopped. The
+data from before the first run is still there, listed under **Kept by earlier
+restores**.
+
+### What was replaced is kept
+
+| Mount | Where the old data goes |
+| --- | --- |
+| Named volume | A new volume, `<volume>.before-restore-<time>-<id>` |
+| Bind mount | A folder beside it, `<path>.before-restore-<time>` |
+| Bind mount that cannot be renamed, such as a mount point | A folder inside it, `.homebutler-before-restore-<time>` |
+
+homebutler never deletes these; the output has the command for each. The app and
+the next backup both see the third kind until you delete it.
+
+This takes room. Step 2 needs space for the restored data beside the live data,
+and a named volume needs it once more for the copy of its old data. That copy is
+made while the containers are stopped, so a big volume means a longer stop.
+
+### When it refuses to start
+
+Restore stops before anything changes when it could not make the swap or put the
+containers back afterwards: a container using the data is paused, was started
+with `--rm` or belongs to a swarm service; another filesystem is mounted inside
+the target; the archive lies inside the target; or the target has files of
+another user and homebutler is not running as root. The last one prints the
+`sudo` command to run.
+
+Containers that only read a folder above the target, as monitoring agents that
+mount `/` do, are left running.
 
 ### Bind mounts are refused unless you name the path
 
@@ -272,11 +319,20 @@ declare two bind mounts, restore the first one normally inside the permitted
 root so its payload plants a symlink there, and then name that symlink as the
 second one's source. It reads as inside the root, and it is not.
 
-Refusals are printed, and appear in `--json` under `refused`, so a restore that
-did less than you expected says why rather than reporting fewer volumes.
+One kind of path needs no flag: the data folder of an app `homebutler install`
+put on this machine, such as `~/.homebutler/apps/vaultwarden/data`. homebutler
+chose that path itself, and reads it from its own record and the app's
+`docker-compose.yml`, never from the archive. Only that exact folder is
+permitted: not the app's folder above it, which holds `docker-compose.yml`, and
+not another app's. Under `sudo` the record is root's, so name the path there.
 
-Over MCP there is no way for an agent to name an allowed path, so
-`backup_restore` never restores bind mounts.
+Refusals are printed, and appear in `--json` under `refused`. The first line and
+the `status` field say how much came back: `complete`, `partial` or `none`. A
+restore that was refused everything exits non-zero.
+
+Over MCP and in the dashboard there is no way to name an allowed path, so only
+the data folders of installed apps are restored there. Other bind mounts are
+refused.
 
 ## Configuration
 

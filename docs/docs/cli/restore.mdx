@@ -11,9 +11,9 @@ Restores the volumes and bind mounts from a backup archive.
 homebutler restore <archive> [flags]
 ```
 
-Named volumes are restored in place with a throwaway container. Bind mounts are restored only to host paths that you list with `--allow-bind`, because the paths come from the archive. A mount that is refused is reported, and the command still exits `0`.
+Each mount is replaced by what the archive holds. Containers that use it are stopped for the swap and started again, and the data that was there is kept in a volume or folder the output names.
 
-Files in the archive replace files with the same path in the target volumes. Files that are only in the volume stay.
+Bind mounts are restored only to host paths that you list with `--allow-bind`, because the paths come from the archive. The data folders of apps you installed with [`homebutler install`](/cli/install) need no flag. A mount that is refused is reported. The command exits `0` when at least one mount was restored, and non-zero when every mount was refused or when the restore failed.
 
 For restore steps and checks, see [Backup and restore](/backups/backup-and-restore).
 
@@ -25,7 +25,7 @@ For restore steps and checks, see [Backup and restore](/backups/backup-and-resto
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--allow-bind` | string, repeatable | - | Host path a bind mount may be restored to. Repeat for several paths. Without it, bind mounts in the archive are refused. |
+| `--allow-bind` | string, repeatable | - | Host path a bind mount may be restored to. Repeat for several paths. Without it, bind mounts in the archive are refused, except the data folders of apps homebutler installed here. |
 | `--service` | string | - | Restore this service only. |
 
 ## Examples
@@ -37,13 +37,18 @@ homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz
 ```
 
 ```text
-Restore complete from: /home/you/backups/backup_2026-10-25_111638.976.tar.gz
+Partly restored from: /home/you/backups/backup_2026-10-25_111638.976.tar.gz
   Services: uptime-kuma, media
   Volumes:  1
+  Stopped for the swap: uptime-kuma
+  Started again:        uptime-kuma
 
 ⚠️  Refused 1 mount(s) the archive asked for:
   /srv/media (bind, service media)
     → bind target /srv/media was not permitted; pass --allow-bind /srv/media to restore it
+
+  The data that was replaced is kept. When the app works, delete it with:
+    docker volume rm uptime-kuma_data.before-restore-20261025-111702-9d1e
 ```
 
 Name the path to restore it as well.
@@ -56,6 +61,15 @@ homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz --allow
 Restore complete from: /home/you/backups/backup_2026-10-25_111638.976.tar.gz
   Services: uptime-kuma, media
   Volumes:  2
+  Stopped for the swap: uptime-kuma
+  Started again:        uptime-kuma
+
+  The data that was replaced is kept. When the app works, delete it with:
+    docker volume rm uptime-kuma_data.before-restore-20261025-111815-52b0
+    rm -rf /srv/media.before-restore-20261025-111815
+
+  Kept by earlier restores of the same data, and still there:
+    docker volume rm uptime-kuma_data.before-restore-20261025-111702-9d1e
 ```
 
 Restore one service and print JSON.
@@ -70,9 +84,31 @@ homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz --servi
   "services": [
     "uptime-kuma"
   ],
-  "volumes": 1
+  "volumes": 1,
+  "status": "complete",
+  "restored": [
+    {
+      "service": "uptime-kuma",
+      "type": "volume",
+      "target": "uptime-kuma_data"
+    }
+  ],
+  "kept": [
+    {
+      "target": "uptime-kuma_data",
+      "volume": "uptime-kuma_data.before-restore-20261025-111930-c417"
+    }
+  ],
+  "stopped": [
+    "uptime-kuma"
+  ],
+  "started": [
+    "uptime-kuma"
+  ]
 }
 ```
+
+`status` is `complete`, `partial` or `none`. The fields are described in the [`backup_restore`](/mcp/backup#backup_restore) reference.
 
 A missing archive is an error.
 

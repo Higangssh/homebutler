@@ -360,7 +360,11 @@ no health check defined for "myapp"
 
 <Badge tone="danger">destructive</Badge>
 
-Restores Docker volumes from an archive, overwriting the data the app is running on. Confirm with the user before you call it. Bind mounts that the archive declares are never restored through this tool, because an agent can't name a host path it may write to: they are listed in `refused`.
+Restores Docker volumes from an archive, replacing the data the app is running on. Confirm with the user before you call it. Containers that use the data are stopped for the swap and started again. The replaced data is kept, and `kept` says where.
+
+A bind mount that the archive declares is refused and listed in `refused`, because an agent can't name a host path it may write to. The data folder of an app that homebutler installed on that machine is the exception.
+
+Read `status` before you report success. A call where every mount was refused answers with `status` set to `none`, not with an error.
 
 #### Arguments
 
@@ -375,8 +379,18 @@ Restores Docker volumes from an archive, overwriting the data the app is running
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `archive` | string | Path of the archive that was used. |
-| `services` | array of strings | Services restored. |
-| `volumes` | integer | Number of volumes restored. |
+| `services` | array of strings | Services selected from the archive, including ones whose mounts were refused. |
+| `volumes` | integer | Number of mounts that weren't refused. Read `restored` for the ones that were written. |
+| `status` | string | `complete` when every selected mount was restored, `partial` when some were refused, `none` when nothing was. |
+| `restored` | array of objects | Mounts that now hold what the archive holds, each with `service`, `type` and `target`. |
+| `kept` | array of objects, optional | Old data that was moved out of the way. Left out when there was none. |
+| `kept.target` | string | The volume or host path it was in. |
+| `kept.path` | string, optional | Folder that holds it now. |
+| `kept.volume` | string, optional | Docker volume that holds it now. |
+| `kept.earlier` | boolean, optional | `true` for data that an earlier restore of the same target left. |
+| `stopped` | array of strings, optional | Containers stopped for the swap. |
+| `started` | array of strings, optional | Containers started again afterwards. |
+| `warnings` | array of strings, optional | What to check by hand, such as a container that was left stopped by a restore that was cut off. |
 | `refused` | array of objects, optional | Mounts that the restore declined, one entry each. Left out when none were declined. |
 | `refused.reason` | string | Why it was declined. The text names the CLI option `--allow-bind`, which this tool doesn't have. |
 | `refused.service` | string | Service the mount belongs to. |
@@ -385,7 +399,7 @@ Restores Docker volumes from an archive, overwriting the data the app is running
 
 <Accordion title="Examples">
 
-Restore one service. The files in the archive are written back to the volume, and files created after the backup stay:
+Restore one service. The volume then holds what the archive holds, and files created after the backup are in the kept volume:
 
 Arguments:
 
@@ -404,11 +418,31 @@ Response:
   "services": [
     "vaultwarden"
   ],
-  "volumes": 1
+  "volumes": 1,
+  "status": "complete",
+  "restored": [
+    {
+      "service": "vaultwarden",
+      "type": "volume",
+      "target": "vaultwarden_data"
+    }
+  ],
+  "kept": [
+    {
+      "target": "vaultwarden_data",
+      "volume": "vaultwarden_data.before-restore-20261025-114520-6b0e"
+    }
+  ],
+  "stopped": [
+    "vaultwarden"
+  ],
+  "started": [
+    "vaultwarden"
+  ]
 }
 ```
 
-An archive of a service with a bind mount restores no volumes, and the response says why:
+An archive of a service with a bind mount restores nothing, and the response says why:
 
 Arguments:
 
@@ -427,6 +461,8 @@ Response:
     "notes"
   ],
   "volumes": 0,
+  "status": "none",
+  "restored": [],
   "refused": [
     {
       "service": "notes",

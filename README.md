@@ -488,6 +488,8 @@ homebutler backup list                     # list backups
 homebutler restore ./backup.tar.gz         # restore
 ```
 
+A restore stops the containers that use the data, replaces it with what the archive holds, starts them again, and keeps the old data until you delete it.
+
 > ⚠️ Database services should be paused before backup for data consistency.
 
 📖 **[Full backup documentation →](docs/backup.md)** — how it works, archive structure, security notes.

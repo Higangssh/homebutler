@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### ⚠️ Behavior changes
+
+- **`restore` replaces a volume or folder instead of unpacking over it, and stops the containers that use it while it does.** Files made after the backup used to stay beside the restored ones, and a leftover `-wal` or a Postgres that kept running left a corrupt database under "Restore complete". A restored mount now holds only what the archive holds. Every running container that mounts the volume, the folder or a folder inside it, or can write to a folder above it, is stopped for the swap and started again, whichever Compose project it is in. One that was already stopped stays stopped, and `watch` does not record the restart as a crash (#477)
+- **What a restore replaced is kept, and homebutler never deletes it.** A volume's old data goes to a new volume `<volume>.before-restore-<time>-<id>`, a folder's to `<path>.before-restore-<time>` beside it. A folder that cannot be renamed, such as a mount point, keeps it in `.homebutler-before-restore-<time>` inside, where the app and the next backup see it. The output has the command that deletes each. A restore therefore needs free space for a second copy of a folder and for a second and third copy of a volume, and copying a big volume makes the stop longer (#477)
+- **`restore` exits non-zero when every mount was refused.** It printed `Restore complete` and exited `0` after writing nothing. A restore that was refused only some mounts still exits `0`; read `status` (#482)
+- **The data folder of an app `homebutler install` put on this machine is restored without `--allow-bind`**, from the command line, the dashboard and `backup_restore` over MCP, which could not restore these apps at all. The path comes from homebutler's own record and the app's `docker-compose.yml`, never from the archive, and permits exactly that folder. Under `sudo` the record is root's, so `--allow-bind` is still needed there (#482)
+- `restore` refuses to start, with nothing changed, where it could not make the swap or put things back: a container using the data is paused, was started with `--rm` or belongs to a swarm service; another filesystem is mounted inside the folder; the archive is inside the folder; Docker answers with an error, such as no permission; or, without root, the folder has files of another user. The last one prints the `sudo` command. These used to go ahead or fail halfway (#477)
+- `serve` shuts down cleanly on `SIGHUP`, as it does on `SIGTERM`, so that closing its terminal lets a running restore put things back
+
+### ✨ Features
+
+- `restore --json` and `backup_restore` say what happened: `status` (`complete`, `partial` or `none`), `restored`, `kept`, `stopped`, `started` and `warnings`. The dashboard shows them after a restore. The fields that were there keep their meaning
+
+### 🐛 Fixes
+
+- A damaged archive, a full disk or a `kill -9` in the middle of a restore left some mounts restored and others not. Every mount is now unpacked beside the live data and read to its checksum before anything is stopped or changed, and a mount that fails to swap takes the others back with it. After a `kill -9` during the swap itself, running the same restore again finishes it and starts the containers the first run had stopped (#477)
+- Ctrl-C, `SIGTERM` or a closed terminal during a restore left a container writing to the volume after homebutler had exited. It now undoes the step, starts the containers again, removes what it made and exits non-zero. `kill -9` ends that container too (#477)
+- A folder restored as root where there was none came back owned by root with mode `0755`, so an app that runs as another user could not write to it, and setuid, setgid and sticky bits were dropped. The folder now gets the owner and mode it had in the backup (#477)
+- A failed restore said only `exit status 1`. The error now ends with what the failing command printed, such as `No space left on device`, and says whether anything was changed (#477)
+
+### 📝 Documentation
+
+- The backup docs said `restore` puts compose files back. It never has: they stay in the archive
+
 ## [1.14.1](https://github.com/Higangssh/homebutler/compare/v1.14.0...v1.14.1) - 2026-12-21
 
 **A pm2 rule said only `not found` when homebutler was reading a pm2 with no apps in it, and the Chat section could call a model address local that the server would refuse.**
