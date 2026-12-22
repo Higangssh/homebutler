@@ -572,7 +572,7 @@ homebutler install jellyfin --media /mnt/movies
 # Check status
 homebutler install status uptime-kuma
 
-# Is there another image? Then update, or go back by itself
+# Is there another image? Then update. A version that does not come up is undone
 homebutler update uptime-kuma --dry-run
 homebutler update uptime-kuma
 
