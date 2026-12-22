@@ -17,6 +17,7 @@ import (
 	"text/template"
 
 	"github.com/Higangssh/homebutler/internal/deliberate"
+	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -572,26 +573,20 @@ func PreCheck(app App, port string) []string {
 		return issues
 	}
 
-	// Check port availability
-	if processInfo := checkPortInUse(port); processInfo != "" {
-		issues = append(issues, fmt.Sprintf("port %s is already in use by %s.\n"+
-			"    Use --port <number> to pick a different port", port, processInfo))
-	} else {
-		// Also check Docker containers (colima/podman may not show in lsof)
-		dockerOut, _ := dockerCmd("ps", "--format", "{{.Names}} {{.Ports}}")
-		if strings.Contains(dockerOut, ":"+port+"->") {
-			// Extract container name
-			for _, line := range strings.Split(dockerOut, "\n") {
-				if strings.Contains(line, ":"+port+"->") {
-					parts := strings.Fields(line)
-					if len(parts) > 0 {
-						issues = append(issues, fmt.Sprintf("port %s is already in use by container %q.\n"+
-							"    Use --port <number> to pick a different port", port, parts[0]))
-					}
-					break
-				}
-			}
+	// Check port availability. Docker is asked as well: it knows the container
+	// behind a port where the system names docker-proxy or nobody, and with
+	// colima or podman the port may not show up on this side at all.
+	process := checkPortInUse(port)
+	container := publishedBy(port)
+	if process != "" || container != "" {
+		by := ""
+		if container != "" {
+			by = fmt.Sprintf(" by container %q", container)
+		} else if process != unknownProcess {
+			by = " by " + process
 		}
+		issues = append(issues, fmt.Sprintf("port %s is already in use%s.\n"+
+			"    Use --port <number> to pick a different port", port, by))
 	}
 
 	// DNS apps: check port 53 and mutual conflict
@@ -670,7 +665,27 @@ func IsSpecialWarning(appName string) string {
 	return ""
 }
 
-// portInUseBy checks if a port is in use (cross-platform).
+// publishedBy names the running container that publishes a host port, on
+// whatever address, or "" when Docker knows none.
+func publishedBy(port string) string {
+	out, err := dockerStdout("ps", "--format", "{{.Names}}\t{{.Ports}}")
+	if err != nil {
+		return ""
+	}
+	var running []docker.Container
+	for _, line := range strings.Split(out, "\n") {
+		name, ports, _ := strings.Cut(line, "\t")
+		running = append(running, docker.Container{Name: name, Ports: ports})
+	}
+	c, _ := docker.ContainerFor(running, port, "tcp")
+	return c.Name
+}
+
+// unknownProcess is what portInUseBy answers for a port that is taken by
+// something it cannot name, as an ordinary user cannot on Linux.
+const unknownProcess = "unknown process"
+
+// portInUseBy names what listens on a port, and is "" when nothing does.
 func portInUseBy(port string) string {
 	// Validate port is purely numeric to prevent shell injection.
 	for _, c := range port {
@@ -687,14 +702,14 @@ func portInUseBy(port string) string {
 		if len(fields) >= 2 {
 			return fmt.Sprintf("%s (PID %s)", fields[0], fields[1])
 		}
-		return "unknown process"
+		return unknownProcess
 	}
 
 	// Try ss (Linux)
 	out, err = util.RunCmd("sh", "-c",
 		fmt.Sprintf("ss -tlnp 2>/dev/null | grep ':%s ' | head -1 || true", port))
 	if err == nil && out != "" {
-		return "in use"
+		return unknownProcess
 	}
 
 	return ""
