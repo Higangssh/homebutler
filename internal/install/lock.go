@@ -134,7 +134,7 @@ func lockSettled(appName, what string) (*AppLock, error) {
 	}
 	if n, cut := UnfinishedUpdate(appName); cut {
 		l.Release()
-		return nil, fmt.Errorf("an update of %s was cut off (%s). Update it again first: that finishes or undoes it", appName, n.State)
+		return nil, fmt.Errorf("an update of %s was cut off (%s). Run homebutler update %s first: that finishes or undoes it", appName, n.State, appName)
 	}
 	return l, nil
 }

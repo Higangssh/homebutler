@@ -73,7 +73,7 @@ func TestAnUpdateThatWasCutOffKeepsOtherJobsAway(t *testing.T) {
 			t.Fatal(err)
 		}
 		l, err := lockSettled("gitea", "an install")
-		if (err != nil) != cut || cut && !strings.Contains(err.Error(), "Update it again first") {
+		if (err != nil) != cut || cut && !strings.Contains(err.Error(), "Run homebutler update gitea first") {
 			t.Errorf("%s: %v", note, err)
 		}
 		if err == nil {
