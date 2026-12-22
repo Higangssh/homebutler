@@ -21,11 +21,11 @@ func TestAHoldIsAboutTheRunItEnded(t *testing.T) {
 	if _, _, held := Held("other", oldRun); held {
 		t.Error("held a container nobody named")
 	}
-	// Records are pruned after an hour, and a restore can take longer.
+	// A restore can take hours.
 	*c = t0.Add(3 * time.Hour)
 	Begin("stop", "other", oldRun)(true)
 	if _, going, held := Held("app", oldRun); !going || !held {
-		t.Error("the hold did not outlast the records")
+		t.Error("the hold ended before the restore")
 	}
 	// A pid is used again some day.
 	*c = t0.Add(25 * time.Hour)

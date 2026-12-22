@@ -58,6 +58,9 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 - `restore` could change the mode and the time of a file or folder outside the one it restores, of any on the machine with `sudo`. It took an archive made for that, which names a folder and a symlink in the same place; `backup` never makes one. Upgrade before you restore an archive from somebody else
 - `alerts --help` said that `--watch` looks at resources only, and to load rules with `--config`. It reports containers too, and the flag is `--alerts-config`
 - The Alerts card in the dashboard named a Config tab, which is called Settings
+- `watch start` and `alerts --watch` said "Container 'web' is exited", `is dead` or `is created`, and then that it had recovered, when a check looked in the middle of a restart, restore, install or uninstall by homebutler. `watch start` sent both lines to your notification channels. A container that homebutler is working on is now left to the next check, by alert rules too (#494)
+- A container that a restore had stopped stayed down without a word from `watch start` when the restore was killed or could not start it again, and so did one whose restart was killed. It is now reported at the first check after the job has ended, or within about half a minute of a kill (#494)
+- `watch check` recorded a restart, which counts towards flapping, when homebutler had restarted or restored a container more than once since the check before, had stopped and then restarted it, or had uninstalled and installed it again. It now matches every one of them, and still records a crash before, between or after them. It also forgot what homebutler did after an hour, so a check that runs once a day recorded every restart: it now knows the last eight days, and the last 100 actions for each container (#494)
 
 ### 📝 Documentation
 
