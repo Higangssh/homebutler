@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -781,6 +782,9 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		}
 	}
 
+	// Asked of the old compose file, which is the one that names them.
+	replaced := ContainerIDs(app.Name)
+
 	composeFile := filepath.Join(appDir, "docker-compose.yml")
 	f, err := os.Create(composeFile)
 	if err != nil {
@@ -797,9 +801,9 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, fmt.Errorf("failed to render compose file: %w", err)
 	}
 
-	// Run docker compose up
-	_, err = dockerCmd("compose", "-f", composeFile, "up", "-d")
-	if err != nil {
+	// Run docker compose up, which replaces a container that is still here
+	// from an earlier install when the compose file has changed.
+	if err := endContainers("install", replaced, "compose", "-f", composeFile, "up", "-d"); err != nil {
 		return carried, fmt.Errorf("failed to start %s: %w", app.Name, err)
 	}
 
@@ -930,6 +934,31 @@ func ContainerIDs(appName string) []string {
 	return ids
 }
 
+// endContainers runs a docker compose command that ends the containers with
+// these IDs, the ones ContainerIDs found, and tells the watcher first, so that their deaths are not
+// recorded as crashes. A restart or a stop does the same in the docker
+// package. A command that fails excuses nothing once it has returned.
+func endContainers(action string, ids []string, args ...string) error {
+	// Best effort, as the record is: a container that cannot be read is
+	// reported as any that dies.
+	var dones []func(bool)
+	if len(ids) > 0 {
+		running, _ := inspectContainers(ids)
+		for _, c := range running {
+			// One that is down, paused or between two crashes has no run
+			// for this command to end.
+			if c.status == "running" && !c.started.IsZero() {
+				dones = append(dones, deliberate.Begin(action, c.name, c.started))
+			}
+		}
+	}
+	_, err := dockerCmd(args...)
+	for _, done := range dones {
+		done(err == nil)
+	}
+	return err
+}
+
 // Uninstall stops the app and removes its containers. The Carryover says what
 // it did with an earlier install's state, if anything.
 func Uninstall(appName string) (Carryover, error) {
@@ -955,7 +984,7 @@ func Uninstall(appName string) (Carryover, error) {
 	}
 
 	// docker compose down
-	if _, err := dockerCmd("compose", "-f", composeFile, "down"); err != nil {
+	if err := endContainers("uninstall", ContainerIDs(appName), "compose", "-f", composeFile, "down"); err != nil {
 		return carried, fmt.Errorf("failed to stop %s: %w", appName, err)
 	}
 
@@ -1029,7 +1058,7 @@ func Purge(appName string) (PurgeResult, error) {
 		}
 	}
 
-	if _, err := dockerCmd("compose", "-f", composeFile, "down", "-v"); err != nil {
+	if err := endContainers("purge", ContainerIDs(appName), "compose", "-f", composeFile, "down", "-v"); err != nil {
 		return PurgeResult{}, fmt.Errorf("failed to stop %s: %w", appName, err)
 	}
 	// Recorded only for volumes that were anonymous state mounts of a

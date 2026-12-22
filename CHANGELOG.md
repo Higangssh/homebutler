@@ -27,6 +27,7 @@ A change that is not in the list proves nothing about who made it. Each user has
 
 ### 🐛 Fixes
 
+- `watch start` recorded a crash when homebutler itself removed a watched app, and enough of them read as flapping. `install uninstall`, `install purge` and an install that replaces a running container now announce it, from the command line, MCP and the dashboard, as `docker restart` and `docker stop` already did. One that fails excuses nothing. An app that is uninstalled and installed again between two runs of `watch check` is still one restart there (#485)
 - `install` said `Installation complete!` for an app that died a second later (#484)
 - Gitea installed by root did not start: it was given `USER_UID=0`, and it refuses to run as root. It now gets 1000, the user its image names, or the owner of the data already in its folder. An app that is installed keeps its compose file until it is installed again; `homebutler install uninstall gitea` and `homebutler install gitea` bring back one that is crash-looping (#484)
 - After a power cut left the last line of the chat's audit log half written, the next entry was appended to it and neither could be read. The next entry now starts on a line of its own

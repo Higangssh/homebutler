@@ -171,7 +171,7 @@ func carryOverState(app App, appDir string) (Carryover, error) {
 	}
 
 	// A running app is still writing to its database.
-	if _, err := dockerCmd("compose", "-f", composeFile, "stop"); err != nil {
+	if err := endContainers("stop", ContainerIDs(app.Name), "compose", "-f", composeFile, "stop"); err != nil {
 		return c, fmt.Errorf("could not stop the old container to copy %s out of it: %w", strings.Join(pathsOf(todo), " and "), err)
 	}
 	for _, d := range todo {

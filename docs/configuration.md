@@ -247,7 +247,8 @@ it takes two samples. `0s` reports every change at once.
 
 `watch start` and `alerts --watch` also tell you when a container stops and when it comes back. They report the change, not the state. A container that stays stopped is reported once, when it stops, and once more if it is already stopped when the watcher starts. It is not reported again on every check. Each later stop and start is a new change, and each is reported. What a restart
 or stop homebutler itself performed did, from the chat, MCP, the dashboard,
-`homebutler docker restart` or an alert rule, is not: the death of the run that
+`homebutler docker restart` or an alert rule, or an uninstall, a purge or an
+install that replaced the app's container, is not: the death of the run that
 was going when it began, and the start it set, are not an incident, an alert or
 a flapping restart. The death of the run a restart started, however soon, a
 death after restarting a container that was already down, and one during a
