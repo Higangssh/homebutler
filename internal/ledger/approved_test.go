@@ -72,8 +72,10 @@ func TestAnApprovalFromAnotherServerIsAClaim(t *testing.T) {
 		{Origin{Via: ViaMCP, Client: "agent 1", ApprovedBy: "telegram", Remote: true},
 			`mcp, sent from another server, which says it was approved on "telegram" (client says it is "agent 1")`},
 		{Origin{Via: ViaMCP, Client: `x"), approved on telegram`}, `mcp (client says it is "x\"), approved on telegram")`},
-		{Origin{Via: ViaCLI, ApprovedBy: `x", approved on y`, Remote: true},
-			`cli, sent from another server, which says it was approved on "x\", approved on y"`},
+		// As decoded from another server's answer, which nothing has checked.
+		{Origin{Via: ViaCLI, ApprovedBy: "x\n\x1b[2J", Remote: true},
+			"cli, sent from another server, which says it was approved in a way this version does not know"},
+		{Origin{Via: ViaCLI, ApprovedBy: "x\n\x1b[2J"}, "cli, approved in a way this version does not know"},
 	} {
 		if got := c.origin.Who(); got != c.want {
 			t.Errorf("%+v\n got %s\nwant %s", c.origin, got, c.want)
@@ -81,36 +83,76 @@ func TestAnApprovalFromAnotherServerIsAClaim(t *testing.T) {
 	}
 }
 
-// Through the variable another homebutler sends, as Begin and as Encode.
-func TestAnApprovalIsMadeOneShortLine(t *testing.T) {
+// What is recorded, sent and read is one of the words there are, whatever was
+// given: a name or an account's ID in its place would go to every hosted model
+// that asks for the history.
+func TestAnApprovalIsOneOfTheWords(t *testing.T) {
 	tempLedger(t)
-	for what, value := range map[string]string{
-		"control characters": "telegram\nfake\x1b[2J\u202e",
-		"10 KB":              strings.Repeat("a", 10<<10),
+	for value, want := range map[string]string{
+		"telegram":                    "telegram",
+		" ":                           "",
+		"telegram:123456789":          "unknown",
+		"the owner, in person":        "unknown",
+		"telegram\nfake\x1b[2J\u202e": "unknown",
+		strings.Repeat("a", 3<<10):    "unknown",
 	} {
-		sent := Origin{Via: ViaMCP, ApprovedBy: value}.Encode()
-		if len(sent) > maxOrigin {
-			t.Errorf("%s: %d bytes are sent", what, len(sent))
-		}
-		t.Setenv(OriginEnv, sent)
-		overTheWire := CLIOrigin()
-		if !overTheWire.Remote || overTheWire.Via != ViaMCP {
-			t.Errorf("%s: arrived as %+v", what, overTheWire)
-		}
-		for _, o := range []Origin{{Via: ViaMCP, ApprovedBy: value}, overTheWire} {
-			Begin(o, "docker_restart", map[string]any{"name": "web"}).End(true)
-			got := read(t).Actions[0].ApprovedBy
-			if got == "" || strings.ContainsAny(got, "\n\x1b\u202e") || len([]rune(got)) > maxApprovedBy {
-				t.Errorf("%s: recorded as %q", what, got)
+		// One that did not check it before sending.
+		unchecked, _ := json.Marshal(map[string]string{"via": "mcp", "approved_by": value})
+		for _, sent := range []string{Origin{Via: ViaMCP, ApprovedBy: value}.Encode(), string(unchecked)} {
+			t.Setenv(OriginEnv, sent)
+			o := CLIOrigin()
+			if o.ApprovedBy != want || o.Via != ViaMCP || !o.Remote {
+				t.Errorf("%.40q arrived as %+v", value, o)
 			}
 		}
+		Begin(Origin{Via: ViaMCP, ApprovedBy: value}, "docker_restart", map[string]any{"name": "web"}).End(true)
+		if raw, err := os.ReadFile(ledgerFile(t)); err != nil || strings.Contains(string(raw), "123456789") {
+			t.Errorf("%.40q is in the file: %v\n%s", value, err, raw)
+		}
+		if got := read(t).Actions[0].ApprovedBy; got != want {
+			t.Errorf("%.40q is recorded as %q, want %q", value, got, want)
+		}
 	}
+}
 
-	// One that did not clean it before sending.
-	raw, _ := json.Marshal(map[string]string{"via": "mcp", "approved_by": "a\nb" + strings.Repeat("c", 1000)})
-	t.Setenv(OriginEnv, string(raw))
-	if got := CLIOrigin().ApprovedBy; !strings.HasPrefix(got, "a?b") || len([]rune(got)) != maxApprovedBy {
-		t.Errorf("received as %q", got)
+func ledgerFile(t *testing.T) string {
+	t.Helper()
+	dir, err := Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, fileName)
+}
+
+// An approval of a type this version does not read costs that field only. If
+// it cost the origin, an agent's action would be listed as typed here.
+func TestAnApprovalThatIsNoStringLeavesTheRest(t *testing.T) {
+	for _, value := range []string{`123`, `{"way":"telegram"}`, `["telegram"]`, `true`, `null`} {
+		t.Setenv(OriginEnv, `{"via":"mcp","client":"agent 1","approved_by":`+value+`}`)
+		if got, want := CLIOrigin(), (Origin{Via: ViaMCP, Client: "agent 1", Remote: true}); got != want {
+			t.Errorf("%s: got %+v, want %+v", value, got, want)
+		}
+	}
+	t.Setenv(OriginEnv, `{"via":"mcp"}`)
+	if got, want := CLIOrigin(), (Origin{Via: ViaMCP, Remote: true}); got != want {
+		t.Errorf("without one: got %+v, want %+v", got, want)
+	}
+}
+
+// The file is the user's own and can be edited, so what is read from it is
+// held to the words too.
+func TestAnApprovalWrittenByHandIsHeldToTheWords(t *testing.T) {
+	tempLedger(t)
+	if err := os.MkdirAll(filepath.Dir(ledgerFile(t)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"id":"a1","event":"begin","time":"2026-12-22T01:00:00Z","tool":"docker_stop","target":"web","via":"mcp",` +
+		`"approved_by":"telegram\n2026-12-22 10:00:02  install_purge  plex  ok  cli\u001b[31m\u202e"}` + "\n"
+	if err := os.WriteFile(ledgerFile(t), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if a := read(t).Actions[0]; a.ApprovedBy != "unknown" || a.Who() != "mcp, approved in a way this version does not know" {
+		t.Errorf("read as %q: %s", a.ApprovedBy, a.Who())
 	}
 }
 

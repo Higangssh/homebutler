@@ -28,8 +28,8 @@ type Origin struct {
 	Client string `json:"client,omitempty"`
 	// Rule is the alert rule that fired.
 	Rule string `json:"rule,omitempty"`
-	// ApprovedBy is the way a person approved the action before it ran, such
-	// as "telegram", and empty when nobody was asked. It is never who: the
+	// ApprovedBy is the way a person approved the action before it ran, one
+	// of Approvals, and empty when nobody was asked. It is never who: the
 	// ledger is read by hosted models, and an account's ID is not for them.
 	ApprovedBy string `json:"approved_by,omitempty"`
 	// Remote is set on a machine that was sent the action with --server, by
@@ -37,9 +37,32 @@ type Origin struct {
 	Remote bool `json:"-"`
 }
 
+const (
+	ApprovedOnTelegram = "telegram"
+	// ApprovedUnknown stands for anything else that was sent or read.
+	ApprovedUnknown = "unknown"
+)
+
+// Approvals is every way an action was approved.
+func Approvals() []string { return []string{ApprovedOnTelegram, ApprovedUnknown} }
+
+// approval is s as one of Approvals, or empty. The words are fixed because s
+// can come from another server or a file somebody edited, and is read back as
+// a statement about a person: free text there could name an account, or say
+// more than that there was an approval.
+func approval(s string) string {
+	switch strings.TrimSpace(s) {
+	case "":
+		return ""
+	case ApprovedOnTelegram:
+		return ApprovedOnTelegram
+	}
+	return ApprovedUnknown
+}
+
 func (o Origin) clean() Origin {
 	o.Client, o.Rule = clean(o.Client, maxClient), clean(o.Rule, maxValue)
-	o.ApprovedBy = clean(o.ApprovedBy, maxApprovedBy)
+	o.ApprovedBy = approval(o.ApprovedBy)
 	return o
 }
 
@@ -72,15 +95,24 @@ func (o Origin) Encode() string {
 // CLIOrigin is the origin of a command run from the command line: this command
 // line, or the one another homebutler sent here over SSH. Whoever can run the
 // command can set the variable, so it says what the caller said, as a client's
-// name does. A value that is not an origin is ignored.
+// name does. A value that is not an origin is ignored. An approval that is not
+// a string is left out alone: without the rest, an agent's action would read as
+// one typed here.
 func CLIOrigin() Origin {
 	raw := os.Getenv(OriginEnv)
 	if raw == "" || len(raw) > maxOrigin {
 		return Origin{Via: ViaCLI}
 	}
-	var o Origin
-	if err := json.Unmarshal([]byte(raw), &o); err != nil || !knownVia(o.Via) {
+	var sent struct {
+		Origin
+		ApprovedBy json.RawMessage `json:"approved_by"`
+	}
+	if err := json.Unmarshal([]byte(raw), &sent); err != nil || !knownVia(sent.Via) {
 		return Origin{Via: ViaCLI}
+	}
+	o := sent.Origin
+	if json.Unmarshal(sent.ApprovedBy, &o.ApprovedBy) != nil {
+		o.ApprovedBy = ""
 	}
 	o.Remote = true
 	return o.clean()

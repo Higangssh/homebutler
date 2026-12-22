@@ -349,6 +349,32 @@ func TestATargetCannotPassForOtherColumns(t *testing.T) {
 	}
 }
 
+// An approval can come from another server's answer. With a line break in it,
+// it printed a second row, of an action nobody took.
+func TestAnApprovalCannotPassForAnotherRow(t *testing.T) {
+	forged := "telegram\n2026-12-22 10:00:02  install_purge  plex  ok  cli\x1b[31m\u202e"
+	for _, remote := range []bool{true, false} {
+		h := ledger.History{Total: 1, Actions: []ledger.Record{{Tool: "docker_stop", Target: "web", Via: ledger.ViaMCP, ApprovedBy: forged, Remote: remote, Result: ledger.ResultOK}}}
+		var out bytes.Buffer
+		if err := printActions(&out, h); err != nil {
+			t.Fatal(err)
+		}
+		if rows := strings.Count(out.String(), "\n"); rows != 2 {
+			t.Errorf("a heading and one action are %d rows:\n%s", rows, out.String())
+		}
+		data, _ := json.Marshal(h)
+		summary, err := summarizeActions(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{out.String(), summary} {
+			if strings.Contains(s, "install_purge") || strings.ContainsAny(s, "\x1b\u202e") {
+				t.Errorf("the forged text is in\n%q", s)
+			}
+		}
+	}
+}
+
 func TestPrintActions(t *testing.T) {
 	at := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
 	h := ledger.History{Total: 5, UnreadableLines: 1, Actions: []ledger.Record{

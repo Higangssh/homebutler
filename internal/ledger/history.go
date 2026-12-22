@@ -47,8 +47,9 @@ type Record struct {
 	// ClaimedClient is what the MCP client said it was. Nothing verifies it.
 	ClaimedClient string `json:"claimed_client,omitempty"`
 	Rule          string `json:"rule,omitempty"`
-	// ApprovedBy is the way a person approved the action before it ran, never
-	// who. When Remote is set it is what the server that sent it said.
+	// ApprovedBy is the way a person approved the action before it ran, one
+	// of Approvals and never who. When Remote is set it is what the server
+	// that sent it said.
 	ApprovedBy string `json:"approved_by,omitempty"`
 	// Remote is that another homebutler sent this action here with --server.
 	Remote bool   `json:"remote,omitempty"`
@@ -95,7 +96,7 @@ func Read(limit int) (History, error) {
 				h.Actions = append(h.Actions, Record{
 					ID: e.ID, StartedAt: e.Time, Tool: e.Tool, Target: e.Target, Args: e.Args,
 					Via: e.Via, ClaimedClient: e.ClaimedClient, Rule: e.Rule,
-					ApprovedBy: e.ApprovedBy, Remote: e.Remote,
+					ApprovedBy: approval(e.ApprovedBy), Remote: e.Remote,
 					Containers: e.Containers,
 					Result:     ResultUnfinished,
 				})
@@ -205,21 +206,32 @@ func (r Record) Who() string {
 // Who is an origin in words, with what a client or another server says marked
 // as its own claim, and quoted so that it cannot read as more than one.
 func (o Origin) Who() string {
+	approved := ""
+	switch approval(o.ApprovedBy) {
+	case "":
+	case ApprovedOnTelegram:
+		approved = "approved on telegram"
+		if o.Remote {
+			approved = `approved on "telegram"`
+		}
+	default:
+		approved = "approved in a way this version does not know"
+	}
 	s := string(o.Via)
 	if o.Rule != "" {
 		s += fmt.Sprintf(" %q", o.Rule)
 	}
 	if o.Remote {
 		s += ", sent from another server"
-		if o.ApprovedBy != "" {
-			s += fmt.Sprintf(", which says it was approved on %q", o.ApprovedBy)
+		if approved != "" {
+			s += ", which says it was " + approved
 		}
 	}
 	if o.Client != "" {
 		s += fmt.Sprintf(" (client says it is %q)", o.Client)
 	}
-	if o.ApprovedBy != "" && !o.Remote {
-		s += ", approved on " + o.ApprovedBy
+	if approved != "" && !o.Remote {
+		s += ", " + approved
 	}
 	return s
 }

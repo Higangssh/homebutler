@@ -921,5 +921,6 @@ update.running: old new none unknown
 wake.status: sent
 proxmox.guest.action: start shutdown reboot
 ledger.via: mcp chat dashboard cli rule
+ledger.approved_by: telegram unknown
 ledger.result: ok failed unfinished
 proxmox.guest.status: accepted

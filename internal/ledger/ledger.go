@@ -47,11 +47,10 @@ const (
 	// that is stopped or on a disk that hangs, and the action it delays may be
 	// the restart somebody needs now.
 	lockWait = 2 * time.Second
-	// maxValue, maxClient and maxApprovedBy bound one argument, the client's
-	// name and the way an action was approved, in characters.
-	maxValue      = 200
-	maxClient     = 80
-	maxApprovedBy = 40
+	// maxValue and maxClient bound one argument and the client's name, in
+	// characters.
+	maxValue  = 200
+	maxClient = 80
 	// shortID is how much of a container's ID is kept, as docker ps shows it.
 	shortID = 12
 )
