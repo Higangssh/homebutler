@@ -28,9 +28,12 @@ type HealthCheck struct {
 
 	// What a drill has to give the container besides its data, because the
 	// template gives it too and the app does not work without.
-	Env    []string // variables, read from the compose file in the archive
-	User   bool     // the user: of that compose file, when it has one
-	CapAdd []string
+	Env []string // variables, read from the compose file in the archive
+	// OwnerEnv are variables too, for an image that gives its data to the user
+	// they name. One the archive does not have is left out.
+	OwnerEnv []string
+	User     bool // the user: of that compose file, when it has one
+	CapAdd   []string
 
 	BootTimeout   time.Duration // max wait for container to start
 	HealthTimeout time.Duration // max wait for the answer
@@ -163,6 +166,7 @@ var HealthChecks = map[string]HealthCheck{
 		ExpectCodes:   []int{200},
 		Body:          `"status":"UP"`,
 		ContainerPort: "8080",
+		OwnerEnv:      []string{"PUID", "PGID"},
 		BootTimeout:   DefaultBootTimeout,
 		HealthTimeout: slowHealthTimeout,
 	},
@@ -174,6 +178,7 @@ var HealthChecks = map[string]HealthCheck{
 		Body:          "is running",
 		ContainerPort: "80",
 		Env:           []string{"APP_KEY"},
+		OwnerEnv:      []string{"PUID", "PGID"},
 		BootTimeout:   DefaultBootTimeout,
 		HealthTimeout: slowHealthTimeout,
 	},
@@ -183,6 +188,7 @@ var HealthChecks = map[string]HealthCheck{
 		ExpectCodes:   []int{200},
 		Body:          `"version":`,
 		ContainerPort: "9000",
+		OwnerEnv:      []string{"PUID", "PGID"},
 		BootTimeout:   DefaultBootTimeout,
 		HealthTimeout: slowHealthTimeout,
 	},

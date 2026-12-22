@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -39,7 +40,7 @@ func TestEveryInstallableAppHasAHealthCheck(t *testing.T) {
 			t.Errorf("%s has an incomplete health check: %+v", name, hc)
 		}
 		// What the template gives the container and the check says it needs.
-		for _, v := range slices.Concat(hc.Env, hc.CapAdd) {
+		for _, v := range slices.Concat(hc.Env, hc.OwnerEnv, hc.CapAdd) {
 			if !strings.Contains(app.ComposeFile, v) {
 				t.Errorf("%s: a drill gives it %s, and its template does not", name, v)
 			}
@@ -228,6 +229,9 @@ func TestADrillTakesTheAppKeyFromTheArchive(t *testing.T) {
 		{"a folder per project", map[string]string{"other/docker-compose.yml": "services:\n  db: {}\n", "speedtest-tracker/docker-compose.yml": service + "APP_KEY=" + drillKey + "\n"}, true},
 		{"one folder, as 1.14.1 wrote it", map[string]string{"docker-compose.yml": service + "APP_KEY=" + drillKey + "\n"}, true},
 		{"in .env", map[string]string{"st/docker-compose.yml": service + "APP_KEY=${APP_KEY}\n", "st/.env": "APP_KEY=" + drillKey + "\n"}, true},
+		{"in an env_file", map[string]string{"st/docker-compose.yml": "services:\n  speedtest-tracker:\n    env_file: .env\n", "st/.env": "APP_KEY=" + drillKey + "\n"}, true},
+		{"merged in", map[string]string{"st/docker-compose.yml": "x-env: &e\n  APP_KEY: " + drillKey + "\nservices:\n  speedtest-tracker:\n    environment:\n      <<: *e\n"}, true},
+		{"in an env_file that a backup does not take", map[string]string{"st/docker-compose.yml": "services:\n  speedtest-tracker:\n    env_file: key.env\n"}, false},
 		{"none", map[string]string{"st/docker-compose.yml": service + "PUID=1000\n"}, false},
 		{"from somewhere else", map[string]string{"st/docker-compose.yml": service + "APP_KEY=${APP_KEY}\n"}, false},
 		{"no compose files", nil, false},
@@ -249,5 +253,90 @@ func TestADrillTakesTheAppKeyFromTheArchive(t *testing.T) {
 				t.Errorf("the key is on the command line or in the result: %s %+v", args, result)
 			}
 		})
+	}
+}
+
+func stderrOf(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = saved }()
+	f()
+	w.Close()
+	out, _ := io.ReadAll(r)
+	return string(out)
+}
+
+// These images give their data to PUID, or to a user of their own without one.
+func TestADrillRunsAnAppAsTheUserItsDataBelongsTo(t *testing.T) {
+	for _, app := range []string{"mealie", "stirling-pdf", "speedtest-tracker"} {
+		service := "services:\n  " + app + ":\n    environment:\n      - APP_KEY=" + drillKey + "\n"
+		for compose, want := range map[string]string{
+			service + "      - PUID=1001\n      - PGID=1002\n": "PUID=1001\nPGID=1002\n",
+			service: "",
+			service + "      - PUID=${NOBODY_KNOWS}\n": "",
+		} {
+			seen := dockerRunSeen(t)
+			result, err := RunDrill(app, DrillOptions{Archive: composeArchive(t, app, map[string]string{app + "/docker-compose.yml": compose})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args, env := seen()
+			if args == "" {
+				t.Errorf("%s was not started: %s", app, result.Error)
+			}
+			if got := strings.TrimSuffix(env, "APP_KEY="+drillKey+"\n"); got != want {
+				t.Errorf("%s got the variables %q, want %q", app, got, want)
+			}
+		}
+	}
+}
+
+// A container that gives the data to another user leaves a copy that only root
+// can remove. Here that is a folder nobody can write to, and a helper container
+// that can.
+func TestADrillLeavesNoCopyOfTheData(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot remove")
+	}
+	saved := execDocker
+	execDocker = runDocker // the one in PATH, a script
+	t.Cleanup(func() { execDocker = saved })
+	for _, helperWorks := range []bool{true, false} {
+		tmp, bin := t.TempDir(), t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		locked := tmp + "/homebutler-drill-mounts-*/locked"
+		t.Cleanup(func() { _, _ = util.RunCmd("sh", "-c", "chmod 700 "+locked) })
+		script := "#!/bin/sh\ncase \"$1 $2\" in\n" +
+			"'run -d') for d in " + tmp + "/homebutler-drill-mounts-*; do mkdir $d/locked; touch $d/locked/db; chmod 500 $d/locked; done; exit 1;;\n" +
+			"'run --rm') "
+		if helperWorks {
+			script += "chmod 700 " + locked + "; rm -r " + locked
+		} else {
+			script += "echo 'no such image' >&2; exit 1"
+		}
+		script += ";;\nesac\n"
+		if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		archive := composeArchive(t, "mealie", nil)
+		said := stderrOf(t, func() {
+			if _, err := RunDrill("mealie", DrillOptions{Archive: archive}); err != nil {
+				t.Error(err)
+			}
+		})
+		left, _ := filepath.Glob(tmp + "/homebutler-drill-*")
+		if helperWorks && (len(left) > 0 || said != "") {
+			t.Errorf("the drill left %v and said %q", left, said)
+		}
+		if !helperWorks && (len(left) != 1 || !strings.Contains(said, left[0]) || !strings.Contains(said, "no such image")) {
+			t.Errorf("the drill left %v and said %q", left, said)
+		}
 	}
 }

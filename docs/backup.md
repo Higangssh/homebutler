@@ -246,13 +246,15 @@ An app gets 30 seconds to answer, and three minutes when it sets up or migrates
 a database first. A container that exits ends the drill at once.
 
 The drill starts the app's image on the restored data and leaves out the rest
-of its compose file, with three exceptions, because those apps do not work
-without them:
+of its compose file, with these exceptions. The first three apps do not work
+without theirs:
 
 - `speedtest-tracker` gets the `APP_KEY` from the compose file or the `.env` in
   the archive. When neither has it the drill fails and says so.
 - `filebrowser` runs as the `user:` in its compose file, which owns its database.
 - `pi-hole` gets `NET_ADMIN`, which its DHCP server needs.
+- `mealie`, `speedtest-tracker` and `stirling-pdf` get `PUID` and `PGID`, when the
+  compose file has them, so that the unpacked data stays that user's.
 
 `jellyfin` does not start with less than 2 GiB free, and the drill unpacks into
 the temporary folder. Where `/tmp` is held in memory and smaller than that, name
@@ -595,7 +597,7 @@ homebutler backup  # backs up everything else
 ### Security
 
 - Backup archives are **not encrypted**. They may contain sensitive data (database contents, environment variables with passwords, API keys).
-- Store backups in a secure location with appropriate file permissions.
+- An archive is readable by its owner only (`0600`). With `sudo` it belongs to the owner of the backup folder. Archives from 1.15.0 and earlier are usually readable by every user on the machine; `chmod 600` them.
 - Consider encrypting with `gpg` for offsite storage:
 
 ```bash

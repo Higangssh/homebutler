@@ -425,7 +425,7 @@ func (iso *drillIsolation) cleanup() {
 	dockerCmd("rm", "-f", iso.container)
 	dockerCmd("network", "rm", iso.network)
 	if iso.mountDir != "" {
-		os.RemoveAll(iso.mountDir)
+		removeDrillData(iso.mountDir)
 	}
 }
 

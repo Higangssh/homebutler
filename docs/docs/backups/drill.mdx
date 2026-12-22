@@ -77,13 +77,14 @@ error: no health check defined for "notes"
 2. Reads `manifest.json` and finds the app in it.
 3. Creates a Docker network named `drill-net-<id>` and asks the operating system for a free host port.
 4. Unpacks each of the app's mounts into a temporary folder.
-5. Starts the app's image, as recorded in the manifest, in a container named `drill-<app>-<id>`. The container joins the new network, mounts the unpacked folders at the original container paths, and publishes the health check's container port on the free host port. Three apps get one more setting, because they don't work without it:
+5. Starts the app's image, as recorded in the manifest, in a container named `drill-<app>-<id>`. The container joins the new network, mounts the unpacked folders at the original container paths, and publishes the health check's container port on the free host port. Some apps get one more setting. The first three don't work without it:
    - `speedtest-tracker` gets the `APP_KEY` from the compose file or the `.env` file in the archive. When neither has it, the drill fails and says so.
    - `filebrowser` runs as the `user:` in its compose file, which owns its database.
    - `pi-hole` gets the `NET_ADMIN` capability, which its DHCP server needs.
+   - `mealie`, `speedtest-tracker` and `stirling-pdf` get the `PUID` and `PGID` from the compose file when it has them, so that the unpacked data stays that user's.
 6. Waits up to 60 seconds for the container to run. The container exiting early ends the wait with a failure.
 7. Requests the health check path on `localhost`, every 2 seconds, until the app gives the answer in the table. An app that sets up or migrates a database before it answers gets three minutes, and the others 30 seconds. The container exiting ends the wait with a failure.
-8. Removes the container, the network and the temporary folder, whether the drill passed or failed.
+8. Removes the container, the network and the temporary folder, whether the drill passed or failed. When the app gave the unpacked data to another user, a short-lived `alpine` container removes it, and a warning names the folder if that fails.
 
 The running copy of the app isn't touched. The image has to be on the machine or pullable, because the drill starts it by name from the manifest.
 
