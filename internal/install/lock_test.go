@@ -88,3 +88,22 @@ func TestAnUpdateThatWasCutOffKeepsOtherJobsAway(t *testing.T) {
 		}
 	}
 }
+
+// Made by a run with sudo, the lock file keeps what that wrote in it.
+func TestAJobThatIsGoneIsNotNamedAsTheHolder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	appFolder(t, "gitea")
+	file := filepath.Join(BaseDir(), ".gitea.lock")
+	if err := os.WriteFile(file, []byte("an update (pid 2147483646, since 2026-01-01T00:00:00Z)"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	l, err := LockApp("gitea", "a backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+	_, err = LockApp("gitea", "a purge")
+	if !errors.Is(err, ErrAppBusy) || strings.Contains(err.Error(), "an update") {
+		t.Errorf("err = %v", err)
+	}
+}

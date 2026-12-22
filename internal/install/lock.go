@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,7 +51,7 @@ func (e *AppBusyError) Error() string {
 func (e *AppBusyError) Is(target error) bool { return target == ErrAppBusy }
 
 // appHolder is all that is ever written to the lock file.
-var appHolder = regexp.MustCompile(`^an? [a-z]+ \(pid \d+, since [0-9TZ:+-]+\)$`)
+var appHolder = regexp.MustCompile(`^an? [a-z]+ \(pid (\d+), since [0-9TZ:+-]+\)$`)
 
 // LockApp takes an app for the job named by what, such as "an update". It does
 // not wait: a second job is refused with the first one's name.
@@ -97,8 +98,11 @@ func LockApp(appName, what string) (*AppLock, error) {
 func busyWith(appName string, f *os.File) *AppBusyError {
 	said, _ := io.ReadAll(io.LimitReader(f, 512))
 	holder := "another homebutler job"
-	if appHolder.Match(said) {
-		holder = string(said)
+	// One that is gone wrote it before a job that may not write to the file.
+	if m := appHolder.FindSubmatch(said); m != nil {
+		if pid, err := strconv.Atoi(string(m[1])); err == nil && util.ProcessAlive(pid) {
+			holder = string(said)
+		}
 	}
 	return &AppBusyError{App: appName, Holder: holder}
 }
