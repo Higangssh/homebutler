@@ -245,14 +245,21 @@ it takes two samples. `0s` reports every change at once.
 
 ### Containers stopping and starting
 
-`watch start` and `alerts --watch` also tell you when a container stops and when it comes back. They report the change, not the state. A container that stays stopped is reported once, when it stops, and once more if it is already stopped when the watcher starts. It is not reported again on every check. Each later stop and start is a new change, and each is reported. What a restart
-or stop homebutler itself performed did, from the chat, MCP, the dashboard,
-`homebutler docker restart` or an alert rule, or an uninstall, a purge or an
-install over an app that keeps crashing, is not: the death of the run that
-was going when it began, and the start it set, are not an incident, an alert or
-a flapping restart. The death of the run a restart started, however soon, a
-death after restarting a container that was already down, and one during a
-restart that failed, are.
+`watch start` and `alerts --watch` also tell you when a container stops and when it comes back. They report the change, not the state. A container that stays stopped is reported once, when it stops, and once more if it is already stopped when the watcher starts. It is not reported again on every check. Each later stop and start is a new change, and each is reported. What homebutler
+itself did is not: a restart or stop from the chat, MCP, the dashboard,
+`homebutler docker restart` or an alert rule, an install, an uninstall or a
+purge, and a restore or a backup. The death of the run that was going when it
+began, and the start it set, are not an incident, an alert or a flapping
+restart. The death of the run a restart started, however soon, a death after
+restarting a container that was already down, and one during a restart that
+failed, are.
+
+A check that looks in the middle of such an action leaves that container to the
+next check, and so does an alert rule. A container that is then still down,
+because the action failed or was killed and nothing started it again, is
+reported. `watch check` knows every action since the check before it, several in
+a row included, for eight days and up to the last 100 for each container; they
+are in `~/.homebutler/watch/deliberate`.
 
 A container you stop on purpose, such as one a cron job stops every night, therefore notifies you every time it does. List it under `ignore`, and neither its stopping nor its recovery is reported:
 

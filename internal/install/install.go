@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
@@ -819,7 +820,15 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 	// Run docker compose up, which replaces a container that is still here
 	// from an earlier install when the compose file has changed. PreCheck
 	// refuses an app that is up, so it is one that is crash-looping.
-	if err := endContainers("install", replaced, "compose", "-f", composeFile, "up", "-d"); err != nil {
+	done := func(bool) {}
+	if len(replaced) == 0 {
+		// For the watcher as well: one that looks before the new container has
+		// started would take it for one that is down.
+		done = deliberate.BeginDown("install", app.ContainerName(), time.Time{})
+	}
+	err = endContainers("install", replaced, "compose", "-f", composeFile, "up", "-d")
+	done(err == nil)
+	if err != nil {
 		return carried, fmt.Errorf("failed to start %s: %w", app.Name, err)
 	}
 
@@ -980,9 +989,11 @@ func endContainers(action string, ids []string, args ...string) error {
 		for _, c := range running {
 			// One that is down, paused or between two crashes has no run
 			// for this command to end.
+			begin := deliberate.BeginDown
 			if c.status == "running" && !c.started.IsZero() {
-				dones = append(dones, deliberate.Begin(action, c.name, c.started))
+				begin = deliberate.Begin
 			}
+			dones = append(dones, begin(action, c.name, c.started))
 		}
 	}
 	_, err := dockerCmd(args...)

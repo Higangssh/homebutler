@@ -17,7 +17,11 @@
 // excuses nothing. The event monitor also needs docker's kill of the run
 // inside the action, so a run that exits on its own before the action
 // signals it is a crash. watch check needs the run it last saw to be the one
-// the action recorded, so a crash before the action is reported.
+// the action recorded, so a crash before the action is reported. Of several
+// actions since that check, each has to have found what the one before it left.
+//
+// An action that was to start the container again and failed, or was killed on
+// the way, does not excuse a container that is still down after it.
 //
 // Known limits. The state watcher behind alerts --watch and the container
 // state lines sees no kill events, so a run that exits on its own between
@@ -46,15 +50,19 @@ const (
 	// the start: the action's death cannot come before the action, and a
 	// crash just before it is a crash.
 	skew = 500 * time.Millisecond
-	// unfinished bounds an action that never wrote its end, such as one
-	// whose process was killed: long enough for docker's stop timeout.
+	// unfinished bounds an action that never wrote its end and whose process
+	// is not seen running: it was killed, or runs in another container.
 	unfinished = 30 * time.Second
 	// longest is the longest an action can sensibly have taken. A record
 	// claiming longer, or starting in the future, is not trusted.
 	longest = 10 * time.Minute
 	// keep is how long a record is kept, and how old one can be and still
-	// excuse anything.
-	keep = time.Hour
+	// excuse anything: watch check may run once a day, or once a week. keepMost
+	// is how many are kept for one container, the newest ones.
+	keep     = 8 * 24 * time.Hour
+	keepMost = 100
+	// leftover is when a lock or a half-written file has been left behind.
+	leftover = time.Hour
 	// lockWait bounds how long a record waits for another process holding
 	// it, and lockStale is when a lock left behind is taken over.
 	lockWait  = 2 * time.Second
@@ -94,6 +102,11 @@ type record struct {
 	// was stopped, restarting in backoff or paused has no run for the
 	// action to end, and no death is the action's.
 	Run time.Time `json:"run,omitzero"`
+	// Was is when the last run of a container without a Run had started. Zero
+	// when there was no container, or, from an older version, always.
+	Was time.Time `json:"was,omitzero"`
+	// Pid is the process that acts. Older versions wrote none.
+	Pid int `json:"pid,omitempty"`
 }
 
 func dir() (string, bool) {
@@ -107,17 +120,29 @@ func dir() (string, bool) {
 // effort: a record that cannot be written leaves the action to be reported
 // as any death is.
 func Begin(action, container string, run time.Time) (done func(ok bool)) {
+	return begin(container, record{Action: action, Run: run})
+}
+
+// BeginDown is Begin for a container that is not running, whose last run started
+// at was, or that is not there, with a zero was. It excuses no death.
+func BeginDown(action, container string, was time.Time) (done func(ok bool)) {
+	return begin(container, record{Action: action, Was: was})
+}
+
+func begin(container string, r record) (done func(ok bool)) {
 	d, ok := dir()
 	if !ok || !safeName.MatchString(container) {
 		return func(bool) {}
 	}
 	prune(d)
-	r := record{Action: action, Start: now(), Run: run}
+	r.Start, r.Pid = now(), os.Getpid()
 	p := filepath.Join(d, "docker-"+container+"@"+strconv.FormatInt(r.Start.UnixNano(), 10)+".json")
 	if write(p, r) != nil {
 		return func(bool) {}
 	}
+	begun.Store(r.Start.UnixNano(), true)
 	return func(ok bool) {
+		defer begun.Delete(r.Start.UnixNano())
 		// Read back first, under the lock: the watcher may have marked the
 		// death while the action ran.
 		err := locked(p, func() {
@@ -138,22 +163,44 @@ func Begin(action, container string, run time.Time) (done func(ok bool)) {
 	}
 }
 
-// prune removes records older than keep.
+// prune removes records older than keep, and all but the newest of a container.
 func prune(d string) {
 	entries, err := os.ReadDir(d)
 	if err != nil {
 		return
 	}
-	cutoff := now().Add(-keep)
+	of := map[string][]string{} // by container, oldest first
 	for _, e := range entries {
 		// Records, their locks, and temp files a crash left mid-write.
 		if !strings.HasPrefix(e.Name(), "docker-") && !strings.HasPrefix(e.Name(), ".deliberate-") {
 			continue
 		}
-		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
+		name, _, isRecord := cutName(e.Name())
+		age := leftover
+		if isRecord {
+			age = keep
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().Before(now().Add(-age)) {
 			_ = os.Remove(filepath.Join(d, e.Name()))
+		} else if isRecord {
+			of[name] = append(of[name], e.Name())
 		}
 	}
+	for _, names := range of {
+		for len(names) > keepMost {
+			_ = os.Remove(filepath.Join(d, names[0]))
+			names = names[1:]
+		}
+	}
+}
+
+// cutName reads the container and the start out of the name of a record.
+func cutName(file string) (container string, start time.Time, ok bool) {
+	rest, isRecord := strings.CutPrefix(file, "docker-")
+	rest, isJSON := strings.CutSuffix(rest, ".json")
+	container, at, found := strings.Cut(rest, "@")
+	ns, err := strconv.ParseInt(at, 10, 64)
+	return container, time.Unix(0, ns), isRecord && isJSON && found && err == nil
 }
 
 func write(p string, r any) error {
@@ -213,12 +260,16 @@ func (r record) covers(at time.Time) bool {
 	switch {
 	case end.IsZero():
 		end = r.Start.Add(unfinished)
+		if r.going() && end.Before(now()) {
+			end = now()
+		}
 	case end.Before(r.Start), end.Sub(r.Start) > longest:
 		return false
 	}
 	return !at.Before(r.Start) && !at.After(end.Add(skew))
 }
 
+// records are a container's, oldest first: their names have the start in them.
 func records(container string) []string {
 	d, ok := dir()
 	if !ok || !safeName.MatchString(container) {
@@ -234,9 +285,19 @@ func records(container string) []string {
 // ending. An install that replaced the app's container is such a restart. A
 // crash before the restart started another run first, and a restart of a
 // container that was down ended none, so neither is excused.
+//
+// There may have been more than one action since prevRun was seen. Then the
+// first has to have ended that run, and each other to have found the container
+// as the one before it left it, so a crash between two of them is not excused.
 func Started(container string, prevRun, at time.Time) (string, bool) {
-	for _, p := range records(container) {
-		if r, ok := read(p); ok && (r.Action == "restart" || r.Action == "install") && !r.Run.IsZero() && sameRun(r.Run, prevRun) && r.covers(at) {
+	rs := load(container)
+	reached := make([]bool, len(rs))
+	for i, r := range rs {
+		reached[i] = !r.Failed && !r.Run.IsZero() && sameRun(r.Run, prevRun)
+		for j := 0; j < i && !reached[i]; j++ {
+			reached[i] = reached[j] && rs[j].leadsTo(r)
+		}
+		if reached[i] && r.startsAgain() && r.covers(at) {
 			return r.Action, true
 		}
 	}
@@ -246,10 +307,11 @@ func Started(container string, prevRun, at time.Time) (string, bool) {
 // Stopped reports whether a container that is down now was put down by an
 // action homebutler performed: the run that ended started before the action
 // began, the container was running then, and it ended at a time the action
-// covers. A run the action itself started, which died after, is not.
+// covers. A run the action itself started, which died after, is not, and nor
+// is one that homebutler should have followed with another; see LeftDown.
 func Stopped(container string, runStarted, finished time.Time) (string, bool) {
 	for _, p := range records(container) {
-		if r, ok := read(p); ok && r.excuses(runStarted, finished) {
+		if r, ok := read(p); ok && r.excuses(runStarted, finished) && !LeftDown(container, runStarted) {
 			return r.Action, true
 		}
 	}
@@ -287,6 +349,9 @@ func sameRun(a, b time.Time) bool {
 // gets no kill. A death with no kill inside the action is not the action's.
 func ClaimDeath(container string, died, runStarted, killed time.Time) (string, bool) {
 	for _, p := range records(container) {
+		if r, ok := read(p); !ok || r.Died || !r.excuses(runStarted, died) {
+			continue // spares a lock on each of them
+		}
 		action, claimed := "", false
 		_ = locked(p, func() {
 			r, ok := read(p)

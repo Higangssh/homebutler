@@ -84,6 +84,8 @@ type prevState struct {
 	asked map[string]time.Time
 	// pausedNow are the containers a backup had paused when they were listed.
 	pausedNow map[string]bool
+	// acting are the ones homebutler was working on then; see deliberate.Acting.
+	acting map[string]bool
 }
 
 func newPrevState() *prevState {
@@ -239,8 +241,10 @@ func checkAndEmit(cfg WatchConfig, prev *prevState, ch chan<- Event) {
 	// Docker container checks
 	var containers []docker.Container
 	var listErr error
-	prev.pausedNow = deliberate.PausedDuring(func() { containers, listErr = docker.List() })
+	var asked time.Time
+	prev.pausedNow = deliberate.PausedDuring(func() { asked = time.Now(); containers, listErr = docker.List() })
 	if listErr == nil {
+		prev.acting = deliberate.Acting(asked)
 		emitContainerChanges(cfg, prev, containers, now, ch)
 	}
 }
@@ -432,11 +436,16 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 				details = fmt.Sprintf("disk %.1f%% >= %.0f%%", diskPct, rule.Threshold)
 			}
 		case "container":
+			asked := time.Now()
 			statuses, err := CheckTargets(rule.Kind, rule.Watch)
 			if err != nil {
 				statuses = unreadAll(rule.Watch, err)
 			}
 			kind := rule.EffectiveKind()
+			var acting map[string]bool
+			if kind == watch.KindDocker {
+				acting = deliberate.Acting(asked)
+			}
 			var downDetails, pendingDetails string
 			for _, s := range statuses {
 				key := rule.Name + "\x00" + s.Name
@@ -469,9 +478,14 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 						s.Running = err == nil && again[0].Running
 					}
 				}
+				_, busy := acting[s.Name]
 				switch {
 				case s.Running:
 					delete(mem.pending, key)
+				case busy:
+					// Down in the middle of a restart, or of something else
+					// homebutler does to it. The next check judges it.
+					unchecked = append(unchecked, rule.Name)
 				case held && going:
 					// Down because homebutler is replacing its data, and
 					// started again by that job, or paused while homebutler
@@ -676,6 +690,12 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 		if status == "paused" && prev.pausedNow[name] {
 			continue
 		}
+		// One that homebutler is working on is judged at the next check, when
+		// the action is over: it is up again, down on purpose, or reported. Not
+		// one that went down by itself before that.
+		if ours, busy := prev.acting[name]; busy && status != "running" && (ours || prev.containers[name] != "running") {
+			continue
+		}
 		changed := prev.containerChanged(name, status)
 
 		// A restart or stop homebutler performed is not news: not the
@@ -687,8 +707,9 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 		if status != "running" {
 			if excused, ok := prev.asked[name]; ok && !changed {
 				// Still down since a death that was excused. One that
-				// came after it is a new death.
-				if started, f, ok := lastRun(name); ok && f.After(excused.Add(time.Second)) {
+				// came after it is a new death, and one that homebutler was
+				// to start again and did not is not excused any more.
+				if started, f, ok := lastRun(name); ok && (f.After(excused) || deliberate.LeftDown(name, started)) {
 					if _, deliberateToo := deliberate.Stopped(name, started, f); !deliberateToo {
 						delete(prev.asked, name)
 						down(name, status)
