@@ -67,7 +67,7 @@ func RunSplit(server *config.ServerConfig, args ...string) (stdout, stderr []byt
 		return nil, nil, classified(ClassRemote, "[%s] %w", server.Name, err)
 	}
 	// Quote all arguments to prevent shell injection
-	cmd := fmt.Sprintf("export PATH=$HOME/.local/bin:$HOME/bin:$HOME/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:/snap/bin:$PATH; %s%s %s", originExport(server), binPath, util.ShellQuoteArgs(args))
+	cmd := fmt.Sprintf("%s%s%s %s", remotePATH, originExport(server), binPath, util.ShellQuoteArgs(args))
 	var outBuf, errBuf bytes.Buffer
 	session.Stdout = &outBuf
 	session.Stderr = &errBuf
@@ -78,7 +78,7 @@ func RunSplit(server *config.ServerConfig, args ...string) (stdout, stderr []byt
 		if len(bytes.TrimSpace(reason)) == 0 {
 			reason = outBuf.Bytes()
 		}
-		failure := remoteCommandError(server, remoteVersionVia(client), args, reason, err)
+		failure := remoteCommandError(server, remoteVersionVia(client, server), args, reason, err)
 		var exit *ssh.ExitError
 		if errors.As(err, &exit) {
 			return nil, nil, &ExitError{
@@ -93,6 +93,10 @@ func RunSplit(server *config.ServerConfig, args ...string) (stdout, stderr []byt
 
 	return outBuf.Bytes(), errBuf.Bytes(), nil
 }
+
+// remotePATH is where a remote command looks for homebutler, before what the
+// server's own PATH has: a non-interactive session reads no shell rc file.
+const remotePATH = "export PATH=$HOME/.local/bin:$HOME/bin:$HOME/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:/snap/bin:$PATH; "
 
 // originExport hands who asked for this command to the homebutler that runs
 // it, for its action ledger. It goes in the environment because a release
@@ -301,8 +305,8 @@ var LocalVersion string
 // remoteVersionVia asks the far side what it is running, on the connection that
 // is already open. It is called only when a command has already failed, so it
 // adds a round trip to the failure path and to nothing else.
-func remoteVersionVia(client *ssh.Client) string {
-	version, err := remoteGetVersion(client)
+func remoteVersionVia(client *ssh.Client, server *config.ServerConfig) string {
+	version, err := remoteGetVersion(client, server)
 	if err != nil {
 		return ""
 	}

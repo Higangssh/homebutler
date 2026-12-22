@@ -46,12 +46,14 @@ Each result has a `status` of `upgraded`, `up-to-date`, `skipped` or `error`. Ev
 
 For each server without `local: true`, `upgrade` connects over SSH and:
 
-1. Reads the version of the `homebutler` found on the server's `PATH`.
+1. Reads the version of the binary that `bin` names in the server's entry, or without `bin`, of the `homebutler` found on the server's `PATH`.
 2. Skips the server if it already runs the latest release or a newer one.
 3. Downloads the release build for the server's operating system and architecture, checks it against the release's `checksums.txt`, and uploads it over the existing binary.
-4. Runs `version` on the server to check the new binary.
+4. Runs the file it wrote with `version` to check it.
 
 A server that has no homebutler yet reports `not installed — run 'homebutler deploy --server <name>' first`. Use [`deploy`](/running/multi-server#put-homebutler-on-each-server) for the first install. A server whose binary is owned by another user reports the `Permission denied` and suggests `deploy`, which replaces it through `sudo` when the account has it.
+
+With `bin` set, `upgrade` replaces that file and no other. `deploy` doesn't install to `bin`, so it isn't suggested: when the file isn't there, isn't homebutler, isn't writable or is a script that runs homebutler, the message says which and the file is left as it was.
 
 The output for a server that was upgraded and a server that was unreachable, shortened to those lines:
 

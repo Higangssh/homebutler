@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -156,11 +157,15 @@ func RemoteUpgrade(server *config.ServerConfig, latestVersion string) *UpgradeRe
 	defer client.Close()
 
 	// Check current remote version
-	remoteVersion, err := remoteGetVersion(client)
+	remoteVersion, err := remoteGetVersion(client, server)
 	if err != nil {
 		result.Status = "error"
 		result.PrevVersion = "unknown"
 		result.Message = fmt.Sprintf("not installed — run 'homebutler deploy --server %s' first", server.Name)
+		if server.BinPath != "" {
+			// deploy does not install to bin, so it is not the answer here.
+			result.Message = fmt.Sprintf("bin is %q for this server and no version could be read from it: %v\n  → Check this server's 'bin' in %s", server.BinPath, err, configLocation(server))
+		}
 		return result
 	}
 	result.PrevVersion = remoteVersion
@@ -189,7 +194,7 @@ func RemoteUpgrade(server *config.ServerConfig, latestVersion string) *UpgradeRe
 	}
 
 	// Find where homebutler is installed on remote
-	installPath, err := remoteWhich(client)
+	installPath, err := remoteInstallPath(client, server)
 	if err != nil {
 		result.Status = "error"
 		result.Message = fmt.Sprintf("cannot find remote binary: %v", err)
@@ -205,13 +210,18 @@ func RemoteUpgrade(server *config.ServerConfig, latestVersion string) *UpgradeRe
 		// user. Saying "Permission denied" and stopping leaves the reader to
 		// work out that deploy is the command that can replace it.
 		if strings.Contains(err.Error(), "Permission denied") {
-			result.Message += fmt.Sprintf("\n  %s is not writable by %s; run `homebutler deploy --server %s` to replace it, which uses sudo where the account has it", installPath, server.SSHUser(), server.Name)
+			if server.BinPath == "" {
+				result.Message += fmt.Sprintf("\n  %s is not writable by %s; run `homebutler deploy --server %s` to replace it, which uses sudo where the account has it", installPath, server.SSHUser(), server.Name)
+			} else {
+				// deploy would put a second binary somewhere else.
+				result.Message += fmt.Sprintf("\n  bin for this server is %s, which %s cannot write; upgrade it there, as a user who can: %s upgrade --local", installPath, server.SSHUser(), quoteLiteral(installPath))
+			}
 		}
 		return result
 	}
 
-	// Verify new version
-	newVersion, err := remoteGetVersion(client)
+	// Verify the file that was written, by its path, as deploy does
+	newVersion, err := remoteFileVersion(client, installPath)
 	if err != nil {
 		result.Status = "error"
 		result.Message = "uploaded but verification failed"
@@ -224,25 +234,77 @@ func RemoteUpgrade(server *config.ServerConfig, latestVersion string) *UpgradeRe
 	return result
 }
 
-// remoteGetVersion runs `homebutler version` on the remote and parses the version string.
-func remoteGetVersion(client *ssh.Client) (string, error) {
+// remoteGetVersion reads the version of the homebutler that commands sent to
+// this server run: the one bin names, found the way Run finds it, or without
+// a bin the one on the PATH or in ~/.local/bin.
+func remoteGetVersion(client *ssh.Client, server *config.ServerConfig) (string, error) {
+	if server.BinPath != "" {
+		bin, err := quotePath(server.BinPath)
+		if err != nil {
+			return "", err
+		}
+		return versionFrom(client, remotePATH+bin+" version")
+	}
+	return versionFrom(client, "homebutler version 2>/dev/null || $HOME/.local/bin/homebutler version")
+}
+
+// remoteFileVersion reads the version of the binary at path.
+func remoteFileVersion(client *ssh.Client, path string) (string, error) {
+	quoted, err := quotePath(path)
+	if err != nil {
+		return "", err
+	}
+	return versionFrom(client, quoted+" version")
+}
+
+// versionFrom runs a homebutler's version command and reads the version out of
+// "homebutler 0.7.1 (built ...)". Anything else that ran is not homebutler,
+// and an upgrade must not be written over it.
+func versionFrom(client *ssh.Client, cmd string) (string, error) {
 	session, err := client.NewSession()
 	if err != nil {
 		return "", err
 	}
 	defer session.Close()
 
-	out, err := session.CombinedOutput("homebutler version 2>/dev/null || $HOME/.local/bin/homebutler version")
-	if err != nil {
-		return "", fmt.Errorf("homebutler not found on remote")
+	var stdout, stderr bytes.Buffer
+	session.Stdout, session.Stderr = &stdout, &stderr
+	if err := session.Run(cmd); err != nil {
+		return "", fmt.Errorf("it did not run%s", reason(stderr.Bytes()))
 	}
-
-	// Parse "homebutler 0.7.1 (built ...)" → "0.7.1"
-	parts := strings.Fields(strings.TrimSpace(string(out)))
-	if len(parts) >= 2 {
+	parts := strings.Fields(stdout.String())
+	if len(parts) >= 2 && parts[0] == "homebutler" {
 		return parts[1], nil
 	}
-	return "", fmt.Errorf("unexpected version output: %s", string(out))
+	return "", fmt.Errorf("unexpected version output%s", reason(stdout.Bytes()))
+}
+
+// remoteInstallPath is the file an upgrade replaces: the one the version was
+// read from.
+//
+// A bin that is a script is refused. It answers version by running the real
+// homebutler, and writing over it would break what it is there to do while
+// the binary it runs stayed as old as it was.
+func remoteInstallPath(client *ssh.Client, server *config.ServerConfig) (string, error) {
+	if server.BinPath == "" {
+		return remoteWhich(client)
+	}
+	bin, err := quotePath(server.BinPath)
+	if err != nil {
+		return "", err
+	}
+	path, err := runOutput(client, remotePATH+"command -v "+bin)
+	if err != nil || path == "" {
+		return "", fmt.Errorf("bin is %q for this server, and the shell there does not say which file that is", server.BinPath)
+	}
+	quoted, err := quotePath(path)
+	if err != nil {
+		return "", err
+	}
+	if err := runSession(client, `test "$(head -c 2 `+quoted+`)" = '#!'`); err == nil {
+		return "", fmt.Errorf("bin for this server is %s, which is a script and not the homebutler binary; it was left alone, so upgrade the binary it runs there", path)
+	}
+	return path, nil
 }
 
 // remoteWhich finds the homebutler binary path on the remote server.
