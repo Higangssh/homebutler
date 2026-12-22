@@ -24,6 +24,7 @@
   const actionError = $derived(job.error);
   const created = $derived(job.created);
   const restored = $derived(job.restored);
+  const keptNow = $derived((restored?.kept ?? []).filter(k => !k.earlier));
   // The last drill run from this page says more than the record on the
   // server — every app and what was checked — so it stands in for that record
   // until the page is reloaded.
@@ -336,15 +337,34 @@
     {/if}
 
     {#if restored}
-      <div class="notice done" class:warn={restored.refused?.length} role="status">
+      <div class="notice done" class:warn={restored.refused?.length || restored.warnings?.length} role="status">
         <p>
-          Restored {plural(restored.volumes ?? 0, 'volume')} for {(restored.services ?? []).join(', ') || 'no services'}
-          from <strong class="file">{archiveName(restored.archive)}</strong>.
+          {#if restored.status === 'none'}
+            Nothing was restored from <strong class="file">{archiveName(restored.archive)}</strong>.
+          {:else}
+            {restored.status === 'partial' ? 'Partly restored:' : 'Restored'}
+            {plural(restored.restored?.length ?? restored.volumes ?? 0, 'volume')} for {(restored.services ?? []).join(', ') || 'no services'}
+            from <strong class="file">{archiveName(restored.archive)}</strong>.
+          {/if}
+          {#if restored.started?.length}
+            Stopped for the swap and started again: {restored.started.join(', ')}.
+          {/if}
         </p>
         {#if restored.refused?.length}
           <ul class="refused">
             {#each restored.refused as m}
               <li>Not restored: {m.service} {m.type} {m.target} — {m.reason}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#each restored.warnings ?? [] as w}
+          <p>{w}.</p>
+        {/each}
+        {#if keptNow.length}
+          <p>The data that was replaced is kept on the server until you delete it:</p>
+          <ul class="refused">
+            {#each keptNow as k}
+              <li>{k.volume ? `volume ${k.volume}` : k.path}</li>
             {/each}
           </ul>
         {/if}
@@ -523,8 +543,8 @@
     name={restoring.name}
     label="Restore {restoring.name}"
     title="Restore from this archive?"
-    what="The volumes in the archive from {stamp(restoring.created_at)} replace the data the apps are running on now. Bind mounts it declares are refused from here."
-    final="What the apps hold now is not kept. Create a backup first if you may want it."
+    what="The volumes in the archive from {stamp(restoring.created_at)} replace the data the apps are running on now. Containers that use it are stopped for the swap and started again. Bind mounts it declares are refused from here, except the data folders of apps homebutler installed."
+    final="Whatever the apps saved since that archive is gone from them. The replaced data stays on the server, and the result says where."
     confirmLabel="Replace data"
     busyLabel="Restoring…"
     keepLabel="Keep current data"
