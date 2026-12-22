@@ -355,6 +355,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkWatching(r, fns.WatchDir, fns.WatchServiceFn)
 	checkWatchNotifications(r, cfg, fns.WatchDir)
 	checkConfigPermissions(r, cfg)
+	checkApproval(r, cfg)
 	checkDashboard(r, cfg, fns.ServeServiceFn)
 	checkNotifications(r, cfg)
 	checkReportBaseline(r, fns.SnapshotDir)
@@ -1152,6 +1153,24 @@ func checkConfigPermissions(r *Result, cfg *config.Config) {
 		cfg.Path+" can be read by any user on this machine, and homebutler will refuse to load it.",
 		"Restrict it to your account.",
 		"chmod 600 "+cfg.Path)
+}
+
+// checkApproval says that homebutler mcp has nobody to ask. It refuses every
+// change then and tells the agent why, and the owner may not hear of it.
+func checkApproval(r *Result, cfg *config.Config) {
+	problems := cfg.MCPProblems()
+	if len(problems) == 0 {
+		return
+	}
+	said := make([]string, 0, len(problems))
+	for _, p := range problems {
+		said = append(said, p.Field+": "+p.Message)
+	}
+	r.add(SeverityWarn, "config",
+		"The mcp block of the config has a problem, so homebutler mcp refuses every change",
+		strings.Join(said, " "),
+		"Correct the block, then restart the client that runs homebutler mcp. Without an mcp key nobody is asked.",
+		"homebutler config validate")
 }
 
 // checkDashboard answers the question `serve install` cannot.

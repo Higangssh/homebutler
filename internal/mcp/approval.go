@@ -89,6 +89,11 @@ const (
 	ApprovalUnavailable ApprovalStatus = "unavailable"
 )
 
+// ApprovalStatuses is every status, those that are not the end of it first.
+func ApprovalStatuses() []ApprovalStatus {
+	return []ApprovalStatus{ApprovalWaiting, ApprovalRunning, ApprovalApproved, ApprovalDeclined, ApprovalExpired, ApprovalBusy, ApprovalUnavailable}
+}
+
 // NotApproved is why a call must not run.
 type NotApproved struct {
 	Status ApprovalStatus
