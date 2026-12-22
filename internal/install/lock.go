@@ -76,22 +76,53 @@ func LockApp(appName, what string) (*AppLock, error) {
 	if err != nil {
 		return &AppLock{}, nil
 	}
-	if err := filelock.Try(f); err != nil {
-		said, _ := io.ReadAll(io.LimitReader(f, 512))
-		f.Close()
+	err = filelock.Try(f)
+	if filelock.Held(err) { // for the moment AppBusy looks, perhaps
+		time.Sleep(20 * time.Millisecond)
+		err = filelock.Try(f)
+	}
+	if err != nil {
+		defer f.Close()
 		if !filelock.Held(err) {
 			return &AppLock{}, nil
 		}
-		holder := "another homebutler job"
-		if appHolder.Match(said) {
-			holder = string(said)
-		}
-		return nil, &AppBusyError{App: appName, Holder: holder}
+		return nil, busyWith(appName, f)
 	}
 	if err := f.Truncate(0); err == nil {
 		_, _ = f.WriteAt(fmt.Appendf(nil, "%s (pid %d, since %s)", what, os.Getpid(), time.Now().Format(time.RFC3339)), 0)
 	}
 	return &AppLock{file: f}, nil
+}
+
+func busyWith(appName string, f *os.File) *AppBusyError {
+	said, _ := io.ReadAll(io.LimitReader(f, 512))
+	holder := "another homebutler job"
+	if appHolder.Match(said) {
+		holder = string(said)
+	}
+	return &AppBusyError{App: appName, Holder: holder}
+}
+
+// AppBusy returns an *AppBusyError when a job has the app, and nil otherwise. It
+// takes nothing and writes nothing, for a caller that only looks.
+func AppBusy(appName string) error {
+	if err := ValidateAppName(appName); err != nil {
+		return err
+	}
+	f, err := os.Open(filepath.Join(BaseDir(), "."+appName+".lock"))
+	if err != nil {
+		return nil // no job ever had it, or none can be asked about
+	}
+	defer f.Close()
+	err = filelock.Try(f)
+	if err == nil {
+		filelock.Unlock(f)
+		return nil
+	}
+	if !filelock.Held(err) {
+		return nil
+	}
+	return busyWith(appName, f)
 }
 
 // lockSettled is LockApp for a job that an update which was cut off has to be
@@ -144,11 +175,20 @@ func inside(dir, path string) bool {
 	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// InstalledApps lists the apps in this machine's registry, by name.
+// InstalledApps lists the apps installed on this machine, by name. One that is
+// missing from installed.json counts when it is in its default folder, as it does
+// for Installed: an update would otherwise change data that a backup does not know
+// to be an app's.
 func InstalledApps() []string {
+	known := loadInstalled()
 	var out []string
-	for name := range loadInstalled() {
+	for name := range known {
 		if ValidateAppName(name) == nil {
+			out = append(out, name)
+		}
+	}
+	for name := range Registry {
+		if _, listed := known[name]; !listed && Installed(name) {
 			out = append(out, name)
 		}
 	}

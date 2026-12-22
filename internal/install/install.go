@@ -1164,7 +1164,9 @@ func Purge(appName string) (PurgeResult, error) {
 }
 
 // RollbackImages is the repository an update keeps the image it replaced under,
-// so that neither a prune nor a tag that moves can take it.
+// so that neither docker image prune nor a tag that moves can take it. With -a,
+// prune takes every image no container uses, this one too; a rollback then pulls
+// it again by its digest.
 func RollbackImages(appName string) string { return "homebutler-rollback/" + appName }
 
 // RemoveRollbackImages removes the names of an app's kept images, and with them
