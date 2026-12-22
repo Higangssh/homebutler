@@ -92,6 +92,14 @@ type requestMeta struct {
 	ClientInfo json.RawMessage `json:"io.modelcontextprotocol/clientInfo"`
 }
 
+// modernMetaKeys are the keys of requestMeta. One of them makes a request a
+// modern one, which then has to be whole.
+var modernMetaKeys = []string{
+	"io.modelcontextprotocol/protocolVersion",
+	"io.modelcontextprotocol/clientCapabilities",
+	"io.modelcontextprotocol/clientInfo",
+}
+
 // clientInfo is what a client calls itself.
 type clientInfo struct {
 	Name    string `json:"name"`
@@ -1409,7 +1417,9 @@ func (s *Server) writeUnsupportedProtocolError(id json.RawMessage, requested str
 }
 
 // validateRequestMeta identifies and validates the stateless modern request
-// envelope. An absent envelope is deliberately accepted for legacy clients.
+// envelope. An absent envelope is deliberately accepted for legacy clients, and
+// so is one with nothing of the modern request in it: they have always had
+// _meta for a progress token.
 func validateRequestMeta(req *jsonRPCRequest) (bool, error) {
 	if len(req.Params) == 0 {
 		return false, nil
@@ -1420,6 +1430,13 @@ func validateRequestMeta(req *jsonRPCRequest) (bool, error) {
 	}
 	rawMeta, present := params["_meta"]
 	if !present {
+		return false, nil
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(rawMeta, &envelope) == nil && envelope != nil && !slices.ContainsFunc(modernMetaKeys, func(key string) bool {
+		_, sent := envelope[key]
+		return sent
+	}) {
 		return false, nil
 	}
 	var meta requestMeta
