@@ -36,10 +36,14 @@ func TestAlertsHelpDescribesTheOverlapWithWatch(t *testing.T) {
 	if strings.Contains(long, "For most users, start with") {
 		t.Error("alerts still redirects users to watch as if they were alternatives")
 	}
-	for _, want := range []string{"watch start", "one notifier", "resources only"} {
+	for _, want := range []string{"watch start", "one notifier", "a container\nstops", "--alerts-config"} {
 		if !strings.Contains(long, want) {
 			t.Errorf("alerts help does not mention %q:\n%s", want, long)
 		}
+	}
+	// It said so, and alerts.Watch has always reported containers too.
+	if strings.Contains(long, "resources only") {
+		t.Error("alerts help says that --watch looks at resources only")
 	}
 }
 

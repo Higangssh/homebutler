@@ -36,12 +36,14 @@ Without --watch this is a one-shot reading of the current thresholds.
 
 'homebutler watch start' now runs these same checks alongside restart
 detection, through one notifier and one process, so --watch here is the
-narrower option: resources only, nothing about containers or services. Prefer
-'watch start' unless you specifically want thresholds on their own.
+narrower option: it prints when a threshold is crossed and when a container
+stops or comes back, and sends no notification. With a rules file it runs
+those rules and nothing else. Prefer 'watch start' unless you specifically
+want to see this in a terminal.
 
 Use --watch to continuously monitor resources (Ctrl+C to stop).
 Use --interval to set the monitoring interval (default: 30s).
-Use --config to load YAML rules for self-healing mode.`,
+Use --alerts-config to load YAML rules for self-healing mode.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := loadConfig(); err != nil {
 				return err
