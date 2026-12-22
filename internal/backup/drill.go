@@ -524,8 +524,14 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 		}
 
 		if _, err := os.Stat(archivePath); err == nil {
-			if err := extractTarGz(archivePath, mountPoint); err != nil {
+			var noPipes []string
+			if _, err := extractTree(context.Background(), archivePath, mountPoint, extractOptions{
+				noPipe: func(rel string) { noPipes = append(noPipes, rel) },
+			}); err != nil {
 				return fmt.Errorf("failed to extract volume %s: %w", m.Name, err)
+			}
+			if len(noPipes) > 0 {
+				iso.warn("%s: the temporary folder cannot hold a named pipe, so the drill ran without %s", mountTarget(m), strings.Join(noPipes, ", "))
 			}
 		}
 

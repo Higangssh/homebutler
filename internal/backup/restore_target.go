@@ -113,8 +113,9 @@ type bindTarget struct {
 	put         os.FileInfo // what it was, for undo to know it by
 	hold        *os.File    // it, open; see holdOpen
 	earlierKept []string
-	lostOwner   int // a user the archive gives files to and this one cannot
-	lostGroup   int // the same for a group
+	lostOwner   int      // a user the archive gives files to and this one cannot
+	lostGroup   int      // the same for a group
+	noPipes     []string // named pipes that the filesystem here cannot hold
 }
 
 // nestedPayload is a mount that lies inside another one of the same archive.
@@ -410,6 +411,7 @@ func (b *bindTarget) unpack(j *job, payload, dest, live string) error {
 		leaveOut:   b.leaveOut,
 		lostOwner:  b.loseOwner,
 		lostGroup:  b.loseGroup,
+		noPipe:     func(rel string) { b.noPipes = append(b.noPipes, filepath.Join(live, rel)) },
 		dirMade: func(rel, path string) {
 			if !known {
 				return
@@ -472,7 +474,7 @@ func (b *bindTarget) keep(*job) error {
 	for _, w := range b.leftoversInside() {
 		// The first half of a swap moves the old entries out. Cut off there,
 		// the old data is in two places, and this puts it back in one.
-		name, err := os.ReadFile(filepath.Join(w, "kept"))
+		name, err := readRegular(filepath.Join(w, "kept")) // the app can write here
 		_, halfway := os.Lstat(filepath.Join(w, "swapping"))
 		if err == nil && os.IsNotExist(halfway) {
 			from := filepath.Join(b.path, filepath.Base(string(name)))

@@ -157,6 +157,12 @@ Some mounts can't be archived. The backup goes on without them, prints each one 
 
 In `--json` output these are under `left_out`. What you leave out with `--exclude` is under `skipped`.
 
+Inside a folder or volume that is archived:
+
+- **Sockets** are left out without a word. An app makes its socket again when it starts.
+- **Named pipes** are archived, and a restore or a drill makes them again. On a disk that can't hold one, such as FAT, a restore leaves it out and a warning names it. A pipe in a bind mount that has two names (a hard link) comes back as two pipes where the backup was made with GNU tar, as on most Linux systems.
+- **Devices** are archived too, but a restore refuses a bind mount with one in it, before it changes anything. Remove the device, or leave the folder out with `--exclude`, and back up again. In a volume a restore makes the device again, and only a [drill](/backups/drill) refuses it. The backup names both in a warning.
+
 ### Leave out a large bind mount
 
 A media library can be terabytes and doesn't belong in a service backup. `--exclude` skips every bind mount whose host path equals the given path or sits below it:

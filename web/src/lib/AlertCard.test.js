@@ -18,3 +18,14 @@ it('prints a reading to one decimal', async () => {
   render(AlertCard, { server: '' });
   expect(await screen.findByText('23.5% of the 90% threshold')).toBeTruthy();
 });
+
+// The tab was called Config once, and the card went on naming that.
+it('says where the thresholds are set', async () => {
+  getAlerts.mockResolvedValue({
+    cpu: { status: 'ok', current: 1, threshold: 90 },
+    memory: { status: 'ok', current: 1, threshold: 85 },
+    disks: [],
+  });
+  render(AlertCard, { server: '' });
+  expect(await screen.findByText('against the thresholds in Settings')).toBeTruthy();
+});
