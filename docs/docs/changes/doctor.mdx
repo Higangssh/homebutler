@@ -72,7 +72,7 @@ Every finding carries one of eleven `category` values. A script can filter on th
 | `report` | Whether a [report](/changes/report) baseline exists. |
 | `notifications` | Whether a notification channel exists and whether `watch` will use it. |
 | `watch` | Whether anything polls the watch list, and how full the incident history is. |
-| `config` | Config file permissions. |
+| `config` | Config file permissions, and an `mcp` block with which `homebutler mcp` can't ask for [approval](/agents/phone-approval). |
 | `proxmox` | Proxmox VE endpoints: certificate trust and reachability. |
 | `incomplete` | A collector failed, so `doctor` could not check everything. |
 | `overall` | Reserved. Older releases printed `No obvious issues found` here when nothing else was found; `doctor` no longer does, because the update check always reports. |

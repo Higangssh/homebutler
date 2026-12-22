@@ -99,6 +99,13 @@ func newAlertsInitCmd() *cobra.Command {
 					return nil
 				}
 			}
+			approval, err := approvalToKeep(path)
+			if err != nil {
+				return err
+			}
+			if approval != nil {
+				fmt.Println(approvalStays)
+			}
 
 			result, err := alerts.RunInitPrompt(os.Stdin, os.Stdout, docker.List)
 			if err != nil {
@@ -108,6 +115,14 @@ func newAlertsInitCmd() *cobra.Command {
 			yamlStr, err := alerts.BuildYAML(result)
 			if err != nil {
 				return err
+			}
+
+			if approval != nil {
+				block, err := yaml.Marshal(map[string]*config.MCPConfig{"mcp": approval})
+				if err != nil {
+					return err
+				}
+				yamlStr += "\n" + string(block)
 			}
 
 			if err := os.WriteFile(path, []byte(yamlStr), 0o600); err != nil {

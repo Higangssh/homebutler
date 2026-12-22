@@ -243,6 +243,31 @@ Annotations are hints. A client may ignore them, and a server's hints are only
 as trustworthy as the server. They do not replace `--max-risk`: a tool above
 the ceiling is refused by this server whatever the client does with its hints.
 
+## Phone approval
+
+With an `mcp.approval` block in the config, the server asks the owner on
+Telegram before it runs a `write` or `destructive` tool, and runs it only when
+they press Approve. The steps, and what each answer means, are at
+[docs.homebutler.dev/agents/phone-approval](https://docs.homebutler.dev/agents/phone-approval).
+1.16.0 and earlier ignore the block and ask nobody.
+
+- **It limits what goes through `homebutler mcp`.** An agent with a shell as
+  you, or one that can edit your files, goes around it. The dashboard, the
+  command line and alert rules do not ask.
+- **It fails closed.** With a mistake in the block, or when Telegram cannot be
+  reached, reads work and everything else is refused with the reason.
+  `--require-approval` does the same when no block was loaded at all, such as
+  from a config file that was not found.
+- **`report` never saves a snapshot** on a server that asks about writes,
+  because asking for every report would teach you to press Approve unread.
+- **The question outlives one call.** Clients give up on a call after about a
+  minute, so after 45 seconds the agent is told `waiting` and makes the same
+  call again, which does not ask twice. When the client closes, the question is
+  withdrawn.
+- Every answer to a call that needs approval has its status in `_meta`, under
+  `dev.homebutler/approval`. In `tools/list` the descriptions of the tools that
+  ask say so, and `cacheScope` is `private`.
+
 ## Available Tools
 
 | Tool                     | Description                                                                                                            |
@@ -327,10 +352,11 @@ is rejected because the two opening modes contradict each other.
 
 For a tools-only stdio server these revisions describe the same tool surface.
 Modern `tools/list` responses include `resultType`, a five-minute `ttlMs` hint,
-`cacheScope: "public"`, and a deterministic tool order. Every tool carries
-the `annotations` described under [Tool annotations](#tool-annotations), on
-every revision. `2024-11-05` predates them, so to a client of that revision
-they are an unknown field, as `ttlMs` already is. What the later
+`cacheScope: "public"` for the full list of a server that asks for no approval,
+and a deterministic tool order. Every tool carries the `annotations` described
+under [Tool annotations](#tool-annotations), on every revision. `2024-11-05`
+predates them, so to a client of that revision they are an unknown field, as
+`ttlMs` already is. What the later
 revisions added is either out of scope here — resources, prompts, sampling,
 roots, elicitation, tasks, and everything about Streamable HTTP — or already
 how homebutler behaves.

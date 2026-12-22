@@ -36,6 +36,8 @@ Download the file for your machine from the [latest release](https://github.com/
 
 The extension runs `homebutler mcp --max-risk read`, as described in [Read-only mode](/agents/read-only-mode). To offer more tools, set **Highest tool risk** to `write` or `destructive` in the extension's settings. Any other value stops the server from starting.
 
+The extension reads the `mcp.approval` block too, so with [phone approval](/agents/phone-approval) set up, a higher **Highest tool risk** asks you first.
+
 In read mode, `report` never saves a snapshot, so the extension reports changes only against snapshots saved elsewhere. Run `homebutler report` by hand or from cron, or set **Highest tool risk** to `write`.
 
 The extension reads the same config as the CLI, `~/.config/homebutler/config.yaml`. On macOS and Linux it runs with this `PATH`, so a `docker` installed anywhere else isn't found:
@@ -181,7 +183,7 @@ The first response names the server, and the second lists the tools:
 
 Every tool returns typed JSON as text, not a table or a sentence to parse. A tool classed `read` changes nothing, a `write` tool changes something or sends something out, and a `destructive` tool overwrites or deletes data or stops a service. The tool list carries `readOnlyHint` and `destructiveHint` for each tool (see [Tool annotations](#tool-annotations)), so a client can ask for confirmation before it runs the riskier ones. See [MCP tools](/mcp) for the envelope, the response conventions, and every tool.
 
-To give an agent only the reads, start the server with `--max-risk read`: see [Read-only mode](/agents/read-only-mode).
+To give an agent only the reads, start the server with `--max-risk read`: see [Read-only mode](/agents/read-only-mode). To be asked on your phone before anything changes, see [Phone approval](/agents/phone-approval).
 
 ## Tool annotations
 
@@ -236,4 +238,4 @@ homebutler implements the MCP revisions `2026-07-28`, `2025-11-25`, `2025-06-18`
 | `_meta` with a version that isn't `2026-07-28` | Error `-32022`, `Unsupported protocol version`, with `data.supported` listing `2026-07-28` |
 | Any other method, such as `resources/list` | Error `-32601`, `method not found: <method>` |
 
-`server/discover` lists all five revisions in `supportedVersions`. The server offers tools only. Resources, prompts, sampling, roots, elicitation, tasks, and Streamable HTTP are out of scope, so for this stdio server every revision describes the same tools. `tools/list` returns the tools sorted by name, with `ttlMs` set to 300000 and `cacheScope` set to `public`, or `private` when `--max-risk` reduced the list.
+`server/discover` lists all five revisions in `supportedVersions`. The server offers tools only. Resources, prompts, sampling, roots, elicitation, tasks, and Streamable HTTP are out of scope, so for this stdio server every revision describes the same tools. `tools/list` returns the tools sorted by name, with `ttlMs` set to 300000 and `cacheScope` set to `public`, or `private` when `--max-risk` reduced the list or [phone approval](/agents/phone-approval) is on.

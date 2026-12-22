@@ -62,10 +62,10 @@ chat, in the dashboard, on the command line or by an alert rule.
 
 The name of an MCP client is what that client called itself; nothing verifies
 it. "approved on" says how a person approved an action before it ran, never
-who. This version asks nobody, so only an action a newer homebutler sent here
-with --server can carry it, as that server's own claim. "unfinished" is an
-action with no end recorded: it is still running, its process was killed, or
-its end could not be written.
+who: with an mcp.approval block in the config, homebutler mcp asks on Telegram
+first. On an action another homebutler sent here with --server it is that
+server's own claim. "unfinished" is an action with no end recorded: it is still
+running, its process was killed, or its end could not be written.
 
 A change that is not listed proves nothing about who made it. An agent with a
 shell can run docker itself, and homebutler may have made it without an entry

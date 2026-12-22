@@ -10,13 +10,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/appendfile"
 	"github.com/Higangssh/homebutler/internal/capability"
+	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/filelock"
 	"github.com/Higangssh/homebutler/internal/mcp"
 )
@@ -36,7 +36,8 @@ import (
 // Everything that can go wrong ends in the call not running.
 
 const (
-	// answerWithin is how long a question can be answered.
+	// answerWithin is how long a question can be answered, without AskOptions
+	// that say otherwise.
 	answerWithin = 5 * time.Minute
 	// startWithin is how long after the press the call may still start. It is
 	// for a computer that slept in between.
@@ -77,6 +78,9 @@ type AskOptions struct {
 	// Host is what this computer is called on the phone. Empty is its
 	// hostname.
 	Host string
+	// Within is how long a question can be answered. 0 is five minutes, and
+	// anything else is for a test.
+	Within time.Duration
 	// Log receives what could not be sent or written. Nil discards it.
 	Log io.Writer
 }
@@ -140,6 +144,7 @@ type Asker struct {
 	secret   string // the part of the token that hide looks for
 	dir      string
 	host     string
+	within   time.Duration
 	log      io.Writer
 	waiting  atomic.Int32
 
@@ -155,19 +160,14 @@ type Asker struct {
 	syncAudit func(*os.File) error
 }
 
-// botToken is a bot token as Telegram writes one: the bot's ID, which is not a
-// secret, and the part that is. None of its characters is changed by going
-// through a URL, so text that quotes a request still holds that part as it is.
-var botToken = regexp.MustCompile(`^[0-9]+:([A-Za-z0-9_-]{10,})$`)
-
 // NewAsker checks the options. It does not touch the files or Telegram: what
 // is wrong with those is said to each call that needs them.
 func NewAsker(opts AskOptions) (*Asker, error) {
 	if opts.Token == "" {
 		return nil, errors.New("asking for approval needs " + askTokenKey)
 	}
-	token := botToken.FindStringSubmatch(opts.Token)
-	if token == nil {
+	_, secret, ok := config.SplitBotToken(opts.Token)
+	if !ok {
 		return nil, errors.New(askTokenKey + " is not a bot token: that is a number, a colon, and letters, digits, _ or -")
 	}
 	if opts.Approver <= 0 {
@@ -182,12 +182,16 @@ func NewAsker(opts AskOptions) (*Asker, error) {
 	if opts.Host == "" {
 		opts.Host, _ = os.Hostname()
 	}
+	if opts.Within <= 0 {
+		opts.Within = answerWithin
+	}
 	began := time.Now()
 	a := &Asker{
 		approver: opts.Approver,
-		secret:   token[1],
+		secret:   secret,
 		dir:      opts.Dir,
 		host:     opts.Host,
+		within:   opts.Within,
 		log:      opts.Log,
 		now:      time.Now,
 		mono:     func() time.Duration { return time.Since(began) },
@@ -381,7 +385,7 @@ func (a *Asker) putBack(from, to askState) error {
 func (a *Asker) next(st askState) (askState, time.Time, error) {
 	now := a.now()
 	if st.Unapproved >= maxUnapproved {
-		if st.PausedUntil.Sub(now) > answerWithin+pauseFor {
+		if st.PausedUntil.Sub(now) > a.within+pauseFor {
 			// Longer than any pause: the clock was ahead when it was written.
 			// It would otherwise last until the clock is there again.
 			st.PausedUntil = now.Add(pauseFor)
@@ -398,7 +402,7 @@ func (a *Asker) next(st askState) (askState, time.Time, error) {
 	if st.Unapproved >= maxUnapproved {
 		// For a process that is killed before the question ends. An end that
 		// is seen puts its own time here.
-		st.PausedUntil = now.Add(answerWithin + pauseFor).Round(0)
+		st.PausedUntil = now.Add(a.within + pauseFor).Round(0)
 	}
 	return st, time.Time{}, nil
 }
@@ -458,7 +462,7 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 	}
 
 	p := &question{Asker: a, call: q.Call, audit: log, state: after, nonce: nonce, offset: offset, stage: 1, asked: a.mark()}
-	by := p.asked.wall.Add(answerWithin)
+	by := p.asked.wall.Add(p.within)
 	p.text = a.questionText(q, by)
 	p.entry = Entry{UserID: a.approver, Tool: q.Call.Tool, Args: argsJSON(q.Call.Args), Risk: string(q.Call.Risk), Client: q.Client}
 	if err := a.saveState(after); err != nil {
@@ -488,7 +492,7 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 		// Telegram did not take it, so nobody's phone rang.
 		p.takeBack(before)
 		if api.Code == http.StatusForbidden || strings.Contains(api.Description, "chat not found") {
-			err = fmt.Errorf("%w; the owner has to open the approval bot and press Start", err)
+			err = fmt.Errorf("%w; the owner has to open the approval bot and press Start, or mcp.approval.approver is not their user ID", err)
 		}
 		if werr := p.record(DecisionRefused, err.Error()); werr != nil {
 			a.logf("%v", werr)
@@ -571,7 +575,7 @@ func (a *Asker) questionText(q Question, by time.Time) htmlText {
 	if q.Demo {
 		h.line(esc("Demo: nothing real will change."))
 	}
-	h.line(italic("Answer within " + humanDuration(answerWithin) + ", by " + a.clock(by) + ". After that these buttons do nothing."))
+	h.line(italic("Answer within " + humanDuration(a.within) + ", by " + a.clock(by) + ". After that these buttons do nothing."))
 	return h.String()
 }
 
@@ -581,7 +585,7 @@ func oneLine(s string, max int) string {
 }
 
 // left is how long the question can still be answered.
-func (p *question) left() time.Duration { return answerWithin - p.since(p.asked) }
+func (p *question) left() time.Duration { return p.within - p.since(p.asked) }
 
 // nap waits before asking Telegram again, and not past the end of the
 // question. It wakes often enough to see that the computer slept.

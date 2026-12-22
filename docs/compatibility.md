@@ -26,7 +26,7 @@ promise — the golden file there fails the build when any of it moves.
 | **The `kind` vocabulary** | The eight words a change can carry, and what each means |
 | **The `runner` vocabulary** | `mcp`, `cli`, `shell` |
 | **The `category` vocabulary** | The eleven words a `doctor` finding can carry, documented in the README |
-| **Result vocabularies** | The words a result's `status` or `severity` can hold: `doctor` and `config_validate` severities, the `alerts` levels, the install outcomes, how an `install_update` ended and which version it left running, how much a `backup_restore` brought back, the `watch` kinds, the `category` and `confidence` of a `watch` incident's crash analysis, the status of a docker, wake or Proxmox guest action, the Proxmox guest action names, and the `via`, `approved_by` and `result` of a recorded action. A new word is additive; a word removed or renamed is not |
+| **Result vocabularies** | The words a result's `status` or `severity` can hold: `doctor` and `config_validate` severities, the `alerts` levels, the install outcomes, how an `install_update` ended and which version it left running, how much a `backup_restore` brought back, the `watch` kinds, the `category` and `confidence` of a `watch` incident's crash analysis, the status of a docker, wake or Proxmox guest action, the Proxmox guest action names, the `via`, `approved_by` and `result` of a recorded action, and the `status` that `homebutler mcp` puts in `_meta` under `dev.homebutler/approval` when a call needs the owner's approval. A new word is additive; a word removed or renamed is not |
 | **Argument enums** | Where a tool's input schema lists the words an argument accepts, as `watch_add`'s `kind` does |
 | **Snapshots an earlier release saved** | `report` compares against the newest file in `~/.homebutler/reports/snapshots/`, and one written by any release from 0.18.0 on is read and compared against. A key an older release wrote is not renamed or dropped. A snapshot that cannot be read makes a new baseline, with a warning that names the file |
 | **`doctor` exit codes** | Including under `--strict` |
@@ -126,6 +126,7 @@ depending on yet. These four had writes shipped against them.
 | **Order within a list** | Unless a field says otherwise. Sort what you depend on |
 | **The dashboard's HTML, CSS and bundle** | The routes it calls are frozen; what it renders with them is not |
 | **Unknown config keys** | They are ignored with a warning today. How that warning reads may change |
+| **The files of phone approval** | Everything under `~/.homebutler/approval`, `audit.jsonl` included, for the same reason as the chat's below. So are the sentences an agent is told beside a `status` |
 | **The chat's audit log** | The keys of `~/.homebutler/chat/audit.jsonl` and the words its `decision` can hold are documented for a person reading the file, not frozen. They changed when the chat gained a model and `via`, `provider` and `model`, and again when it gained alerts and a digest, and may change again. A log meant for parsing would need a schema version, and this one has none on purpose |
 | **Anything undocumented** | A field nobody wrote down is not a contract. If you depend on one, open an issue and it can become one |
 

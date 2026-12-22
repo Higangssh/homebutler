@@ -474,8 +474,8 @@ func TestAskingFailsClosed(t *testing.T) {
 		{"a webhook", answers("getUpdates", 409, "Conflict: can't use getUpdates method while webhook is active", 0), nil,
 			notRang, "mcp.approval.bot_token has to be a bot that nothing else uses", ""},
 		{"429 before", answers("getUpdates", 429, "Too Many Requests: retry after 30", 30), nil, notRang, "retry after 30", ""},
-		{"blocked", answers("sendMessage", 403, "Forbidden: bot was blocked by the user", 0), nil, notRang, "press Start", "proposed refused"},
-		{"never started", answers("sendMessage", 400, "Bad Request: chat not found", 0), nil, notRang, "press Start", "proposed refused"},
+		{"blocked", answers("sendMessage", 403, "Forbidden: bot was blocked by the user", 0), nil, notRang, "press Start, or mcp.approval.approver is not their user ID", "proposed refused"},
+		{"never started", answers("sendMessage", 400, "Bad Request: chat not found", 0), nil, notRang, "press Start, or mcp.approval.approver is not their user ID", "proposed refused"},
 		{"429 on sending", answers("sendMessage", 429, "Too Many Requests: retry after 30", 30), nil, notRang, "retry after 30", "proposed refused"},
 		{"an error that quotes the token", answers("getUpdates", 400, "bad path /bot"+testToken, 0), nil, notRang, "[bot token]", ""},
 

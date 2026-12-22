@@ -104,6 +104,8 @@ func Surface() string {
 	b.WriteString("ledger.via: " + words(ledger.Vias()) + "\n")
 	b.WriteString("ledger.approved_by: " + words(ledger.Approvals()) + "\n")
 	b.WriteString("ledger.result: " + words(ledger.Results()) + "\n")
+	// Not in a result of any tool: it is beside it, in the answer's _meta.
+	b.WriteString("mcp.approval.status: " + words(mcp.ApprovalStatuses()) + "\n")
 	b.WriteString("proxmox.guest.status: " + words(proxmox.ActionStatuses()) + "\n")
 
 	return b.String()

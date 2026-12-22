@@ -19,6 +19,7 @@ import (
 
 type Config struct {
 	Path      string                `yaml:"-"` // resolved config file path (not serialized)
+	Source    Source                `yaml:"-"` // the rule that chose Path, where the caller knows it
 	Servers   []ServerConfig        `yaml:"servers"`
 	Proxmox   []ProxmoxConfig       `yaml:"proxmox,omitempty"`
 	Wake      []WakeTarget          `yaml:"wake,omitempty"`
@@ -29,6 +30,7 @@ type Config struct {
 	BackupDir string                `yaml:"backup_dir,omitempty"`
 	Web       WebConfig             `yaml:"web,omitempty"`
 	Chat      ChatConfig            `yaml:"chat,omitempty"`
+	MCP       *MCPConfig            `yaml:"mcp,omitempty"` // nil when the file has no mcp key
 
 	// Certificates lists host:port TLS endpoints whose certificate doctor
 	// reads for expiry and name. Proxmox endpoints are checked without being
@@ -633,6 +635,23 @@ func Load(path string) (*Config, error) {
 	return load(path, true)
 }
 
+// LoadResolved loads the file that ResolveWithSource picks for explicit, and
+// keeps which rule picked it.
+func LoadResolved(explicit string) (*Config, error) {
+	return loadResolved(explicit, true)
+}
+
+func loadResolved(explicit string, refuseOpenPermissions bool) (*Config, error) {
+	path, source := ResolveWithSource(explicit)
+	cfg, err := load(path, refuseOpenPermissions)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Source = source
+	cfg.addUnseenMCP()
+	return cfg, nil
+}
+
 func load(path string, refuseOpenPermissions bool) (*Config, error) {
 	cfg := newDefaultConfig()
 
@@ -674,9 +693,25 @@ func LoadWithRevision(path string) (*Config, Revision, error) {
 	return cfg, revisionOf(data), nil
 }
 
-func parse(data []byte, path string, refuseOpenPermissions bool) (*Config, error) {
+// decode reads a config file over the defaults.
+func decode(data []byte) (*Config, error) {
 	cfg := newDefaultConfig()
 	if err := yaml.Unmarshal(data, cfg); err != nil {
+		return nil, err
+	}
+	if cfg.MCP == nil {
+		var err error
+		if cfg.MCP, err = bareMCP(data); err != nil {
+			return nil, err
+		}
+	}
+	cfg.addLaterMCP(data)
+	return cfg, nil
+}
+
+func parse(data []byte, path string, refuseOpenPermissions bool) (*Config, error) {
+	cfg, err := decode(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}
 
@@ -696,15 +731,15 @@ func parse(data []byte, path string, refuseOpenPermissions bool) (*Config, error
 	return cfg, nil
 }
 
-// LoadForDiagnosis parses a config without refusing it for open permissions.
+// LoadForDiagnosis is LoadResolved without refusing open permissions.
 //
 // Only doctor should call this. The command whose job is to explain what is
 // wrong with a machine cannot be the one command that will not start because
 // something is wrong — a user whose config is 0644 currently meets a refusal
 // they read as homebutler being broken, from every command including the one
 // that would have named the problem.
-func LoadForDiagnosis(path string) (*Config, error) {
-	return load(path, false)
+func LoadForDiagnosis(explicit string) (*Config, error) {
+	return loadResolved(explicit, false)
 }
 
 // PermissionProblem reports whether a config file is more open than one

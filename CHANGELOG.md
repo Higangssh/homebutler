@@ -4,13 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-**A backup from root's crontab looked like a crash to a watcher that runs as you, and an alert rule could restart the app in the middle of the copy; now every homebutler on the same Docker knows what the others have paused or stopped.**
+**An agent with homebutler's tools could restart, stop or purge an app the moment it decided to, and the only limit was to take those tools away; now `homebutler mcp` can ask you on Telegram first, and runs the call only when you press Approve.**
+
+An `mcp.approval` block in the config turns it on, and `homebutler mcp --require-approval` refuses to change anything when no such block was loaded. [Phone approval](https://docs.homebutler.dev/agents/phone-approval) says how to set it up. It covers what goes through `homebutler mcp` and nothing else: an agent with a shell as you, or one that can edit your files, goes around it.
+
+A backup from root's crontab looked like a crash to a watcher that runs as you, and an alert rule could restart the app in the middle of the copy; now every homebutler on the same Docker knows what the others have paused or stopped.
 
 ### ⚠️ Behavior changes
 
+- **`mcp` is a key of the config now.** `config validate` warned about it as an unknown key and nothing read it. If you have one, `homebutler mcp` refuses every tool that changes something until the block is right or gone. Without one, nothing asks and nothing changes, but for the next point
+- **`homebutler mcp` refuses every tool that changes something when it cannot look at `~/.config/homebutler/config.yaml`**, as in a sandbox that keeps it out of your home folder, and `config validate` calls that an error. It went on with the defaults as if there were no such file, and the owner may have asked for approval in it. Reads work, and so does everything with the config named by `--config` or `$HOMEBUTLER_CONFIG`
+- `homebutler init` and `alerts init` keep an `mcp` block when they write the config anew, and stop at a file that may hold one and does not load
+- `config validate` and the `config_validate` tool say `a field` with its line, not the name, for an unknown key that is longer than 24 characters or holds something other than letters, digits, `_` and `-`. A token pasted in the place of a key was repeated to the agent
+- **With approval on, `report` over MCP never saves a snapshot** when `min_risk` is `write`, the default, as on a server started with `--max-risk read`. Take snapshots with cron or by hand
 - **An alert rule with `action: restart` leaves a paused container alone**, whoever paused it, also when it restarts the rule's other containers. It still triggers, and says to resume the container with `docker unpause`. It ran `docker restart`, which ends a pause that somebody may be copying data in. An app that a killed backup of another user left paused is reported and no longer brought back by such a rule (#515)
 - **A `backup` or `restore` that runs as root is refused while the user who installed an app updates it**, and after an update of theirs that was cut off, until `homebutler update` has finished or undone it. The user's `update`, `install`, `uninstall` and `purge` are refused while root's backup or restore works on the app. So a backup in root's crontab, of all apps, can now fail for one of them. A user who is neither that one nor root is not refused, as before (#515)
 - `backup`, `restore` and `update` start a small container, `homebutler-hold-<id>`, for as long as they have containers paused or stopped. It runs the `alpine` image, which Docker pulls when it is not there. Offline without that image they go on after the pull has failed, or a minute at most, and the watchers of other users then do not know of the job. Nothing is paused or stopped while they wait for it (#515)
+
+### ✨ Features
+
+- `homebutler mcp` asks one person on Telegram before it runs a `write` tool or a `destructive` one, or only before the `destructive` ones with `min_risk: destructive`. The message shows the tool, every argument and the machine, and Approve runs exactly that call, once. A `destructive` one takes a second press. There are five minutes to answer, and after three questions in a row without an Approve it asks nothing for 15 minutes
+- It never runs what it could not ask about. With a mistake in the block, a bot that Telegram does not know, or no network, reads work and the rest is refused with the reason. A block in `./homebutler.yaml` counts as a mistake, because that file belongs to whatever folder the client was started in, and so does one after a `---` line, which homebutler does not read. A config that is not valid YAML, or that others can read, stops the server as it did before
+- An agent is told what became of its call in words and in `_meta`, under `dev.homebutler/approval`: `waiting`, `running`, `approved`, `declined`, `expired`, `busy` or `unavailable`. Clients give up on a tool after about a minute, so a call that is still `waiting` after 45 seconds says to make it again, which does not ask you twice. When the client closes, the question is withdrawn
+- `homebutler actions` says `approved on telegram` on an action you approved, and `~/.homebutler/approval/audit.jsonl` keeps every question and how it ended
+- `config validate` and `doctor` say when the block has a mistake in it
 
 ### 🐛 Fixes
 

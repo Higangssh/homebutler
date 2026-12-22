@@ -923,4 +923,5 @@ proxmox.guest.action: start shutdown reboot
 ledger.via: mcp chat dashboard cli rule
 ledger.approved_by: telegram unknown
 ledger.result: ok failed unfinished
+mcp.approval.status: waiting running approved declined expired busy unavailable
 proxmox.guest.status: accepted

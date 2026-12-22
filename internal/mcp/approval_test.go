@@ -608,6 +608,18 @@ func TestAHeldCallIsAnsweredInTime(t *testing.T) {
 	})
 }
 
+func TestTheLastWaitIsOneMoreTime(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		s := (&pi{}).server(t)
+		for left, want := range map[time.Duration]string{holdFor: "up to 1 more time.", holdFor + time.Second: "up to 2 more times."} {
+			got := s.unfinished(&question{call: Call{Tool: "docker_restart"}, until: time.Now().Add(left)})
+			if !strings.Contains(got.Content[0].Text, want) {
+				t.Errorf("%s left: %s", left, got.Content[0].Text)
+			}
+		}
+	})
+}
+
 // A question that waits behind another one has no time to name.
 func TestACallThatWaitsForItsTurn(t *testing.T) {
 	inBubble(t, func(t *testing.T) {

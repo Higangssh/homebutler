@@ -48,7 +48,9 @@ In scope:
 - **The web dashboard** (`homebutler serve`): authentication bypass, unsafe token
   comparison, binding wider than the user asked for.
 - **The MCP server**: an agent being able to do more than the tool surface says
-  it can, or reaching a target it was not pointed at.
+  it can, or reaching a target it was not pointed at. With phone approval on, a
+  `write` or `destructive` call that runs through `homebutler mcp` without the
+  approver's press, or as something other than what they were shown.
 - **Remote execution** (`internal/remote`): host key handling, anything that
   would let a connection be redirected or trusted when it should not be.
 - **`homebutler install`**: anything that runs code the catalogue did not intend
@@ -62,6 +64,10 @@ Out of scope:
   finding.
 - Findings that require an already-compromised host, or an attacker who can
   already edit your config file.
+- An agent with a shell as the same user, or with write access to the config,
+  getting around phone approval. It limits what goes through `homebutler mcp`,
+  and [its page](https://docs.homebutler.dev/agents/phone-approval) says so
+  first.
 - A public port being reported as public. `doctor` and `inventory scan --filter
   exposed` are supposed to tell you that.
 - Missing hardening in a dependency without a demonstrated path through

@@ -10,7 +10,7 @@ const folder = (label: string, items: Item[]) => ({ type: 'category' as const, l
 const sidebars: SidebarsConfig = {
   docs: [
     group('Get started', ['index', 'quickstart', 'installation', 'how-it-works']),
-    group('Connect your agent', ['agents/mcp-server', 'agents/read-only-mode', 'agents/agent-skill']),
+    group('Connect your agent', ['agents/mcp-server', 'agents/read-only-mode', 'agents/phone-approval', 'agents/agent-skill']),
     group('Know what changed', [
       'changes/report',
       'changes/doctor',

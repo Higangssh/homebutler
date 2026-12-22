@@ -189,9 +189,8 @@ func localOnlyReason(path string) string {
 
 // loadConfig loads the config file.
 func loadConfig() error {
-	resolved := config.Resolve(cfgPath)
 	var err error
-	cfg, err = config.Load(resolved)
+	cfg, err = config.LoadResolved(cfgPath)
 	if err != nil {
 		return fmt.Errorf("config error: %w", err)
 	}
