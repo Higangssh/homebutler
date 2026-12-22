@@ -43,6 +43,18 @@ func startTestSSHServer(t *testing.T, handler func(string) (string, uint32)) *te
 // stdout and stderr apart.
 func startTestSSHServerStreams(t *testing.T, handler func(string) (string, string, uint32)) *testSSHServer {
 	t.Helper()
+	return startTestSSHServerIO(t, func(cmd string, _ io.Reader, stdout, stderr io.Writer) uint32 {
+		out, errOut, code := handler(cmd)
+		_, _ = io.WriteString(stdout, out)
+		_, _ = io.WriteString(stderr, errOut)
+		return code
+	})
+}
+
+// startTestSSHServerIO is startTestSSHServer with a handler that has the
+// command's three streams, for one that has to read what it is sent.
+func startTestSSHServerIO(t *testing.T, handler func(cmd string, stdin io.Reader, stdout, stderr io.Writer) uint32) *testSSHServer {
+	t.Helper()
 
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -110,9 +122,7 @@ func startTestSSHServerStreams(t *testing.T, handler func(string) (string, strin
 								var payload struct{ Value string }
 								_ = gossh.Unmarshal(req.Payload, &payload)
 								req.Reply(true, nil)
-								out, errOut, code := handler(payload.Value)
-								_, _ = io.WriteString(ch, out)
-								_, _ = io.WriteString(ch.Stderr(), errOut)
+								code := handler(payload.Value, ch, ch, ch.Stderr())
 								status := struct{ Status uint32 }{Status: code}
 								_, _ = ch.SendRequest("exit-status", false, gossh.Marshal(&status))
 								return
@@ -461,7 +471,7 @@ func TestRunSessionAndDetectHelpersWithMockSSH(t *testing.T) {
 		t.Fatalf("detectRemoteArch() = %s/%s, want linux/amd64", osName, arch)
 	}
 
-	version, err := remoteGetVersion(client)
+	version, err := remoteGetVersion(client, &config.ServerConfig{})
 	if err != nil {
 		t.Fatalf("remoteGetVersion() error = %v", err)
 	}
@@ -675,7 +685,7 @@ func TestRemoteGetVersionAndWhichErrors(t *testing.T) {
 	client := dialTestSSHClient(t, server.addr)
 	defer client.Close()
 
-	if _, err := remoteGetVersion(client); err == nil {
+	if _, err := remoteGetVersion(client, &config.ServerConfig{}); err == nil {
 		t.Fatal("expected parse error from remoteGetVersion")
 	}
 	if _, err := remoteWhich(client); err == nil {

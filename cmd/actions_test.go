@@ -41,12 +41,24 @@ func TestHelperCommand(t *testing.T) {
 	os.Exit(0)
 }
 
+// saysYes is a docker that does nothing, and has one app of one service up,
+// or in the state APP_STATE names.
+const saysYes = `#!/bin/sh
+case "$*" in
+  --version) echo Docker ;;
+  *"config --services") echo app ;;
+  *"ps -a --format json") echo '{"ID":"0123456789ab","Service":"app","State":"running"}' ;;
+  "inspect --type container"*) echo "0123456789ab|/app|${APP_STATE:-running}|0|2026-01-01T00:00:00Z|7" ;;
+  "logs --tail "*) echo "FATAL: no config" ;;
+esac
+`
+
 // runHomebutler runs one command where docker says yes and does nothing, and
 // returns what the ledger there holds afterwards.
 func runHomebutler(t *testing.T, configFile string, env []string, args ...string) ([]ledger.Record, string, error) {
 	t.Helper()
 	home, bin := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n[ \"$1\" != --version ] || echo Docker\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(saysYes), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(home, ".homebutler", "watch", "targets.json"),
@@ -181,6 +193,23 @@ func TestACommandSentFromAnotherServerKeepsItsOrigin(t *testing.T) {
 	got, out, _ := runHomebutler(t, "", []string{env}, "docker", "restart", "web")
 	if len(got) != 1 || got[0].Via != ledger.ViaMCP || got[0].ClaimedClient != "some-agent 1" || !got[0].Remote {
 		t.Errorf("%+v\n%s", got, out)
+	}
+}
+
+// An app that dies right after it started was "Installation complete!", with
+// exit status 0.
+func TestInstallFailsForAnAppThatDoesNotStayUp(t *testing.T) {
+	got, out, err := runHomebutler(t, "", []string{"APP_STATE=exited"}, "install", "uptime-kuma")
+	if err == nil || strings.Contains(out, "Installation complete") {
+		t.Errorf("the command returned %v\n%s", err, out)
+	}
+	for _, want := range []string{"FATAL: no config", "homebutler docker logs app", "did not stay up: stopped, last exit code 7"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	if len(got) != 1 || got[0].Result != ledger.ResultFailed {
+		t.Errorf("recorded %+v", got)
 	}
 }
 

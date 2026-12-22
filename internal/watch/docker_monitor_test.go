@@ -610,6 +610,14 @@ func TestWatchCheckKnowsARestartHomebutlerPerformed(t *testing.T) {
 	if askedFor("nginx", prev, &RestartEvent{RestartCount: 1, CurrStarted: inside}, "running") {
 		t.Error("a crash the policy counted since the restart was hidden by it")
 	}
+	// An install that replaced the container ended the old run and started
+	// this one, as a restart does.
+	replaced := deliberate.Begin("install", "app", seen)
+	started := time.Now().UTC().Format(time.RFC3339Nano)
+	replaced(true)
+	if !askedFor("app", &ContainerState{Container: "app", StartedAt: prev.StartedAt}, &RestartEvent{CurrStarted: started}, "running") {
+		t.Error("a start inside the install was not known")
+	}
 	for _, status := range []string{"restarting", "exited"} {
 		if askedFor("nginx", prev, &RestartEvent{RestartCount: 0, CurrStarted: inside}, status) {
 			t.Errorf("a container %s after the restart was taken for the restart", status)
@@ -820,5 +828,52 @@ func TestWatchCheckReportsACrashBeforeARestart(t *testing.T) {
 	down(true)
 	if askedFor("redis", prev, &RestartEvent{CurrStarted: s3.UTC().Format(time.RFC3339Nano)}, "running") {
 		t.Error("a restart of a container found down hid what put it down")
+	}
+}
+
+// An uninstall removes the container, so there is nothing left to inspect by
+// the time its death is read. The kill inside the uninstall is what names it;
+// a death after the uninstall, of a container installed again, is a crash.
+func TestDockerMonitorSkipsAnUninstalledContainer(t *testing.T) {
+	dir := t.TempDir()
+	saved := deliberate.Dir
+	deliberate.Dir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { deliberate.Dir = saved })
+
+	began := time.Now()
+	done := deliberate.Begin("uninstall", "nginx", began.Add(-time.Hour))
+	time.Sleep(20 * time.Millisecond)
+	done(true)
+	die := func(at time.Time, code int) string {
+		return fmt.Sprintf(`{"status":"die","id":"abc","Actor":{"Attributes":{"name":"nginx","exitCode":"%d"}},"timeNano":%d}`, code, at.UnixNano())
+	}
+	dm := &DockerMonitor{
+		Run:          func(string, ...string) (string, error) { return "", fmt.Errorf("no such container: nginx") },
+		PostLogDelay: time.Millisecond,
+		Events: fakeEventStream(
+			kill(began.Add(5*time.Millisecond)),
+			die(began.Add(6*time.Millisecond), 0),
+			die(began.Add(3*time.Second), 9),
+		),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	incCh := make(chan Incident, 4)
+	watchNginx(t, ctx, dm, incCh)
+	select {
+	case inc := <-incCh:
+		if *inc.ExitCode != 9 {
+			t.Fatalf("the uninstall was recorded as a crash: %+v", inc)
+		}
+	case <-ctx.Done():
+		t.Fatal("the crash after the uninstall was excused")
+	}
+}
+
+func TestWithArticle(t *testing.T) {
+	for action, want := range map[string]string{"restart": "a restart", "uninstall": "an uninstall", "": "a "} {
+		if got := withArticle(action); got != want {
+			t.Errorf("%q: %q", action, got)
+		}
 	}
 }

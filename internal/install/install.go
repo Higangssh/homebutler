@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -118,7 +119,9 @@ type App struct {
 	// write to it.
 	StateDirs []StateDir `json:"-"`
 	// ImageUser is the uid:gid the image runs as by itself. Install hands
-	// the state dirs to it when it runs as root and leaves user: out.
+	// the state dirs to it when it runs as root and leaves user: out. For an
+	// app without state dirs it is set when the image does not run as root,
+	// and is what the template then gets as UID and GID; see processUser.
 	ImageUser string `json:"-"`
 }
 
@@ -295,6 +298,7 @@ var Registry = map[string]App{
 		DefaultPort:   "3002",
 		ContainerPort: "3000",
 		DataPath:      "/data",
+		ImageUser:     "1000:1000",
 		ComposeFile: `services:
   gitea:
     image: gitea/gitea:latest
@@ -525,6 +529,7 @@ var dnsApps = map[string]string{
 var (
 	checkPortInUse = portInUseBy
 	getInstalled   = loadInstalled
+	getuid         = os.Getuid
 	dockerCmd      = util.DockerCmd
 	dockerStdout   = util.DockerOutput
 )
@@ -696,7 +701,9 @@ func ValidatePort(port string) error {
 	return nil
 }
 
-// Install creates the app directory, renders docker-compose.yml, and runs it.
+// Install creates the app directory, renders docker-compose.yml, runs it, and
+// waits a few seconds to see that it stays up. One that does not is a
+// *NotUpError, and is left in place.
 // The Carryover says what it did with an earlier install's state, if anything.
 func Install(app App, opts InstallOptions) (Carryover, error) {
 	var carried Carryover
@@ -712,14 +719,15 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 	appDir := AppDir(app.Name)
 	dataDir := filepath.Join(appDir, "data")
 	user, chownTo := containerUser(app)
+	uid, gid, ownData := processUser(app, dataDir)
 
 	// Render docker-compose.yml
 	ctx := composeContext{
 		Port:         port,
 		AppDir:       appDir,
 		DataDir:      dataDir,
-		UID:          os.Getuid(),
-		GID:          os.Getgid(),
+		UID:          uid,
+		GID:          gid,
 		User:         user,
 		MediaDir:     opts.MediaDir,
 		DockerSocket: util.DockerSocket(),
@@ -747,6 +755,12 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, fmt.Errorf("failed to create directory %s: %w", dataDir, err)
 	}
 
+	if ownData {
+		if err := os.Chown(dataDir, uid, gid); err != nil {
+			return carried, fmt.Errorf("failed to hand %s to the image's user: %w", dataDir, err)
+		}
+	}
+
 	// Before the old compose file is replaced: it is what says where an
 	// earlier install kept its state.
 	carried, err = carryOverState(app, appDir)
@@ -768,6 +782,9 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		}
 	}
 
+	// Asked of the old compose file, which is the one that names them.
+	replaced := ContainerIDs(app.Name)
+
 	composeFile := filepath.Join(appDir, "docker-compose.yml")
 	f, err := os.Create(composeFile)
 	if err != nil {
@@ -784,18 +801,23 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, fmt.Errorf("failed to render compose file: %w", err)
 	}
 
-	// Run docker compose up
-	_, err = dockerCmd("compose", "-f", composeFile, "up", "-d")
-	if err != nil {
+	// Run docker compose up, which replaces a container that is still here
+	// from an earlier install when the compose file has changed. PreCheck
+	// refuses an app that is up, so it is one that is crash-looping.
+	if err := endContainers("install", replaced, "compose", "-f", composeFile, "up", "-d"); err != nil {
 		return carried, fmt.Errorf("failed to start %s: %w", app.Name, err)
 	}
 
-	// Record install location
-	return carried, saveInstalled(installedApp{
+	// Record install location, before looking whether the app stays up: one
+	// that does not is left in place, and uninstall and status have to find it.
+	if err := saveInstalled(installedApp{
 		Name: app.Name,
 		Path: appDir,
 		Port: port,
-	})
+	}); err != nil {
+		return carried, err
+	}
+	return carried, waitUp(app)
 }
 
 // containerUser is the user an app with state dirs runs as, and the owner to
@@ -825,6 +847,53 @@ func containerUser(app App) (string, []int) {
 		return "", nil
 	}
 	return fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), nil
+}
+
+// processUser is the uid and gid a template hands the image to run its
+// process as, and whether an empty data directory is to be given to them.
+//
+// They are the installing user's, except when that is root and the image
+// names a user of its own, because it does not run as root: gitea exits at
+// once with USER_UID=0. Then they are the image's, unless there is data here
+// already that belongs to somebody else than root. That one goes on owning it.
+func processUser(app App, dataDir string) (uid, gid int, own bool) {
+	uid, gid = getuid(), os.Getgid()
+	if uid != 0 || len(app.StateDirs) > 0 {
+		return uid, gid, false
+	}
+	var imageUID, imageGID int
+	if _, err := fmt.Sscanf(app.ImageUser, "%d:%d", &imageUID, &imageGID); err != nil {
+		return uid, gid, false
+	}
+	if u, g, ok := dataOwner(dataDir); ok {
+		return u, g, false
+	}
+	empty, err := emptyDir(dataDir)
+	return imageUID, imageGID, err == nil && empty
+}
+
+// dataOwner is who owns the first thing in dir that is not root's, or dir
+// itself.
+func dataOwner(dir string) (uid, gid int, ok bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, 0, false
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if uid, gid, ok := fileOwner(info); ok && uid != 0 {
+			return uid, gid, true
+		}
+	}
+	if info, err := os.Stat(dir); err == nil {
+		if uid, gid, ok := fileOwner(info); ok && uid != 0 {
+			return uid, gid, true
+		}
+	}
+	return 0, 0, false
 }
 
 // chownTree gives dir and everything under it to uid:gid.
@@ -866,6 +935,32 @@ func ContainerIDs(appName string) []string {
 	return ids
 }
 
+// endContainers runs a docker compose command that ends the containers with
+// these IDs, the ones ContainerIDs found, and tells the watcher first, so
+// that their deaths are not recorded as crashes. A restart or a stop does the
+// same in the docker package. A command that fails excuses nothing once it
+// has returned.
+func endContainers(action string, ids []string, args ...string) error {
+	// Best effort, as the record is: a container that cannot be read is
+	// reported as any that dies.
+	var dones []func(bool)
+	if len(ids) > 0 {
+		running, _ := inspectContainers(ids)
+		for _, c := range running {
+			// One that is down, paused or between two crashes has no run
+			// for this command to end.
+			if c.status == "running" && !c.started.IsZero() {
+				dones = append(dones, deliberate.Begin(action, c.name, c.started))
+			}
+		}
+	}
+	_, err := dockerCmd(args...)
+	for _, done := range dones {
+		done(err == nil)
+	}
+	return err
+}
+
 // Uninstall stops the app and removes its containers. The Carryover says what
 // it did with an earlier install's state, if anything.
 func Uninstall(appName string) (Carryover, error) {
@@ -891,7 +986,7 @@ func Uninstall(appName string) (Carryover, error) {
 	}
 
 	// docker compose down
-	if _, err := dockerCmd("compose", "-f", composeFile, "down"); err != nil {
+	if err := endContainers("uninstall", ContainerIDs(appName), "compose", "-f", composeFile, "down"); err != nil {
 		return carried, fmt.Errorf("failed to stop %s: %w", appName, err)
 	}
 
@@ -965,7 +1060,7 @@ func Purge(appName string) (PurgeResult, error) {
 		}
 	}
 
-	if _, err := dockerCmd("compose", "-f", composeFile, "down", "-v"); err != nil {
+	if err := endContainers("purge", ContainerIDs(appName), "compose", "-f", composeFile, "down", "-v"); err != nil {
 		return PurgeResult{}, fmt.Errorf("failed to stop %s: %w", appName, err)
 	}
 	// Recorded only for volumes that were anonymous state mounts of a
@@ -1140,24 +1235,30 @@ func Status(appName string) (string, error) {
 // would list only its web and read as running. Both answers are read from
 // stdout alone, where compose's warnings cannot reach them.
 func composeState(composeFile string) (string, error) {
-	services, err := dockerStdout("compose", "-f", composeFile, "config", "--services")
+	services, containers, err := composeContainers(composeFile)
 	if err != nil {
 		return "", fmt.Errorf("failed to check status: %w", err)
+	}
+	return aggregateState(services, containers), nil
+}
+
+func composeContainers(composeFile string) (services []string, containers []composeContainer, err error) {
+	declared, err := dockerStdout("compose", "-f", composeFile, "config", "--services")
+	if err != nil {
+		return nil, nil, err
 	}
 	out, err := dockerStdout("compose", "-f", composeFile, "ps", "-a", "--format", "json")
 	if err != nil {
-		return "", fmt.Errorf("failed to check status: %w", err)
+		return nil, nil, err
 	}
-	containers, err := parseComposePS(out)
-	if err != nil {
-		return "", fmt.Errorf("failed to check status: %w", err)
-	}
-	return aggregateState(strings.Fields(services), containers), nil
+	containers, err = parseComposePS(out)
+	return strings.Fields(declared), containers, err
 }
 
 // composeContainer is one line of compose ps: the service it belongs to, its
 // Docker state, and whether `compose run` made it rather than `up`.
 type composeContainer struct {
+	ID      string
 	Service string
 	State   string
 	OneOff  bool
@@ -1171,6 +1272,7 @@ const oneOffLabel = "com.docker.compose.oneoff"
 // read.
 func parseComposePS(out string) ([]composeContainer, error) {
 	type entry struct {
+		ID      string          `json:"ID"`
 		Service string          `json:"Service"`
 		State   string          `json:"State"`
 		Labels  json.RawMessage `json:"Labels"`
@@ -1206,7 +1308,7 @@ func parseComposePS(out string) ([]composeContainer, error) {
 		} else if json.Unmarshal(e.Labels, &labels) == nil {
 			oneOff = labels[oneOffLabel] == "True"
 		}
-		containers = append(containers, composeContainer{Service: e.Service, State: e.State, OneOff: oneOff})
+		containers = append(containers, composeContainer{ID: e.ID, Service: e.Service, State: e.State, OneOff: oneOff})
 	}
 	return containers, nil
 }

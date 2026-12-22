@@ -151,7 +151,7 @@ it-tools is not installed
 
 <Badge tone="warning">write</Badge>
 
-Installs a self-hosted app with a generated `docker-compose.yml` under `~/.homebutler/apps/<app>`. It checks Docker, the port and duplicates first, and a refusal comes back as a result with the reasons, not as an error. The tool takes no `server` argument.
+Installs a self-hosted app with a generated `docker-compose.yml` under `~/.homebutler/apps/<app>`. It checks Docker, the port and duplicates first, and a refusal comes back as a result with the reasons, not as an error. After it starts the app it waits about five seconds to see that it stays up. An app that exits or keeps restarting is `failed` too, and is left in place. The tool takes no `server` argument.
 
 #### Arguments
 
@@ -166,12 +166,12 @@ Installs a self-hosted app with a generated `docker-compose.yml` under `~/.homeb
 | --- | --- | --- |
 | `status` | string | Outcome: `installed`, `failed`, `uninstalled` or `purged`. |
 | `app` | string | The app the call was about. |
-| `port` | string, optional | Host port the app was published on. Present only when `status` is `installed`. |
-| `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Present only when `status` is `installed`. |
-| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Present only when `status` is `installed`. |
+| `port` | string, optional | Host port the app was published on. Present when the app was started. |
+| `path` | string, optional | Folder that holds the app's `docker-compose.yml` and data. Present when the app was started, so with `failed` it means the app is still there. |
+| `state` | string, optional | The app's state after the install, such as `running`, in the form [`install_status`](#install_status) answers with. Present when the app was started and its state could be read. |
 | `data_preserved` | boolean or null, optional | `true` when the app's data stays on disk and `false` when it was deleted. Present for `uninstalled` and `purged`. |
 | `warning` | string, optional | Present when an earlier install's state couldn't be carried over. |
-| `issues` | array of strings, optional | Why the install was refused. Present only when `status` is `failed`. |
+| `issues` | array of strings, optional | Why the install was refused, or how the app did not stay up. Present only when `status` is `failed`. |
 
 <Accordion title="Examples">
 
@@ -242,6 +242,31 @@ Response:
     "port 8104 is already in use by in use.\n    Use --port <number> to pick a different port",
     "it-tools is already running.\n    Run: homebutler install uninstall it-tools"
   ]
+}
+```
+
+An app that was started and then kept crashing is `failed`, with the folder it was left in. `issues` names the command that shows its log, and holds no log lines itself:
+
+Arguments:
+
+```json
+{
+  "app": "it-tools"
+}
+```
+
+Response:
+
+```json
+{
+  "status": "failed",
+  "app": "it-tools",
+  "issues": [
+    "it-tools was started and did not stay up: restarting, 4 restarts, last exit code 3.\n    It was left in place. See why: homebutler docker logs it-tools\n    To remove it: homebutler install uninstall it-tools"
+  ],
+  "port": "8082",
+  "path": "/home/you/.homebutler/apps/it-tools",
+  "state": "restarting"
 }
 ```
 

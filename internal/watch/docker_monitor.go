@@ -335,15 +335,17 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 				}
 			}
 
-			// A restart or stop homebutler performed — from the chat, MCP,
-			// the dashboard, the command line or an alert rule — ends the
-			// run that was going, and that one death is not a crash: it is
-			// not recorded, sent or counted towards flapping. The death of
-			// a run the restart started is.
+			// A restart, stop or removal homebutler performed — from the
+			// chat, MCP, the dashboard, the command line or an alert rule —
+			// ends the run that was going, and that one death is not a
+			// crash: it is not recorded, sent or counted towards flapping.
+			// The death of a run the restart started is. After a removal
+			// the container is usually gone before the inspect above, so
+			// dyingStart is unknown and the kill is what says it was this.
 			killedAt := lastKill[name]
 			delete(lastKill, name)
 			if action, ok := deliberate.ClaimDeath(name, diedAt, dyingStart, killedAt); ok {
-				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for a %s asked for through homebutler; not an incident\n", name, action)
+				fmt.Fprintf(os.Stderr, "[docker-monitor] %s stopped for %s asked for through homebutler; not an incident\n", name, withArticle(action))
 				continue
 			}
 
@@ -400,6 +402,14 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			return fmt.Errorf("docker events read: %w", err)
 		}
 	}
+}
+
+// withArticle is "a restart" and "an uninstall".
+func withArticle(action string) string {
+	if strings.IndexAny(action, "aeiou") == 0 {
+		return "an " + action
+	}
+	return "a " + action
 }
 
 func captureLogsWithRunner(run CommandRunner, binary string, container string, lines string) string {

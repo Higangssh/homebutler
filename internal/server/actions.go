@@ -167,6 +167,15 @@ func (s *Server) handleInstallApp(w http.ResponseWriter, r *http.Request) {
 	done := begin("install_app", map[string]any{"app": name, "port": port})
 	carried, err := installApp(app, install.InstallOptions{Port: port})
 	done(err == nil)
+	var notUp *install.NotUpError
+	if errors.As(err, &notUp) {
+		writeJSON(w, installResponse{
+			Status: install.OutcomeFailed, App: app.Name, Issues: []string{notUp.Issue()},
+			Port: port, Path: install.AppDir(app.Name), State: notUp.State,
+			Warning: carried.InstallWarning(app.Name),
+		})
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
