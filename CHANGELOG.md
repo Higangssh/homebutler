@@ -38,6 +38,8 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 
 ### 🐛 Fixes
 
+- **The install pre-check no longer says a port is "in use by in use".** It names the process holding the port when `ss` reports one (for example `docker-proxy`), and otherwise says the port is in use by another process (#495).
+
 - `backup` failed when an app deleted a file while a mount was copied with the app running, and on Linux when it wrote to one in a bind mount as well. It now goes on, without the deleted file. When what changed the files was not paused for the copy, such as a program on the host, a warning names the mount (#480)
 - A helper container that an interrupted backup left in Docker, where it kept its volume from being removed, is removed by the next backup. It stayed when the backup had cleared its folder away (#480)
 - `backup drill --all` names the services it did not drill, under `Not drilled` and `not_drilled` in `--json`, over MCP and HTTP. It passed over them, and "2/2 passed" read like the whole archive (#483)
