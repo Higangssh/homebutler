@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"path/filepath"
 	"slices"
@@ -953,6 +954,39 @@ type verdict struct {
 	logged  string
 }
 
+// unshown is why a call cannot be put in front of a person whole, in the
+// words for that person and in those for the audit log. arg is the argument at
+// fault, and empty when it is not one argument or its name cannot be shown
+// either.
+type unshown struct{ arg, said, logged string }
+
+// shownWhole is what everything that asks a person to approve a call goes
+// through first. It returns the arguments as they are measured and audited, or
+// why the call cannot be shown. The arguments are left out when they hold
+// characters that would not show as themselves.
+func shownWhole(tool, command string, args map[string]any) (json.RawMessage, *unshown) {
+	formatting := func(arg string) *unshown {
+		return &unshown{arg, "the request contains control or formatting characters, which would make the proposal read differently from what runs.",
+			"control or formatting characters"}
+	}
+	if !displaySafe(tool) || !displaySafe(command) {
+		return nil, formatting("")
+	}
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		if !plainName(name) {
+			return nil, formatting("")
+		}
+		if !argsSafe(args[name]) {
+			return nil, formatting(name)
+		}
+	}
+	shown := argsJSON(args)
+	if utf8.RuneCountInString(command) > maxCommandRunes || len(shown) > maxArgsBytes || utf8.RuneCountInString(tool) > maxCommandRunes {
+		return shown, &unshown{"", "the request is longer than a proposal can show in full.", "too long to show"}
+	}
+	return shown, nil
+}
+
 // vet puts a call through every check that comes before running or
 // proposing it, for a command and for a model alike: characters that would
 // make it read as something else, a size a proposal could not show whole,
@@ -967,13 +1001,10 @@ func (b *Bot) vet(tool string, args map[string]any, command string) verdict {
 		v.refused, v.logged = why, logged
 		return v
 	}
-	if !displaySafe(tool) || !displaySafe(command) || !argsSafe(map[string]any(args)) {
-		return refuse("the request contains control or formatting characters, which would make the proposal read differently from what runs.",
-			"control or formatting characters")
-	}
-	v.args = argsJSON(args)
-	if utf8.RuneCountInString(command) > maxCommandRunes || len(v.args) > maxArgsBytes || utf8.RuneCountInString(tool) > maxCommandRunes {
-		return refuse("the request is longer than a proposal can show in full.", "too long to show")
+	shown, why := shownWhole(tool, command, args)
+	v.args = shown
+	if why != nil {
+		return refuse(why.said, why.logged)
 	}
 
 	call, err := b.tools.Prepare(tool, args)
