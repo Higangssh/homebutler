@@ -499,7 +499,7 @@ A restore stops the containers that use the data, replaces it with what the arch
 
 **"Having a backup" and "being able to restore" are different things.**
 
-Backup Drill boots your backup in an isolated Docker environment and verifies the app actually responds — like a fire drill for your data. A failed drill exits non-zero.
+Backup Drill boots your backup in an isolated Docker environment and verifies the app actually responds — like a fire drill for your data. A failed drill exits non-zero. Every app `homebutler install` offers can be drilled.
 
 ```bash
 homebutler backup drill uptime-kuma        # verify one app

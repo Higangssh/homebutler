@@ -234,6 +234,30 @@ Step 6 runs whether the drill passed or failed. Nothing it creates outlives it,
 and it never touches the running copy of the app: the drill boots a second copy
 beside it, on its own port, from the archive's data.
 
+### Which apps can be drilled
+
+Every app `homebutler install` offers. `--all` drills those the archive holds
+and passes over the rest without naming them. An app is found by the name of its
+service in the compose file, so one you set up yourself counts too when the
+service has the same name. What each is asked, and on which port, is in
+[the table on the docs site](docs/backups/drill.mdx#apps-with-a-health-check).
+
+An app gets 30 seconds to answer, and three minutes when it sets up or migrates
+a database first. A container that exits ends the drill at once.
+
+The drill starts the app's image on the restored data and leaves out the rest
+of its compose file, with three exceptions, because those apps do not work
+without them:
+
+- `speedtest-tracker` gets the `APP_KEY` from the compose file or the `.env` in
+  the archive. When neither has it the drill fails and says so.
+- `filebrowser` runs as the `user:` in its compose file, which owns its database.
+- `pi-hole` gets `NET_ADMIN`, which its DHCP server needs.
+
+`jellyfin` does not start with less than 2 GiB free, and the drill unpacks into
+the temporary folder. Where `/tmp` is held in memory and smaller than that, name
+another one: `TMPDIR=/var/tmp homebutler backup drill jellyfin`.
+
 ### A failed drill exits non-zero
 
 The verdict leaves through the exit code as well as the screen, so the command
@@ -244,6 +268,7 @@ is usable from cron or CI without parsing anything:
 ⏱️  Total: 0s
 
 ❌ DRILL FAILED
+boot failed: docker run failed: exit status 125
 💡 Run: homebutler backup --service vaultwarden
 error: vaultwarden did not come back from the backup
 ```

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -198,7 +197,7 @@ func runDrill(appName string, opts DrillOptions) (result *DrillResult, err error
 	result.BootSeconds = int(time.Since(bootStart).Seconds())
 
 	// Stage 5: Prove — HTTP health check
-	statusCode, err := proveHealth(hc, iso.hostPort)
+	statusCode, err := proveHealth(hc, iso.hostPort, func() bool { return containerExited(iso.container) })
 	result.HealthStatus = statusCode
 	if err != nil {
 		result.Error = err.Error()
@@ -470,6 +469,14 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 		"--network", iso.network,
 		"-p", iso.hostPort + ":" + hc.ContainerPort,
 	}
+	for _, c := range hc.CapAdd {
+		args = append(args, "--cap-add", c)
+	}
+	settings, err := drillSettings(svc, hc, iso.mountDir, extractedDir)
+	if err != nil {
+		return err
+	}
+	args = append(args, settings...)
 	args = append(args, volumeArgs...)
 	args = append(args, svc.Image)
 
@@ -487,8 +494,7 @@ func waitForContainer(containerName string, timeout time.Duration) error {
 			return nil
 		}
 
-		out, err = dockerCmd("inspect", "--format", "{{.State.Status}}", containerName)
-		if err == nil && strings.TrimSpace(out) == "exited" {
+		if containerExited(containerName) {
 			return fmt.Errorf("container exited prematurely")
 		}
 
@@ -497,38 +503,36 @@ func waitForContainer(containerName string, timeout time.Duration) error {
 	return fmt.Errorf("container did not start within %s", timeout)
 }
 
+func containerExited(containerName string) bool {
+	out, err := dockerCmd("inspect", "--format", "{{.State.Status}}", containerName)
+	return err == nil && strings.TrimSpace(out) == "exited"
+}
+
 // --- Prove ---
 
-func proveHealth(hc HealthCheck, hostPort string) (int, error) {
-	url := fmt.Sprintf("http://localhost:%s%s", hostPort, hc.Path)
-	client := &http.Client{Timeout: 5 * time.Second}
-
+// proveHealth asks until the app answers as it should, hc.HealthTimeout is
+// over, or exited says that nothing is left to answer.
+func proveHealth(hc HealthCheck, hostPort string, exited func() bool) (int, error) {
 	deadline := time.Now().Add(hc.HealthTimeout)
-	var lastErr error
+	var lastErr, lastAnswer error
 	var lastStatus int
 
 	for time.Now().Before(deadline) {
-		resp, err := client.Get(url)
-		if err != nil {
-			lastErr = err
-			time.Sleep(2 * time.Second)
-			continue
+		status, err := hc.Ask(hostPort)
+		if err == nil {
+			return status, nil
 		}
-		resp.Body.Close()
-		lastStatus = resp.StatusCode
-
-		for _, code := range hc.ExpectCodes {
-			if resp.StatusCode == code {
-				return resp.StatusCode, nil
-			}
+		lastErr = err
+		if status > 0 {
+			lastStatus, lastAnswer = status, err
+		} else if exited() {
+			return lastStatus, fmt.Errorf("the container exited before the app answered")
 		}
-
-		lastErr = fmt.Errorf("HTTP %d on port %s", resp.StatusCode, hostPort)
 		time.Sleep(2 * time.Second)
 	}
 
 	if lastStatus > 0 {
-		return lastStatus, fmt.Errorf("HTTP %d on port %s", lastStatus, hostPort)
+		return lastStatus, lastAnswer
 	}
 	return 0, fmt.Errorf("health check timed out: %v", lastErr)
 }
@@ -606,6 +610,7 @@ func (r *DrillResult) String() string {
 	} else {
 		b.WriteString("  ❌ DRILL FAILED\n")
 		if r.Error != "" {
+			fmt.Fprintf(&b, "  %s\n", r.Error)
 			fmt.Fprintf(&b, "  💡 %s\n", drillHint(r.App, r.Error))
 		}
 	}
