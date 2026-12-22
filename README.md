@@ -603,7 +603,7 @@ homebutler install purge uptime-kuma
 | `it-tools` | 8082 | Developer utilities (JSON, Base64, Hash, etc.) | |
 | `gitea` | 3002 | Lightweight self-hosted Git service | |
 | `jellyfin` | 8096 | Media system (movies, TV, music) | `--media /path` to mount media dir |
-| `homepage` | 3010 | Modern homelab dashboard | |
+| `homepage` | 3010 | Modern homelab dashboard | Answers only at the names in `HOMEPAGE_ALLOWED_HOSTS` in its `docker-compose.yml`: this server's own. Add a proxy's domain there |
 | `stirling-pdf` | 8083 | All-in-one PDF tool (merge, split, convert, OCR) | |
 | `speedtest-tracker` | 8084 | Internet speed test with historical graphs | Its `docker-compose.yml` holds the generated `APP_KEY`; installing again keeps it |
 | `mealie` | 9925 | Recipe manager and meal planner | |

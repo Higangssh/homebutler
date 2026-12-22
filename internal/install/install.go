@@ -128,6 +128,9 @@ type App struct {
 	// AppKey marks an app that encrypts with a key it does not make itself.
 	// Install writes one into its compose file; see appKey.
 	AppKey bool `json:"-"`
+	// AllowedHosts marks an app that answers only at the names it is told.
+	// Install writes this server's into its compose file; see allowedHosts.
+	AllowedHosts bool `json:"-"`
 }
 
 // StateDir is one directory of an app's state: Name under the app
@@ -168,6 +171,7 @@ type composeContext struct {
 	MediaDir     string
 	DockerSocket string
 	AppKey       string // escaped for the double quotes it goes in
+	AllowedHosts string // so is this
 }
 
 // Registry holds all installable apps.
@@ -326,6 +330,8 @@ var Registry = map[string]App{
 		DefaultPort:   "3010",
 		ContainerPort: "3000",
 		DataPath:      "/app/config",
+		// Without the list no address a person can type is answered (#497).
+		AllowedHosts: true,
 		ComposeFile: `services:
   homepage:
     image: ghcr.io/gethomepage/homepage:latest
@@ -338,6 +344,7 @@ var Registry = map[string]App{
     environment:
       - PUID={{.UID}}
       - PGID={{.GID}}
+      - "HOMEPAGE_ALLOWED_HOSTS={{.AllowedHosts}}"
 `,
 	},
 	"stirling-pdf": {
@@ -650,6 +657,10 @@ func PostInstallMessage(appName, port string) string {
 		return fmt.Sprintf("Complete initial setup at http://localhost:%s, then set your DNS.", port)
 	case "portainer":
 		return "Access via HTTPS at https://localhost:9443 (self-signed cert)."
+	case "homepage":
+		return fmt.Sprintf("Homepage answers only at the names and addresses in %s in its docker-compose.yml, and with HTTP 400 at any other. "+
+			"To add one, such as a new address or the domain of a reverse proxy, edit that line and run: docker compose -f %s up -d",
+			allowedHostsVar, util.ShellQuote(filepath.Join(GetInstalledPath(appName), "docker-compose.yml")))
 	case "nginx-proxy-manager":
 		return "Default login: admin@example.com / changeme. Change immediately!"
 	default:
@@ -764,6 +775,15 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, fmt.Errorf("invalid compose template: %w", err)
 	}
 
+	composeFile := filepath.Join(appDir, "docker-compose.yml")
+	if app.AllowedHosts {
+		hosts, err := allowedHosts(app, composeFile, port)
+		if err != nil {
+			return carried, err
+		}
+		ctx.AllowedHosts = inDoubleQuotes(hosts)
+	}
+
 	if opts.DryRun {
 		if app.AppKey {
 			// Neither the key that is there nor one that will not be used.
@@ -773,11 +793,10 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		if err := tmpl.Execute(os.Stdout, ctx); err != nil {
 			return carried, fmt.Errorf("failed to render compose file to stdout: %w", err)
 		}
-		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", filepath.Join(appDir, "docker-compose.yml"))
+		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", composeFile)
 		return carried, nil
 	}
 
-	composeFile := filepath.Join(appDir, "docker-compose.yml")
 	if app.AppKey {
 		key, err := appKey(app, composeFile)
 		if err != nil {
