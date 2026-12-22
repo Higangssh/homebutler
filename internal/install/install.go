@@ -762,6 +762,12 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, nil
 	}
 
+	lock, err := lockSettled(app.Name, "an install")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
+
 	composeFile := filepath.Join(appDir, "docker-compose.yml")
 	if app.AppKey {
 		key, err := appKey(app, composeFile)
@@ -1005,11 +1011,15 @@ func Uninstall(appName string) (Carryover, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return carried, fmt.Errorf("%s is not installed", appName)
 	}
+	lock, err := lockSettled(appName, "an uninstall")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
 
 	// down removes the container, and with it the only record of which
 	// anonymous volumes held an older install's state, so copy that first.
 	if app, ok := Registry[appName]; ok {
-		var err error
 		carried, err = carryOverState(app, appDir)
 		if err != nil {
 			return carried, fmt.Errorf("did not remove %s's container: %w", appName, err)
@@ -1065,6 +1075,12 @@ func Purge(appName string) (PurgeResult, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return PurgeResult{}, fmt.Errorf("%s is not installed", appName)
 	}
+	// Whatever an update that was cut off left goes with the rest.
+	lock, err := LockApp(appName, "a purge")
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	defer lock.Release()
 
 	// Read before the containers go, since they are what names the volumes.
 	// Best effort: a purge that cannot list them still removes them.
@@ -1118,7 +1134,7 @@ func Purge(appName string) (PurgeResult, error) {
 		return PurgeResult{}, err
 	}
 	// Try normal remove first
-	err := os.RemoveAll(appDir)
+	err = os.RemoveAll(appDir)
 	if err != nil {
 		// Docker may create files as root — try passwordless sudo
 		_, sudoErr := util.RunCmd("sudo", "-n", "rm", "-rf", appDir)
