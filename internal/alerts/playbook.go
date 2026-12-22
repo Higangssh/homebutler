@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/watch"
 )
 
@@ -109,6 +110,18 @@ func ExecuteAction(rule Rule, flap FlapChecker) PlaybookResult {
 	}
 }
 
+// restartTools is what the action ledger calls a rule's restart of each kind.
+var restartTools = map[string]string{
+	watch.KindDocker:  "docker_restart",
+	watch.KindSystemd: ledger.ToolSystemdRestart,
+	watch.KindPM2:     ledger.ToolPM2Restart,
+}
+
+// beginRule records an action this rule takes in the action ledger.
+func beginRule(rule Rule, tool string, args map[string]any) func(ok bool) {
+	return ledger.Begin(ledger.Origin{Via: ledger.ViaRule, Rule: rule.Name}, tool, args).End
+}
+
 func executeRestart(rule Rule, flap FlapChecker) PlaybookResult {
 	if len(rule.Watch) == 0 {
 		return PlaybookResult{Action: "restart", Success: false, Output: "no targets to restart"}
@@ -132,12 +145,16 @@ func executeRestart(rule Rule, flap FlapChecker) PlaybookResult {
 			continue
 		}
 
+		// One record per target: each is a restart of its own, with its own
+		// outcome.
+		done := beginRule(rule, restartTools[kind], map[string]any{"name": name})
 		var err error
 		if kind == watch.KindDocker {
 			_, err = docker.Restart(name)
 		} else {
 			_, err = watch.Restart(kind, name, statusRunner)
 		}
+		done(err == nil)
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", name, err))
 		} else {
@@ -189,7 +206,9 @@ func executeExec(rule Rule) PlaybookResult {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", rule.Exec)
+	done := beginRule(rule, ledger.ToolExec, nil)
 	out, err := cmd.CombinedOutput()
+	done(err == nil && ctx.Err() == nil)
 	output := strings.TrimSpace(string(out))
 
 	if ctx.Err() == context.DeadlineExceeded {

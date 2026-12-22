@@ -20,7 +20,9 @@ import (
 	"github.com/Higangssh/homebutler/internal/doctor"
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/inventory"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/network"
+	"github.com/Higangssh/homebutler/internal/notify"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"github.com/Higangssh/homebutler/internal/remote"
@@ -80,13 +82,34 @@ type responseMeta struct {
 type requestMeta struct {
 	ProtocolVersion    string          `json:"io.modelcontextprotocol/protocolVersion"`
 	ClientCapabilities json.RawMessage `json:"io.modelcontextprotocol/clientCapabilities"`
+	// ClientInfo is optional and kept raw: it is read for the action ledger
+	// only, and one in the wrong shape is not a reason to refuse the request.
+	ClientInfo json.RawMessage `json:"io.modelcontextprotocol/clientInfo"`
+}
+
+// clientInfo is what a client calls itself.
+type clientInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// claimedClient reads a clientInfo for the action ledger, or "" when there is
+// none to read.
+func claimedClient(raw json.RawMessage) string {
+	var info clientInfo
+	if len(raw) == 0 || json.Unmarshal(raw, &info) != nil {
+		return ""
+	}
+	return ledger.ClientName(info.Name, info.Version)
 }
 
 // initializeParams is the part of the client's initialize request that this
-// server acts on. Capabilities and clientInfo are read past deliberately: a
-// tools-only server negotiates nothing that depends on them.
+// server reads. Capabilities are read past deliberately: a tools-only server
+// negotiates nothing that depends on them. ClientInfo changes no answer; it is
+// the name the action ledger writes down.
 type initializeParams struct {
-	ProtocolVersion string `json:"protocolVersion"`
+	ProtocolVersion string          `json:"protocolVersion"`
+	ClientInfo      json.RawMessage `json:"clientInfo"`
 }
 
 // supportedProtocolVersions lists the MCP revisions this server implements,
@@ -198,6 +221,23 @@ type Server struct {
 	// test sets it so doctor neither reads this machine's docker nor asks a
 	// registry on the internet.
 	doctorFns func() doctor.CollectFuncs
+	// origin is who the action ledger says asked for a call. It is mcp unless
+	// SetOrigin says otherwise, and handleRequest puts the name the client of
+	// each request gives itself in it.
+	origin ledger.Origin
+	// client is the name given at initialize, which holds for every later
+	// request that carries no _meta of its own.
+	client string
+}
+
+// SetOrigin says who calls Execute, for a caller in this process that is not
+// an MCP client. The chat is one.
+func (s *Server) SetOrigin(o ledger.Origin) { s.origin = o }
+
+// begin records an action in the ledger. It is called right before what
+// changes something, after everything that could still refuse the call.
+func (s *Server) begin(tool string, args map[string]any) func(ok bool) {
+	return ledger.Begin(s.origin, tool, args).End
 }
 
 // riskRank orders the classes so a ceiling can be compared against them. It is
@@ -324,6 +364,7 @@ func NewServer(cfg *config.Config, version string, demo ...bool) *Server {
 		version: version,
 		demo:    d,
 		maxRisk: capability.RiskDestructive,
+		origin:  ledger.Origin{Via: ledger.ViaMCP},
 		in:      os.Stdin,
 		out:     os.Stdout,
 	}
@@ -372,6 +413,13 @@ func (s *Server) handleRequest(req *jsonRPCRequest) {
 		return
 	}
 
+	// A modern request names its client itself, or does not; what another
+	// request said is not carried over to it.
+	s.origin.Client = s.client
+	if modern {
+		s.origin.Client = requestClient(req)
+	}
+
 	switch req.Method {
 	case "initialize":
 		var params initializeParams
@@ -379,6 +427,7 @@ func (s *Server) handleRequest(req *jsonRPCRequest) {
 		// handshake; it just means there is nothing to echo, and the newest
 		// supported version is the right answer.
 		_ = json.Unmarshal(req.Params, &params)
+		s.client = claimedClient(params.ClientInfo)
 		s.writeResult(req.ID, initializeResult{
 			ProtocolVersion: negotiateProtocolVersion(params.ProtocolVersion),
 			Capabilities:    capInfo{Tools: &toolsCap{}},
@@ -599,13 +648,13 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("missing required parameter: name")
 		}
-		return docker.Restart(cname)
+		return recordedAs(s.begin(name, args), func() (any, error) { return docker.Restart(cname) })
 	case "docker_stop":
 		cname, ok := requireString(args, "name")
 		if !ok {
 			return nil, fmt.Errorf("missing required parameter: name")
 		}
-		return docker.Stop(cname)
+		return recordedAs(s.begin(name, args), func() (any, error) { return docker.Stop(cname) })
 	case "docker_logs":
 		cname, ok := requireString(args, "name")
 		if !ok {
@@ -646,7 +695,7 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if v := stringArg(args, "broadcast"); v != "" {
 			broadcast = v
 		}
-		return wake.Send(target, broadcast)
+		return recordedAs(s.begin(name, args), func() (any, error) { return wake.Send(target, broadcast) })
 	case "open_ports":
 		return ports.List()
 	case "network_scan":
@@ -694,7 +743,7 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return watch.CheckTargets(dir, s.resolveIncidentCap(dir))
+		return recordedAs(s.begin(name, args), func() (any, error) { return watch.CheckTargets(dir, s.resolveIncidentCap(dir)) })
 	case "processes":
 		return system.ListProcesses(intArg(args, "limit", 10), stringArg(args, "sort_by"))
 	case "config_validate":
@@ -760,11 +809,13 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		done := s.begin(name, args)
 		added, err := watch.AddTarget(dir, watch.Target{
 			Container: container,
 			Kind:      kind,
 			Unit:      stringArg(args, "unit"),
 		})
+		done(err == nil)
 		if err != nil {
 			return nil, err
 		}
@@ -780,7 +831,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		done := s.begin(name, args)
 		removed, err := watch.RemoveTarget(dir, container)
+		done(err == nil && removed)
 		if err != nil {
 			return nil, err
 		}
@@ -790,6 +843,8 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		return watch.WatchRemoveResult{Container: container, Removed: true}, nil
 	case "alerts_history":
 		return alerts.LoadHistory()
+	case "actions_history":
+		return ledger.Read(intArg(args, "limit", ledger.DefaultLimit))
 	case "notify_test":
 		if s.cfg == nil || s.cfg.Notify.IsEmpty() {
 			return nil, fmt.Errorf("no notification channel is configured")
@@ -805,13 +860,18 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		// Per-channel results rather than one error: the point of a test is to
 		// learn which channels work, and the first failure must not hide the
 		// rest (#177).
-		return alerts.TestNotify(cfg, alerts.TestEvent()), nil
+		done := s.begin(name, args)
+		results := alerts.TestNotify(cfg, alerts.TestEvent())
+		done(notify.AllSent(results))
+		return results, nil
 	case "backup_create":
 		backupDir := stringArg(args, "to")
 		if backupDir == "" {
 			backupDir = s.cfg.ResolveBackupDir()
 		}
-		return backup.Run(backupDir, stringArg(args, "service"), s.cfg.ResolveBackupRetention(), stringSliceArg(args, "exclude"))
+		return recordedAs(s.begin(name, args), func() (any, error) {
+			return backup.Run(backupDir, stringArg(args, "service"), s.cfg.ResolveBackupRetention(), stringSliceArg(args, "exclude"))
+		})
 	case "backup_list":
 		return backup.List(s.cfg.ResolveBackupDir())
 	case "backup_drill":
@@ -820,13 +880,19 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 			Archive:   stringArg(args, "archive"),
 		}
 		if boolArg(args, "all") {
-			return backup.RunDrillAll(opts)
+			done := s.begin(name, args)
+			drilled, err := backup.RunDrillAll(opts)
+			done(err == nil && drilled.Failed == 0)
+			return drilled, err
 		}
 		appName, ok := requireString(args, "app")
 		if !ok {
 			return nil, fmt.Errorf("missing required parameter: app (or set all=true)")
 		}
-		return backup.RunDrill(appName, opts)
+		done := s.begin(name, args)
+		drilled, err := backup.RunDrill(appName, opts)
+		done(err == nil && drilled.Passed)
+		return drilled, err
 	case "backup_restore":
 		archive, ok := requireString(args, "archive")
 		if !ok {
@@ -835,7 +901,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		// No AllowBind: an agent has no way to name a host path it is
 		// permitted to write to, so bind mounts declared by the archive are
 		// always refused here and reported in the result.
-		return backup.Restore(archive, backup.RestoreOptions{Service: stringArg(args, "service")})
+		return recordedAs(s.begin(name, args), func() (any, error) {
+			return backup.Restore(archive, backup.RestoreOptions{Service: stringArg(args, "service")})
+		})
 
 	case "proxmox_script_list":
 		return proxmox.Scripts(), nil
@@ -871,7 +939,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 			// to get nothing on this branch.
 			return InstallResult{Status: install.OutcomeFailed, App: appName, Issues: issues}, nil
 		}
+		done := s.begin(name, args)
 		carried, err := installApp(app, opts)
+		done(err == nil)
 		if err != nil {
 			return nil, err
 		}
@@ -896,7 +966,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 	case "install_uninstall":
 		appName := stringArg(args, "app")
 		appDir := install.GetInstalledPath(appName)
+		done := s.begin(name, args)
 		carried, err := uninstallApp(appName)
+		done(err == nil)
 		if err != nil {
 			return nil, err
 		}
@@ -908,7 +980,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 
 	case "install_purge":
 		appName := stringArg(args, "app")
+		done := s.begin(name, args)
 		result, err := purgeApp(appName)
+		done(err == nil)
 		if err != nil {
 			return nil, err
 		}
@@ -921,6 +995,14 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
+}
+
+// recordedAs runs an action whose error is its whole outcome, between its two
+// lines in the ledger.
+func recordedAs(done func(ok bool), run func() (any, error)) (any, error) {
+	result, err := run()
+	done(err == nil)
+	return result, err
 }
 
 // scanNetwork is network.ScanWithTimeout, held in a variable so a test whose
@@ -1084,6 +1166,8 @@ func (s *Server) executeRemote(srv *config.ServerConfig, tool string, args map[s
 		remoteArgs = []string{"watch", "remove", stringArg(args, "container"), "--json"}
 	case "alerts_history":
 		remoteArgs = []string{"alerts", "history", "--json"}
+	case "actions_history":
+		remoteArgs = []string{"actions", "--json", "--limit", strconv.Itoa(intArg(args, "limit", ledger.DefaultLimit))}
 	case "notify_test":
 		remoteArgs = []string{"notify", "test", "--json"}
 	case "backup_list":
@@ -1131,6 +1215,10 @@ func (s *Server) executeRemote(srv *config.ServerConfig, tool string, args map[s
 		return nil, fmt.Errorf("tool %q has no remote command mapping", tool)
 	}
 
+	// The server that runs an action records it, with the origin it had here.
+	if ledger.Records(tool) {
+		srv = srv.WithOrigin(s.origin.Encode())
+	}
 	out, err := runRemote(srv, remoteArgs...)
 	if err != nil && tool == "doctor" && slices.Contains(remoteArgs, "--no-save") && refusedNoSave(err) {
 		// A server whose doctor predates --no-save also predates the image
@@ -1249,6 +1337,17 @@ func validateRequestMeta(req *jsonRPCRequest) (bool, error) {
 		return true, &unsupportedProtocolError{requested: meta.ProtocolVersion}
 	}
 	return true, nil
+}
+
+// requestClient is the name a modern request's _meta gives its client.
+func requestClient(req *jsonRPCRequest) string {
+	var params struct {
+		Meta requestMeta `json:"_meta"`
+	}
+	if json.Unmarshal(req.Params, &params) != nil {
+		return ""
+	}
+	return claimedClient(params.Meta.ClientInfo)
 }
 
 type unsupportedProtocolError struct{ requested string }

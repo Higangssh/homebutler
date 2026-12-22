@@ -7,6 +7,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/doctor"
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/inventory"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/network"
 	"github.com/Higangssh/homebutler/internal/notify"
 	"github.com/Higangssh/homebutler/internal/ports"
@@ -48,10 +49,11 @@ var ToolOutputs = map[string]any{
 	"docker_restart": docker.ActionResult{},
 	"docker_stop":    docker.ActionResult{},
 
-	"wake":           wake.WakeResult{},
-	"alerts":         alerts.AlertResult{},
-	"alerts_history": []alerts.HistoryEntry{},
-	"notify_test":    []notify.TestResult{},
+	"wake":            wake.WakeResult{},
+	"alerts":          alerts.AlertResult{},
+	"alerts_history":  []alerts.HistoryEntry{},
+	"actions_history": ledger.History{},
+	"notify_test":     []notify.TestResult{},
 
 	"report": report.Report{},
 	"doctor": doctor.Result{},

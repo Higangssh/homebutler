@@ -124,6 +124,45 @@ A daemon that restarted with the same command line just before a report is the s
 
 A process is identified by its name and that hash. `python3 /opt/old.py` becoming `python3 /opt/new.py` is a `replaced`. When one of several `python3` processes exits, the report says `gone` with the detail `1 invocation, others still running`, because nothing was replaced.
 
+## Changes homebutler made itself
+
+When a container change came from an action in homebutler's own [record of actions](/cli/actions), the line says which one and which way it was asked for:
+
+```text
+   state  web  exited → running  (by homebutler: docker_restart via mcp (client says it is "some-agent 1.2"))
+```
+
+In `--json` it is the optional `origin` of the change; `text` and `detail` don't change:
+
+```json
+{
+  "kind": "state",
+  "target": "web",
+  "detail": "exited → running",
+  "text": "state: web — exited → running",
+  "origin": {
+    "action_id": "021aead798160a79",
+    "tool": "docker_restart",
+    "started_at": "2026-12-22T01:04:19.680314Z",
+    "via": "mcp",
+    "claimed_client": "some-agent 1.2"
+  }
+}
+```
+
+A matching name isn't enough. The action has to have succeeded between the two snapshots, and to be one that causes that kind of change:
+
+| Change | Action | Also required |
+| --- | --- | --- |
+| `state`, to running | `docker_restart` of that container | Docker says the container started while the restart ran. |
+| `state`, to exited | `docker_stop` of that container | Docker says it finished while the stop ran. |
+| `new`, `replaced` | `install_app` of the app the container belongs to | Docker says it was created while the install ran. |
+| `gone` | `install_uninstall` or `install_purge` of that app | It is the only install, uninstall or purge of the app in between, since the container is no longer there to ask. |
+
+Docker's times get half a second of allowance after the command returns. When two actions on the same container overlap and either could have done it, the line names neither.
+
+**A change without an origin isn't a change a person made.** It is one that no recorded action is known to have made. An agent with a shell can run `docker` itself, and that leaves no record. A restart of a container that was running at both snapshots isn't a change to `report` at all, so look for it in `homebutler actions`.
+
 ## Needs Attention
 
 **Needs Attention** lists what is worth acting on now, whether or not it changed. It has three sources:

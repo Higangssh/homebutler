@@ -77,7 +77,9 @@ func (s *Server) executeProxmox(name string, args map[string]any) (any, error) {
 	case "proxmox_tasks":
 		return client.Tasks(ctx, stringArg(args, "node"))
 	case "proxmox_guest_start", "proxmox_guest_reboot", "proxmox_guest_shutdown":
+		done := s.begin(name, args)
 		upid, err := client.ActOnGuest(ctx, actionRequest.Node, actionRequest.Type, actionRequest.VMID, actionRequest.Action)
+		done(err == nil)
 		if err != nil {
 			return nil, err
 		}

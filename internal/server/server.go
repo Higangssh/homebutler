@@ -760,7 +760,9 @@ func (s *Server) handleWakeSend(w http.ResponseWriter, r *http.Request) {
 		broadcast = "255.255.255.255"
 	}
 
+	done := begin("wake", map[string]any{"target": name, "broadcast": broadcast})
 	result, err := wake.Send(target.MAC, broadcast)
+	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

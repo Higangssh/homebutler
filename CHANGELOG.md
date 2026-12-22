@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+**`report` said a container was restarted and could not say that homebutler had done it, because an agent's action over MCP left no record at all; now every action homebutler performs is written down with which way it was asked for.**
+
+`homebutler actions`, and `actions_history` over MCP.
+
+### ⚠️ Behavior changes
+
+- **homebutler now writes a record of what it does to `~/.homebutler/actions/`.** Every restart, stop, backup, drill, restore, install, watch change, wake, test notification and Proxmox guest action leaves two lines, one before it runs and one when it returns, whether it was asked for over MCP, in the chat, in the dashboard, on the command line or by an alert rule. Only the user homebutler runs as can read the files, which are kept to about 10 MB. A record that cannot be written is a warning on stderr, and the action runs. The chat's own audit log is unchanged, and so is its rule that nothing above `read` runs when that log cannot be written
+- `homebutler watch check` is recorded each time it checks something, so running it from cron fills most of the list
+
+### ✨ Features
+
+- `homebutler actions` lists what homebutler did, newest first: when, what, on which target, how it ended, and which way it was asked for. `--limit` shows more than 20, and `--json`, `--server` and `--all` work as they do elsewhere. An action whose process was killed reads as `unfinished`, not as failed or done (#475)
+- The MCP tool `actions_history` answers with the same list. It is a `read` tool
+- An MCP client's name is recorded as `claimed_client`, from `initialize` or from each request's `_meta` in protocol 2026-07-28. It is what the client called itself, and nothing verifies it
+- A container change in `report` that homebutler made itself says so: `(by homebutler: docker_restart via mcp ...)` in the terminal, and a new optional `origin` in `--json`. It is there only when docker's own times agree that the action did it. A change without one was not necessarily made by a person: no recorded action is known to have made it
+- An action sent to another server is recorded on that server with the origin it had here. A server on an earlier release runs it and records nothing
+
+Only arguments known to be safe are written, listed per tool. The text of an error is not, and neither is the command of an `exec` rule: its record names the rule. Saving a `report` snapshot is not recorded, and neither are demo mode, a dry run, or a call that was refused.
+
 ## [1.14.1](https://github.com/Higangssh/homebutler/compare/v1.14.0...v1.14.1) - 2026-12-21
 
 **A pm2 rule said only `not found` when homebutler was reading a pm2 with no apps in it, and the Chat section could call a model address local that the server would refuse.**

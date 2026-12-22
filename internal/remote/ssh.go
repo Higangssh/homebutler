@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/util"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -66,7 +67,7 @@ func RunSplit(server *config.ServerConfig, args ...string) (stdout, stderr []byt
 		return nil, nil, classified(ClassRemote, "[%s] %w", server.Name, err)
 	}
 	// Quote all arguments to prevent shell injection
-	cmd := fmt.Sprintf("export PATH=$HOME/.local/bin:$HOME/bin:$HOME/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:/snap/bin:$PATH; %s %s", binPath, util.ShellQuoteArgs(args))
+	cmd := fmt.Sprintf("export PATH=$HOME/.local/bin:$HOME/bin:$HOME/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:/snap/bin:$PATH; %s%s %s", originExport(server), binPath, util.ShellQuoteArgs(args))
 	var outBuf, errBuf bytes.Buffer
 	session.Stdout = &outBuf
 	session.Stderr = &errBuf
@@ -91,6 +92,17 @@ func RunSplit(server *config.ServerConfig, args ...string) (stdout, stderr []byt
 	}
 
 	return outBuf.Bytes(), errBuf.Bytes(), nil
+}
+
+// originExport hands who asked for this command to the homebutler that runs
+// it, for its action ledger. It goes in the environment because a release
+// from before the ledger refuses a flag it does not know and ignores a
+// variable. Only a recorded action carries one, so a read is sent as it was.
+func originExport(server *config.ServerConfig) string {
+	if server.Origin() == "" {
+		return ""
+	}
+	return "export " + ledger.OriginEnv + "=" + quoteLiteral(server.Origin()) + "; "
 }
 
 // ExitError is a remote homebutler that ran and exited non-zero. Its message

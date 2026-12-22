@@ -286,6 +286,16 @@ type TestResult struct {
 	Error   string  `json:"error,omitempty"`
 }
 
+// AllSent says whether a test reached every channel.
+func AllSent(results []TestResult) bool {
+	for _, r := range results {
+		if !r.Sent {
+			return false
+		}
+	}
+	return true
+}
+
 // Test sends event through every enabled channel and reports each one.
 //
 // A channel that is configured and fails is a result, not an error: the point

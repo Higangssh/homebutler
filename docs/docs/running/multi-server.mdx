@@ -162,7 +162,7 @@ homebutler status --server edge
 error: server "nope" not found in config. Available servers: [homelab edge]
 ```
 
-`--server` and `--all` reach another machine from `status`, `alerts`, `ports`, `processes`, `report`, `doctor`, `wake`, `network scan`, the `docker` commands, `backup`, `backup list`, `backup drill`, `restore` and `deploy`. `upgrade` takes `--all`. Every other command runs on this machine only and refuses both flags:
+`--server` and `--all` reach another machine from `status`, `alerts`, `ports`, `processes`, `report`, `actions`, `doctor`, `wake`, `network scan`, the `docker` commands, `backup`, `backup list`, `backup drill`, `restore` and `deploy`. `upgrade` takes `--all`. Every other command runs on this machine only and refuses both flags:
 
 ```text
 error: install runs on this machine only; --server is not supported
@@ -170,7 +170,7 @@ error: install runs on this machine only; --server is not supported
 
 ## Run a command on every server
 
-Add `--all` to run a command on every server in parallel. It works with `status`, `alerts`, `doctor`, `report`, `processes`, `ports`, `docker list`, `docker stats`, `backup list` and `network scan`. Other commands stop before any server is asked:
+Add `--all` to run a command on every server in parallel. It works with `status`, `alerts`, `doctor`, `report`, `actions`, `processes`, `ports`, `docker list`, `docker stats`, `backup list` and `network scan`. Other commands stop before any server is asked:
 
 ```text
 error: docker restart does not run with --all; use --server <name> for one server. --all runs: alerts, backup list, docker list, docker stats, doctor, network scan, ports, …

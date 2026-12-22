@@ -18,6 +18,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/doctor"
 	"github.com/Higangssh/homebutler/internal/inventory"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/network"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/remote"
@@ -148,6 +149,13 @@ var fanOuts = map[string]fanOut{
 			return backup.List(c.ResolveBackupDir())
 		},
 		summary: summarizeBackupList,
+	},
+	"actions": {
+		local: func(_ *config.Config, cmd *cobra.Command) (any, error) {
+			limit, _ := cmd.Flags().GetInt("limit")
+			return ledger.Read(limit)
+		},
+		summary: summarizeActions,
 	},
 	"network scan": {
 		describesHost: true,

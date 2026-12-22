@@ -34,6 +34,10 @@ type Change struct {
 	// and a listener, and a line reading "11 containers" over a list of
 	// ports is worse than not collapsing at all.
 	noun string
+
+	// origin is the action of homebutler's own that made this change, when
+	// one is known to have. See addOrigins.
+	origin *Origin
 }
 
 // line is the change as --json carries it: the parts a caller branches on,
@@ -272,6 +276,10 @@ func changeBlock(changes []Change, indent string) string {
 		if c.Detail != "" {
 			b.WriteString("  ")
 			b.WriteString(style.Label.Render(c.Detail))
+		}
+		if c.origin != nil {
+			b.WriteString("  ")
+			b.WriteString(style.Dim.Render("(" + c.origin.String() + ")"))
 		}
 		b.WriteString("\n")
 	}

@@ -20,7 +20,7 @@ var (
 		"docker list", "docker restart", "docker stop", "docker logs",
 		"docker stats", "docker top", "docker inspect",
 		"backup", "backup list", "backup drill", "restore",
-		"deploy",
+		"actions", "deploy",
 	}
 	takesAll = append(slices.Clone(takesServer), "upgrade")
 )

@@ -102,7 +102,9 @@ func newInstallUninstallCmd() *cobra.Command {
 			appName := args[0]
 			fmt.Fprintf(os.Stderr, "🛑 Stopping %s...\n", appName)
 			appDir := install.GetInstalledPath(appName)
+			done := beginAction("install_uninstall", map[string]any{"app": appName})
 			carried, err := install.Uninstall(appName)
+			done(err == nil)
 			for _, line := range carried.Lines(appName, "") {
 				fmt.Fprintln(os.Stderr, line)
 			}
@@ -129,7 +131,9 @@ func newInstallPurgeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			appName := args[0]
 			fmt.Fprintf(os.Stderr, "⚠️  Purging %s (containers + data)...\n", appName)
+			done := beginAction("install_purge", map[string]any{"app": appName})
 			result, err := install.Purge(appName)
+			done(err == nil)
 			if err != nil {
 				return err
 			}
@@ -198,7 +202,12 @@ func runInstallApp(appName string, cmd *cobra.Command) error {
 	fmt.Fprintln(os.Stderr)
 
 	// Install
+	done := func(bool) {}
+	if !opts.DryRun {
+		done = beginAction("install_app", map[string]any{"app": app.Name, "port": port})
+	}
 	carried, err := install.Install(app, opts)
+	done(err == nil)
 	for _, line := range carried.Lines(app.Name, carried.InstallWarning(app.Name)) {
 		fmt.Fprintln(os.Stderr, line)
 	}

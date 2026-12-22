@@ -59,7 +59,9 @@ func newDockerRestartCmd() *cobra.Command {
 			if handled, err := maybeRouteRemote(cmd); handled {
 				return err
 			}
+			done := beginAction("docker_restart", map[string]any{"name": args[0]})
 			result, err := docker.Restart(args[0])
+			done(err == nil)
 			if err != nil {
 				return err
 			}
@@ -80,7 +82,9 @@ func newDockerStopCmd() *cobra.Command {
 			if handled, err := maybeRouteRemote(cmd); handled {
 				return err
 			}
+			done := beginAction("docker_stop", map[string]any{"name": args[0]})
 			result, err := docker.Stop(args[0])
+			done(err == nil)
 			if err != nil {
 				return err
 			}
