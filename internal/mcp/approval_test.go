@@ -738,6 +738,9 @@ func TestAnOutcomeIsKeptForAWhile(t *testing.T) {
 			time.Sleep(keepFor - time.Second)
 			c.call(2, "docker_restart", web)
 			c.answered(2).want(t, status, "Not run")
+			if n := len(c.answered(2).Result.Content); n != 1 {
+				t.Errorf("%d texts for a call that did not run", n)
+			}
 			unheard(3)
 			if n := len(o.questions()); n != 2 {
 				t.Fatalf("%d questions, want 2: the outcome was given twice", n)
@@ -749,6 +752,53 @@ func TestAnOutcomeIsKeptForAWhile(t *testing.T) {
 				t.Errorf("an old outcome was given, after %d questions", len(o.questions()))
 			}
 			p.want(t, "")
+		})
+	}
+}
+
+// A result nobody heard may be ten minutes old when it is given. The agent has
+// to know that nothing ran for the call it has just made.
+func TestAKeptResultSaysHowOldItIs(t *testing.T) {
+	for name, text := range map[string]string{
+		"web":    `{"action":"restart","container":"web","status":"restarted"}`,
+		"broken": "no such container",
+	} {
+		session(t, func(t *testing.T, c *client, o *owner, p *pi) {
+			args := fmt.Sprintf(`{"name":%q,"server":"pi"}`, name)
+			p.slow["docker"] = make(chan struct{})
+			c.call(1, "docker_restart", args)
+			q := o.only(t)
+			c.cancel(1)
+			q.approve()
+			synctest.Wait()
+			time.Sleep(3 * time.Minute)
+			close(p.slow["docker"])
+			synctest.Wait()
+
+			time.Sleep(keepFor - time.Second)
+			c.call(2, "docker_restart", args)
+			kept := c.answered(2)
+			if kept.status() != ApprovalApproved || kept.text() != text {
+				t.Errorf("not the result as it was: %s: %s", kept.status(), kept.text())
+			}
+			if n := len(kept.Result.Content); n != 2 {
+				t.Fatalf("%d texts, want the result and its age", n)
+			}
+			for _, want := range []string{"That result is 9m59s old", "docker_restart ran once", "did not run it again", "the owner is asked again"} {
+				if note := kept.Result.Content[1].Text; !strings.Contains(note, want) {
+					t.Errorf("%q is not in %q", want, note)
+				}
+			}
+			o.only(t)
+
+			// One that is heard as it ends is not old.
+			c.call(3, "docker_restart", args)
+			synctest.Wait()
+			o.questions()[1].approve()
+			if n := len(c.answered(3).Result.Content); n != 1 {
+				t.Errorf("%d texts for a result that is new", n)
+			}
+			p.want(t, "docker restart "+name+"; docker restart "+name)
 		})
 	}
 }
@@ -866,6 +916,27 @@ func TestTheClientLeaves(t *testing.T) {
 			_ = c.in.Close()
 		})
 	})
+	t.Run("without closing stdin, and a call after that", func(t *testing.T) {
+		inBubble(t, func(t *testing.T) {
+			p := &pi{slow: map[string]chan struct{}{"docker": make(chan struct{})}}
+			c := connect(t, p.server(t), &owner{}, capability.RiskDestructive) // a restart is not asked about
+			c.call(1, "docker_restart", web)
+			p.want(t, "docker restart web")
+			c.mu.Lock()
+			c.broken = true
+			c.mu.Unlock()
+			c.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+			synctest.Wait()
+			c.call(3, "docker_restart", `{"name":"db","server":"pi"}`)
+			synctest.Wait()
+			close(p.slow["docker"])
+			if err := c.wait(); err == nil {
+				t.Error("no error")
+			}
+			_ = c.in.Close()
+			p.want(t, "docker restart web")
+		})
+	})
 	t.Run("in the middle of a line that is too long", func(t *testing.T) {
 		inBubble(t, func(t *testing.T) {
 			p, o := &pi{}, &owner{}
@@ -880,6 +951,18 @@ func TestTheClientLeaves(t *testing.T) {
 			p.want(t, "")
 		})
 	})
+}
+
+// slowReader is a client that leaves the first answer in the pipe for a while.
+type slowReader struct {
+	once          sync.Once
+	reached, read chan struct{}
+}
+
+func (r *slowReader) Write(p []byte) (int, error) {
+	r.once.Do(func() { close(r.reached) })
+	<-r.read
+	return len(p), nil
 }
 
 // Some clients end a server with a signal and not by closing stdin. In a
@@ -955,6 +1038,35 @@ func TestASignalWithdrawsTheQuestionAndLetsARunEnd(t *testing.T) {
 	if _, finished := tap.said(); finished != "restarted <nil>" {
 		t.Errorf("the owner was told %q", finished)
 	}
+
+	// The run ends while the loop is held up by a client that reads slowly, and
+	// after a signal. Which of the two the loop is told first is chance, and the
+	// next call must not start either way.
+	delivered := make(chan os.Signal, 1)
+	signal.Notify(delivered, syscall.SIGINT)
+	for range 20 {
+		p := &pi{slow: map[string]chan struct{}{"docker": make(chan struct{})}}
+		c := connect(t, p.server(t), &owner{}, capability.RiskDestructive) // a restart is not asked about
+		c.call(1, "docker_restart", web)
+		eventually("running", func() bool { return p.commands() != "" })
+		c.call(2, "docker_restart", `{"name":"db","server":"pi"}`)
+		stdout := &slowReader{reached: make(chan struct{}), read: make(chan struct{})}
+		c.mu.Lock()
+		c.gone = stdout
+		c.mu.Unlock()
+		c.send(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+		<-stdout.reached
+		send(syscall.SIGINT)
+		<-delivered
+		close(p.slow["docker"])
+		time.Sleep(20 * time.Millisecond) // until the run waits to say that it ended
+		close(stdout.read)
+		if err := c.wait(); !errors.Is(err, backup.ErrInterrupted) {
+			t.Errorf("%v", err)
+		}
+		p.wantNow(t, "docker restart web")
+	}
+	signal.Stop(delivered)
 
 	// nohup is a process that was started ignoring one.
 	signal.Ignore(syscall.SIGHUP)

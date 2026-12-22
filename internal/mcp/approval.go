@@ -372,7 +372,7 @@ func (l *approvalLoop) call(id json.RawMessage, call Call) {
 	}
 	q := l.questions[i]
 	if q.outcome != nil {
-		l.s.writeResult(id, *q.outcome)
+		l.s.writeResult(id, q.kept())
 		l.drop(q)
 		return
 	}
@@ -597,6 +597,20 @@ func (s *Server) unfinished(q *question) toolsCallResult {
 	return s.approvalError(ApprovalWaiting, q.until, fmt.Sprintf(
 		"Not run yet: %s is waiting for the owner to answer on their phone, until %s. Call %s again now with exactly the same arguments to wait for the answer, and keep doing that until it changes, up to %d more times. That does not ask twice. If you stop and this session ends, the question is withdrawn.",
 		tool, clockTime(q.until), tool, more))
+}
+
+// kept is the outcome for a call made after it. A result does not say that it is
+// from before, and a model would report a restart of minutes ago as a new one.
+// It is told the age and not the time, because it cannot tell how long ago that
+// is. The result comes first and as it was, for a program that reads it.
+func (q *question) kept() toolsCallResult {
+	r := *q.outcome
+	if r.Meta.Approval.Status == ApprovalApproved {
+		r.Content = append(slices.Clone(r.Content), contentItem{Type: "text", Text: fmt.Sprintf(
+			"That result is %s old: %s ran once then, for an earlier identical call that the owner approved. This call did not run it again. Tell the person how long ago it ran. If they want it done again after that, call it again, and the owner is asked again.",
+			time.Now().Round(0).Sub(q.ended.Round(0)).Round(time.Second), q.call.Tool)})
+	}
+	return r
 }
 
 // notRun is the answer for a call that err keeps from running.
