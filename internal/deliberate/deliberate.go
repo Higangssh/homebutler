@@ -230,8 +230,9 @@ func records(container string) []string {
 // Started reports whether a run that started at the given time is the one
 // a restart homebutler performed started, in place of the run that started
 // at prevRun: the run seen last has to be the one the restart was recorded
-// ending. An install that replaced the app's container is such a restart. A crash before the restart started another run first, and a
-// restart of a container that was down ended none, so neither is excused.
+// ending. An install that replaced the app's container is such a restart. A
+// crash before the restart started another run first, and a restart of a
+// container that was down ended none, so neither is excused.
 func Started(container string, prevRun, at time.Time) (string, bool) {
 	for _, p := range records(container) {
 		if r, ok := read(p); ok && (r.Action == "restart" || r.Action == "install") && !r.Run.IsZero() && sameRun(r.Run, prevRun) && r.covers(at) {

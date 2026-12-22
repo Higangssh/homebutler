@@ -936,9 +936,10 @@ func ContainerIDs(appName string) []string {
 }
 
 // endContainers runs a docker compose command that ends the containers with
-// these IDs, the ones ContainerIDs found, and tells the watcher first, so that their deaths are not
-// recorded as crashes. A restart or a stop does the same in the docker
-// package. A command that fails excuses nothing once it has returned.
+// these IDs, the ones ContainerIDs found, and tells the watcher first, so
+// that their deaths are not recorded as crashes. A restart or a stop does the
+// same in the docker package. A command that fails excuses nothing once it
+// has returned.
 func endContainers(action string, ids []string, args ...string) error {
 	// Best effort, as the record is: a container that cannot be read is
 	// reported as any that dies.

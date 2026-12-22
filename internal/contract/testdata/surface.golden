@@ -357,7 +357,15 @@ alerts.HistoryEntry.metric:string
 alerts.HistoryEntry.rule:string
 alerts.HistoryEntry.timestamp:Time
 backup.BackupResult.archive:string
+backup.BackupResult.left_out?.project?:string
+backup.BackupResult.left_out?.reason:string
+backup.BackupResult.left_out?.service?:string
+backup.BackupResult.left_out?.target:string
+backup.BackupResult.left_out?.type:string
+backup.BackupResult.left_out?:[]LeftOut
+backup.BackupResult.leftover_folders?:[]string
 backup.BackupResult.pruned?.freed_bytes?:int64
+backup.BackupResult.pruned?.incomplete?:[]string
 backup.BackupResult.pruned?.kept:int
 backup.BackupResult.pruned?.kept_bytes:int64
 backup.BackupResult.pruned?.removed?:[]string
@@ -382,6 +390,7 @@ backup.DrillResult.passed:bool
 backup.DrillResult.size:string
 backup.DrillResult.total_seconds:int
 backup.ListEntry.created_at:string
+backup.ListEntry.incomplete?:bool
 backup.ListEntry.name:string
 backup.ListEntry.path:string
 backup.ListEntry.size:string

@@ -1,7 +1,11 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/spf13/cobra"
@@ -15,7 +19,7 @@ func newBackupCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "backup",
 		Short: "Backup all Docker service volumes",
-		Long: `Backup Docker service volumes to a tar archive.
+		Long: `Backup Docker service volumes to a tar archive, stopped services included.
 
 Use --service to backup a specific service only.
 Use --to to specify a custom backup destination.`,
@@ -32,8 +36,11 @@ Use --to to specify a custom backup destination.`,
 				backupDir = cfg.ResolveBackupDir()
 			}
 
+			ctx, stop := untilInterrupted()
+			defer stop()
+
 			done := beginAction("backup_create", map[string]any{"service": service, "to": backupTo})
-			result, err := backup.Run(backupDir, service, cfg.ResolveBackupRetention(), exclude)
+			result, err := backup.RunContext(ctx, backupDir, service, cfg.ResolveBackupRetention(), exclude)
 			done(err == nil)
 			if err != nil {
 				return err
@@ -50,6 +57,35 @@ Use --to to specify a custom backup destination.`,
 	cmd.AddCommand(newDrillCmd())
 
 	return cmd
+}
+
+// untilInterrupted is a context that Ctrl-C, a stopped cron job or service, or
+// a terminal that goes away ends, so that they end the backup rather than the
+// process and it can take its unfinished files with it. A second Ctrl-C ends
+// the process as usual.
+func untilInterrupted() (context.Context, context.CancelFunc) {
+	signals := []os.Signal{syscall.SIGTERM}
+	// Asking for a signal undoes its being ignored, which is how nohup keeps a
+	// backup going after logout, and how a shell script keeps Ctrl-C from what
+	// it runs in the background.
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signals = append(signals, s)
+		}
+	}
+	// A closing terminal says so more than once, the shell first and then the
+	// system. The second must not end the process while it is clearing up, so
+	// something still listens for it after the context has stopped to.
+	again := make(chan os.Signal, 1)
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(again, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	context.AfterFunc(ctx, stop)
+	return ctx, func() {
+		stop()
+		signal.Stop(again)
+	}
 }
 
 func newBackupListCmd() *cobra.Command {

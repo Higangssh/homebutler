@@ -294,12 +294,15 @@ func TestExtractTarGz_ReplacesAnExistingSymlinkRatherThanFollowingIt(t *testing.
 func TestMountArchivePath_IsSanitizedAndShared(t *testing.T) {
 	volDir := "/backup/volumes"
 	for _, name := range []string{"../../etc/passwd", "data", "/abs/path"} {
-		got := mountArchivePath(name, volDir)
-		if filepath.Dir(got) != volDir {
-			t.Errorf("mountArchivePath(%q) = %q, escaped %q", name, got, volDir)
-		}
-		if !strings.HasSuffix(got, ".tar.gz") {
-			t.Errorf("mountArchivePath(%q) = %q, want a .tar.gz path", name, got)
+		// The payload comes from the manifest as the name does.
+		for _, m := range []Mount{{Name: name}, {Name: "data", Payload: name}, {Name: "data", Payload: name + ".tar.gz"}} {
+			got := mountArchivePath(m, volDir)
+			if filepath.Dir(got) != volDir {
+				t.Errorf("mountArchivePath(%+v) = %q, escaped %q", m, got, volDir)
+			}
+			if !strings.HasSuffix(got, ".tar.gz") {
+				t.Errorf("mountArchivePath(%+v) = %q, want a .tar.gz path", m, got)
+			}
 		}
 	}
 }

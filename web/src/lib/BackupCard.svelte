@@ -207,7 +207,9 @@
     settings?.path || (archives?.[0]?.path ? archives[0].path.replace(/\/[^/]*$/, '') : '')
   );
 
-  const latest = $derived(archives?.[0] ?? null);
+  // The newest one that can be restored. An archive that was cut short is
+  // still listed, and its age says nothing about how old the last backup is.
+  const latest = $derived(archives?.find((a) => !a.incomplete) ?? archives?.[0] ?? null);
 
   // What the newest archive holds is only known when this page made it: the
   // list carries names, sizes and dates, and reading a manifest means opening
@@ -320,7 +322,7 @@
     {/if}
 
     {#if created}
-      <div class="notice done" role="status">
+      <div class="notice done" class:warn={created.left_out?.length} role="status">
         <span class="mark ok"><Icon name="check" size={16} /></span>
         <p>
           Created <strong class="file">{archiveName(created.archive)}</strong>:
@@ -332,6 +334,13 @@
             Left out: {created.skipped.join(', ')}.
           {/if}
         </p>
+        {#if created.left_out?.length}
+          <ul class="refused">
+            {#each created.left_out as l}
+              <li>Not in the archive: {l.service ?? l.project} {l.type} {l.target} — {l.reason}</li>
+            {/each}
+          </ul>
+        {/if}
       </div>
     {/if}
 
@@ -457,7 +466,7 @@
       <div class="empty-state">
         <p class="empty-title">No archives yet</p>
         <p class="empty-body">
-          A backup reads the volumes and bind mounts of every running Docker compose project into one
+          A backup reads the volumes and bind mounts of every Docker compose project into one
           <code>.tar.gz</code>, with a manifest naming each service and what it mounted, so a restore can
           put the data back where it came from.
         </p>
@@ -485,6 +494,7 @@
                 <span class="when">
                   {stamp(archive.created_at)}
                   {#if created?.archive === archive.path}<span class="pill info">New</span>{/if}
+                  {#if archive.incomplete}<span class="pill bad" title="Cut short. It cannot be restored.">Incomplete</span>{/if}
                 </span>
                 <span class="fname" title={archive.name}>
                   <span class="fhead">{headOf(archive.name)}</span><span class="ftail">{tailOf(archive.name)}</span>

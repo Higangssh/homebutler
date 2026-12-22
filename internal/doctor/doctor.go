@@ -449,7 +449,29 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		return
 	}
 
-	latest, ok := latestBackup(entries)
+	// An archive that was cut short is not a backup, and the newest file in
+	// the folder is the likeliest to be one: counted, it would hide that the
+	// last backup that can be restored is weeks old.
+	var cut []string
+	whole := entries[:0:0]
+	for _, e := range entries {
+		if e.Incomplete {
+			cut = append(cut, e.Name)
+			continue
+		}
+		whole = append(whole, e)
+	}
+	if len(cut) > 0 {
+		r.add(SeverityWarn, "backup", "Some backups were cut short",
+			fmt.Sprintf("%d archive(s) in %s are incomplete and cannot be restored: %s.", len(cut), backupDir, strings.Join(cut, ", ")),
+			"Delete them. A backup that is interrupted no longer leaves one.", "homebutler backup list")
+	}
+	if len(whole) == 0 {
+		r.add(SeverityWarn, "backup", "No backup can be restored", fmt.Sprintf("Every archive in %s was cut short.", backupDir), "Run a fresh backup, then drill it.", "homebutler backup")
+		return
+	}
+
+	latest, ok := latestBackup(whole)
 	if !ok {
 		r.add(SeverityWarn, "backup", "Could not read backup timestamps", "Backups exist, but none had a valid created_at timestamp.", "Run backup list to inspect the files, then create a fresh backup if needed.", "homebutler backup list")
 		return
@@ -459,7 +481,7 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		r.add(SeverityWarn, "backup", "Latest backup is older than expected", fmt.Sprintf("Latest backup is %s old; expected within %s.", roundDuration(age), roundDuration(opts.BackupMaxAge)), "Run a fresh backup. If this app matters, follow up with a backup drill.", "homebutler backup")
 	}
 
-	checkDrills(r, backupDir, latest, newestArchiveApps(entries, opts), opts)
+	checkDrills(r, backupDir, latest, newestArchiveApps(whole, opts), opts)
 	checkBackupSize(r, cfg, backupDir, len(entries), opts)
 }
 

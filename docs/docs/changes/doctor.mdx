@@ -193,6 +193,8 @@ Docker before 29.2, or a client pinned below API 1.53, doesn't say whether an im
 | Finding | Fires when |
 | --- | --- |
 | `No backups found` | The directory has no `.tar.gz` file. |
+| `Some backups were cut short` | An archive is incomplete and can't be restored. It is left out of the checks below. |
+| `No backup can be restored` | Every archive in the directory was cut short. |
 | `Latest backup is older than expected` | The newest archive is older than `--backup-max-age`. |
 | `No backup has ever been drilled` | Archives exist and no [drill](/backups/drill) record does. |
 | `The newest backup has never been drilled` | The last drill predates the newest archive. |
