@@ -151,7 +151,7 @@ When the chat runs inside `watch start`, an incident that `watch.notify` sends i
 
 ```text
 🔴 nextcloud crashed
-docker · Sun 6 Dec 03:10 KST
+docker · Sun 6 Dec 03:10 UTC
 
 Why: killed for running out of memory (oom, high confidence)
 Exit code: 137, killed for running out of memory
@@ -163,10 +163,10 @@ To it:
 Elsewhere:
 • new: redis-cache — now running
 
-These are the changes between the report at 2026-12-06T00:00:00Z and the next one at 2026-12-06T06:00:00Z, around the incident at 2026-12-06T03:09:41+09:00 (curr_started_at). Any of them may have happened after the incident rather than before it.
+These are the changes between the report at 2026-12-06T00:00:00Z and the next one at 2026-12-06T06:00:00Z, around the incident at 2026-12-06T03:09:41Z (curr_started_at). Any of them may have happened after the incident rather than before it.
 ```
 
-The title is bold on the phone, and the date and the note are in italics. A recovery is marked 🟢 and a flapping target 🔁. When nothing was compared, the note says why, once.
+The title is bold on the phone, and the date and the note are in italics. The time under the title is in the server's time zone, which is UTC here, and the others are always in UTC. A recovery is marked 🟢 and a flapping target 🔁. When nothing was compared, the note says why, once.
 
 [Restart] [Logs] [Dismiss]
 

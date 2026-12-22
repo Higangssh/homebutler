@@ -708,6 +708,9 @@ func (r *restorer) finish() (*RestoreResult, error) {
 		if len(c.leftOut) > 0 {
 			r.warn("the archive also holds %s in %s, which an earlier restore had put there. It is not the app's data and was not restored; it is still in the archive", strings.Join(c.leftOut, ", "), t.name())
 		}
+		if b, ok := t.(*bindTarget); ok && len(b.noPipes) > 0 {
+			r.warn("%s: the filesystem it is on cannot hold a named pipe, so this was left out: %s. There is no data in one, and an app that needs it has to make it", b.path, strings.Join(b.noPipes, ", "))
+		}
 		if b, ok := t.(*bindTarget); ok && b.inPlace && b.keptPath != "" {
 			r.warn("%s could not be renamed, so the data that was replaced is in a hidden folder inside it. The app can see it until you delete it", b.path)
 		}

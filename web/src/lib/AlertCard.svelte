@@ -67,7 +67,7 @@
 <div class="card">
   <div class="card-header">
     <h2>Alerts</h2>
-    {#if alerts}<span class="sub">against the thresholds in Config</span>{/if}
+    {#if alerts}<span class="sub">against the thresholds in Settings</span>{/if}
   </div>
 
   {#if error}

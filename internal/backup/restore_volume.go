@@ -168,6 +168,11 @@ func checkPayload(ctx context.Context, file string, leaveOut func(top string) bo
 			// the tar. A backup never holds one name twice.
 			return false, fmt.Errorf("refusing member %q: the archive already holds a symlink of that name", hdr.Name)
 		}
+		if isSparse(hdr) {
+			// The tar of the helper container writes the list of holes into the
+			// file as if it were data, and says nothing.
+			return false, fmt.Errorf("refusing member %q: it is stored as a sparse file, which cannot be unpacked into a volume; pack this data again without the holes, as GNU tar does unless it is given --sparse", hdr.Name)
+		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
 			hasRoot = hasRoot || name == "."
@@ -183,6 +188,17 @@ func checkPayload(ctx context.Context, file string, leaveOut func(top string) bo
 		return false, fmt.Errorf("read the archived data: %w", err)
 	}
 	return hasRoot, nil
+}
+
+// isSparse reports whether a file is stored without its holes, in any of the
+// forms GNU tar and that of macOS have for it.
+func isSparse(hdr *tar.Header) bool {
+	for key := range hdr.PAXRecords {
+		if strings.HasPrefix(key, "GNU.sparse.") {
+			return true
+		}
+	}
+	return hdr.Typeflag == tar.TypeGNUSparse
 }
 
 // stageScript unpacks stdin into $1/new in the volume, without the names after

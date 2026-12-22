@@ -85,6 +85,9 @@ type mountCopy struct {
 	// cannot, and unread is why nothing can.
 	through *through
 	unread  error
+	// devices are those in the copy, when it was looked at before it was
+	// compressed. That is much faster than afterwards.
+	devices *devices
 }
 
 // payloadPath is where a mount is copied to. A name that does not end in .gz is

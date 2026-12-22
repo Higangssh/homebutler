@@ -171,13 +171,13 @@ func TestOldRecordsArePruned(t *testing.T) {
 	if err := os.WriteFile(old, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	past := time.Now().Add(-2 * time.Hour)
+	past := time.Now().Add(-keep - time.Hour)
 	if err := os.Chtimes(old, past, past); err != nil {
 		t.Fatal(err)
 	}
 	Begin("restart", "web", oldRun)(true)
 	if _, err := os.Stat(old); err == nil {
-		t.Error("a record two hours old was kept")
+		t.Error("a record more than eight days old was kept")
 	}
 }
 

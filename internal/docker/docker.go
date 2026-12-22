@@ -301,38 +301,41 @@ func ActionStatuses() []ActionStatus {
 	return []ActionStatus{ActionOK}
 }
 
-// runningSince is when a container's running run started, for the record
-// of an action on it: the run the action is meant to end. Zero when its
-// status is anything but running — stopped, paused, or restarting in a
-// policy's backoff, which .State.Running still calls running — or when it
-// cannot be read, so no death is excused by guess.
-func runningSince(name string) time.Time {
-	out, err := util.DockerCmd("inspect", "-f", "{{.State.Status}}|{{.State.StartedAt}}", name)
-	if err != nil {
-		return time.Time{}
+// announce tells the watcher that homebutler is about to act on a container, so
+// that it does not report what the action does as a crash. done records how it
+// ended.
+func announce(action, name string) (done func(ok bool)) {
+	out, _ := util.DockerCmd("inspect", "-f", "{{.State.Status}}|{{.State.StartedAt}}", name)
+	running, last := runsFrom(out)
+	if running.IsZero() {
+		return deliberate.BeginDown(action, name, last)
 	}
-	return runningFrom(out)
+	return deliberate.Begin(action, name, running)
 }
 
-// runningFrom reads "status|startedAt" as runningSince wants it.
-func runningFrom(out string) time.Time {
+// runsFrom reads "status|startedAt". running is when a container's running run
+// started, the run an action on it is meant to end. Zero when its status is
+// anything but running — stopped, paused, or restarting in a policy's backoff,
+// which .State.Running still calls running — or when it cannot be read, so no
+// death is excused by guess. last is when its last run started, whatever it is
+// doing now.
+func runsFrom(out string) (running, last time.Time) {
 	status, started, _ := strings.Cut(strings.TrimSpace(out), "|")
-	if status != "running" {
-		return time.Time{}
-	}
-	t, err := time.Parse(time.RFC3339Nano, started)
+	last, err := time.Parse(time.RFC3339Nano, started)
 	if err != nil {
-		return time.Time{}
+		return time.Time{}, time.Time{}
 	}
-	return t
+	if status == "running" {
+		running = last
+	}
+	return running, last
 }
 
 func Restart(name string) (*ActionResult, error) {
 	if err := CheckName(name); err != nil {
 		return nil, err
 	}
-	// Recorded so the watcher does not report this restart as a crash.
-	done := deliberate.Begin("restart", name, runningSince(name))
+	done := announce("restart", name)
 	out, err := util.DockerCmd("restart", name)
 	done(err == nil)
 	if err != nil {
@@ -345,7 +348,7 @@ func Stop(name string) (*ActionResult, error) {
 	if err := CheckName(name); err != nil {
 		return nil, err
 	}
-	done := deliberate.Begin("stop", name, runningSince(name))
+	done := announce("stop", name)
 	out, err := util.DockerCmd("stop", name)
 	done(err == nil)
 	if err != nil {
