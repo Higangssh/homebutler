@@ -167,12 +167,12 @@ func runDrill(j *job, appName string, opts DrillOptions) (result *DrillResult, e
 	result.Integrity = true
 
 	// Extract and read manifest
-	tmpDir, err := os.MkdirTemp("", "homebutler-drill-*")
+	tmpDir, remove, err := j.temp("archive")
 	if err != nil {
 		result.Error = fmt.Sprintf("failed to create temp dir: %v", err)
 		return result, nil
 	}
-	defer os.RemoveAll(tmpDir)
+	defer remove()
 
 	manifest, extractedDir, err := extractAndReadManifest(archivePath, tmpDir)
 	if err != nil {
@@ -267,11 +267,11 @@ func RunDrillAll(opts DrillOptions) (*DrillReport, error) {
 		return nil, err
 	}
 
-	tmpDir, err := os.MkdirTemp("", "homebutler-drill-manifest-*")
+	tmpDir, remove, err := j.temp("manifest")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp dir: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer remove()
 
 	manifest, _, err := extractAndReadManifest(archivePath, tmpDir)
 	if err != nil {
@@ -450,6 +450,8 @@ type drillIsolation struct {
 	container string
 	hostPort  string
 	mountDir  string
+	// removeMountDir removes mountDir.
+	removeMountDir func() error
 }
 
 func createIsolation(j *job, appName string) (*drillIsolation, error) {
@@ -467,7 +469,7 @@ func createIsolation(j *job, appName string) (*drillIsolation, error) {
 		return nil, fmt.Errorf("failed to find free port: %w", err)
 	}
 
-	mountDir, err := os.MkdirTemp("", "homebutler-drill-mounts-*")
+	mountDir, remove, err := j.temp("mounts")
 	if err != nil {
 		dockerCmd("network", "rm", networkName)
 		return nil, fmt.Errorf("failed to create mount dir: %w", err)
@@ -479,6 +481,8 @@ func createIsolation(j *job, appName string) (*drillIsolation, error) {
 		container: containerName,
 		hostPort:  fmt.Sprintf("%d", port),
 		mountDir:  mountDir,
+
+		removeMountDir: remove,
 	}, nil
 }
 
@@ -488,8 +492,8 @@ func (iso *drillIsolation) cleanup() (left []string) {
 		left = append(left, fmt.Sprintf("the drill's container %s could not be removed: %v", iso.container, err))
 	}
 	dockerCmd("network", "rm", iso.network)
-	if iso.mountDir != "" {
-		removeDrillData(iso.mountDir)
+	if err := iso.removeMountDir(); err != nil {
+		left = append(left, err.Error())
 	}
 	return left
 }

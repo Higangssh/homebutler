@@ -11,23 +11,26 @@ import (
 )
 
 // startDrills begins one drill or several, and removes what one on the same
-// folder left in Docker when it was killed. The caller holds the folder's lock
+// folder left in Docker when it was killed, and any left in the temporary folder. The caller holds the folder's lock
 // and calls end.
 func startDrills(folder string) *job {
 	j := startJob("drill", folder)
 	if err := j.removeLeftoverDrills(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not remove what an interrupted drill left: %v\n", err)
 	}
+	if err := removeLeftoverTemps(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not remove what an earlier drill left: %v\n", err)
+	}
 	// Fetched once for all apps, and only when one of them has a database.
-	var tools string
+	var remove func() error
 	j.sqlite = sync.OnceValues(func() (dir string, err error) {
-		tools, err = j.fetchSQLite()
-		return tools, err
+		dir, remove, err = j.fetchSQLite()
+		return dir, err
 	})
 	end := j.end
 	j.end = func() {
-		if tools != "" {
-			_ = os.RemoveAll(tools)
+		if remove != nil {
+			_ = remove()
 		}
 		end()
 	}

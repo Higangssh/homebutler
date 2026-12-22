@@ -90,6 +90,8 @@ error: no health check defined for "notes"
 
 The running copy of the app isn't touched. An interrupted drill exits with status 1 and leaves no record. A drill that was killed with `kill -9` leaves its container and network behind, and the next drill on the same backup folder removes them.
 
+A drill also clears the temporary folder of copies that earlier drills left there, in folders named `homebutler-drill-*`. A drill that was killed leaves one, and 1.15.0 and earlier left one after each drill of an app that gives its data to a user of its own, when homebutler ran without root. A folder is removed only when it belongs to the user running the drill, no running drill holds it, and no container mounts it. One from 1.15.0 or earlier must also be older than a day. Only the current temporary folder is searched, so copies made with another `TMPDIR` go when a drill runs with that one.
+
 ### Which image runs
 
 The archive records the image each service ran on, as `image_digest` and `image_id` in its manifest. The drill uses exactly that image, and pulls it by its digest when it isn't on the machine any more. The `Image` line and the `image` field of the JSON output say which one ran.

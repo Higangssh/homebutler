@@ -28,9 +28,9 @@ const maxDatabases = 200
 
 // fetchSQLite puts the sqlite3 program of Alpine in a folder of its own. The
 // container that can reach the network for it sees none of the data.
-func (j *job) fetchSQLite() (dir string, err error) {
-	if dir, err = os.MkdirTemp("", "homebutler-drill-sqlite-*"); err != nil {
-		return "", err
+func (j *job) fetchSQLite() (dir string, remove func() error, err error) {
+	if dir, remove, err = j.temp("sqlite"); err != nil {
+		return "", nil, err
 	}
 	_, err = j.helper(helperRun{
 		mounts:  []string{dir + ":/tools"},
@@ -39,7 +39,7 @@ func (j *job) fetchSQLite() (dir string, err error) {
 ldd /usr/bin/sqlite3 | sed -n 's/.*=> \(\/[^ ]*\).*/\1/p' | while read -r lib; do cp -L "$lib" /tools/ || exit 1; done &&
 chmod -R a+rX /tools) & wait $!`,
 	})
-	return dir, err
+	return dir, remove, err
 }
 
 // checkDatabases has SQLite check every database in the drill's copy of the

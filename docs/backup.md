@@ -243,7 +243,10 @@ homebutler backup drill uptime-kuma --json
 
 Step 8 runs whether the drill passed, failed or was interrupted with Ctrl-C,
 `SIGTERM` or a closed terminal. What a drill leaves in Docker when it is killed
-with `kill -9`, the next one on the same backup folder removes. Nothing it
+with `kill -9`, the next one on the same backup folder removes, and any drill
+removes the copies of the data that earlier ones left in the temporary folder.
+1.15.0 and earlier left one per drill of some apps when they ran without root;
+those go once they are a day old and no container uses them. Nothing a drill
 creates outlives it, and it never touches the running copy of the app: the drill boots a second copy
 beside it, on its own port, from the archive's data.
 
