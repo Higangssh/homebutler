@@ -1,9 +1,10 @@
-// Package deliberate remembers the restarts and stops homebutler itself
-// performed, so the watcher does not report them as crashes.
+// Package deliberate remembers the restarts, stops and removals homebutler
+// itself performed, so the watcher does not report them as crashes.
 //
 // A restart asked for from the chat, MCP, the dashboard, the command line or
-// an alert rule goes through docker.Restart, which may run in a different
-// process from watch start. So each action is a small file of its own under
+// an alert rule goes through docker.Restart, and an app's uninstall, purge or
+// reinstall through the install package, which may run in a different process
+// from watch start. So each action is a small file of its own under
 // ~/.homebutler/watch/deliberate, written before the action and again when
 // it returns, with whether it succeeded.
 //
@@ -229,11 +230,12 @@ func records(container string) []string {
 // Started reports whether a run that started at the given time is the one
 // a restart homebutler performed started, in place of the run that started
 // at prevRun: the run seen last has to be the one the restart was recorded
-// ending. A crash before the restart started another run first, and a
-// restart of a container that was down ended none, so neither is excused.
+// ending. An install that replaced the app's container is such a restart. A
+// crash before the restart started another run first, and a restart of a
+// container that was down ended none, so neither is excused.
 func Started(container string, prevRun, at time.Time) (string, bool) {
 	for _, p := range records(container) {
-		if r, ok := read(p); ok && r.Action == "restart" && !r.Run.IsZero() && sameRun(r.Run, prevRun) && r.covers(at) {
+		if r, ok := read(p); ok && (r.Action == "restart" || r.Action == "install") && !r.Run.IsZero() && sameRun(r.Run, prevRun) && r.covers(at) {
 			return r.Action, true
 		}
 	}

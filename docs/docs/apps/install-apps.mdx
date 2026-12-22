@@ -45,6 +45,23 @@ homebutler install uptime-kuma --port 8301
 
 If the image isn't on the machine yet, Docker pulls it while the command runs.
 
+`Installation complete!` is printed once the app has run for five seconds without a restart. An app that exits or keeps restarting ends the command with status 1, its last log lines and what happened. It stays installed so you can look at it:
+
+```text
+⚠️  Started, but it did not stay up. It was left in place.
+📋 Last log lines of it-tools:
+   FATAL no config
+
+💡 Useful commands:
+  homebutler docker logs it-tools
+  homebutler install status it-tools
+  homebutler install uninstall it-tools
+📁 Config: /home/you/.homebutler/apps/it-tools/docker-compose.yml
+error: it-tools was started and did not stay up: restarting, 4 restarts, last exit code 3
+```
+
+`install` doesn't wait for an app's health check, which can take minutes. An app that runs for more than five seconds before it fails, or that keeps running without doing its work, is still called complete.
+
 | Flag | What it does |
 | --- | --- |
 | `--port <number>` | Sets the host port, from 1 to 65535. Without it, the app's default port is used. |
@@ -90,7 +107,7 @@ services:
       - PGID=1000
 ```
 
-The compose file goes to standard output, between two `✨ [Dry Run]` lines, so remove those lines if you redirect it to a file. `PUID` and `PGID` are the user and group ID of the user who runs `install`. The container name is the app's name, except for `pi-hole`, whose container is named `pihole`. Each app can be installed once on a machine.
+The compose file goes to standard output, between two `✨ [Dry Run]` lines, so remove those lines if you redirect it to a file. `PUID` and `PGID` are the user and group ID of the user who runs `install`; for `gitea` installed by root, see the [note](#app-specific-notes). The container name is the app's name, except for `pi-hole`, whose container is named `pihole`. Each app can be installed once on a machine.
 
 ### Pre-checks
 
@@ -190,6 +207,7 @@ Image tags are `latest` except where noted. Data folders are under `~/.homebutle
 
 - **Portainer:** `install` prints `⚠️  Portainer requires Docker socket access. It will have full control over all containers.` before it installs. The socket path is `/var/run/docker.sock` when it exists, then `~/.colima/default/docker.sock`, then the Docker Desktop socket at `~/Library/Containers/com.docker.docker/Data/docker.sock`. `DOCKER_HOST` doesn't change it.
 - **Pi-hole and AdGuard Home:** port 53 must be free on the host. On Linux, `systemd-resolved` often holds it, and the pre-check suggests `sudo systemctl disable --now systemd-resolved`. Installing one while the other is installed is reported as a problem, because two DNS servers on one host conflict. Point your devices or router at the host's IP address once the app runs.
+- **Gitea:** it doesn't run as root. When root installs it, it runs as uid and gid 1000, or as the owner of the data that is already in its folder.
 - **Nginx Proxy Manager:** after the install, `install` prints `Default login: admin@example.com / changeme. Change immediately!`.
 - **filebrowser:** its upstream project is archived and gets no further releases or security fixes. The container runs as the user who installed it. If an install from before 1.4.0 still has its container, `uninstall` copies the accounts and settings out of its volumes first. If you changed the owner of `data/` to uid 1000 so uploads worked, change it back to your own user. An install already removed by an earlier release doesn't get its database back automatically, and `install` warns about it. To recover the newest copy from the unused volumes:
 

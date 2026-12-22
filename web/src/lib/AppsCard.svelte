@@ -79,8 +79,9 @@
     result = answer;
     // A refused pre-flight answers 200 with status "failed" and the reasons.
     // It is not a failure of the request: the port is taken, the operator
-    // picks another and asks again, so it belongs beside the field.
-    if (answer.status !== 'failed') {
+    // picks another and asks again, so it belongs beside the field. One with
+    // a path was installed and did not stay up, so its status is a new one.
+    if (answer.status !== 'failed' || answer.path) {
       status = await getInstallStatus(app.name).catch(() => null);
     }
   }
@@ -160,12 +161,17 @@
 
                 {#if result && result.status === 'failed'}
                   <div class="notice warn preflight">
-                    <strong>Not installed — the check found something first.</strong>
+                    {#if result.path}
+                      <strong>Started, but not known to be running.</strong>
+                    {:else}
+                      <strong>Not installed — the check found something first.</strong>
+                    {/if}
                     <ul>
                       {#each result.issues ?? [] as issue}<li>{issue}</li>{/each}
                     </ul>
-                    <span>Change the port above and try again.</span>
+                    {#if !result.path}<span>Change the port above and try again.</span>{/if}
                   </div>
+                  {#if result.warning}<p class="partial">{result.warning}</p>{/if}
                 {:else if result && result.status === 'installed'}
                   <p class="ok">Installed on port {result.port} · {result.path}</p>
                   {#if result.warning}<p class="partial">{result.warning}</p>{/if}

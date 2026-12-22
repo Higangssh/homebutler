@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AppsCard from './AppsCard.svelte';
-import { getInstallable, getInstallStatus, purgeApp, uninstallApp } from './api.js';
+import { getInstallable, getInstallStatus, installApp, purgeApp, uninstallApp } from './api.js';
 
 vi.mock('./api.js', () => ({
   getInstallable: vi.fn(),
@@ -77,6 +77,41 @@ describe('the app catalogue', () => {
       expect(screen.queryByText('Removed, with its data.')).toBeNull();
       expect(screen.getByText(/shared-vol/).textContent).toContain('(still exists)');
       expect(screen.getByText(/unknown-vol/).textContent).toContain('(could not check whether it was removed)');
+    });
+  });
+
+  describe('after an install that failed', () => {
+    async function installWith(answer) {
+      installApp.mockResolvedValue(answer);
+      await show({ canAct: true }, { app: 'portainer', installed: false });
+      await screen.getByRole('button', { expanded: false }).click();
+      await vi.waitFor(() => screen.getByRole('button', { name: 'Install' }));
+      getInstallStatus.mockResolvedValue({ app: 'portainer', installed: true, state: 'restarting' });
+      await screen.getByRole('button', { name: 'Install' }).click();
+      await vi.waitFor(() => expect(installApp).toHaveBeenCalledWith('portainer', '9443'));
+    }
+
+    it('asks for another port when the check refused', async () => {
+      await installWith({ status: 'failed', app: 'portainer', issues: ['port 9443 is in use'] });
+      await vi.waitFor(() => expect(screen.getByText(/Change the port above/)).toBeTruthy());
+      expect(screen.getByText(/the check found something first/)).toBeTruthy();
+      expect(getInstallStatus).toHaveBeenCalledTimes(1);
+    });
+
+    // It is installed, so the card offers to uninstall it, not another port.
+    it('says the app did not stay up when it was started', async () => {
+      await installWith({
+        status: 'failed',
+        app: 'portainer',
+        path: '/home/u/.homebutler/apps/portainer',
+        state: 'restarting',
+        issues: ['portainer was started and did not stay up: restarting, 3 restarts'],
+      });
+      await vi.waitFor(() => expect(screen.getByText(/Installed · restarting/)).toBeTruthy());
+      expect(screen.getByText(/did not stay up/)).toBeTruthy();
+      expect(screen.queryByText(/Not installed/)).toBeNull();
+      expect(screen.queryByText(/Change the port above/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Uninstall' })).toBeTruthy();
     });
   });
 

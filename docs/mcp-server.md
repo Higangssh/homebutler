@@ -268,7 +268,7 @@ the ceiling is refused by this server whatever the client does with its hints.
 | `backup_drill`           | Boot a backup in isolation and verify app health                                                                       |
 | `backup_restore`         | Restore volumes from a backup archive                                                                                  |
 | `install_list`           | List installable self-hosted apps                                                                                      |
-| `install_app`            | Install an app via generated docker-compose.yml. Says in `warning` when an earlier install's state could not be carried over |
+| `install_app`            | Install an app via generated docker-compose.yml, and wait a few seconds to see that it stays up. Says in `warning` when an earlier install's state could not be carried over |
 | `install_status`         | Check installed app status                                                                                             |
 | `install_uninstall`      | Stop an app while preserving data. Says in `warning` when part of that data is in Docker volumes outside the app directory |
 | `install_purge`          | Stop an app and delete all data. Names any volume left behind in `kept_volumes` or `unchecked_volumes`                  |
