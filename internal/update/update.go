@@ -27,6 +27,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/install"
+	"github.com/Higangssh/homebutler/internal/registry"
 )
 
 // Status is how an update ended.
@@ -47,6 +48,9 @@ func Statuses() []Status {
 	return []Status{Available, Unchanged, Updated, Refused, NotUpdated, RolledBack, RollbackFailed}
 }
 
+// Good says whether an update ended with nothing left to see to.
+func (s Status) Good() bool { return s == Available || s == Unchanged || s == Updated }
+
 // Version says which of the two versions the app's containers run.
 type Version string
 
@@ -56,6 +60,9 @@ const (
 	None Version = "none"    // it is down
 	Else Version = "unknown" // docker did not say, or it is part one and part the other
 )
+
+// Versions is the whole vocabulary.
+func Versions() []Version { return []Version{Old, New, None, Else} }
 
 // Options is what an update can be asked for.
 type Options struct {
@@ -67,20 +74,30 @@ type Options struct {
 	Wait time.Duration
 	// Step is told each state once it is on disk and before the step is taken.
 	Step func(State)
+	// Begin is called once, before the first thing that changes anything. It is
+	// not for a dry run, a refusal or an app another job has.
+	Begin func()
 }
 
 // Result is how an update went.
 type Result struct {
 	App    string `json:"app"`
 	Status Status `json:"status"`
-	// Reason is why, for every status but available, unchanged and updated.
+	// Reason is why, for every status but available, unchanged and updated, and
+	// Next what to do about it.
 	Reason   string  `json:"reason,omitempty"`
+	Next     string  `json:"next,omitempty"`
 	Services []Image `json:"services"`
 	// Running is which version the containers run now, and Answers whether the
 	// app passed its health check when it was last asked, or nil when it was not.
 	// Passing means that it answers, not that everything in it works.
 	Running Version `json:"running"`
 	Answers *bool   `json:"answers,omitempty"`
+	// DownSeconds is how long the app was away: from when it was told to stop to
+	// when it was first seen to work again. What a new version did before it was
+	// given up counts as away. It is left out when the app was not stopped, does
+	// not work, or was stopped by an update that was cut off.
+	DownSeconds int `json:"down_seconds,omitempty"`
 	// SnapshotAt is when the app had been stopped for the copy, and FailedAt when
 	// the new version was given up. After a rollback, what was written between
 	// them is not in the live data. Kept is the folder it is in. Nothing removes
@@ -91,7 +108,8 @@ type Result struct {
 	// Log is the last the new version printed before it was removed.
 	Log string `json:"log,omitempty"`
 	// Snapshot is the copy of the data from before a good update. It and the old
-	// image stay until the next update that pulls something.
+	// image stay until the next update that pulls something. docker image prune -a
+	// takes the image, and it is then pulled again by its digest.
 	Snapshot      string `json:"snapshot,omitempty"`
 	SnapshotBytes int64  `json:"snapshot_bytes,omitempty"`
 	// EarlierKept are the folders earlier failed updates kept.
@@ -102,13 +120,15 @@ type Result struct {
 	Warnings    []string `json:"warnings,omitempty"`
 }
 
-// Image is one service's image before and after. After is empty when it is not
-// known.
+// Image is one service's image before and after: the digest a registry knows it
+// under, and the version it calls itself. What is not known is left out.
 type Image struct {
-	Service string `json:"service"`
-	Image   string `json:"image"`
-	Before  string `json:"before,omitempty"`
-	After   string `json:"after,omitempty"`
+	Service       string `json:"service"`
+	Image         string `json:"image"`
+	Before        string `json:"before,omitempty"`
+	BeforeVersion string `json:"before_version,omitempty"`
+	After         string `json:"after,omitempty"`
+	AfterVersion  string `json:"after_version,omitempty"`
 }
 
 var errInterrupted = errors.New("it was interrupted")
@@ -124,6 +144,9 @@ type engine struct {
 	rec         record
 	found       []container // the app's containers as the plan found them
 	size        int64
+	worksSince  time.Time // when the last check that passed first saw it work
+	recovering  bool
+	begun       bool
 	res         Result
 }
 
@@ -148,7 +171,15 @@ func Run(ctx context.Context, app string, opts Options) Result {
 
 func (e *engine) refuse(err error) {
 	e.res.Status, e.res.Reason = Refused, err.Error()
+	e.res.Next = nextOf(err, "Run "+e.again()+" once that is seen to")
 	e.res.Interrupted = errors.Is(err, errInterrupted)
+}
+
+func (e *engine) begin() {
+	if !e.begun && e.opts.Begin != nil {
+		e.opts.Begin()
+	}
+	e.begun = true
 }
 
 func (e *engine) run(ctx context.Context) {
@@ -159,13 +190,16 @@ func (e *engine) run(ctx context.Context) {
 	}
 	if last.State != "" && (!last.Finished || last.State == string(RollbackFailed)) {
 		if e.opts.DryRun {
-			e.refuse(fmt.Errorf("the update of %s did not end (%s). Without --dry-run, homebutler finishes or undoes it first", last.StartedAt.Format(time.DateTime), last.State))
+			e.refuse(advise(fmt.Errorf("the update of %s did not end (%s)", last.StartedAt.Format(time.DateTime), last.State),
+				"Run %s: it finishes or undoes that one first", e.again()))
 			return
 		}
-		e.rec = last
+		e.begin()
+		e.rec, e.recovering = last, true
 		if e.recover(ctx) {
 			return
 		}
+		e.recovering = false
 		e.res = Result{App: e.app, Services: e.res.Services, Recovered: e.res.Recovered, Warnings: e.res.Warnings}
 		last = e.rec
 	}
@@ -206,6 +240,7 @@ func (e *engine) update(ctx context.Context) {
 // prepare gets everything ready while the app runs: the old image is kept under
 // a name of homebutler's own, and the new one pulled.
 func (e *engine) prepare(ctx context.Context) (changed bool, err error) {
+	e.begin()
 	now := time.Now()
 	e.rec.ID, e.rec.StartedAt = now.Format("20060102-150405.000"), now
 	if err := e.mkdir(filepath.Join(e.dir, ".update")); err != nil {
@@ -224,14 +259,14 @@ func (e *engine) prepare(ctx context.Context) (changed bool, err error) {
 		}
 	}
 	if _, err := e.compose(ctx, long, "pull", "--quiet"); err != nil {
-		return false, fmt.Errorf("the new image could not be pulled: %w", err)
+		return false, advise(fmt.Errorf("the new image could not be pulled: %w", err), "See that %s works, then run %s", e.composeCommand("pull"), e.again())
 	}
 	for i := range e.rec.Services {
 		s := &e.rec.Services[i]
 		if s.NewImage, err = e.imageID(ctx, s.Image); err != nil {
 			return false, err
 		}
-		s.NewDigest = e.digest(s.NewImage, s.Image)
+		s.NewDigest, s.NewVersion = e.digest(s.NewImage, s.Image), e.version(ctx, s.NewImage)
 		changed = changed || s.NewImage != s.OldImage
 	}
 	if !changed {
@@ -291,6 +326,7 @@ func (e *engine) snapshot(ctx context.Context) error {
 		deliberate.Hold(s.Container, "update", s.Run)
 	}
 	bg := context.WithoutCancel(ctx)
+	e.rec.StoppedAt = time.Now()
 	if err := e.stop(bg); err != nil {
 		return err
 	}
@@ -300,6 +336,10 @@ func (e *engine) snapshot(ctx context.Context) error {
 	}
 	if ctx.Err() != nil {
 		return errInterrupted
+	}
+	// Again, since the pull can have taken long enough for one to come.
+	if err := e.unshared(bg, e.rec.StoppedAt); err != nil {
+		return err
 	}
 	if _, err := e.files(ctx, opCopy, e.rec.ID, e.rec.Units); err != nil {
 		if ctx.Err() != nil {
@@ -318,6 +358,9 @@ func (e *engine) snapshot(ctx context.Context) error {
 		if c := of(all, s); c == nil || c.running() || !c.State.StartedAt.Equal(s.Run) {
 			return fmt.Errorf("something else started container %s while its data was being copied", s.Container)
 		}
+	}
+	if err := e.unshared(bg, e.rec.StoppedAt); err != nil {
+		return err
 	}
 	if ctx.Err() != nil {
 		return errInterrupted
@@ -382,6 +425,7 @@ func (e *engine) up(ctx context.Context, ended []container, args ...string) erro
 // replace starts the new version, and sees whether it stays.
 func (e *engine) replace(ctx context.Context) {
 	bg := context.WithoutCancel(ctx)
+	e.rec.Switched = true
 	if err := e.save(Switching); err != nil {
 		e.startOld(err)
 		return
@@ -408,6 +452,10 @@ func (e *engine) replace(ctx context.Context) {
 // was only read.
 func (e *engine) startOld(cause error) {
 	ctx := context.Background()
+	e.rec.Switched = false
+	if e.rec.Reason == "" { // or an earlier run already failed here
+		e.rec.Reason = cause.Error()
+	}
 	// The note must not say that there is a snapshot when it goes.
 	err := e.save(Stopping)
 	if err == nil {
@@ -424,11 +472,14 @@ func (e *engine) startOld(cause error) {
 			err = e.up(ctx, nil)
 		}
 	}
+	what := "The old version could not be started again"
 	if err == nil {
+		what = "The old version was started again and does not work"
 		err = e.check(ctx, e.limit(false), steadyOld, oldImage)
 	}
 	if err != nil {
-		e.finish(RollbackFailed, fmt.Errorf("%w. The old version was started again and does not work: %w", cause, err))
+		e.finish(RollbackFailed, advise(fmt.Errorf("%w. %s: %w. Its data was not touched", cause, what, err),
+			"See to that, then run %s: it starts the old version again. %s shows what it says", e.again(), e.composeCommand("logs --tail 50")))
 		return
 	}
 	e.finish(NotUpdated, cause)
@@ -443,7 +494,8 @@ func (e *engine) rollBack(cause error) {
 	}
 	e.rec.SnapshotBytes = 0
 	fail := func(what string, err error) {
-		e.finish(RollbackFailed, fmt.Errorf("%w. %s: %w", cause, what, err))
+		e.finish(RollbackFailed, advise(fmt.Errorf("%w. %s: %w", cause, what, err), "%s",
+			nextOf(err, fmt.Sprintf("See to that, then run %s: it goes on with the rollback", e.again()))))
 	}
 	all, err := e.containers(ctx)
 	if err != nil {
@@ -462,7 +514,14 @@ func (e *engine) rollBack(cause error) {
 		return
 	}
 	if lost := e.lost(); lost != "" {
-		fail("The new version was stopped and nothing was put back", fmt.Errorf("the copy of %s from before the update is gone, and the old version may not read what is there now. Restore a backup of it", lost))
+		err := fmt.Errorf("the copy of %s from before the update is gone, and the old version may not read what is there now", lost)
+		how := "Restore a backup with homebutler restore, then start"
+		if tagErr := e.tagOld(); tagErr == nil {
+			how += " the old version"
+		} else {
+			how += " the app"
+		}
+		fail("The new version was stopped and nothing was put back", advise(err, "%s with %s", how, e.composeCommand("up -d")))
 		return
 	}
 	// Before any data moves. A restart policy could otherwise start the new
@@ -487,11 +546,12 @@ func (e *engine) rollBack(cause error) {
 		}
 	}
 	if err := e.tagOld(); err != nil {
-		fail("Its data is back, but the old image is not", err)
+		fail("Its data is back, but the old image is not", advise(err,
+			"Run %s once the registry can be reached. Do not start the app with docker compose before that: its image name still means the new version", e.again()))
 		return
 	}
 	if err := e.up(ctx, all); err != nil {
-		fail("Its data is back, but the old version could not be started", err)
+		fail("Its data and the old image are back, but the old version could not be started", err)
 		return
 	}
 	if err := e.check(ctx, e.limit(false), steadyOld, oldImage); err != nil {
@@ -517,7 +577,7 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 	_, _ = e.docker(bg, quick, "rm", "-f", e.helperName())
 	all, err := e.containers(bg)
 	if err != nil {
-		e.finishLater(fmt.Errorf("%w, and docker does not say how the app is: %w", cause, err))
+		e.finishLater(advise(fmt.Errorf("%w, and docker does not say how the app is: %w", cause, err), "See that docker ps works for this user, then run %s", e.again()))
 		return true
 	}
 	e.found = all
@@ -535,12 +595,15 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 		return false
 	case Stopping, Snapshotting:
 		e.startOld(cause)
-		say("The app was stopped for it and was started again, on its own data.")
+		if e.res.Status == NotUpdated {
+			say("The app was stopped for it and was started again, on its own data.")
+		} else {
+			say("The app was stopped for it and could not be started again. Its data was not touched.")
+		}
 		return e.res.Status != NotUpdated
 	case Switching, Checking:
 		// The new version may have been in use since. So it is looked at as it
 		// is, before anything is undone.
-		say("It was finished.")
 		if !up {
 			if err := e.up(bg, all); err != nil {
 				e.rollBack(fmt.Errorf("%w, and the new version could not be started: %w", cause, err))
@@ -557,7 +620,7 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 				return true
 			}
 			e.startOld(cause)
-			say("The old version was running and works.")
+			say("The old version was running on the data.")
 			return e.res.Status != NotUpdated
 		}
 		err := e.save(Checking)
@@ -567,9 +630,11 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 		switch {
 		case err == nil:
 			e.finish(Updated, nil)
+			say("It was finished.")
 		case errors.Is(err, errInterrupted):
 			// Not undone, for the same reason. The note still says checking.
-			e.refuse(fmt.Errorf("%w, and looking at the new version was interrupted: %w. Run it again to finish", cause, err))
+			e.refuse(advise(fmt.Errorf("%w, and %w while homebutler looked at the new version", cause, err), "Run %s to finish or undo it", e.again()))
+			say("It is still to be finished or undone.")
 		default:
 			e.rollBack(fmt.Errorf("%w, and the new version did not work: %w", cause, err))
 			say("It was undone.")
@@ -586,6 +651,11 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 		say("The app works now.")
 		return false
 	}
+	if !was.Switched {
+		e.startOld(cause)
+		say("The old version was started again, on its own data.")
+		return e.res.Status != NotUpdated
+	}
 	e.rollBack(cause)
 	say("The rollback was tried again.")
 	return true
@@ -593,12 +663,38 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 
 // finishLater ends this run with the note left as it is.
 func (e *engine) finishLater(err error) {
-	e.res.Status, e.res.Reason = RollbackFailed, err.Error()
+	e.res.Status, e.res.Reason, e.res.Next = RollbackFailed, err.Error(), nextOf(err, "Run "+e.again())
+}
+
+// nextAfter is what to do about an update that ended this way.
+func (e *engine) nextAfter(s Status, cause error) string {
+	switch {
+	case cause == nil:
+		return ""
+	case s == RollbackFailed:
+		return nextOf(cause, "See to that, then run "+e.again())
+	case errors.Is(cause, errInterrupted):
+		return "Run " + e.again() + " when you want to try it again"
+	case s == RolledBack:
+		next := "Wait for another release, since " + e.again() + " would try this one again"
+		if exists(e.path(logName)) {
+			next += ". What the new version said is in " + e.path(logName)
+		}
+		var late *lateError
+		if errors.As(cause, &late) {
+			next += ". If it only needed more time, give it some: " + e.again() + " --wait 15m"
+		}
+		return next
+	}
+	return nextOf(cause, "See to that, then run "+e.again())
 }
 
 // finish writes down how it ended and what is left to know about it.
 func (e *engine) finish(s Status, cause error) {
-	e.res.Status, e.res.Reason = s, ""
+	e.res.Status, e.res.Reason, e.res.Next = s, "", e.nextAfter(s, cause)
+	if s != RollbackFailed && !e.recovering && !e.rec.StoppedAt.IsZero() && e.worksSince.After(e.rec.StoppedAt) {
+		e.res.DownSeconds = int(e.worksSince.Sub(e.rec.StoppedAt).Seconds() + 1)
+	}
 	if cause != nil {
 		e.res.Reason = cause.Error()
 		e.res.Interrupted = errors.Is(cause, errInterrupted)
@@ -606,8 +702,10 @@ func (e *engine) finish(s Status, cause error) {
 			e.rec.Reason = e.res.Reason
 		}
 	}
-	// What a rollback left undone keeps every other job off the app.
-	e.rec.Finished = s != RollbackFailed || !e.pending()
+	// What a rollback left undone keeps every other job off the app: data that is
+	// not back, or an image name that would start the new version on data that is.
+	// An app whose copy was lost is let go, since it takes a restore to mend it.
+	e.rec.Finished = s != RollbackFailed || !e.rec.Switched || !e.pending() && (e.lost() != "" || e.namesOld())
 	if err := e.save(State(s)); err != nil {
 		e.rec.Finished = false
 		e.warn("%v. The next update of %s will look at the app again", err, e.app)
@@ -648,7 +746,9 @@ func (e *engine) describe() {
 		if after == "" {
 			after = s.NewImage
 		}
-		e.res.Services = append(e.res.Services, Image{Service: s.Name, Image: s.Image, Before: before, After: after})
+		e.res.Services = append(e.res.Services, Image{
+			Service: s.Name, Image: s.Image, Before: before, BeforeVersion: s.OldVersion, After: after, AfterVersion: s.NewVersion,
+		})
 	}
 	kept, _ := filepath.Glob(filepath.Join(e.dir, ".update", "*", failedDir))
 	sort.Strings(kept)
@@ -744,12 +844,55 @@ func (e *engine) rollbackTag(s service) string {
 
 // tagOld makes the names in the compose file mean the old images again.
 func (e *engine) tagOld() error {
+	ctx := context.Background()
 	for _, s := range e.rec.Services {
-		if _, err := e.docker(context.Background(), quick, "tag", e.rollbackTag(s), s.Image); err != nil {
+		if _, err := e.docker(ctx, quick, "tag", e.rollbackTag(s), s.Image); err == nil {
+			continue
+		}
+		// docker image prune -a took it, or somebody did.
+		if err := e.pullOld(ctx, s); err != nil {
+			return fmt.Errorf("%s is not on this machine any more: %w", e.rollbackTag(s), err)
+		}
+		if _, err := e.docker(ctx, quick, "tag", e.rollbackTag(s), s.Image); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// pullOld gets an old image back from its registry, which has it under the digest
+// for as long as it keeps it, whatever the tag has moved to.
+func (e *engine) pullOld(ctx context.Context, s service) error {
+	ref, err := registry.ParseReference(s.Image)
+	if err != nil {
+		return err
+	}
+	if s.OldDigest == "" {
+		return errors.New("its digest is not known, so it cannot be pulled again")
+	}
+	name := ref.Name() + "@" + s.OldDigest
+	if _, err := e.docker(ctx, long, "pull", "--quiet", name); err != nil {
+		return err
+	}
+	id, err := e.imageID(ctx, name)
+	if err != nil {
+		return err
+	}
+	if id != s.OldImage {
+		return fmt.Errorf("%s is another image than the one the app ran", name)
+	}
+	_, err = e.docker(ctx, quick, "tag", id, e.rollbackTag(s))
+	return err
+}
+
+// namesOld reports whether starting the compose file starts the old images.
+func (e *engine) namesOld() bool {
+	for _, s := range e.rec.Services {
+		if id, err := e.imageID(context.Background(), s.Image); err != nil || id != s.OldImage {
+			return false
+		}
+	}
+	return true
 }
 
 // putTagsBack makes the names in the compose file mean what they did before the

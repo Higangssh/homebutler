@@ -2,6 +2,7 @@ package update
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"strings"
 	"syscall"
@@ -42,4 +43,20 @@ func mountPoints() []string {
 		}
 	}
 	return out
+}
+
+// lockedBy names the flag that keeps a file from being moved or removed, by root
+// too, and what takes it off.
+func lockedBy(path string, _ fs.FileInfo) (flag, off string) {
+	var st unix.Statx_t
+	if unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS, &st) != nil {
+		return "", ""
+	}
+	switch {
+	case st.Attributes&unix.STATX_ATTR_IMMUTABLE != 0:
+		return "immutable", "chattr -i"
+	case st.Attributes&unix.STATX_ATTR_APPEND != 0:
+		return "append-only", "chattr -a"
+	}
+	return "", ""
 }

@@ -11,7 +11,11 @@ import (
 
 func (j fileJob) measure(context.Context) (int64, error) { return 0, errors.ErrUnsupported }
 
-func copyTree(context.Context, string, string) error { return errors.ErrUnsupported }
+type copier struct{}
+
+func newCopier(context.Context) *copier { return nil }
+
+func (*copier) copy(string, string) error { return errors.ErrUnsupported }
 
 func flushDisk(string) error { return nil }
 

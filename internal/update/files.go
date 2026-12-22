@@ -66,8 +66,9 @@ func (j fileJob) do(ctx context.Context) (size int64, err error) {
 var flush = flushDisk
 
 func (j fileJob) copy(ctx context.Context) error {
+	c := newCopier(ctx)
 	for _, u := range j.Units {
-		if err := copyTree(ctx, filepath.Join(j.Dir, u), j.path(copyingDir, u)); err != nil {
+		if err := c.copy(filepath.Join(j.Dir, u), j.path(copyingDir, u)); err != nil {
 			return err
 		}
 	}

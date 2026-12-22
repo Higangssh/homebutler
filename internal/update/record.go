@@ -30,12 +30,17 @@ const (
 // finish or undo it.
 type record struct {
 	install.UpdateNote
-	ID         string    `json:"id"`
-	StartedAt  time.Time `json:"started_at"`
+	ID        string    `json:"id"`
+	StartedAt time.Time `json:"started_at"`
+	// StoppedAt is when the app was told to stop, and SnapshotAt when it had.
+	StoppedAt  time.Time `json:"stopped_at,omitzero"`
 	SnapshotAt time.Time `json:"snapshot_at,omitzero"`
-	FailedAt   time.Time `json:"failed_at,omitzero"`
-	Services   []service `json:"services"`
-	Units      []string  `json:"units"`
+	// Switched says that the new version may have been started on the data. As
+	// long as it was not, there is nothing to put back.
+	Switched bool      `json:"switched"`
+	FailedAt time.Time `json:"failed_at,omitzero"`
+	Services []service `json:"services"`
+	Units    []string  `json:"units"`
 	// SnapshotBytes is what the snapshot takes, for the next update, which
 	// removes it.
 	SnapshotBytes int64  `json:"snapshot_bytes,omitempty"`
@@ -49,8 +54,11 @@ type service struct {
 	Run       time.Time `json:"run"` // when the run the update ends began
 	OldImage  string    `json:"old_image"`
 	OldDigest string    `json:"old_digest,omitempty"`
-	NewImage  string    `json:"new_image,omitempty"`
-	NewDigest string    `json:"new_digest,omitempty"`
+	// OldVersion and NewVersion are what the images call themselves.
+	OldVersion string `json:"old_version,omitempty"`
+	NewImage   string `json:"new_image,omitempty"`
+	NewDigest  string `json:"new_digest,omitempty"`
+	NewVersion string `json:"new_version,omitempty"`
 	// Tagged is the image the name meant on this machine before the pull.
 	Tagged string `json:"tagged,omitempty"`
 }
@@ -74,7 +82,8 @@ func (e *engine) readRecord() (record, error) {
 		err = errors.New("it is not a note an update wrote")
 	}
 	if err != nil {
-		return r, fmt.Errorf("%s, which says how the last update went, cannot be read (%w). See that the app and its data are as they should be, then move that file away", e.notePath(), err)
+		return r, advise(fmt.Errorf("%s, which says how the last update went, cannot be read: %w", e.notePath(), err),
+			"See that the app and its data are as they should be, move that file away, then run %s", e.again())
 	}
 	return r, nil
 }

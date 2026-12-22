@@ -60,11 +60,12 @@ func (e *engine) check(ctx context.Context, limit, steady time.Duration, image f
 		}
 		if err == nil && now.Sub(since) >= steady {
 			*e.res.Answers = true
+			e.worksSince = since
 			return nil
 		}
 		// One that has begun to answer gets to finish.
 		if now.Sub(began) >= limit && since.IsZero() {
-			return fmt.Errorf("it did not answer as it should within %s: %w", limit.Round(time.Second), err)
+			return &lateError{fmt.Errorf("it did not answer as it should within %s: %w", limit.Round(time.Second), err)}
 		}
 		select {
 		case <-ctx.Done():
@@ -72,6 +73,11 @@ func (e *engine) check(ctx context.Context, limit, steady time.Duration, image f
 		}
 	}
 }
+
+// lateError is an app that ran out of time and may only have needed more.
+type lateError struct{ error }
+
+func (e *lateError) Unwrap() error { return e.error }
 
 // endedError is a container that will not come up by waiting.
 type endedError struct{ msg string }

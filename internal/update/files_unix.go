@@ -58,6 +58,9 @@ func (j fileJob) measure(ctx context.Context) (size int64, err error) {
 			if d.IsDir() && inodeOf(info).dev != inodeOf(top).dev {
 				return fmt.Errorf("%s is on another disk than the app's folder", j.shown(path))
 			}
+			if flag, off := lockedBy(path, info); flag != "" {
+				return fmt.Errorf("%s is %s, so a rollback could not move it. %s takes that off", j.shown(path), flag, off)
+			}
 			if !seen[inodeOf(info)] {
 				seen[inodeOf(info)] = true
 				size += statOf(info).Blocks * 512
@@ -79,17 +82,17 @@ func (j fileJob) shown(path string) string {
 	return path
 }
 
-// copyTree copies a file or a folder with everything a file has beside its
+// copier copies files and folders with everything a file has beside its
 // contents: owner, mode, times, extended attributes and with them ACLs, holes,
-// and the names that share one file. Sockets are left out: they belong to a
-// process that has ended.
-func copyTree(ctx context.Context, from, to string) error {
-	return (&copier{ctx: ctx, linked: map[inode]string{}}).copy(from, to)
-}
-
+// and the names that share one file, in whichever of the folders it copies.
+// Sockets are left out: they belong to a process that has ended.
 type copier struct {
 	ctx    context.Context
 	linked map[inode]string
+}
+
+func newCopier(ctx context.Context) *copier {
+	return &copier{ctx: ctx, linked: map[inode]string{}}
 }
 
 func (c *copier) copy(from, to string) error {

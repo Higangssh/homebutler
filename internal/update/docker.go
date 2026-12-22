@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -158,6 +160,19 @@ func (e *engine) imageID(ctx context.Context, ref string) (string, error) {
 	return e.docker(ctx, quick, "image", "inspect", "--format", "{{.Id}}", ref)
 }
 
+// versionLabel is all an image may say about itself here. It ends up on a
+// terminal and before an agent, and whoever made the image wrote it.
+var versionLabel = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
+
+// version is what an image calls its version, or "" when it does not.
+func (e *engine) version(ctx context.Context, id string) string {
+	out, err := e.docker(ctx, quick, "image", "inspect", "--format", `{{index .Config.Labels "org.opencontainers.image.version"}}`, id)
+	if err != nil || !versionLabel.MatchString(out) {
+		return ""
+	}
+	return out
+}
+
 // port is where on this machine the app's own port can be asked.
 func (e *engine) port(containers []container) (string, error) {
 	for _, c := range containers {
@@ -171,7 +186,7 @@ func (e *engine) port(containers []container) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("its port %s is not published on this machine's localhost, so homebutler cannot ask it whether it works", e.health.ContainerPort)
+	return "", advise(fmt.Errorf("its port %s is not published on this machine's localhost, so homebutler cannot ask it whether it works", e.health.ContainerPort), "%s", e.byHand())
 }
 
 // hostPath undoes the prefix some Docker Desktop versions report a shared folder
@@ -203,6 +218,11 @@ func (e *engine) files(ctx context.Context, op string, id string, units []string
 	}
 	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
 		return j.do(ctx)
+	}
+	if op == opMeasure { // which needs no container when this user can read it all
+		if size, err := j.do(ctx); !errors.Is(err, fs.ErrPermission) {
+			return size, err
+		}
 	}
 
 	exe, err := os.Executable()
@@ -247,17 +267,25 @@ func (e *engine) files(ctx context.Context, op string, id string, units []string
 	return size, nil
 }
 
-// helperImage is an image of the app that is on this machine for certain.
+// helperImage is an image of the app that is on this machine. Which one does not
+// matter: nothing in it is run.
 func (e *engine) helperImage(ctx context.Context) (string, error) {
-	if len(e.rec.Services) > 0 {
-		if id, err := e.imageID(ctx, e.rollbackTag(e.rec.Services[0])); err == nil {
+	var any []string
+	for _, s := range e.rec.Services {
+		any = append(any, e.rollbackTag(s))
+	}
+	for _, c := range e.found {
+		any = append(any, c.Image)
+	}
+	for _, s := range e.rec.Services {
+		any = append(any, s.NewImage, s.Image)
+	}
+	for _, ref := range any {
+		if id, err := e.imageID(ctx, ref); ref != "" && err == nil {
 			return id, nil
 		}
 	}
-	if len(e.found) > 0 {
-		return e.found[0].Image, nil
-	}
-	return "", errors.New("the image the app ran is not on this machine any more")
+	return "", errors.New("no image of the app is on this machine any more")
 }
 
 // runLogs is the last a container printed, on both of its streams. A variable for

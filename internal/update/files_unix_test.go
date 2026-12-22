@@ -5,6 +5,7 @@ package update
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -51,7 +52,7 @@ func TestACopyHasEverythingTheOriginalHas(t *testing.T) {
 		must(os.Chtimes(p, then, then))
 	}
 
-	must(copyTree(context.Background(), from, to))
+	must(newCopier(context.Background()).copy(from, to))
 
 	names := 0
 	must(filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
@@ -99,6 +100,33 @@ func TestACopyHasEverythingTheOriginalHas(t *testing.T) {
 	j := fileJob{Op: opMeasure, Dir: dir, Units: []string{"from"}}
 	if size, err := j.do(context.Background()); err != nil || size <= 0 || size > 20<<20 {
 		t.Errorf("measured %d, %v", size, err)
+	}
+}
+
+// A file can have a name in each of two folders the app writes to. Copied one
+// folder at a time it came back as two files, and a write to one no longer showed
+// in the other.
+func TestAFileSharedByTwoFoldersStaysOne(t *testing.T) {
+	j := fileJob{Dir: t.TempDir(), ID: "1", Units: []string{"config", "data"}}
+	for _, d := range []string{"config", "data", ".update/1/copying"} {
+		if err := os.MkdirAll(filepath.Join(j.Dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one, two := filepath.Join(j.Dir, "config", "key"), filepath.Join(j.Dir, "data", "key")
+	if err := errors.Join(os.WriteFile(one, []byte("x"), 0o600), os.Link(one, two)); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.copy(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a, errA := os.Stat(j.path(snapshotDir, "config", "key"))
+	b, errB := os.Stat(j.path(snapshotDir, "data", "key"))
+	if err := errors.Join(errA, errB); err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(a, b) {
+		t.Error("one file became two")
 	}
 }
 
