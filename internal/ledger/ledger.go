@@ -90,6 +90,7 @@ type event struct {
 	Via           Via               `json:"via,omitempty"`
 	ClaimedClient string            `json:"claimed_client,omitempty"`
 	Rule          string            `json:"rule,omitempty"`
+	ApprovedBy    string            `json:"approved_by,omitempty"`
 	Remote        bool              `json:"remote,omitempty"`
 	// Containers are the short IDs of the ones there when an action that
 	// removes them began.
@@ -132,7 +133,8 @@ func Begin(origin Origin, tool string, args map[string]any, containers ...string
 	err := write(event{
 		ID: id, Event: eventBegin, Time: now().UTC(),
 		Tool: tool, Target: target, Args: kept,
-		Via: origin.Via, ClaimedClient: origin.Client, Rule: origin.Rule, Remote: origin.Remote,
+		Via: origin.Via, ClaimedClient: origin.Client, Rule: origin.Rule,
+		ApprovedBy: origin.ApprovedBy, Remote: origin.Remote,
 		Containers: ids,
 	})
 	if err != nil {

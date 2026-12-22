@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,8 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/Higangssh/homebutler/internal/appendfile"
 )
 
 // The morning digest: once a day, at the time chat.digest.at names, every
@@ -40,8 +37,6 @@ const (
 	digestListed    = 10
 	// digestStateFile sits next to the audit log.
 	digestStateFile = "digest.json"
-	// digestStateMax is far more than the file ever holds.
-	digestStateMax = 4096
 )
 
 // DigestOptions is when the digest is sent.
@@ -79,30 +74,11 @@ func (d DigestOptions) slotFor(now time.Time) time.Time {
 // that cannot be read is an error, and no digest is sent while it lasts:
 // one that cannot say what was sent cannot keep a restart from sending it
 // again.
-//
-// It is opened the way the audit log is: not through a symbolic link, not
-// blocking on a FIFO, and only as a regular file of a sensible size, so a
-// planted link cannot make it read another file and a pipe cannot hang it.
 func (b *Bot) sentSlots() ([]time.Time, error) {
-	f, err := appendfile.OpenNoFollow(b.digestPath, os.O_RDONLY, 0)
+	data, err := readState(b.digestPath, "a digest state file")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%s %w", b.digestPath, appendfile.OpenError(err, auditName))
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", b.digestPath)
-	}
-	if info.Size() > digestStateMax {
-		return nil, fmt.Errorf("%s is %d bytes, too large to be a digest state file", b.digestPath, info.Size())
-	}
-	data, err := io.ReadAll(io.LimitReader(f, digestStateMax))
 	if err != nil {
 		return nil, err
 	}
@@ -121,9 +97,7 @@ func (b *Bot) sentSlots() ([]time.Time, error) {
 	return out, nil
 }
 
-// saveSlot records a slot as sent beside the ones already sent: written to
-// a temporary file 0600 beside it and renamed over it, so a crash leaves the
-// old state or the new one.
+// saveSlot records a slot as sent beside the ones already sent.
 func (b *Bot) saveSlot(slot time.Time, sent []time.Time) error {
 	dir := filepath.Dir(b.digestPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -144,28 +118,7 @@ func (b *Bot) saveSlot(slot time.Time, sent []time.Time) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".digest-*.json")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, werr := f.Write(append(data, '\n'))
-	if werr == nil {
-		werr = f.Chmod(0o600)
-	}
-	if werr == nil {
-		werr = f.Sync()
-	}
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(tmp, b.digestPath)
-	}
-	if werr != nil {
-		_ = os.Remove(tmp)
-	}
-	return werr
+	return writeState(b.digestPath, ".digest-*.json", data)
 }
 
 // digestLoop checks the time until ctx ends.

@@ -102,6 +102,7 @@ func Surface() string {
 	b.WriteString("wake.status: " + words(wake.Statuses()) + "\n")
 	b.WriteString("proxmox.guest.action: " + words(proxmox.GuestActions()) + "\n")
 	b.WriteString("ledger.via: " + words(ledger.Vias()) + "\n")
+	b.WriteString("ledger.approved_by: " + words(ledger.Approvals()) + "\n")
 	b.WriteString("ledger.result: " + words(ledger.Results()) + "\n")
 	b.WriteString("proxmox.guest.status: " + words(proxmox.ActionStatuses()) + "\n")
 

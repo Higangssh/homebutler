@@ -233,6 +233,7 @@ report.Report.needs_attention:[]Finding
 report.Report.notable_changes.detail?:string
 report.Report.notable_changes.kind:string
 report.Report.notable_changes.origin?.action_id:string
+report.Report.notable_changes.origin?.approved_by?:string
 report.Report.notable_changes.origin?.claimed_client?:string
 report.Report.notable_changes.origin?.remote?:bool
 report.Report.notable_changes.origin?.rule?:string
@@ -278,6 +279,7 @@ report.Report.warnings?:[]string
 report.ChangeLine.detail?:string
 report.ChangeLine.kind:string
 report.ChangeLine.origin?.action_id:string
+report.ChangeLine.origin?.approved_by?:string
 report.ChangeLine.origin?.claimed_client?:string
 report.ChangeLine.origin?.remote?:bool
 report.ChangeLine.origin?.rule?:string
@@ -509,6 +511,7 @@ inventory.Inventory.system.time:string
 inventory.Inventory.system.uptime:string
 inventory.Inventory.system:?StatusInfo
 inventory.Inventory.warnings?:[]string
+ledger.History.actions.approved_by?:string
 ledger.History.actions.args?:map[string]string
 ledger.History.actions.claimed_client?:string
 ledger.History.actions.ended_at?:?Time
@@ -702,6 +705,7 @@ proxmox.TaskStatus.user?:string
 report.IncidentContext.about_target.detail?:string
 report.IncidentContext.about_target.kind:string
 report.IncidentContext.about_target.origin?.action_id:string
+report.IncidentContext.about_target.origin?.approved_by?:string
 report.IncidentContext.about_target.origin?.claimed_client?:string
 report.IncidentContext.about_target.origin?.remote?:bool
 report.IncidentContext.about_target.origin?.rule?:string
@@ -751,6 +755,7 @@ report.IncidentContext.note?:string
 report.IncidentContext.other_changes.detail?:string
 report.IncidentContext.other_changes.kind:string
 report.IncidentContext.other_changes.origin?.action_id:string
+report.IncidentContext.other_changes.origin?.approved_by?:string
 report.IncidentContext.other_changes.origin?.claimed_client?:string
 report.IncidentContext.other_changes.origin?.remote?:bool
 report.IncidentContext.other_changes.origin?.rule?:string
@@ -916,5 +921,6 @@ update.running: old new none unknown
 wake.status: sent
 proxmox.guest.action: start shutdown reboot
 ledger.via: mcp chat dashboard cli rule
+ledger.approved_by: telegram unknown
 ledger.result: ok failed unfinished
 proxmox.guest.status: accepted
