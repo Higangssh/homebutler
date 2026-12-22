@@ -3,7 +3,6 @@
 package backup
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -11,15 +10,6 @@ import (
 
 func ownProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-}
-
-// pidAlive reports whether a process with this pid exists, whoever owns it.
-func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // ownerOf is the uid that owns a file.

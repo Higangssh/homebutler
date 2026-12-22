@@ -155,7 +155,7 @@ func prune(d string) {
 	}
 }
 
-func write(p string, r record) error {
+func write(p string, r any) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
@@ -182,24 +182,25 @@ func write(p string, r record) error {
 }
 
 func read(p string) (record, bool) {
-	info, err := os.Lstat(p)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
-		return record{}, false
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return record{}, false
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxFile))
-	if err != nil {
-		return record{}, false
-	}
 	var r record
-	if json.Unmarshal(data, &r) != nil || r.Start.IsZero() {
+	if !readInto(p, &r) || r.Start.IsZero() {
 		return record{}, false
 	}
 	return r, true
+}
+
+func readInto(p string, v any) bool {
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
+		return false
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxFile))
+	return err == nil && json.Unmarshal(data, v) == nil
 }
 
 // covers reports whether at falls inside what the action itself did.

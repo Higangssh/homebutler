@@ -149,7 +149,7 @@ func randomHex(n int) string {
 func ownerRuns(id string) bool {
 	pid, _, _ := strings.Cut(id, "-")
 	n, err := strconv.Atoi(pid)
-	return err == nil && n != os.Getpid() && pidAlive(n)
+	return err == nil && n != os.Getpid() && util.ProcessAlive(n)
 }
 
 // execDocker is runDocker, in a variable so that a test never reaches a real
@@ -244,11 +244,14 @@ exec 3<&0
 (cat <&3 >/dev/null; kill -TERM 1) &
 `
 
+// helperPrefix starts the name of every helper of this job.
+func (j *job) helperPrefix() string { return "homebutler-" + j.what + "-" + j.id + "-" }
+
 // helper runs a helper container and waits for it. When the job is interrupted
 // the container is removed before helper returns, so nothing is still writing
 // when the caller goes on to clean up.
 func (j *job) helper(h helperRun) (string, error) {
-	name := fmt.Sprintf("homebutler-%s-%s-%d", j.what, j.id, j.helpers.Add(1))
+	name := j.helperPrefix() + strconv.FormatInt(j.helpers.Add(1), 10)
 	args := []string{"run", "--rm", "-i", "--name", name,
 		"--label", helperLabel + "=" + j.what,
 		"--label", helperFolderLabel + "=" + j.folder,
