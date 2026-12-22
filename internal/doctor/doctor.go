@@ -12,6 +12,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/inventory"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/proxmox"
@@ -70,6 +71,7 @@ var commandTools = map[string]string{
 	"homebutler status":                    "system_status",
 	"homebutler watch history":             "watch_history",
 	"homebutler notify test":               "notify_test",
+	"homebutler update":                    "install_update",
 }
 
 // cliOnly are homebutler commands that no tool runs, each with the reason.
@@ -345,6 +347,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkBackups(r, cfg, fns.BackupListFn, opts)
 	checkDockerSocketMounts(r, inv, fns.InspectFn)
 	checkImageUpdates(r, cfg, inv, fns.ImageUpdates, opts)
+	checkCutOffUpdates(r, inv)
 	checkProxmoxTrust(r, cfg)
 	checkIncidentRetention(r, cfg, fns.WatchDir)
 	checkWatching(r, fns.WatchDir, fns.WatchServiceFn)
@@ -514,6 +517,62 @@ func checkCutOffRestores(r *Result, backupDir string) {
 			fmt.Sprintf("Run the same restore again: it finishes the job and starts them. If you have put this right yourself, delete %s.", c.Note),
 			c.Command)
 	}
+}
+
+// cutOffAt is what an update that ended at a state leaves the app in. The words
+// are internal/update's.
+var cutOffAt = map[string]string{
+	"prepared":     "It was pulling the new image and had not touched the app.",
+	"stopping":     "It was stopping the app, which may be down. Its data was not changed.",
+	"snapshotting": "It had stopped the app to copy its data, and did not start it again. The data was not changed.",
+	"switching":    "It was starting the new version, which may have changed the data. The copy from before is kept.",
+	"checking":     "It had started the new version and not yet seen whether that works. The copy of the data from before is kept.",
+	"rolling_back": "The new version did not work, and the old one was being put back. The app is down until that is finished.",
+}
+
+// checkCutOffUpdates says which apps an update left half way. Nothing goes on
+// with one by itself, and install, uninstall, backup and restore stay off the app
+// until it is finished or undone.
+func checkCutOffUpdates(r *Result, inv *inventory.Inventory) {
+	for _, app := range install.InstalledApps() {
+		n, cut := install.UnfinishedUpdate(app)
+		failed := n.State == "rollback_failed"
+		if !cut && (!failed || mayRun(inv, app)) || install.AppBusy(app) != nil {
+			continue // over, or still at it
+		}
+		when := ""
+		if !n.At.IsZero() {
+			when = " on " + n.At.Local().Format("2006-01-02 15:04")
+		}
+		command := "homebutler update " + app
+		if failed {
+			r.add(SeverityFail, "docker", fmt.Sprintf("An update of %s failed and was not undone", app),
+				fmt.Sprintf("It ended%s, and the old version could not be brought back to where it works.", when),
+				"Update it again: that goes on with putting the old version back, and says what is in the way.", command)
+			continue
+		}
+		what, known := cutOffAt[n.State]
+		if !known {
+			what = fmt.Sprintf("How far it got cannot be told: %s cannot be read.", filepath.Join(install.UpdateDir(app), install.UpdateNoteName))
+		}
+		r.add(SeverityFail, "docker", fmt.Sprintf("An update of %s was cut off before it finished", app),
+			fmt.Sprintf("It stopped%s. %s", when, what),
+			"Update it again: that finishes or undoes the one that was cut off. Until then install, uninstall, backup and restore leave the app alone.", command)
+	}
+}
+
+// mayRun reports whether an app homebutler installed has its container running,
+// or docker did not say.
+func mayRun(inv *inventory.Inventory, app string) bool {
+	if inv.CollectorFailed(inventory.CollectorDocker) {
+		return true
+	}
+	for _, c := range inv.Containers {
+		if c.Name == install.Registry[app].ContainerName() && c.State == "running" {
+			return true
+		}
+	}
+	return false
 }
 
 // checkDrills asks the one backup question the rest of this file cannot: has
