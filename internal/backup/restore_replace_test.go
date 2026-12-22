@@ -27,7 +27,7 @@ import (
 func init() {
 	execDocker = noDocker
 	restoreLocks = os.TempDir()
-	startResumer = func([]string) func() { return func() {} }
+	startResumer = func([]string) (func(string), func()) { return func(string) {}, func() {} }
 	deliberate.Dir = func() (string, error) {
 		return filepath.Join(os.TempDir(), "homebutler-test-deliberate"), nil
 	}

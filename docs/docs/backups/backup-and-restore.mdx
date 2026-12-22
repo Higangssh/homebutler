@@ -52,9 +52,9 @@ backup:
   pause: false
 ```
 
-What can't be paused is copied while it runs and named in a warning: the container homebutler runs in, one whose network it uses, a socket proxy it reaches Docker through, and a container Docker refuses to pause, such as a rootless one without cgroup v2. A container you had paused yourself stays paused.
+What can't be paused is copied while it runs and named in a warning: the container homebutler runs in, one whose network it uses, a socket proxy it reaches Docker through, a container Docker refuses to pause, such as a rootless one without cgroup v2, and one that another backup, into another folder, has paused at that moment. A container you had paused yourself stays paused.
 
-The containers go on when the backup fails or is interrupted, and when a copy makes no progress for two minutes. After a `kill -9`, a small process that homebutler started resumes them two seconds later. Where that was killed too, as `systemd` does with a whole unit, the next `backup` or `watch check` resumes them, and so does a running `watch start`. `doctor` names them with the `docker unpause` command. These have to run as the user the backup ran as.
+The containers go on when the backup fails or is interrupted, and when a copy makes no progress for two minutes. If Docker doesn't answer at that moment, because it is being restarted, homebutler goes on trying for five minutes, and then exits with an error that has the `docker unpause` command. After a `kill -9`, a small process that homebutler started resumes them two seconds later. Where that was killed too, as `systemd` does with a whole unit, the next `backup` or `watch check` resumes them, and so does a running `watch start`. `doctor` names them with the `docker unpause` command. These have to run as the user the backup ran as.
 
 `watch` and the [alert rules](/monitoring/alerts) take a pause by a backup for neither a crash nor a stop, as long as they run as the same user. A rule with `action: restart` that runs as another user can restart a paused container in the middle of the copy, and the backup then says so in a warning.
 

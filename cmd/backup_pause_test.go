@@ -41,7 +41,7 @@ func TestWatchCheckResumesWhatAKilledBackupLeftPaused(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	note := filepath.Join(home, ".homebutler", "watch", "deliberate", "hold-app-web-1.json")
-	writeFile(t, note, `{"by":"backup","pid":1073741824,"run":"2026-12-01T00:00:00Z","at":"2026-12-22T03:00:00Z","paused":true}`)
+	writeFile(t, note, `{"by":"backup","pid":1073741824,"run":"2026-12-01T00:00:00Z","at":"2026-12-22T03:00:00Z","paused":true,"confirmed":true}`)
 	config := filepath.Join(home, "config.yaml")
 	writeFile(t, config, "")
 	out, err := oneApp(t, config, "watch", "check")

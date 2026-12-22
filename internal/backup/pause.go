@@ -49,6 +49,8 @@ type still struct {
 	// stuck ones that could not be resumed, with the reason.
 	broken []string
 	stuck  []string
+	// unsure are containers that docker may not have paused: it did not say.
+	unsure []string
 	saved  func() // tells the resumer that it is not needed
 }
 
@@ -66,11 +68,19 @@ func (s *still) pause(users []dataUser) (live map[string]string) {
 	if s.over || len(users) == 0 {
 		return nil
 	}
+	live = map[string]string{}
 	var pairs []string
-	for _, u := range users {
-		pairs = append(pairs, u.ID, deliberate.HoldPaused(u.Name, s.what, u.run))
-	}
-	s.saved = startResumer(pairs)
+	users = slices.DeleteFunc(users, func(u dataUser) bool {
+		note, free := deliberate.HoldPaused(u.Name, s.what, u.run)
+		if !free {
+			live[u.Name] = "another homebutler command is working on it"
+			return true
+		}
+		pairs = append(pairs, u.ID, note)
+		return false
+	})
+	var spare func(id string)
+	spare, s.saved = startResumer(pairs)
 
 	held := make([]*heldContainer, len(users))
 	why := make([]string, len(users))
@@ -79,12 +89,16 @@ func (s *still) pause(users []dataUser) (live map[string]string) {
 		wg.Go(func() { held[i], why[i] = s.pauseOne(u) })
 	}
 	wg.Wait()
-	live = map[string]string{}
 	for i, u := range users {
-		if held[i] != nil {
-			s.held = append(s.held, *held[i])
+		if h := held[i]; h != nil {
+			deliberate.ConfirmPaused(u.Name)
+			s.held = append(s.held, *h)
+			if h.unsure {
+				s.unsure = append(s.unsure, u.Name)
+			}
 			continue
 		}
+		spare(u.ID)
 		deliberate.Release(u.Name)
 		if why[i] != "" {
 			live[u.Name] = why[i]
@@ -134,11 +148,15 @@ func (s *still) resume() {
 		err    error
 		took   time.Duration
 	}
+	slow := time.AfterFunc(10*time.Second, func() {
+		fmt.Fprintf(os.Stderr, "Docker has not resumed the paused containers yet. The backup goes on trying for %.0f minutes.\n", resumePatience.Minutes())
+	})
+	defer slow.Stop()
 	done := make([]outcome, len(s.held))
 	var wg sync.WaitGroup
 	for i, h := range s.held {
 		wg.Go(func() {
-			others, err := resumeOne(h.ID)
+			others, err := resumeOne(h.ID, resumePatience)
 			done[i] = outcome{others, err, time.Since(h.since)}
 		})
 	}
@@ -163,16 +181,15 @@ func (s *still) resume() {
 	s.saved = nil
 }
 
-// resumePause is between two tries to resume a container.
-var resumePause = time.Second
+// resumePatience is how long a backup goes on trying to resume a container. What
+// keeps it from doing so is mostly a Docker that is being restarted. resumePause
+// is between two tries.
+var resumePatience, resumePause = 5 * time.Minute, time.Second
 
 // resumeOne resumes a container. others is set when it was not paused any more,
 // so that somebody else had resumed, stopped or removed it.
-func resumeOne(id string) (others bool, err error) {
-	for try := range 5 {
-		if try > 0 {
-			time.Sleep(resumePause)
-		}
+func resumeOne(id string, patience time.Duration) (others bool, err error) {
+	for start := time.Now(); ; time.Sleep(resumePause) {
 		if _, err = cleanupDocker("unpause", id); err == nil {
 			return false, nil
 		}
@@ -180,8 +197,10 @@ func resumeOne(id string) (others bool, err error) {
 		if strings.Contains(said, "is not paused") || strings.Contains(said, "is not running") || strings.Contains(said, "no such container") {
 			return true, nil
 		}
+		if time.Since(start) >= patience {
+			return false, err
+		}
 	}
-	return false, err
 }
 
 // stillCopy copies the mounts of a backup, each project's under paused
@@ -575,6 +594,10 @@ func (c *stillCopy) add(s *still) {
 		slices.Sort(s.broken)
 		c.warn("something else resumed, stopped or restarted %s while its data was copied, so a database in it may be damaged in this backup. Back up again", strings.Join(s.broken, ", "))
 	}
+	if len(s.unsure) > 0 {
+		slices.Sort(s.unsure)
+		c.warn("Docker did not say whether it paused %s, so its data may have been copied while it ran. A database in it may be damaged in this backup", strings.Join(s.unsure, ", "))
+	}
 	c.stuck = append(c.stuck, s.stuck...)
 }
 
@@ -685,6 +708,9 @@ func resumeCutOff(p deliberate.Pause) (how string, err error) {
 		deliberate.Release(p.Container)
 		return "", nil
 	}
+	if !p.Confirmed {
+		return fmt.Sprintf("is paused, and a %s was cut off just as it was about to pause it. It may have been paused by something else, so homebutler left it alone. Resume it with: docker unpause %s", p.By, p.Container), nil
+	}
 	// Resumed and paused again since, it is somebody else's pause. Docker
 	// remembers its last few hundred events.
 	events, err := cleanupDocker("events", "--since", p.At.Add(-time.Second).Format(time.RFC3339Nano), "--until", time.Now().Format(time.RFC3339Nano),
@@ -695,7 +721,7 @@ func resumeCutOff(p deliberate.Pause) (how string, err error) {
 	if at := slices.Index(strings.Fields(events), "pause"); at >= 0 && slices.Contains(strings.Fields(events)[at:], "unpause") {
 		return fmt.Sprintf("was paused by a %s that was cut off, and has been paused again since by something else, so homebutler left it alone. Resume it with: docker unpause %s", p.By, p.Container), nil
 	}
-	if _, err := resumeOne(col[0]); err != nil {
+	if _, err := resumeOne(col[0], 5*time.Second); err != nil {
 		return "", err
 	}
 	deliberate.Release(p.Container)

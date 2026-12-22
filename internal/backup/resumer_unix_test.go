@@ -3,6 +3,8 @@
 package backup
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/deliberate"
 )
 
 // Taken before init replaces it: no other test may start one.
@@ -39,7 +43,8 @@ esac
 
 func TestTheResumerDoesNothingWhenTheBackupEndedItself(t *testing.T) {
 	dir := resumerDocker(t)
-	realResumer([]string{"busy", filepath.Join(dir, "note-busy")})()
+	_, done := realResumer([]string{"busy", filepath.Join(dir, "note-busy")})
+	done()
 	if calls, err := os.ReadFile(filepath.Join(dir, "calls")); err == nil {
 		t.Errorf("called docker %s", calls)
 	}
@@ -49,7 +54,8 @@ func TestTheResumerDoesNothingWhenTheBackupEndedItself(t *testing.T) {
 // environment to start a resumer and wait.
 func TestAKilledBackupIsResumedAtOnce(t *testing.T) {
 	if dir := os.Getenv("HOMEBUTLER_TEST_RESUMER"); dir != "" {
-		realResumer([]string{"busy", filepath.Join(dir, "note-busy"), "running", filepath.Join(dir, "note-running"), "un noted", ""})
+		spare, _ := realResumer([]string{"busy", filepath.Join(dir, "note-busy"), "theirs", "", "running", filepath.Join(dir, "note-running"), "un noted", ""})
+		spare("theirs")
 		_ = os.WriteFile(filepath.Join(dir, "ready"), nil, 0o644)
 		time.Sleep(time.Minute)
 		return
@@ -78,8 +84,64 @@ func TestAKilledBackupIsResumedAtOnce(t *testing.T) {
 			t.Errorf("never asked for %q:\n%s", want, calls())
 		}
 	}
+	if strings.Contains(calls(), "unpause theirs") {
+		t.Errorf("resumed one that somebody else had paused:\n%s", calls())
+	}
 	if _, err := os.Stat(filepath.Join(dir, "note-running")); err == nil {
 		t.Error("the note about a container that runs again is still there")
+	}
+}
+
+// A person who sees nothing happen presses Ctrl-C again, or Ctrl-Z.
+func TestASecondSignalDoesNotEndABackupThatIsResuming(t *testing.T) {
+	if dir := os.Getenv("HOMEBUTLER_TEST_SIGNALS"); dir != "" {
+		execDocker = runDocker
+		deliberate.Dir = func() (string, error) { return filepath.Join(dir, "notes"), nil }
+		_, err := RunContext(context.Background(), dir, Options{})
+		writeFile(t, filepath.Join(dir, "said"), fmt.Sprint(err))
+		return
+	}
+	dir := t.TempDir()
+	root := oneAppInDocker(t, `touch "$root/resuming"; while [ ! -e "$root/go" ]; do sleep 0.02; done`)
+	writeFile(t, filepath.Join(root, "hang"), "")
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestASecondSignalDoesNotEndABackupThatIsResuming$")
+	cmd.Env = append(os.Environ(), "HOMEBUTLER_TEST_SIGNALS="+dir)
+	// Ctrl-Z does nothing to a group whose parents are all in other sessions.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	there := func(name string) func() bool {
+		return func() bool { _, err := os.Stat(filepath.Join(root, name)); return err == nil }
+	}
+	waitFor(t, there("hanging"))
+	send := func(signals ...syscall.Signal) {
+		for _, s := range signals {
+			if err := cmd.Process.Signal(s); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	send(syscall.SIGTSTP, syscall.SIGINT)
+	waitFor(t, there("resuming"))
+	send(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGTSTP)
+	writeFile(t, filepath.Join(root, "go"), "")
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("the process ended with %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the process does not end")
+	}
+	said, _ := os.ReadFile(filepath.Join(dir, "said"))
+	pauses, _ := os.ReadFile(filepath.Join(root, "pauses"))
+	if !strings.Contains(string(said), "was interrupted") || !strings.Contains(string(pauses), "\nunpause c0 ") {
+		t.Errorf("said %q, pauses %q", said, pauses)
 	}
 }
 

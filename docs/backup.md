@@ -655,11 +655,14 @@ What cannot be paused is copied while it runs, and named under `warnings`:
   socket proxy that it reaches Docker through. homebutler cannot tell every
   arrangement of proxies, so use `--no-pause` if yours has another one between
 - a container Docker refuses to pause, such as a rootless one without cgroup v2
+- a container that another backup, into another folder, has paused at that moment
 
 A container you had paused yourself stays paused.
 
 The containers go on when the backup fails, on Ctrl-C, `SIGTERM` and a closed
-terminal, and when a copy makes no progress for two minutes. When homebutler is
+terminal, and when a copy makes no progress for two minutes. Where Docker does not
+answer at that moment, because it is being restarted, homebutler goes on trying for
+five minutes, and then exits with an error that has the command. When homebutler is
 killed with `kill -9`, a small process it started resumes them two seconds later.
 Where that was killed too, as `systemd` does with a whole unit, the next `backup`,
 `watch check`, and `watch start` within a minute resume them, and `doctor` names

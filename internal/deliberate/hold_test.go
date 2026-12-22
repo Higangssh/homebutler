@@ -3,6 +3,7 @@ package deliberate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -54,7 +55,7 @@ func TestAHoldIsAboutTheRunItEnded(t *testing.T) {
 func TestAPauseIsKnownUntilItIsReleased(t *testing.T) {
 	useTempDir(t)
 	Hold("stopped", "restore", oldRun)
-	note := HoldPaused("app", "backup", oldRun)
+	note, _ := HoldPaused("app", "backup", oldRun)
 	if _, err := os.Stat(note); err != nil {
 		t.Fatalf("the note %q: %v", note, err)
 	}
@@ -62,8 +63,13 @@ func TestAPauseIsKnownUntilItIsReleased(t *testing.T) {
 		t.Errorf("held = %q %v %v", by, going, held)
 	}
 	got := Pauses()
-	if len(got) != 1 || got[0].Container != "app" || got[0].By != "backup" || !got[0].Run.Equal(oldRun) || !got[0].Going {
+	if len(got) != 1 || got[0].Confirmed || got[0].Container != "app" || got[0].By != "backup" || !got[0].Run.Equal(oldRun) || !got[0].Going {
 		t.Errorf("pauses = %+v, want app alone: a stopped container is not paused", got)
+	}
+
+	ConfirmPaused("app")
+	if got := Pauses(); len(got) != 1 || !got[0].Confirmed || !got[0].Going {
+		t.Errorf("pauses = %+v, want app confirmed", got)
 	}
 
 	// Whoever lists the containers may do so just before the pause ends, or just
@@ -87,9 +93,57 @@ func TestAPauseIsKnownUntilItIsReleased(t *testing.T) {
 // homebutler is process 1 in a container, before and after it was killed.
 func TestAHoldOfAnEarlierProcessWithTheSamePidIsNotGoing(t *testing.T) {
 	useTempDir(t)
-	HoldPaused("app", "backup", oldRun)
+	Hold("app", "restore", oldRun)
 	mine.Delete("app")
 	if _, going, held := Held("app", oldRun); going || !held {
 		t.Errorf("going %v, held %v, want a hold that nobody ends", going, held)
+	}
+}
+
+func TestAPauseIsGoingForAsLongAsItsJobHasTheLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("goes by the pid there")
+	}
+	useTempDir(t)
+	c := clock(t, t0)
+	note, _ := HoldPaused("app", "backup", oldRun)
+	*c = t0.Add(48 * time.Hour)
+	if got := Pauses(); len(got) != 1 || !got[0].Going {
+		t.Errorf("pauses = %+v, want one that is going, however long it takes", got)
+	}
+	// The job is killed, and another process gets its pid.
+	*c = t0
+	unlockPause(note)
+	if got := Pauses(); len(got) != 1 || got[0].Going {
+		t.Errorf("pauses = %+v, want one that nobody ends", got)
+	}
+}
+
+func TestOnlyOneJobHoldsAContainer(t *testing.T) {
+	dir := useTempDir(t)
+	if _, free := HoldPaused("app", "backup", oldRun); !free {
+		t.Fatal("not free at first")
+	}
+	if note, free := HoldPaused("app", "backup", oldRun); free || note != "" {
+		t.Errorf("a second one got it too: %q", note)
+	}
+	if got := Pauses(); len(got) != 1 || !got[0].Going {
+		t.Errorf("pauses = %+v, want the first one's", got)
+	}
+	GiveUp("app")
+	if _, free := HoldPaused("app", "backup", oldRun); !free {
+		t.Error("what a job that is gone left keeps the next one out")
+	}
+	Release("app")
+	if _, free := HoldPaused("app", "backup", oldRun); !free {
+		t.Error("not free after its release")
+	}
+	Release("app")
+	Hold("app", "restore", oldRun)
+	if _, free := HoldPaused("app", "backup", oldRun); free {
+		t.Error("took over what a restore is about to stop")
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".deliberate-*")); len(left) != 0 {
+		t.Errorf("left %q", left)
 	}
 }

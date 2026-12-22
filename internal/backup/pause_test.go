@@ -292,16 +292,14 @@ func TestSomethingElseResumingAContainerIsSaid(t *testing.T) {
 }
 
 func TestAContainerThatCannotBeResumedIsNamedWithTheCommand(t *testing.T) {
-	saved := resumePause
-	resumePause = time.Millisecond
-	t.Cleanup(func() { resumePause = saved })
+	impatient(t)
 	s := newStillTest(t, app("shop", "db", "tables"))
 	s.on["unpause"] = func([]string) error { return errors.New("exit status 1: Error response from daemon: freezer busy") }
 	c, err := s.copy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.stuck) != 1 || !strings.Contains(c.stuck[0], "docker unpause db") || len(s.called("unpause")) != 5 {
+	if len(c.stuck) != 1 || !strings.Contains(c.stuck[0], "docker unpause db") || len(s.called("unpause")) < 2 {
 		t.Errorf("stuck %q after %d tries", c.stuck, len(s.called("unpause")))
 	}
 	// The next command that looks tries again.
@@ -313,6 +311,100 @@ func TestAContainerThatCannotBeResumedIsNamedWithTheCommand(t *testing.T) {
 		t.Errorf("said %q", said)
 	}
 	s.wantAllRunning()
+}
+
+// impatient makes a backup give up on resuming a container soon.
+func impatient(t *testing.T) {
+	patience, pause := resumePatience, resumePause
+	resumePatience, resumePause = 50*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { resumePatience, resumePause = patience, pause })
+}
+
+func TestADockerThatIsRestartedIsWaitedFor(t *testing.T) {
+	pause := resumePause
+	resumePause = time.Millisecond
+	t.Cleanup(func() { resumePause = pause })
+	if resumePatience < 2*time.Minute {
+		t.Errorf("gives up after %s, and Docker can be away for longer", resumePatience)
+	}
+	s := newStillTest(t, app("shop", "db", "tables"))
+	s.on["unpause"] = func([]string) error {
+		if len(s.calls) < 100 {
+			return errors.New("exit status 1: Cannot connect to the Docker daemon at unix:///var/run/docker.sock")
+		}
+		return nil
+	}
+	if c, err := s.copy(); err != nil || len(c.stuck) != 0 || namesOf(c.paused) != "db" {
+		t.Errorf("err %v, stuck %q, paused %v", err, c.stuck, c.paused)
+	}
+	s.wantAllRunning()
+}
+
+func TestAPauseDockerDidNotConfirmIsSaid(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		s := newStillTest(t, app("shop", "db", "tables"))
+		s.on["pause"] = func([]string) error {
+			if landed {
+				s.find("id-db").status = "paused"
+			}
+			return context.DeadlineExceeded
+		}
+		s.on["inspect"] = func(args []string) error {
+			if args[1] == "--format" {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}
+		c, err := s.copy()
+		if err != nil || len(c.warnings) != 1 || !strings.Contains(c.warnings[0], "did not say whether it paused db") {
+			t.Errorf("landed %v: err %v, warnings %q, want one that names db", landed, err, c.warnings)
+		}
+		s.wantAllRunning()
+	}
+}
+
+// Its owner paused it between the look at it and the backup's own pause.
+func TestTheResumerSparesWhatSomebodyElsePaused(t *testing.T) {
+	saved := startResumer
+	t.Cleanup(func() { startResumer = saved })
+	var spared []string
+	startResumer = func([]string) (func(string), func()) {
+		return func(id string) { spared = append(spared, id) }, func() {}
+	}
+	s := newStillTest(t, app("shop", "web", "uploads"), app("shop", "db", "tables"))
+	s.on["pause"] = func(args []string) error {
+		if args[1] == "id-db" {
+			s.find("id-db").status = "paused"
+			return errors.New("exit status 1: Error response from daemon: Container id-db is already paused")
+		}
+		return nil
+	}
+	c, err := s.copy()
+	if err != nil || len(c.warnings) != 1 || s.paused() != "db" {
+		t.Errorf("err %v, warnings %q, left paused %q", err, c.warnings, s.paused())
+	}
+	if !slices.Equal(spared, []string{"id-db"}) {
+		t.Errorf("told to spare %q, want id-db", spared)
+	}
+}
+
+// Two backups into two folders can want the same container.
+func TestABackupLeavesThePauseOfAnotherAlone(t *testing.T) {
+	s := newStillTest(t, app("shop", "web", "uploads"), app("shop", "db", "tables"))
+	run, _ := time.Parse(time.RFC3339Nano, s.find("id-db").started)
+	if _, free := deliberate.HoldPaused("db", "backup", run); !free {
+		t.Fatal("not free")
+	}
+	c, err := s.copy()
+	if err != nil || len(c.warnings) != 1 || !strings.Contains(c.warnings[0], "db could not be paused (another homebutler command") {
+		t.Errorf("err %v, warnings %q", err, c.warnings)
+	}
+	if len(s.called("pause id-db"))+len(s.called("unpause id-db")) != 0 {
+		t.Error("paused or resumed what the other one has")
+	}
+	if left := deliberate.Pauses(); len(left) != 1 || left[0].Container != "db" || !left[0].Going {
+		t.Errorf("notes %+v, want the other one's about db", left)
+	}
 }
 
 func TestAContainerHomebutlerDependsOnIsNotPaused(t *testing.T) {
@@ -371,6 +463,7 @@ func TestANoteOfAKilledBackupResumesOnlyWhatItPaused(t *testing.T) {
 		status, started, events, said, after string
 	}{
 		"left paused":        {"paused", "", "pause\n", "was resumed", "paused->running"},
+		"about to pause it":  {"paused", "", "pause\n", "left it alone", "paused"},
 		"resumed by hand":    {"running", "", "pause\nunpause\n", "", "running"},
 		"paused again since": {"paused", "", "pause\nunpause\npause\n", "left it alone", "paused"},
 		"another run":        {"paused", "2026-12-02T00:00:00Z", "", "", "paused"},
@@ -388,6 +481,9 @@ func TestANoteOfAKilledBackupResumesOnlyWhatItPaused(t *testing.T) {
 				return ""
 			}
 			deliberate.HoldPaused("db", "backup", run)
+			if name != "about to pause it" {
+				deliberate.ConfirmPaused("db")
+			}
 			if said := ResumeCutOff(); len(said) != 0 {
 				t.Fatalf("acted on the pause of a backup that is running: %q", said)
 			}
@@ -446,5 +542,78 @@ func TestABackupThatCannotFitFailsBeforeItPausesAnything(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "pauses")); err == nil {
 		t.Error("--no-pause paused")
+	}
+}
+
+// oneAppInDocker is composeDocker with one app, and unpause, a line of sh, to do
+// first when it is resumed.
+func oneAppInDocker(t *testing.T, unpause string) (root string) {
+	t.Helper()
+	vols := composeDocker(t, nil, composeContainer{project: "app", service: "web", running: true, mounts: []Mount{volume("data", "/data")}})
+	writeFile(t, filepath.Join(vols, "data", "f"), "hello")
+	root = filepath.Dir(vols)
+	script, err := os.ReadFile(filepath.Join(root, "docker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const first = "case \"$1 $2\" in\n"
+	text := strings.Replace(string(script), first, "root='"+root+"'\nif [ \"$1\" = unpause ]; then "+unpause+"; fi\n"+first, 1)
+	if err := os.WriteFile(filepath.Join(root, "docker"), []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestABackupThatLeavesAContainerPausedFails(t *testing.T) {
+	impatient(t)
+	root := oneAppInDocker(t, "echo 'freezer busy' >&2; exit 1")
+	res, err := Run(t.TempDir(), Options{})
+	if res == nil || err == nil || !strings.Contains(err.Error(), "backup written to "+res.Archive) || !strings.Contains(err.Error(), "docker unpause app-web") {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "hang"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deliberate.Release("app-web")
+	saved := stall
+	stall = 200 * time.Millisecond
+	t.Cleanup(func() { stall = saved })
+	if res, err = Run(t.TempDir(), Options{}); res != nil || err == nil || !strings.Contains(err.Error(), "docker unpause app-web") {
+		t.Errorf("without an archive: %+v, %v", res, err)
+	}
+	deliberate.Release("app-web")
+}
+
+func TestABackupSaysWhatItDidAboutAnEarlierOnesPause(t *testing.T) {
+	const said = "container app-web had been left paused since"
+	root := oneAppInDocker(t, ":")
+	docker := filepath.Join(root, "docker")
+	script, err := os.ReadFile(docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It is paused until it is resumed once.
+	text := strings.Replace(string(script), "case \"$1 $2\" in\n", `case "$1 $2 $4" in
+"inspect --type --format") echo 'c0|paused|2026-12-01T00:00:00Z'; exit ;;
+"events --since "*) echo pause; exit ;;
+esac
+case "$1 $2" in
+`, 1)
+	if err := os.WriteFile(docker, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cutOff := func() {
+		deliberate.HoldPaused("app-web", "backup", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+		deliberate.ConfirmPaused("app-web")
+		deliberate.GiveUp("app-web")
+	}
+	cutOff()
+	res, err := Run(t.TempDir(), Options{})
+	if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], said) {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	cutOff()
+	if _, err := Run(t.TempDir(), Options{Service: "nosuch"}); err == nil || !strings.Contains(err.Error(), `"nosuch" not found`) || !strings.Contains(err.Error(), said) {
+		t.Errorf("err = %v, want both that it failed and what it did", err)
 	}
 }

@@ -195,14 +195,10 @@ func RunContext(ctx context.Context, backupDir string, opts Options) (*BackupRes
 	result, stuck, err := writeBackup(j, backupDir, opts, held)
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(context.Cause(j.ctx), ErrInterrupted) {
-			interrupted := errors.New("the backup was interrupted, and what it had written was removed")
-			if len(stuck) > 0 {
-				return nil, &followedError{cause: interrupted, also: stuck}
-			}
-			return nil, interrupted
+			err = errors.New("the backup was interrupted, and what it had written was removed")
 		}
-		if len(stuck) > 0 {
-			return nil, &followedError{cause: err, also: stuck}
+		if also := append(resumed, stuck...); len(also) > 0 {
+			err = &followedError{cause: err, also: also}
 		}
 		return nil, err
 	}
