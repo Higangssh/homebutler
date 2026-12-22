@@ -241,10 +241,10 @@ The dashboard's settings screen edits every key here except `max_risk`, which it
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `approval.bot_token` | string | none, required | The token of a bot that nothing else uses, on this machine or another. It must not be the bot of `notify.telegram`. |
-| `approval.approver` | integer | none, required | The Telegram user ID of the one person who is asked. Written without quotes. |
+| `approval.approver` | integer | none, required | The Telegram user ID of the one person who is asked, not the number the token starts with. Written without quotes. |
 | `approval.min_risk` | string | `write` | The lowest tool class that is asked about: `write` or `destructive`. |
 
-An `mcp` block in `./homebutler.yaml` is an error, because that file belongs to whatever folder homebutler was started in. Naming the file with `--config` or `$HOMEBUTLER_CONFIG` is fine. The server reads the block when it starts, so restart the client after a change. The dashboard doesn't show the block, and a save there leaves it as it is.
+An `mcp` block in `./homebutler.yaml` is an error, because that file belongs to whatever folder homebutler was started in. Naming the file with `--config` or `$HOMEBUTLER_CONFIG` is fine. A block after a `---` line is an error too: homebutler reads a config only up to there. The server reads the block when it starts, so restart the client after a change. The dashboard doesn't show the block, and a save there leaves it as it is.
 
 ## watch
 

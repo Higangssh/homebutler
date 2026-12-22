@@ -11,7 +11,7 @@ Asks questions and writes the config file, with the local machine and any remote
 homebutler init [flags]
 ```
 
-The wizard detects the local machine, offers to add remote servers over SSH and tests each connection, shows a summary, and saves `~/.config/homebutler/config.yaml` with mode `0600`. With an existing config it asks whether to add servers, start fresh, or cancel.
+The wizard detects the local machine, offers to add remote servers over SSH and tests each connection, shows a summary, and saves `~/.config/homebutler/config.yaml` with mode `0600`. With an existing config it asks whether to add servers, start fresh, or cancel. An [`mcp` block](/agents/phone-approval) in it is kept in every case, and a file that holds one and doesn't load is not written over.
 
 For the config file, see [Configuration](/reference/configuration). To start from scratch, see [Quickstart](/quickstart).
 

@@ -70,7 +70,7 @@ web:
 # mcp:
 #   approval:
 #     bot_token: "<bot-token>"  # a Telegram bot of its own, one per machine
-#     approver: 123456789       # your Telegram user ID
+#     approver: 123456789       # your Telegram user ID, not the bot's
 #     min_risk: write           # write (default) or destructive
 
 # Output format is a per-command flag, not a config key: homebutler <cmd> --json

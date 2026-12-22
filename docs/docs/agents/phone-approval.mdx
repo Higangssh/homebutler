@@ -19,7 +19,7 @@ You need Telegram on your phone, and a bot that nothing else uses.
 
 <Steps>
   <Step title="Make a bot">
-    In Telegram, open a chat with `@BotFather`, send `/newbot`, and answer its two questions. It sends you a token such as `123456789:AAH…`.
+    In Telegram, open a chat with `@BotFather`, send `/newbot`, and answer its two questions. It sends you a token such as `7654321098:AAH…`. The number in front is the bot, not you.
 
     Make one bot for each machine, even if you already have one for [notifications](/monitoring/notifications) or the [chat](/monitoring/chat). Telegram gives each tap to one reader, so with two programs on one bot your answer can go to the wrong one.
   </Step>
@@ -36,7 +36,7 @@ You need Telegram on your phone, and a bot that nothing else uses.
     mcp:
       approval:
         bot_token: "<bot-token>"   # a bot of its own
-        approver: 123456789        # your user ID, one person
+        approver: 123456789        # your own user ID, not the number in the token
         min_risk: write            # write (the default) or destructive
     ```
 
@@ -49,12 +49,14 @@ You need Telegram on your phone, and a bot that nothing else uses.
 
     `config validate` shows `asks on Telegram before write and destructive tools` next to `mcp`.
   </Step>
-  <Step title="Restart the client">
+  <Step title="Add --require-approval and restart the client">
+    Add `--require-approval` to the server's arguments, as [shown below](#refuse-when-approval-isnt-set-up). Without it, a config that isn't found, or a block in the wrong place in it, means that nobody is asked.
+
     The server reads its config once, when the client starts it. Restart the client after every change to the block, or it goes on with the old settings.
   </Step>
 </Steps>
 
-To try it without touching anything, add `--demo` to the server's arguments and ask the agent for a restart of `nginx`. The question on your phone is real and says `Demo: nothing real will change.`
+To try it without touching anything, add `--demo` to the server's arguments and ask the agent for a restart of `nginx`. The question on your phone is real and says `Demo: nothing real will change.` It is written to the same records, and one you don't approve counts toward [the pause](#what-you-see-on-your-phone).
 
 When approval is on, the server prints one line to its standard error, which most clients keep in a log:
 
@@ -70,7 +72,7 @@ approval: write and destructive tools run only after the owner approves them on 
 | A `write` or `destructive` tool | Yes. With `min_risk: destructive`, only the `destructive` ones. |
 | `install_update` with `dry_run: true` | No, it only looks |
 | `watch_check` | No, it only looks for restarts |
-| `report` | No. With `min_risk: write` it never saves a snapshot, whatever the agent sends, as in [read-only mode](/agents/read-only-mode#report-without-saving). Take snapshots with cron or by hand. |
+| `report` | No. With `min_risk: write` it never saves a snapshot, whatever the agent sends, as in [read-only mode](/agents/read-only-mode#report-without-saving). Take snapshots with cron or by hand. With `min_risk: destructive` it saves without asking, and an agent can make it drop your older snapshots with `keep`. |
 | A tool above `--max-risk` | No, it is refused |
 
 The classes are listed under [Risk classes](/mcp#risk-classes). A client that has a question of its own, such as Claude Code's permission prompt, still asks it.
@@ -82,7 +84,7 @@ The message names the tool, every argument, what the tool does, the machine it r
 - Only the user in `approver` counts, in the private chat with the bot.
 - You have 5 minutes. After that the buttons do nothing.
 - One question is open at a time, whichever client asks.
-- After three questions in a row without an Approve, homebutler asks nothing for 15 minutes. A Decline counts too. This is so an agent can't tire you into tapping.
+- After three questions in a row without an Approve, homebutler asks nothing for 15 minutes. This is so an agent can't tire you into tapping. A Decline counts, and so does a question that ran out, was withdrawn because the client closed, or was cut off because Telegram couldn't be reached. To end the pause early, delete `~/.homebutler/approval/state.json`.
 - When the call has run, the message says how it ended.
 
 You approve the words on the screen, not the state of the machine. If the container is replaced by another one with the same name in between, the new one is restarted.
@@ -120,9 +122,19 @@ This was tried with Claude Code and its Haiku model in one-shot runs. Other clie
 
 ## Refuse when approval isn't set up
 
-A mistake in the `mcp` block never turns approval off. The server starts and answers reads, and refuses everything that isn't a `read` as `unavailable`, with the reason. `config validate` and [`doctor`](/changes/doctor) name the same problem. This covers an `mcp:` with nothing under it, a misspelt key inside it, a missing token or approver, the bot of `notify.telegram`, and a block in `./homebutler.yaml`. That file belongs to whatever folder the client was started in, which can be a repository somebody else wrote.
+A mistake in the `mcp` block never turns approval off. The server starts and answers reads, and refuses everything that isn't a `read` as `unavailable`, with the reason. `config validate` and [`doctor`](/changes/doctor) name the same problem. This covers an `mcp:` with nothing under it, a misspelt key inside it, a missing token or approver, the bot of `notify.telegram`, a block after a `---` line, which homebutler doesn't read, and a block in `./homebutler.yaml`. That last file belongs to whatever folder the client was started in, which can be a repository somebody else wrote.
 
-A config file that isn't found is different: homebutler then runs on its defaults, which is approval off. So does one where `mcp:` itself is misspelt. To close that, start the server with `--require-approval`:
+It is the same when `~/.config/homebutler/config.yaml` can't be looked at, as in a sandbox that keeps homebutler out of your home folder.
+
+A file that isn't valid YAML, or that holds a token and can be read by others, stops `homebutler mcp` from starting, as it does most commands. The client then shows the server as failed, and the agent isn't told why. Run `homebutler config validate`.
+
+In these cases homebutler can't tell that you meant to be asked, and nobody is:
+
+- The config file isn't found. With `HOME` not set for the server, that is so for the one in your home folder.
+- `mcp:` itself is misspelt.
+- `mcp:` is indented under another key, such as `chat:`.
+
+`config validate` then shows `mcp  not set`, or says that no config file was found. To close this, start the server with `--require-approval`:
 
 ```json
 {
@@ -176,12 +188,16 @@ An action you approved also says `approved on telegram` in [`homebutler actions`
 
 | Reason | What to do |
 | --- | --- |
-| `the owner has to open the approval bot and press Start` | Press **Start** in the bot, from the account in `approver`. |
+| `the owner has to open the approval bot and press Start, or mcp.approval.approver is not their user ID` | Press **Start** in the bot. If you did, the number in `approver` isn't yours: [find it](#turn-it-on) again. |
 | `Telegram does not recognise mcp.approval.bot_token` | The token is wrong or was revoked. `@BotFather` shows the current one. |
 | `another process is reading this bot's updates, or a webhook is set` | Something else uses the bot. Make one for this machine alone. |
 | `its settings in … cannot be used` | Run `homebutler config validate`, correct the block and restart the client. |
 | `this server was started with --require-approval but …` | The config that was loaded has no `mcp` block, or none was found. |
-| `there is no place to keep the records of it` | `HOME` isn't set for the server. Set it in the client's `env`. |
+| `there is no place to keep the records of it` | The config was named with `--config` or `$HOMEBUTLER_CONFIG`, and `HOME` isn't set for the server. Set it in the client's `env`. |
+| `telegram getUpdates: request to … failed` | This machine can't reach Telegram. You weren't asked. |
+| `the owner's answer could not be read` | Telegram couldn't be reached after the question was sent. The buttons may still be on your phone, and do nothing. |
+| `approval lock …`, `audit log …`, `the owner's approval could not be recorded`, or `no space left on device` | A file in `~/.homebutler/approval` can't be written. Check the free space, and that the folder belongs to the user homebutler runs as. |
+| `… is not a count of questions; remove it` | Delete `~/.homebutler/approval/state.json`. |
 
 ## Related
 

@@ -98,7 +98,7 @@ Asks a few questions and writes a starter `config.yaml` with alert thresholds an
 homebutler alerts init [flags]
 ```
 
-The questions cover the CPU, memory, and disk thresholds, which containers to watch, what to do when one goes down, and a webhook URL. The file is written to `~/.config/homebutler/config.yaml` with mode `0600`. When the file exists, the command asks before it overwrites it.
+The questions cover the CPU, memory, and disk thresholds, which containers to watch, what to do when one goes down, and a webhook URL. The file is written to `~/.config/homebutler/config.yaml` with mode `0600`. When the file exists, the command asks before it overwrites it. An [`mcp` block](/agents/phone-approval) in it is kept.
 
 `homebutler init` is the setup wizard for servers. `alerts init` is for thresholds and rules.
 

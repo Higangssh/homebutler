@@ -229,17 +229,19 @@ agent with a shell as you goes around it.
 mcp:
   approval:
     bot_token: "<bot-token>"    # a bot of its own, one per machine; the config must be 0600
-    approver: 123456789         # the Telegram user ID of the one person who is asked
+    approver: 123456789         # the Telegram user ID of the one person who is asked, not the bot's
     min_risk: write             # write (default) or destructive: the lowest class asked about
 ```
 
 The `mcp` key turns it on. Anything wrong in the block is an error in `config
 validate` and never means off: `homebutler mcp` then answers reads and refuses
 the rest, with the reason. That includes an `mcp:` with nothing under it, a
-misspelt key, the bot of `notify.telegram`, and a block in `./homebutler.yaml`,
-which is the file of whatever folder a client starts in. A config file that is
-not found still means that nobody is asked, unless the server was started with
-`homebutler mcp --require-approval`.
+misspelt key, the bot of `notify.telegram`, a block after a `---` line, and a
+block in `./homebutler.yaml`, which is the file of whatever folder a client
+starts in. A file that is not valid YAML, or that others can read, stops the
+server from starting, as it does most commands. A config file that is not found,
+a misspelt `mcp`, and an `mcp` indented under another key still mean that nobody
+is asked, unless the server was started with `homebutler mcp --require-approval`.
 
 ## Alert Thresholds
 
