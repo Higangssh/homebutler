@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.16.0](https://github.com/Higangssh/homebutler/compare/v1.15.0...v1.16.0) - 2026-12-23
 
 **Updating a self-hosted app meant pulling the new image and hoping, with no way back once it had changed the data, and a backup archived a database that was being written to damaged, under "Backup complete"; now `homebutler update` puts the old version and its data back when the new one does not work, and the apps stand still while a backup copies their data. A backup drill also passed for apps that were not working, and every app homebutler installs now has a health check that a broken one fails.**
 
