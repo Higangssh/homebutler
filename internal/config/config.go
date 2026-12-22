@@ -648,6 +648,7 @@ func loadResolved(explicit string, refuseOpenPermissions bool) (*Config, error) 
 		return nil, err
 	}
 	cfg.Source = source
+	cfg.addUnseenMCP()
 	return cfg, nil
 }
 
@@ -704,6 +705,7 @@ func decode(data []byte) (*Config, error) {
 			return nil, err
 		}
 	}
+	cfg.addLaterMCP(data)
 	return cfg, nil
 }
 

@@ -127,7 +127,11 @@ func newApprover(c *config.Config, apiURL string, log io.Writer) (capability.Ris
 		for _, p := range problems {
 			said = append(said, p.Field+": "+strings.TrimSuffix(p.Message, "."))
 		}
-		return "", nil, fmt.Errorf("its settings in %s cannot be used (%s)", c.Path, strings.Join(said, "; "))
+		in := " in " + c.Path
+		if c.Source == config.SourceNone || c.Source == config.SourceCwd {
+			in = "" // the problem says which file it is about
+		}
+		return "", nil, fmt.Errorf("its settings%s cannot be used (%s)", in, strings.Join(said, "; "))
 	}
 	home, err := os.UserHomeDir()
 	if err == nil && !filepath.IsAbs(home) {

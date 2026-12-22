@@ -598,10 +598,13 @@ func (s *Server) unfinished(q *question) toolsCallResult {
 		return s.approvalError(ApprovalWaiting, time.Time{}, fmt.Sprintf(
 			"Not run yet: %s is waiting for its turn on the owner's phone. Call %s again now with exactly the same arguments to wait for the answer. That does not ask twice.", tool, tool))
 	}
-	more := max(1, int((time.Until(q.until)+holdFor-1)/holdFor))
+	more, times := max(1, int((time.Until(q.until)+holdFor-1)/holdFor)), "times"
+	if more == 1 {
+		times = "time"
+	}
 	return s.approvalError(ApprovalWaiting, q.until, fmt.Sprintf(
-		"Not run yet: %s is waiting for the owner to answer on their phone, until %s. Call %s again now with exactly the same arguments to wait for the answer, and keep doing that until it changes, up to %d more times. That does not ask twice. If you stop and this session ends, the question is withdrawn.",
-		tool, clockTime(q.until), tool, more))
+		"Not run yet: %s is waiting for the owner to answer on their phone, until %s. Call %s again now with exactly the same arguments to wait for the answer, and keep doing that until it changes, up to %d more %s. That does not ask twice. If you stop and this session ends, the question is withdrawn.",
+		tool, clockTime(q.until), tool, more, times))
 }
 
 // kept is the outcome for a call made after it. A result does not say that it is

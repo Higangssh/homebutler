@@ -76,7 +76,8 @@ func TestMCPBlockThatCanBeUsed(t *testing.T) {
 }
 
 func TestNoMCPKeyIsNoApproval(t *testing.T) {
-	for _, content := range []string{"", "servers: []\n", "chat:\n  mcp: x\n", "# mcp:\n"} {
+	for _, content := range []string{"", "servers: []\n", "chat:\n  mcp: x\n", "# mcp:\n",
+		"servers: []\n---\nalerts: {cpu: 80}\n", "servers: []\n---\n", "servers: []\n---\n{\n", "---\n---\nhello\n"} {
 		cfg, problems := mcpProblems(t, writeMCP(t, content))
 		if cfg.MCP != nil || len(problems) != 0 {
 			t.Errorf("%q: %+v, %+v", content, cfg.MCP, problems)
@@ -133,6 +134,14 @@ func TestEveryMistakeInTheMCPBlockIsAProblem(t *testing.T) {
 		"min_risk the token":              {goodMCP + "    min_risk: " + mcpToken + "\n", "mcp.approval.min_risk"},
 		"min_risk key misspelt":           {goodMCP + "    minrisk: destructive\n", "mcp.approval"},
 		"enabled":                         {goodMCP + "    enabled: false\n", "mcp.approval"},
+		"approver the bot itself":         {approval(token, "approver: 7654321"), "mcp.approval.approver"},
+		"after a --- line":                {"servers: []\n---\n" + goodMCP, "mcp"},
+		"after two --- lines":             {"---\n---\n" + goodMCP, "mcp"},
+		"in a third document":             {"servers: []\n---\nalerts: {}\n---\n" + goodMCP, "mcp"},
+		"a bare mcp after a --- line":     {"servers: []\n---\nmcp:\n", "mcp"},
+		"another one after a --- line":    {goodMCP + "---\n" + goodMCP, "mcp"},
+		"after --- with a tab in it":      {"servers: []\n---\nmcp:\n\tapproval:\n", "mcp"},
+		"twice after a --- line":          {"servers: []\n---\n" + goodMCP + goodMCP, "mcp"},
 		"the bot of notify":               {goodMCP + "notify:\n  telegram: {bot_token: \"" + mcpToken + "\", chat_id: \"1\"}\n", "mcp.approval.bot_token"},
 		"the bot of notify, older token":  {goodMCP + "notify:\n  telegram: {bot_token: \"7654321:BBH-an-older-token\", chat_id: \"1\"}\n", "mcp.approval.bot_token"},
 	} {
@@ -174,6 +183,92 @@ func TestMCPBlockFromTheWorkingDirectory(t *testing.T) {
 	}
 }
 
+// A home nobody can look into is not one without a config: the owner may have
+// turned approval on in there.
+func TestAHomeConfigThatCannotBeLookedAt(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs permission bits that keep this user out")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("HOMEBUTLER_CONFIG", "")
+	t.Chdir(t.TempDir())
+	dir := filepath.Join(home, ".config", "homebutler")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(goodMCP), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, problems := mcpProblems(t, ""); len(problems) != 0 {
+		t.Fatalf("one that can be read: %+v", problems)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	for _, cwd := range []string{"", "servers: []\n", goodMCP} {
+		if cwd != "" {
+			if err := os.WriteFile("homebutler.yaml", []byte(cwd), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, problems := mcpProblems(t, "")
+		want := dir
+		if cwd == goodMCP {
+			want = "./homebutler.yaml"
+		}
+		if len(problems) != 1 || problems[0].Field != "mcp" || !strings.Contains(problems[0].Message, want) {
+			t.Errorf("./homebutler.yaml %q: %+v", cwd, problems)
+		}
+		if Validate("").Valid {
+			t.Error("config validate passes it")
+		}
+	}
+
+	// Somebody who names a file is not asking about the one at home.
+	if _, problems := mcpProblems(t, writeMCP(t, "servers: []\n")); len(problems) != 0 {
+		t.Errorf("--config: %+v", problems)
+	}
+	// And below a file there is nothing: many service users have such a HOME.
+	t.Setenv("HOME", os.DevNull)
+	if err := os.Remove("homebutler.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, problems := mcpProblems(t, ""); cfg.MCP != nil || len(problems) != 0 {
+		t.Errorf("HOME=/dev/null: %+v", problems)
+	}
+}
+
+// config_validate hands the findings to an agent.
+func TestAnUnknownKeyThatIsATokenIsNotRepeated(t *testing.T) {
+	for name, content := range map[string]string{
+		"at the top":             "mcp:\n  approval:\n    approver: 5\n    bot_token:\n" + mcpToken + ":\n",
+		"in chat":                "chat:\n  " + mcpToken + ":\n",
+		"with a space":           "chat:\n  \"token " + mcpToken + "\":\n",
+		"in watch":               "watch:\n  notify:\n    " + mcpToken + ":\n",
+		"in doctor":              "doctor:\n  image_updates:\n    " + mcpToken + ":\n",
+		"the secret part, alone": "servers: []\n" + mcpSecret + "0123456789:\n",
+	} {
+		r := Validate(writeMCP(t, content))
+		i := slices.IndexFunc(r.Findings, func(f Finding) bool { return strings.Contains(f.Message, "a field not found in") })
+		if i < 0 || !strings.HasPrefix(r.Findings[i].Message, "Line ") {
+			t.Errorf("%s: no finding with the line: %+v", name, r.Findings)
+		}
+		if all := FormatValidation(r); strings.Contains(all, mcpSecret) {
+			t.Errorf("%s: a finding repeats the token:\n%s", name, all)
+		}
+		for _, f := range r.Findings {
+			if strings.Contains(f.Field, mcpSecret) {
+				t.Errorf("%s: a field is the token: %+v", name, f)
+			}
+		}
+	}
+	if r := Validate(writeMCP(t, "notifiy: {}\n")); len(r.Findings) != 1 || r.Findings[0].Field != "notifiy" {
+		t.Errorf("a misspelt key is not named: %+v", r.Findings)
+	}
+}
+
 func TestMCPTokenIsASecretOfTheFile(t *testing.T) {
 	if !hasSecrets(&Config{MCP: &MCPConfig{Approval: &ApprovalConfig{BotToken: mcpToken}}}) {
 		t.Fatal("the approval bot's token does not count as a secret")
@@ -200,6 +295,7 @@ func TestValidateSaysWhatTheMCPBlockDoes(t *testing.T) {
 	for content, want := range map[string]string{
 		"servers: []\n":                       "not set",
 		"mcp:\n":                              "has a problem · homebutler mcp refuses to change anything",
+		"servers: []\n---\n" + goodMCP:        "has a problem · homebutler mcp refuses to change anything",
 		goodMCP:                               "asks on Telegram before write and destructive tools",
 		goodMCP + "    min_risk: destructive": "asks on Telegram before destructive tools",
 	} {
@@ -208,8 +304,12 @@ func TestValidateSaysWhatTheMCPBlockDoes(t *testing.T) {
 		if i < 0 || r.Sections[i].Summary != want {
 			t.Errorf("%q: %+v, want %q", content, r.Sections, want)
 		}
-		if strings.Contains(FormatValidation(r), mcpSecret) {
+		text := FormatValidation(r)
+		if strings.Contains(text, mcpSecret) {
 			t.Error("config validate prints the token")
+		}
+		if problem := strings.HasPrefix(want, "has a problem"); strings.Contains(text, "✗ mcp") != problem || strings.Contains(text, "✓ mcp") == (problem || want == "not set") {
+			t.Errorf("%q is marked wrongly:\n%s", content, text)
 		}
 	}
 }

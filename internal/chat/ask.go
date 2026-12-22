@@ -492,7 +492,7 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 		// Telegram did not take it, so nobody's phone rang.
 		p.takeBack(before)
 		if api.Code == http.StatusForbidden || strings.Contains(api.Description, "chat not found") {
-			err = fmt.Errorf("%w; the owner has to open the approval bot and press Start", err)
+			err = fmt.Errorf("%w; the owner has to open the approval bot and press Start, or mcp.approval.approver is not their user ID", err)
 		}
 		if werr := p.record(DecisionRefused, err.Error()); werr != nil {
 			a.logf("%v", werr)

@@ -45,6 +45,8 @@ type Section struct {
 	Name    string `json:"name"`
 	Present bool   `json:"present"`
 	Summary string `json:"summary"`
+
+	problem bool // Summary says that there is one
 }
 
 // ValidationResult is the outcome of checking a config file.
@@ -97,6 +99,11 @@ func Validate(explicit string) *ValidationResult {
 	r := &ValidationResult{Path: path, Source: string(source)}
 
 	if source == SourceNone {
+		defaults := &Config{Source: source}
+		if defaults.addUnseenMCP(); defaults.MCP != nil {
+			r.checkMCP(defaults)
+			return r
+		}
 		r.Valid = true
 		r.add(SeverityWarning, "", "No config file found; built-in defaults are in use.",
 			"Run `homebutler init` to create one, or pass --config <path>.")
@@ -135,6 +142,7 @@ func Validate(explicit string) *ValidationResult {
 		return r
 	}
 	cfg.Path, cfg.Source = path, source
+	cfg.addUnseenMCP()
 
 	// Shape errors were already reported by the decode above; anything that
 	// fails here just yields an empty map and no presence information.
@@ -187,6 +195,10 @@ func (r *ValidationResult) checkUnknownKeys(data []byte) {
 			continue
 		}
 		field, hint := unknownFieldHint(msg)
+		if field != "" && !QuotableKey(field) {
+			msg = strings.Replace(msg, "field "+field, "a field", 1)
+			field = ""
+		}
 		r.add(SeverityWarning, field, cleanYAMLError(msg), hint)
 	}
 }
@@ -229,7 +241,7 @@ func unknownFieldHint(msg string) (field, hint string) {
 		return "", ""
 	}
 	rest := msg[i+len(marker):]
-	j := strings.Index(rest, " ")
+	j := strings.LastIndex(rest, " not found in ")
 	if j < 0 {
 		return "", ""
 	}
@@ -244,6 +256,12 @@ func unknownFieldHint(msg string) (field, hint string) {
 	}
 	return field, hint
 }
+
+// QuotableKey is whether a finding may repeat a key it does not know. An agent
+// reads the findings through config_validate, and a token pasted in the place
+// of a key is one that nobody meant it to have. The line number still says
+// which key it is.
+func QuotableKey(key string) bool { return quotableKey.MatchString(key) }
 
 // cleanYAMLError rewrites yaml's Go type names into config paths, so the
 // message reads as configuration rather than as internals.
@@ -434,8 +452,12 @@ func (r *ValidationResult) reportUnknownKeys(node *yaml.Node, prefix string, kno
 		if best, ok := closestKey(key, known); ok {
 			hint = fmt.Sprintf("Did you mean %q? %s", best, hint)
 		}
-		r.add(SeverityWarning, prefix+"."+key,
-			fmt.Sprintf("Line %d: field %s not found in %s", node.Content[i].Line, key, prefix), hint)
+		field, name := prefix+"."+key, "field "+key
+		if !QuotableKey(key) {
+			field, name = prefix, "a field"
+		}
+		r.add(SeverityWarning, field,
+			fmt.Sprintf("Line %d: %s not found in %s", node.Content[i].Line, name, prefix), hint)
 	}
 }
 
@@ -453,6 +475,7 @@ func describeSections(rawTop map[string]yaml.Node, cfg *Config) []Section {
 			Name:    name,
 			Present: present[name],
 			Summary: sectionSummary(name, present[name], cfg),
+			problem: name == "mcp" && len(cfg.MCPProblems()) > 0,
 		})
 	}
 	return sections
@@ -572,10 +595,10 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 
 	case "mcp":
 		switch {
+		case len(cfg.MCPProblems()) > 0: // also of a block that is not read
+			return "has a problem · homebutler mcp refuses to change anything"
 		case !present:
 			return "not set"
-		case len(cfg.MCPProblems()) > 0:
-			return "has a problem · homebutler mcp refuses to change anything"
 		case cfg.MCP.Approval.Risk() == capability.RiskDestructive:
 			return "asks on Telegram before destructive tools"
 		}
@@ -1097,7 +1120,10 @@ func FormatValidation(r *ValidationResult) string {
 		fmt.Fprintf(&b, "Sections\n")
 		for _, s := range r.Sections {
 			marker := "·"
-			if s.Present {
+			switch {
+			case s.problem:
+				marker = "✗"
+			case s.Present:
 				marker = "✓"
 			}
 			fmt.Fprintf(&b, "   %s %-11s %s\n", marker, s.Name, s.Summary)

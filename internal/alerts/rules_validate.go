@@ -55,10 +55,14 @@ func checkRulesNode(node *yaml.Node) []config.Finding {
 				if slices.Contains(known, key) {
 					continue
 				}
+				field, name := fmt.Sprintf("alerts.rules[%d].%s", i, key), "field "+key
+				if !config.QuotableKey(key) {
+					field, name = fmt.Sprintf("alerts.rules[%d]", i), "a field"
+				}
 				findings = append(findings, config.Finding{
 					Severity: config.SeverityWarning,
-					Field:    fmt.Sprintf("alerts.rules[%d].%s", i, key),
-					Message:  fmt.Sprintf("Line %d: field %s not found in an alerts.rules entry", rule.Content[j].Line, key),
+					Field:    field,
+					Message:  fmt.Sprintf("Line %d: %s not found in an alerts.rules entry", rule.Content[j].Line, name),
 					Hint:     "Unrecognised keys are ignored silently, so this line currently has no effect.",
 				})
 			}

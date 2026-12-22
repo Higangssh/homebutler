@@ -1,9 +1,17 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
+	"syscall"
 
 	"github.com/Higangssh/homebutler/internal/capability"
 	"gopkg.in/yaml.v3"
@@ -22,6 +30,9 @@ type MCPConfig struct {
 
 	// problems is what is wrong with how the block is written.
 	problems []Finding
+	// unseen is that this stands for a config file that may be there and
+	// cannot be looked at.
+	unseen bool
 }
 
 // ApprovalConfig is who homebutler mcp asks before it changes something, and
@@ -168,6 +179,67 @@ func bareMCP(data []byte) (*MCPConfig, error) {
 	return m, m.UnmarshalYAML(&raw.MCP)
 }
 
+// addLaterMCP reports an mcp key after a --- line. A file can hold several YAML
+// documents, and only the first is read, so the block in another one would be
+// ignored and its owner never asked. Other keys there stay ignored, as they
+// always were.
+func (c *Config) addLaterMCP(data []byte) {
+	problem := func(message string) {
+		if c.MCP == nil {
+			c.MCP = &MCPConfig{}
+		}
+		c.MCP.problem("mcp", message, "Remove the --- line, so that the file is one document.")
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if dec.Decode(&yaml.Node{}) != nil {
+		return // an empty file
+	}
+	for {
+		var later struct {
+			MCP yaml.Node `yaml:"mcp"`
+		}
+		switch err := dec.Decode(&later); {
+		case errors.Is(err, io.EOF):
+			return
+		case err != nil:
+			if bytes.Contains(data, []byte("mcp")) {
+				problem("What follows a --- line in the file cannot be read, and homebutler reads a config only up to there.")
+			}
+			return
+		case later.MCP.Kind != 0:
+			problem("It follows a --- line, and homebutler reads a config only up to there.")
+			return
+		}
+	}
+}
+
+// addUnseenMCP reports a default config file that may be there and cannot be
+// looked at, as in a sandbox or as another user. Every command goes on without
+// it as if it were not there, and for homebutler mcp that would be approval
+// that is off although the owner turned it on.
+func (c *Config) addUnseenMCP() {
+	if c.MCP != nil || c.Source != SourceNone && c.Source != SourceCwd {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	path := filepath.Join(home, ".config", "homebutler", "config.yaml")
+	_, err = os.Stat(path)
+	// ENOTDIR is a HOME such as /dev/null, below which there is no file.
+	if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return
+	}
+	var why *fs.PathError
+	if errors.As(err, &why) {
+		err = why.Err // without the path again
+	}
+	c.MCP = &MCPConfig{unseen: true}
+	c.MCP.problem("mcp", fmt.Sprintf("%s cannot be looked at (%v), so it is not known whether the owner has to approve changes.", path, err),
+		"Let the user homebutler runs as read it, or name the config with --config or $HOMEBUTLER_CONFIG.")
+}
+
 // MCPProblems lists what keeps homebutler mcp from asking for approval, as
 // config validate reports it. homebutler mcp starts all the same and refuses
 // what it would have to ask about, on the same list, so the two cannot
@@ -182,7 +254,7 @@ func (c *Config) MCPProblems() []Finding {
 			out = append(out, Finding{Severity: SeverityError, Field: field, Message: message, Hint: hint})
 		}
 	}
-	if c.Source == SourceCwd {
+	if c.Source == SourceCwd && !c.MCP.unseen {
 		// Which folder a client starts its servers in is not the owner's
 		// choice, and a cloned repository could name its own approver.
 		out = append(out, Finding{Severity: SeverityError, Field: "mcp",
@@ -213,8 +285,11 @@ func (c *Config) MCPProblems() []Finding {
 			}
 		}
 	}
-	if a.Approver <= 0 {
+	switch {
+	case a.Approver <= 0:
 		add("mcp.approval.approver", "There is no Telegram user to ask.", "Set the numeric user ID of the one person who approves.")
+	case ok && strconv.FormatInt(a.Approver, 10) == bot:
+		add("mcp.approval.approver", "It is the number the bot token starts with, which is the bot and not a person.", "Set your own numeric user ID.")
 	}
 	if r := a.Risk(); r != capability.RiskWrite && r != capability.RiskDestructive {
 		add("mcp.approval.min_risk", "It is not a class that can be asked about.", `Valid values are "write", the default, and "destructive".`)

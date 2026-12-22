@@ -522,6 +522,26 @@ func TestNobodyAnswersThePhone(t *testing.T) {
 	}
 }
 
+// The docs tell the owner to do this when they are locked out.
+func TestDeletingTheCountEndsThePause(t *testing.T) {
+	homebutler, _ := built(t)
+	h := newHousehold(t, approvalBlock)
+	s := h.mcp(homebutler)
+	for i := 1; i <= 3; i++ {
+		s.call(i, "docker_restart", restartWeb)
+		q := h.phone.question(i)
+		h.phone.press(approvalOwner, q, q.button(t, "Decline"))
+		s.answer(i).want(t, "declined", "")
+	}
+	s.call(4, "docker_restart", restartWeb)
+	s.answer(4).want(t, "busy", "3 questions in a row")
+	if err := os.Remove(filepath.Join(h.home, ".homebutler", "approval", "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.call(5, "docker_restart", restartWeb)
+	h.phone.question(4)
+}
+
 func TestTheClientLeavesWhileThePhoneAsks(t *testing.T) {
 	homebutler, _ := built(t)
 	h := newHousehold(t, approvalBlock)
@@ -651,6 +671,8 @@ func TestAProblemInTheBlockRefusesEveryChange(t *testing.T) {
 		"no approver":        {"mcp:\n  approval:\n    bot_token: \"" + approvalToken + "\"\n", "mcp.approval.approver: There is no Telegram user to ask"},
 		"a group":            {strings.Replace(approvalBlock, "123456789", "-100123", 1), "mcp.approval.approver: It is not one Telegram user ID"},
 		"min_risk read":      {approvalBlock + "    min_risk: read\n", "mcp.approval.min_risk: It is not a class"},
+		"after a --- line":   {"servers: []\n---\n" + approvalBlock, "mcp: It follows a --- line"},
+		"the bot approves":   {strings.Replace(approvalBlock, "123456789", "7654321", 1), "mcp.approval.approver: It is the number the bot token starts with"},
 		"with destructive":   {"mcp:\n  approval:\n    min_risk: destructive\n", "mcp.approval.bot_token: There is no token"},
 		"not a token at all": {strings.Replace(approvalBlock, "7654321:", "", 1), "mcp.approval.bot_token: It is not a bot token"},
 	} {
@@ -666,6 +688,41 @@ func TestAProblemInTheBlockRefusesEveryChange(t *testing.T) {
 		h.write(filepath.Join(h.work, "homebutler.yaml"), approvalBlock, 0o600)
 		h.start(homebutler, "mcp", "--api-url", h.phone.url).refuses("./homebutler.yaml")
 	})
+}
+
+// The default config is where a client that names none has its approval. One that
+// cannot be looked at is not one that is not there.
+func TestAHomeThatCannotBeReadRefusesEveryChange(t *testing.T) {
+	homebutler, _ := built(t)
+	if os.Getuid() == 0 {
+		t.Skip("root can read it")
+	}
+	for name, cwd := range map[string]string{"alone": "", "with a file of the working directory": "servers: []\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHousehold(t, "")
+			dir := h.homeConfig(approvalBlock)
+			if cwd != "" {
+				h.write(filepath.Join(h.work, "homebutler.yaml"), cwd, 0o600)
+			}
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			h.start(homebutler, "mcp", "--api-url", h.phone.url).refuses("cannot be looked at (permission denied)")
+		})
+	}
+}
+
+// homeConfig writes the default config of h and returns its folder.
+func (h *household) homeConfig(content string) string {
+	h.t.Helper()
+	dir := filepath.Join(h.home, ".config", "homebutler")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	h.write(filepath.Join(dir, "config.yaml"), content, 0o600)
+	return dir
 }
 
 // A block that can be used is not enough without a place for the records: a

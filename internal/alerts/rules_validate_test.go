@@ -42,6 +42,24 @@ func TestValidateAcceptsEveryKeyWatchReads(t *testing.T) {
 	}
 }
 
+// An agent reads this, and a token in the place of a key is not for it.
+func TestValidateDoesNotRepeatATokenInsideARule(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "alerts:\n  rules:\n    - name: web\n      7654321:AAH-not-a-real-token: x\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	findings := config.Validate(path).Findings
+	if len(findings) == 0 || findings[0].Field != "alerts.rules[0]" || !strings.Contains(findings[0].Message, "Line 4: a field not found") {
+		t.Errorf("findings: %+v", findings)
+	}
+	for _, f := range findings {
+		if strings.Contains(f.Field+f.Message+f.Hint, "not-a-real-token") {
+			t.Errorf("a finding repeats the token: %+v", f)
+		}
+	}
+}
+
 // A typo inside a rule is still caught, at its line.
 func TestValidateReportsAnUnknownKeyInsideARule(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")

@@ -1167,9 +1167,9 @@ func checkApproval(r *Result, cfg *config.Config) {
 		said = append(said, p.Field+": "+p.Message)
 	}
 	r.add(SeverityWarn, "config",
-		"The mcp block of the config has a problem, so homebutler mcp refuses every change",
+		"There is nobody to ask for approval, so homebutler mcp refuses every change",
 		strings.Join(said, " "),
-		"Correct the block, then restart the client that runs homebutler mcp. Without an mcp key nobody is asked.",
+		"Correct that, then restart the client that runs homebutler mcp. Without an mcp key nobody is asked.",
 		"homebutler config validate")
 }
 
