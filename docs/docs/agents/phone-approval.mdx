@@ -11,6 +11,10 @@ This page shows how to make `homebutler mcp` ask you on Telegram before an agent
   An agent with a shell as you, or one that can edit your files, can call `docker`, run `homebutler`, change this config or start its own server. One that can use a desktop where your Telegram is signed in can tap **Approve** itself. Approval doesn't stop any of that.
 </Warning>
 
+<Warning title="1.16.0 and earlier ignore these settings">
+  Phone approval is in the versions after 1.16.0. An earlier one runs changes without asking, and only `homebutler config validate` says that it doesn't know `mcp`. Check `homebutler version` for the homebutler your client starts, and keep `--require-approval` in its arguments: a version that can't ask doesn't start with it.
+</Warning>
+
 It is useful when the agent has homebutler's tools and no shell, and as a second look at what a well-meaning agent is about to do. The dashboard, the command line and alert rules don't ask, so don't give an agent the dashboard token. For a boundary that holds against an agent with a shell, see [Run homebutler as another user](#run-homebutler-as-another-user).
 
 ## Turn it on

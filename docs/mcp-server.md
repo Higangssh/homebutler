@@ -249,6 +249,7 @@ With an `mcp.approval` block in the config, the server asks the owner on
 Telegram before it runs a `write` or `destructive` tool, and runs it only when
 they press Approve. The steps, and what each answer means, are at
 [docs.homebutler.dev/agents/phone-approval](https://docs.homebutler.dev/agents/phone-approval).
+1.16.0 and earlier ignore the block and ask nobody.
 
 - **It limits what goes through `homebutler mcp`.** An agent with a shell as
   you, or one that can edit your files, goes around it. The dashboard, the

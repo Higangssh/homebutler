@@ -236,7 +236,7 @@ The dashboard's settings screen edits every key here except `max_risk`, which it
 
 ## mcp
 
-[Phone approval](/agents/phone-approval): `homebutler mcp` asks one person on Telegram before an agent changes something. The key turns it on, and nothing inside it turns it off. When anything in the block is wrong or missing, `config validate` reports an error, and `homebutler mcp` answers reads and refuses the rest. Leave the `mcp` key out to ask nobody.
+[Phone approval](/agents/phone-approval): `homebutler mcp` asks one person on Telegram before an agent changes something. The key turns it on, and nothing inside it turns it off. When anything in the block is wrong or missing, `config validate` reports an error, and `homebutler mcp` answers reads and refuses the rest. Leave the `mcp` key out to ask nobody. 1.16.0 and earlier ignore the key, and ask nobody either.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

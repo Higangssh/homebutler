@@ -223,7 +223,8 @@ send it again, and one more than an hour late is skipped rather than sent.
 something, and run it only when they press Approve. Reads are not asked about.
 See [the docs](https://docs.homebutler.dev/agents/phone-approval) for how to set
 it up, and for what it does not stop: it covers `homebutler mcp` only, and an
-agent with a shell as you goes around it.
+agent with a shell as you goes around it. 1.16.0 and earlier ignore this block
+and ask nobody.
 
 ```yaml
 mcp:
