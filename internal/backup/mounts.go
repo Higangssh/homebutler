@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -71,6 +72,33 @@ type mountCopy struct {
 	// half is set when the restore that left its staging there had begun to
 	// swap.
 	half bool
+	// users are the containers that have it.
+	users []container
+	// written is whether a running one of them can write to it.
+	written bool
+	// movedOn is set when tar said that files changed or were gone by the time
+	// it read them.
+	movedOn bool
+	// plain leaves the copy uncompressed; see payloadPath.
+	plain bool
+}
+
+// payloadPath is where a mount is copied to. A name that does not end in .gz is
+// what makes the copy an uncompressed one, and compress makes the payload of it.
+func payloadPath(mc *mountCopy, volDir string) string {
+	payload := mountArchivePath(mc.mount, volDir)
+	if mc.plain {
+		return strings.TrimSuffix(payload, ".gz")
+	}
+	return payload
+}
+
+// tarFlags are what tar needs to write such a file.
+func tarFlags(payload string) string {
+	if strings.HasSuffix(payload, ".gz") {
+		return "czf"
+	}
+	return "cf"
 }
 
 // planCopies lists each distinct mount once, in the order it is met. Two
@@ -84,9 +112,11 @@ func planCopies(containers []container) map[string]*mountCopy {
 			key := mountKey(m)
 			if have, ok := copies[key]; ok {
 				have.running = have.running || c.running
+				have.written = have.written || (c.running && m.writable)
+				have.users = append(have.users, c)
 				continue
 			}
-			mc := &mountCopy{mount: m, running: c.running}
+			mc := &mountCopy{mount: m, running: c.running, written: c.running && m.writable, users: []container{c}}
 			copies[key] = mc
 			// Compared without case: the backup folder can be on a disk where
 			// Data.tar.gz and data.tar.gz are one file.
@@ -127,28 +157,42 @@ func uniquePayload(m Mount) string {
 	return readable + "." + hex.EncodeToString(sum[:6]) + archiveSuffix
 }
 
-// copyMounts writes every mount's payload into volDir. All reading of live
-// data happens inside this call and nowhere else in a backup.
-func copyMounts(j *job, containers []container, copies map[string]*mountCopy, volDir string) error {
-	done := make(map[*mountCopy]bool, len(copies))
+// copyOrder lists what is to be copied, in the order the containers have it.
+func copyOrder(containers []container, copies map[string]*mountCopy) []*mountCopy {
+	var order []*mountCopy
+	listed := make(map[*mountCopy]bool, len(copies))
 	for _, c := range containers {
 		for _, m := range c.Mounts {
-			mc := copies[mountKey(m)]
-			if done[mc] || mc.mount.Excluded {
-				continue
-			}
-			done[mc] = true
-			if err := copyMount(j, mc, volDir); err != nil {
-				return fmt.Errorf("failed to backup mount %s: %w", mc.mount.Name, err)
+			if mc := copies[mountKey(m)]; !listed[mc] && !mc.mount.Excluded {
+				listed[mc] = true
+				order = append(order, mc)
 			}
 		}
+	}
+	return order
+}
+
+// copyMounts writes every mount's payload into volDir. All reading of live
+// data happens in copyOne and nowhere else in a backup.
+func copyMounts(j *job, order []*mountCopy, volDir string) error {
+	for _, mc := range order {
+		if err := copyOne(j, mc, volDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyOne(j *job, mc *mountCopy, volDir string) error {
+	if err := copyMount(j, mc, volDir); err != nil {
+		return fmt.Errorf("failed to backup mount %s: %w", mc.mount.Name, err)
 	}
 	return nil
 }
 
 // copyMount archives one mount, or records in mc why it did not.
 func copyMount(j *job, mc *mountCopy, volDir string) error {
-	payload := mountArchivePath(mc.mount, volDir)
+	payload := payloadPath(mc, volDir)
 	var err error
 	switch mc.mount.Type {
 	case "volume":
@@ -204,6 +248,21 @@ func halfReplaced(copies map[string]*mountCopy) []string {
 	return out
 }
 
+// changedMeanwhile warns of the mounts that something wrote to while they were
+// copied, and marks them, unless they are known to have been copied live. That is
+// mostly a program outside Docker, which nothing pauses.
+func changedMeanwhile(copies map[string]*mountCopy) []string {
+	var out []string
+	for _, mc := range copies {
+		if mc.movedOn && !mc.mount.Live {
+			mc.mount.Live = true
+			out = append(out, fmt.Sprintf("%s: files in there were changed or deleted while they were copied, by something that was not paused for it. One that was written to may be damaged in this backup", mountTarget(mc.mount)))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // ourFolders lists the folders at the top of dir that a restore put there.
 func ourFolders(dir string) []string {
 	entries, _ := os.ReadDir(dir)
@@ -227,14 +286,16 @@ func topOfTar(ctx context.Context) string {
 	return "./"
 }
 
-// copyScript archives /source as $1, and prints the folders it leaves out.
+// copyScript archives /source as $2, with the tar flags in $1, and prints the
+// folders it leaves out.
 //
 // It does not begin on a volume with the staging of a restore in it that is not
-// named after $1: it prints "asks", and the names, and leaves it to the host to
+// named after $2: it prints "asks", and the names, and leaves it to the host to
 // say whether that restore is running; see stageScript. A tar that fails prints
 // the same, for a restore that began meanwhile.
 var copyScript = helperWatchdog + stagingFunc + `cd /source || exit 1
-to=/backup/$1
+how=$1
+to=/backup/$2
 dead=" $* "
 set --
 asks=
@@ -249,16 +310,48 @@ for d in ` + stagingGlob + " " + strings.Join(insideGlobs, " ") + `; do
   set -- "$@" --exclude "./$d"
 done
 if [ -n "$asks" ]; then echo asks; exit 0; fi
-tar czf "$to" "$@" . &
+said=$(mktemp)
+tar "$how" "$to" "$@" . 2>"$said" &
 wait $! && exit 0
-for d in ` + stagingGlob + `; do if [ -d "$d" ]; then echo "$d"; fi; done
-exit 1
+cat "$said" >&2
+new=
+for d in ` + stagingGlob + `; do
+  if [ -d "$d" ]; then case $dead in *" $d "*) ;; *) echo "$d"; new=new ;; esac; fi
+done
+if [ -n "$new" ] || [ ! -s "$said" ] || grep -q '` + stagePrefix + `' "$said"; then exit 1; fi
+if grep -Eqv '` + tarMovedOn + `' "$said"; then exit 1; fi
+echo moved
 `
+
+// tarMovedOn is what a tar says, busybox's, GNU's and that of macOS, about files
+// that an app deleted or wrote to while it was reading them. It fails then, with
+// everything else in the archive, and an app that runs does that all the time.
+const tarMovedOn = `^tar: (` +
+	`\.(/.*)?: ([A-Za-z ]+: )?No such file or directory|` +
+	`can.t (open|stat) .\./.*: No such file or directory|` +
+	`\.(/.*)?: ([Ff]ile changed as we read it|File removed before we read it|File shrank by [0-9]+ bytes; padding with zeros)|` +
+	`([Ee]xiting with failure status due to|[Ee]rror exit delayed from) previous errors\.?)$`
+
+var tarMovedOnLine = regexp.MustCompile(tarMovedOn)
+
+// onlyMovedOn reports whether a tar failed for nothing else.
+func onlyMovedOn(err error, stderr string) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || stderr == "" || stagingIn.MatchString(stderr) {
+		return false
+	}
+	for line := range strings.Lines(stderr) {
+		if !tarMovedOnLine.MatchString(strings.TrimSpace(line)) {
+			return false
+		}
+	}
+	return true
+}
 
 // copyVolume archives a named volume through a container, since the host
 // cannot be relied on to reach Docker's own folders.
 func copyVolume(j *job, mc *mountCopy, payload string) error {
-	args := []string{filepath.Base(payload)}
+	args := []string{tarFlags(payload), filepath.Base(payload)}
 	for {
 		out, err := j.helper(helperRun{
 			mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"},
@@ -275,9 +368,10 @@ func copyVolume(j *job, mc *mountCopy, payload string) error {
 		if !strings.HasSuffix(out, "asks") {
 			mc.ours = names
 			mc.half = slices.Contains(strings.Split(out, "\n"), "half")
+			mc.movedOn = strings.HasSuffix(out, "moved")
 			return nil
 		}
-		if len(args) > 1 {
+		if len(args) > 2 {
 			return errRestoring // another one since, and that is no accident
 		}
 		args = append(args, names...)
@@ -311,7 +405,7 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 	}
 	switch mode := info.Mode(); {
 	case mode.IsDir():
-		args := []string{"czf", payload}
+		args := []string{tarFlags(payload), payload}
 		mc.ours = ourFolders(source)
 		for _, name := range mc.ours {
 			if restoreRuns(name) {
@@ -328,7 +422,8 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 			}
 		}
 		out, err := util.RunCmdContext(ctx, commandTimeout, "tar", append(args, "-C", source, ".")...)
-		if err != nil {
+		mc.movedOn = onlyMovedOn(err, out.Stderr)
+		if err != nil && !mc.movedOn {
 			return fmt.Errorf("failed to backup bind mount %s: %w", source, meanwhile(withReason(err, out.Stderr)))
 		}
 	case mode.IsRegular():

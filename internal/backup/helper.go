@@ -73,9 +73,10 @@ func StopRequested() bool { return stopRequested.Load() }
 // job is one run of something that changes data.
 type job struct {
 	// ctx ends when a signal arrives. Work that can be abandoned uses it;
-	// work that puts things back does not.
-	ctx context.Context
-	// what names the job on its helpers: "backup" or "restore".
+	// work that puts things back does not. cancel ends it with a reason.
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	// what names the job on its helpers: "backup", "restore" or "drill".
 	what string
 	// folder is the backup folder whose lock the job holds.
 	folder string
@@ -84,22 +85,26 @@ type job struct {
 	id      string
 	helpers atomic.Int64
 	end     func()
+	// sqlite gets a drill the program that reads databases; see startDrills.
+	sqlite func() (dir string, err error)
 }
 
 // newJob is a job that ends when ctx does, for a caller that decides itself
-// what a signal means. The caller holds the folder's lock.
+// what a signal means. The caller holds the folder's lock, and calls cancel when
+// the job is done.
 func newJob(ctx context.Context, what, folder string) *job {
 	if abs, err := filepath.Abs(folder); err == nil {
 		folder = abs
 	}
-	return &job{ctx: ctx, what: what, folder: folder, id: strconv.Itoa(os.Getpid()) + "-" + randomHex(4), end: func() {}}
+	ctx, cancel := context.WithCancelCause(ctx)
+	return &job{ctx: ctx, cancel: cancel, what: what, folder: folder, id: strconv.Itoa(os.Getpid()) + "-" + randomHex(4), end: func() {}}
 }
 
-// startJob begins a restore, which a signal stops. The caller holds the lock of
-// the folder and calls end when everything has been put back or finished.
-func startJob(what, folder string) *job {
+// catchSignals keeps the signals that ask this process to stop from ending it,
+// until letGo is called, and calls stop on the first of them. It keeps WaitIdle
+// waiting as well. The signals in ignore do nothing meanwhile.
+func catchSignals(ignore []os.Signal, stop func()) (letGo func()) {
 	release := KeepAlive()
-	ctx, cancel := context.WithCancel(context.Background())
 
 	// A signal the process was started ignoring stays ignored: that is what
 	// nohup is, and Notify would undo it.
@@ -115,29 +120,40 @@ func startJob(what, folder string) *job {
 	}
 	// Writing to a terminal or pipe that has gone away would otherwise kill
 	// the process with SIGPIPE halfway through putting things back.
-	pipe := make(chan os.Signal, 1)
-	signal.Notify(pipe, syscall.SIGPIPE)
+	swallow := make(chan os.Signal, 1)
+	signal.Notify(swallow, append([]os.Signal{syscall.SIGPIPE}, ignore...)...)
 
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-ch:
 			stopRequested.Store(true)
-			fmt.Fprintf(os.Stderr, "Interrupted: the %s is putting things back. Please wait.\n", what)
-			cancel()
+			stop()
 		case <-done:
 		}
 	}()
-
-	j := newJob(ctx, what, folder)
-	letGo := holdRestore(j.id)
-	j.end = sync.OnceFunc(func() {
-		letGo()
+	return sync.OnceFunc(func() {
 		close(done)
 		signal.Stop(ch)
-		signal.Stop(pipe)
-		cancel()
+		signal.Stop(swallow)
 		release()
+	})
+}
+
+// startJob begins a restore or a drill, which a signal stops. The caller holds
+// the lock of the folder and calls end when everything has been put back or
+// finished.
+func startJob(what, folder string) *job {
+	j := newJob(context.Background(), what, folder)
+	letGo := catchSignals(nil, func() {
+		fmt.Fprintf(os.Stderr, "Interrupted: the %s is putting things back. Please wait.\n", what)
+		j.cancel(ErrInterrupted)
+	})
+	unlock := holdRestore(j.id)
+	j.end = sync.OnceFunc(func() {
+		unlock()
+		letGo()
+		j.cancel(nil)
 	})
 	return j
 }
@@ -187,6 +203,20 @@ type helperRun struct {
 	// finish keeps the helper running through a signal. For the steps that
 	// are over in a moment and are worse half done.
 	finish bool
+	// network lets the script reach other machines. Only one that has none of
+	// the user's data mounted gets it.
+	network bool
+	// limit ends the helper, when it is set, before commandTimeout would.
+	limit time.Duration
+}
+
+// labels are the flags that mark what docker makes for this job.
+func (j *job) labels() []string {
+	return []string{
+		"--label", helperLabel + "=" + j.what,
+		"--label", helperFolderLabel + "=" + j.folder,
+		"--label", helperPidLabel + "=" + strconv.Itoa(os.Getpid()),
+	}
 }
 
 // helperWatchdog starts a script whose work must stop when homebutler is gone.
@@ -209,11 +239,9 @@ func (j *job) helperPrefix() string { return "homebutler-" + j.what + "-" + j.id
 // when the caller goes on to clean up.
 func (j *job) helper(h helperRun) (string, error) {
 	name := j.helperPrefix() + strconv.FormatInt(j.helpers.Add(1), 10)
-	args := []string{"run", "--rm", "-i", "--name", name,
-		"--label", helperLabel + "=" + j.what,
-		"--label", helperFolderLabel + "=" + j.folder,
-		"--label", helperPidLabel + "=" + strconv.Itoa(os.Getpid()),
-		"--network", "none",
+	args := append([]string{"run", "--rm", "-i", "--name", name}, j.labels()...)
+	if !h.network {
+		args = append(args, "--network", "none")
 	}
 	for _, m := range h.mounts {
 		args = append(args, "-v", m)
@@ -235,6 +263,11 @@ func (j *job) helper(h helperRun) (string, error) {
 	ctx := j.ctx
 	if h.finish {
 		ctx = context.Background()
+	}
+	if h.limit > 0 {
+		limited, cancel := context.WithTimeout(ctx, h.limit)
+		defer cancel()
+		ctx = limited
 	}
 	out, err := execDocker(ctx, stdin, args...)
 	if err != nil {

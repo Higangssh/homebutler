@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
@@ -81,6 +82,8 @@ type prevState struct {
 	// homebutler performed, so their coming back is not reported either.
 	// The time is the death that was excused, as docker recorded it.
 	asked map[string]time.Time
+	// pausedNow are the containers a backup had paused when they were listed.
+	pausedNow map[string]bool
 }
 
 func newPrevState() *prevState {
@@ -227,8 +230,17 @@ func checkAndEmit(cfg WatchConfig, prev *prevState, ch chan<- Event) {
 		}
 	}
 
+	// A backup that was killed leaves containers paused, and nothing but
+	// homebutler knows that nobody meant them to be.
+	for _, said := range resumeCutOff() {
+		ch <- Event{Time: now, Severity: string(LevelWarning), Resource: "backup", Message: said}
+	}
+
 	// Docker container checks
-	if containers, err := docker.List(); err == nil {
+	var containers []docker.Container
+	var listErr error
+	prev.pausedNow = deliberate.PausedDuring(func() { containers, listErr = docker.List() })
+	if listErr == nil {
 		emitContainerChanges(cfg, prev, containers, now, ch)
 	}
 }
@@ -375,6 +387,10 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 		}
 	}
 
+	for _, said := range resumeCutOff() {
+		ch <- fmt.Sprintf("  ⏱️  %s  ⚠️  %s", ts, said)
+	}
+
 	triggered := false
 	var unchecked []string
 	for _, rule := range rulesCfg.Rules {
@@ -447,14 +463,20 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 					// A job may have started it again between the list and
 					// this look at it.
 					s.Running = up && s.State == "exited"
+					if s.State == "paused" && !held {
+						// Or a backup have resumed it.
+						again, err := CheckContainers([]string{s.Name})
+						s.Running = err == nil && again[0].Running
+					}
 				}
 				switch {
 				case s.Running:
 					delete(mem.pending, key)
 				case held && going:
 					// Down because homebutler is replacing its data, and
-					// started again by that job. Restarting it now would
-					// run it on data that is half replaced.
+					// started again by that job, or paused while homebutler
+					// copies it. Restarting it now would run it on data that
+					// is half replaced, or change what is being copied.
 					unchecked = append(unchecked, rule.Name)
 				case s.Transitional:
 					// systemd or pm2 is bringing it up or down. The rule
@@ -475,7 +497,9 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 							downDetails += ", and " + s.Note
 						}
 					}
-					if held {
+					if held && s.State == "paused" {
+						leftAlone = append(leftAlone, fmt.Sprintf("%q was paused by a homebutler %s that was cut off; resume it with docker unpause %s", s.Name, job, s.Name))
+					} else if held {
 						// Down for good unless somebody acts, so it is
 						// reported, but not on this data.
 						leftAlone = append(leftAlone, fmt.Sprintf("%q was stopped by a homebutler %s that was cut off, and its data may be half replaced; run that %s again", s.Name, job, job))
@@ -648,6 +672,10 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 			continue
 		}
 		seen[name] = true
+		// One that a backup has paused is as it was, and goes on in a moment.
+		if status == "paused" && prev.pausedNow[name] {
+			continue
+		}
 		changed := prev.containerChanged(name, status)
 
 		// A restart or stop homebutler performed is not news: not the
@@ -706,9 +734,12 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 	}
 }
 
-// heldDown reports whether a container that is not running was stopped by a job
-// of homebutler that starts it again itself, and whether that job is still
-// going. up is that it has a run by now that has not ended.
+// resumeCutOff is backup.ResumeCutOff. A test replaces it.
+var resumeCutOff = backup.ResumeCutOff
+
+// heldDown reports whether a container that is not running was stopped or paused
+// by a job of homebutler that brings it back itself, and whether that job is
+// still going. up is that it has a run by now that has not ended.
 func heldDown(name string) (job string, going, held, up bool) {
 	started, finished, ok := lastRun(name)
 	if !ok {
@@ -734,7 +765,7 @@ func notHeld(names []string) []string {
 }
 
 // lastRun is when a container's last run started and finished, from docker
-// inspect. A test replaces it.
+// inspect. finished is zero for one that is in its first run. A test replaces it.
 var lastRun = func(name string) (started, finished time.Time, ok bool) {
 	if !docker.ValidName(name) {
 		return time.Time{}, time.Time{}, false
@@ -749,7 +780,7 @@ var lastRun = func(name string) (started, finished time.Time, ok bool) {
 	}
 	started, err1 := time.Parse(time.RFC3339Nano, a)
 	finished, err2 := time.Parse(time.RFC3339Nano, b)
-	if err1 != nil || err2 != nil || finished.Year() < 2000 {
+	if err1 != nil || err2 != nil {
 		return time.Time{}, time.Time{}, false
 	}
 	return started, finished, true

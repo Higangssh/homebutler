@@ -51,11 +51,17 @@ docker run --rm \
   alpine tar czf /backup/my_volume.tar.gz -C /source .
 ```
 
+While an app is paused for the copy, it is `tar cf`, and homebutler compresses the
+result once the app goes on.
+
 The temporary container is removed immediately after (`--rm`), and ends by itself when homebutler is killed. The volume is mounted read-only (`:ro`), so **your data is never modified**.
 
 **Bind mounts** are backed up directly from the host filesystem using `tar`. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file.
 
 A mount that several containers share is copied once.
+
+The containers that can write to the data are paused meanwhile; see
+[Apps stand still while they are copied](#apps-stand-still-while-they-are-copied).
 
 #### What is left out, and said
 
@@ -120,6 +126,8 @@ A `manifest.json` is created with full metadata:
       "name": "postgres",
       "container": "a1b2c3d4...",
       "image": "postgres:16",
+      "image_digest": "postgres@sha256:...",
+      "image_id": "sha256:...",
       "mounts": [
         {
           "type": "volume",
@@ -134,10 +142,12 @@ A `manifest.json` is created with full metadata:
 ```
 
 `type` is `volume`, `bind`, or `file` for a bind mount of a single file. A
-service that was stopped has `"stopped": true`, a mount that was left out has the
+service that was stopped has `"stopped": true`, a mount that was copied while
+containers could write to it, or something else did, has `"live": true`, a mount that was left out has the
 reason under `left_out`, and a mount whose file under `volumes/` is not the one
 its name gives, because two mounts came down to the same file name, has it under
-`payload`.
+`payload`. `image_digest` and `image_id` say which build of the image wrote the data,
+and `backup drill` runs that one. An image built on this machine has no digest.
 
 ### Step 6: Create archive
 
@@ -212,6 +222,7 @@ homebutler backup drill uptime-kuma --json
 
   📦 Backup: /Users/you/.homebutler/backups/backup_2026-04-04_1711.tar.gz
   📏 Size: 18.6 MB
+  🐳 Image: louislam/uptime-kuma@sha256:...
   🔐 Integrity: ✅ tar valid (8 files)
 
   🚀 Boot: ✅ container started in 0s
@@ -226,18 +237,37 @@ homebutler backup drill uptime-kuma --json
 1. Picks the latest archive in the backup directory, or the one `--archive` names
 2. Checks the archive is readable as a `tar` and counts what is inside
 3. Creates a Docker network and picks a free port, both used by this drill only
-4. Unpacks the app's volumes into fresh volumes and starts the app on them
-5. Waits for an HTTP health check to answer
-6. Removes the container, the network and the volumes it made
+4. Unpacks the app's volumes into a temporary folder
+5. Has SQLite check every SQLite database in there. A damaged one fails the drill
+6. Starts the app on that data, from the image the backup was taken from. The
+   port is published on `127.0.0.1` only, since this is your data without the
+   proxy or firewall that may be in front of the real app
+7. Waits for an HTTP health check to answer
+8. Removes the container, the network and the temporary folder
 
-Step 6 runs whether the drill passed or failed. Nothing it creates outlives it,
-and it never touches the running copy of the app: the drill boots a second copy
-beside it, on its own port, from the archive's data.
+Step 8 runs whether the drill passed, failed or was interrupted with Ctrl-C,
+`SIGTERM` or a closed terminal. What a drill leaves in Docker when it is killed
+with `kill -9`, the next one on the same backup folder removes, and any drill
+removes the copies of the data that earlier ones left in the temporary folder.
+1.15.0 and earlier left one per drill of some apps when they ran without root;
+those go once they are a day old and no container uses them.
+
+A drill never touches the running copy of the app: it boots a second copy beside
+it, on its own port, from the archive's data.
+
+### Which image it runs
+
+The archive records the image each service ran on, with its digest. The drill
+uses exactly that one, and pulls it by the digest when it is not here any more.
+Where it cannot, because the registry has dropped it or it was built on another
+machine, the drill runs what the image's name means today and prints a warning.
+It does the same for an archive made by 1.15.0 or earlier, which does not say
+which build it was.
 
 ### Which apps can be drilled
 
 Every app `homebutler install` offers. `--all` drills those the archive holds
-and passes over the rest without naming them. An app is found by the name of its
+and lists the rest under `Not drilled`, `not_drilled` in `--json`. An app is found by the name of its
 service in the compose file, so one you set up yourself counts too when the
 service has the same name. What each is asked, and on which port, is in
 [the table on the docs site](docs/backups/drill.mdx#apps-with-a-health-check).
@@ -295,15 +325,26 @@ report are both available:
   "health_status": 200,
   "health_port": "60405",
   "passed": true,
+  "image": "louislam/uptime-kuma@sha256:...",
   "total_seconds": 2
 }
 ```
 
 ### What a drill does not prove
 
-It proves the archive unpacks and the app starts on that data and answers a
-health check. It does not read your data back: an app that boots with an empty
-database answers its health check too. Treat a passing drill as "this archive
+It proves the archive unpacks, its SQLite databases are sound, and the app starts
+on that data and answers a health check. It does not read your data back: an app
+that boots with an empty database answers its health check too.
+
+The SQLite check is `PRAGMA integrity_check`, run in a helper container without a
+network, on every file that begins as an SQLite database does. The program for it
+is Alpine's, and is fetched once per drill, by a container that does not see the
+data. Offline, the drill goes on without the check and prints a warning. So it
+does for a database with functions only its app has, as Plex's, and for a damaged
+file that is not named as one in use, such as `db.sqlite3.old`. Databases of
+other kinds, PostgreSQL and MariaDB among them, are not checked.
+
+Treat a passing drill as "this archive
 is not corrupt and this app runs on it", which is the part that silently stops
 being true, and not as "every row is there".
 
@@ -392,7 +433,8 @@ folder that is replaced from the inside, that the restore had begun to swap.
 A backup and a restore of the same volume do not mix, whatever folders the
 archives are in. A backup that meets a restore at work fails and says so, and a
 restore does not start on a volume that a backup is reading, or on a volume,
-folder or file that another restore is replacing. homebutler knows a running
+folder or file that another restore is replacing, until that one has finished.
+The same goes for a folder around the one being replaced. homebutler knows a running
 restore by a lock file in `/tmp`, `homebutler-restore-<id>.lock`. One that has
 another `/tmp`, in a container or a systemd unit with `PrivateTmp=yes`, is not
 seen that way. Two that overlap then can fail with an error from `tar` or `rm`
@@ -494,6 +536,7 @@ backup:
   retention:
     max_archives: 7      # keep the 7 newest
     max_bytes: 20GB      # and no more than 20GB in total
+  pause: true            # false copies the data while the apps write to it
 ```
 
 Default location: `~/.homebutler/backups/`
@@ -557,42 +600,130 @@ homebutler backup --json
   "archive": "/home/user/.homebutler/backups/backup_2026-03-11_1830.tar.gz",
   "services": ["postgres", "jellyfin", "pihole"],
   "volumes": 5,
-  "size": "2.5 GB"
+  "size": "2.5 GB",
+  "paused": [{"container": "postgres", "seconds": 4.1}]
 }
 ```
+
+`paused` lists the containers that stood still while their data was copied, and
+for how long.
 
 `left_out` is there when something is not in the archive that `--exclude` did not
 ask for: a list of `project`, `service`, `type`, `target` and `reason`.
 `leftover_folders` names work folders an interrupted backup of 1.14.1 or earlier
 left. `warnings` is there when the data itself may not be sound: a restore was cut
-off and left one of these services stopped, or a mount half replaced.
+off and left one of these services stopped, or a mount half replaced, or a
+container could not be paused while its data was copied, or something that was not
+paused changed files meanwhile.
 
 ## ⚠️ Important Notes
 
-### Database consistency
+### Apps stand still while they are copied
 
-homebutler copies volume files as-is. It does **not** automatically stop or pause containers during backup. For most services (config files, media libraries, etc.) this is perfectly fine.
+A database that is written to while its files are copied is archived damaged:
+some of its files, or some parts of one file, are older than others. That is
+PostgreSQL, MySQL and MongoDB, and also the SQLite file inside many apps, such as
+Vaultwarden, Uptime Kuma and Gitea. So `backup` pauses the containers that can
+write to a project's data (`docker pause`), copies it, and resumes them. All of a
+project's writers stand still until the last of these mounts is copied, because the
+rows of a database and the uploaded files they name belong together. A container
+that writes to the same data from another project, or from none, is paused with
+them, and two projects that write to each other's data are copied as one.
+Containers that keep no data, or only read it, run on.
 
-However, a **database** may be written to during the backup, and the copy can then be damaged. That is PostgreSQL, MySQL and MongoDB, and also the SQLite file inside many apps, such as Vaultwarden, Uptime Kuma and Gitea. `backup` prints `Backup complete` either way, and `backup drill` can pass on such an archive.
-
-**Recommended approach for databases:**
+A paused copy is what a power cut would leave: a database recovers from that. A
+dump made with the database's own tool stays the most reliable:
 
 ```bash
-# Option A: Pause the container (brief freeze, no downtime)
-docker pause postgres
-homebutler backup --service postgres
-docker unpause postgres
-
-# Option B: Stop the project. Its stopped services are in the archive;
-# after `docker compose down` they would not be
-docker compose stop
-homebutler backup
-docker compose start
-
-# Option C: Use native database dump (most reliable)
 docker exec postgres pg_dump -U myuser mydb > dump.sql
-homebutler backup  # backs up everything else
 ```
+
+**A paused app does not answer**, and requests wait until it goes on. So nothing
+but copying is done in the pause: the data goes uncompressed into the backup's work
+folder, the app goes on, and then it is compressed. That took about one second for
+each GB on the two-core arm64 virtual machine with an SSD this was measured on, and
+takes as long as the disk needs on a slower one. The output says how long each
+container stood still.
+
+**An app is paused for a minute at most, and what would take longer is copied while
+it runs.** Before it pauses anything, `backup` measures the data and, when there is
+enough of it to matter, copies a little of it to see how fast that goes. Then, for
+each project:
+
+1. The mounts that fit into the minute are copied in the pause, those with a
+   database in them first (by the names of the files, such as `PG_VERSION`,
+   `ibdata1`, `*.db` and `*.sqlite3`), then the smallest.
+2. The app goes on, and the mounts that did not fit are copied. The files that a
+   database's rows name are then there, since they are copied after it.
+
+A mount copied while the app runs is not of one moment: a file that was written to
+meanwhile, a database above all, may be damaged in the archive. `backup` names every
+such mount in a warning, with the reason, and in `warnings` in `--json`. The
+manifest marks it with `"live": true`, and a drill says it again. The same goes when
+the copy turns out to be slower than expected: the app goes on when the minute is
+up, and the copy is finished while it runs. And it goes when `tar` finds that
+something outside those containers, such as a sync program on the host, changed or
+deleted files while it read them.
+
+Choose the limit with `--max-pause 10m`, or in the config file. `0` means no limit,
+so that everything is of one moment however long it takes:
+
+```yaml
+backup:
+  max_pause: 10m
+```
+
+A database in one mount with hundreds of GB of media is where this matters. Give
+the media a mount of its own, leave them out with `--exclude`, allow a longer pause,
+or make a dump with the database's own tool.
+
+The uncompressed copy needs room in the backup folder: a little over twice the size
+of the data that is copied in the pause. With less than that free, the data is
+compressed in the pause, as it is read, which took 17 to 20 seconds for each GB on
+the same machine. The limit holds then too, and a warning says why the pause was
+longer.
+
+What no container can write to is copied while everything runs, so mounting a media
+library read-only (`:ro`) in the apps that only read it takes it out of the pause.
+
+`--no-pause` copies the data while the apps go on writing, as 1.15.0 and earlier
+did, and so does this in the config file:
+
+```yaml
+backup:
+  pause: false
+```
+
+What cannot be paused is copied while it runs, and named under `warnings`:
+
+- the container homebutler itself runs in, one whose network it uses, and a
+  socket proxy that it reaches Docker through. homebutler cannot tell every
+  arrangement of proxies, so use `--no-pause` if yours has another one between
+- a container Docker refuses to pause, such as a rootless one without cgroup v2
+- a container that another backup, into another folder, has paused at that moment
+
+A container you had paused yourself stays paused.
+
+The containers go on when the backup fails, on Ctrl-C, `SIGTERM` and a closed
+terminal, when the time is up, and when a copy makes no progress for two minutes. Where Docker does not
+answer at that moment, because it is being restarted, homebutler goes on trying for
+five minutes, and then exits with an error that has the command. When homebutler is
+killed with `kill -9`, a small process it started resumes them two seconds later.
+Where that was killed too, as `systemd` does with a whole unit, the next `backup`,
+`watch check`, and `watch start` within a minute resume them, and `doctor` names
+them with the `docker unpause` command. All of these have to run as the user the
+backup ran as.
+
+`watch` and the alert rules take a pause by a backup for neither a crash nor a
+stop. Those of another user cannot know of it: an alert rule with
+`action: restart` that runs as root can restart a container that a backup of yours
+has paused. The backup then says that something else resumed it.
+
+Docker does not run the health check of a paused container, and calls it
+`unhealthy` from the pause until the first check after it, which can be a minute.
+A tool that restarts unhealthy containers, such as autoheal, would restart it, and
+a proxy that asks Docker, such as Traefik, sends it no requests until then. Use
+`--no-pause` where that is worse than a copy that may be damaged.
 
 ### Security
 

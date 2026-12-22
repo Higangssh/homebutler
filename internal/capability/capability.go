@@ -889,7 +889,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Method: "POST", Path: "/api/backup", Protection: ProtectionToken},
 		Tool: Definition{
 			Name:        "backup_create",
-			Description: "Create a Docker compose backup archive for all services or one service. Volumes are read while the containers run, so a database mid-write can land inconsistent; an archive is not evidence it restores, which is what backup_drill answers",
+			Description: "Create a Docker compose backup archive for all services or one service. The containers that write to a project's data are paused while it is copied, so an app stands still for as long as its data takes to copy, for backup.max_pause in the config at most (1m by default), and paused in the answer says which and for how long. warnings names what was copied while the app ran, because that would have taken longer or a container could not be paused, and a database in it may be damaged in the archive; an archive is not evidence it restores, which is what backup_drill answers",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{
@@ -901,6 +901,7 @@ var Registry = []Capability{
 						Items:       &Property{Type: "string"},
 						Description: "Host paths not to archive, covering bind mounts at or under each one. What was excluded is written into the archive manifest, so a later restore can tell a mount that was left out from one that never existed (optional)",
 					},
+					"no_pause": {Type: "boolean", Description: "Copy the data while the apps go on writing to it. No app stands still, and a database can be archived damaged (optional; default is backup.pause in the config, which pauses)"},
 				},
 			},
 		},

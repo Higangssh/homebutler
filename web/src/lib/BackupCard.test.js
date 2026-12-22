@@ -184,6 +184,22 @@ describe('the backup card', () => {
     expect(notice.textContent).not.toContain('before-restore-1');
   });
 
+  it('a drill says what it did not check and did not drill', async () => {
+    drillBackup.mockResolvedValue({
+      results: [{
+        app: 'gitea', archive: '/home/you/backups/backup_2026-12-20_030000.000.tar.gz', integrity: true, booted: true,
+        boot_seconds: 1, health_status: 200, passed: true, warnings: ['data/gitea.db was not checked: no network'],
+      }],
+      total: 1, passed: 1, failed: 0,
+      not_drilled: [{ service: 'postgres', reason: 'there is no health check for it' }],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Run drill' }).click();
+    const result = await screen.findByRole('region', { name: 'Drill result' });
+    expect(result.textContent).toContain('data/gitea.db was not checked: no network.');
+    expect(result.textContent).toContain('Not drilled: postgres (there is no health check for it).');
+  });
+
   // The drill a person ran from the CLI or an agent counts: the tile reads the
   // record every drill leaves, not only one pressed on this page.
   it('shows the last drill on record, whatever ran it', async () => {
@@ -210,6 +226,16 @@ describe('the backup card', () => {
     const box = within(screen.getByRole('alertdialog')).getByRole('textbox');
     expect(box.value).toBe('');
     expect(box.getAttribute('placeholder')).toBeNull();
+  });
+
+  it('says which containers stood still for a backup, and for how long', async () => {
+    createBackup.mockResolvedValue({
+      archive: '/home/you/backups/new.tar.gz', services: ['gitea'], volumes: 1, size: '1 GB',
+      paused: [{ container: 'gitea-db-1', seconds: 8.4 }, { container: 'gitea-web-1', seconds: 8.3 }],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Create backup' }).click();
+    expect(await screen.findByText(/Paused for the copy: gitea-db-1 for 8.4s, gitea-web-1 for 8.3s\./)).toBeTruthy();
   });
 
   // The busy state used to live in the card, and a tab switch unmounts it:

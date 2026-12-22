@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -70,25 +69,6 @@ func drillSettings(svc *ServiceInfo, hc HealthCheck, mountDir, extractedDir stri
 		return nil, err
 	}
 	return append(args, "--env-file", f.Name()), nil
-}
-
-// removeDrillData removes a drill's copy of an app's data. An image can have
-// given it to a user of its own, and then only root may remove it, which a
-// container is. What is left all the same is named, since it is a full copy.
-func removeDrillData(dir string) {
-	if os.RemoveAll(dir) == nil {
-		return
-	}
-	_, err := newJob(context.Background(), "drill", dir).helper(helperRun{
-		mounts: []string{dir + ":/drill"},
-		script: helperWatchdog + `find /drill -mindepth 1 -maxdepth 1 -exec rm -rf {} +`,
-	})
-	if rmErr := os.RemoveAll(dir); rmErr == nil {
-		return
-	} else if err == nil {
-		err = rmErr
-	}
-	fmt.Fprintf(os.Stderr, "warning: the drill's copy of the data is still in %s, remove it with sudo: %v\n", dir, err)
 }
 
 // fromCompose asks every file under dir until one has the value: they are in a

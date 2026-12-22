@@ -36,7 +36,7 @@ func TestAnAppAnotherJobHasIsNotBackedUpOrRestored(t *testing.T) {
 	}
 	for _, source := range sources {
 		composeDocker(t, nil, composeContainer{project: "p", service: "web", running: true, mounts: []Mount{bind(source, "/data")}})
-		if _, err := Run(t.TempDir(), "", RetentionConfig{}, nil); !errors.Is(err, install.ErrAppBusy) {
+		if _, err := Run(t.TempDir(), Options{}); !errors.Is(err, install.ErrAppBusy) {
 			t.Errorf("a backup of %s: %v", source, err)
 		}
 	}

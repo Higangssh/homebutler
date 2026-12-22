@@ -494,7 +494,7 @@ homebutler restore ./backup.tar.gz         # restore
 
 A restore stops the containers that use the data, replaces it with what the archive holds, starts them again, and keeps the old data until you delete it.
 
-> ⚠️ Stop or pause an app that writes to a database, SQLite included, while the backup runs. A copy made during a write can be damaged.
+The containers that write to a project's data are paused while it is copied, so that its files come from one moment, and resumed right after. The app does not answer for that long, about a second for each GB on an SSD and a minute at most: what would take longer is copied while it runs, and named in a warning. The output says which stood still and for how many seconds, `--max-pause` sets the limit, and `--no-pause` turns it off. The copy is what a power cut would leave, and a database recovers from that; a dump made with the database's own tool stays the most reliable.
 
 📖 **[Full backup documentation →](docs/backup.md)** — how it works, archive structure, security notes.
 
@@ -517,7 +517,7 @@ Full walkthrough, including what a passing drill does *not* prove: [docs/backup.
 1. Finds the latest backup archive
 2. Verifies archive integrity (`tar` validation)
 3. Creates an isolated Docker network + random port
-4. Boots the app from backup data
+4. Checks the SQLite databases in the backup data, and boots the app on it, from the image the backup was taken from
 5. Runs an HTTP health check
 6. Reports pass/fail and cleans up everything
 

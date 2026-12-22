@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -356,18 +355,19 @@ func sweepLeftovers(j *job, dir string) (oldFolders []string) {
 	if err != nil {
 		return nil
 	}
-	helpersGone := sync.OnceFunc(func() {
-		if err := j.removeLeftoverHelpers(j.what); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: a container of an interrupted backup may still be copying a volume: %v\n", err)
-		}
-	})
+	// Always, and not only with a folder to remove: Docker can make a helper that
+	// was called off after it had said that there was none, and one that never ran
+	// still keeps its volume from being removed. And first, or a helper that is
+	// still writing into such a folder keeps the disk it was removed to give back.
+	helpersLeft := j.removeLeftoverHelpers(j.what)
 	for _, e := range entries {
 		name, full := e.Name(), filepath.Join(dir, e.Name())
 		switch {
 		case e.IsDir() && workFolderName.MatchString(name):
-			// First, or a helper still writing into the folder keeps the disk
-			// it was being removed to give back.
-			helpersGone()
+			if helpersLeft != nil {
+				fmt.Fprintf(os.Stderr, "warning: a container of an interrupted backup may still be copying a volume: %v\n", helpersLeft)
+				helpersLeft = nil // once
+			}
 		case e.Type().IsRegular() && partialFileName.MatchString(name):
 		case e.IsDir() && oldWorkFolderName.MatchString(name):
 			if info, err := os.Stat(filepath.Join(full, "volumes")); err == nil && info.IsDir() {

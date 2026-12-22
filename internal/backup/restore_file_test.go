@@ -334,7 +334,7 @@ func TestAVolumeIsCopiedWithoutWhatARestoreLeftInIt(t *testing.T) {
 	source, to := tree(t, t.TempDir(), oursAndNot), t.TempDir()
 	script := strings.ReplaceAll(copyScript, `--exclude "./`, `--exclude "`+topOfTar(context.Background()))
 	run := func(args ...string) string {
-		return inDir(t, script, map[string]string{"/source": source, "/backup/": to + "/"}, append([]string{"v.tar.gz"}, args...)...)
+		return inDir(t, script, map[string]string{"/source": source, "/backup/": to + "/"}, append([]string{"czf", "v.tar.gz"}, args...)...)
 	}
 	// Not before it knows that the restore whose staging this is has ended.
 	if out := run(); !strings.HasSuffix(out, "\nasks") || len(remaining(t, to)) != 0 {
@@ -352,7 +352,7 @@ func TestAVolumeIsCopiedWithoutWhatARestoreLeftInIt(t *testing.T) {
 func TestABackupSaysWhichOldCopiesItLeavesOut(t *testing.T) {
 	source := tree(t, filepath.Join(t.TempDir(), "data"), oursAndNot)
 	composeDocker(t, nil, composeContainer{project: "p", service: "web", running: true, mounts: []Mount{bind(source, "/data")}})
-	result, err := Run(t.TempDir(), "", RetentionConfig{}, nil)
+	result, err := Run(t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

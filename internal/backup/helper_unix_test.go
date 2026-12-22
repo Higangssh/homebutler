@@ -407,3 +407,33 @@ func TestVolumeStageAndKeepScripts(t *testing.T) {
 		}
 	})
 }
+
+func TestAnInterruptedDrillRemovesWhatItStarted(t *testing.T) {
+	t.Cleanup(func() { stopRequested.Store(false) })
+	calls := drillDocker(t, `"inspect --format") echo true ;;`)
+	archive := createDrillArchive(t, []ServiceInfo{{Name: "gitea", Image: "g"}})
+	dir := t.TempDir()
+	began := time.Now()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		for range 1000 {
+			if strings.Contains(calls(), "inspect --format") {
+				_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	_, err := RunDrill("gitea", DrillOptions{Archive: archive, BackupDir: dir})
+	<-sent
+	if !errors.Is(err, ErrInterrupted) || time.Since(began) > 15*time.Second {
+		t.Errorf("err = %v after %s", err, time.Since(began))
+	}
+	if said := calls(); !strings.Contains(said, "rm -f -v drill-gitea-") || !strings.Contains(said, "network rm drill-net-") {
+		t.Errorf("left what it started:\n%s", said)
+	}
+	if records, _ := ListDrillRecords(dir); len(records) != 0 {
+		t.Errorf("recorded %+v, although nothing was found out", records)
+	}
+}

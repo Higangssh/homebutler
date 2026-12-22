@@ -58,7 +58,7 @@ func TestEntryPointsAreRefusedWhileTheFolderIsHeld(t *testing.T) {
 	if _, err := Restore(archive, RestoreOptions{}); !errors.Is(err, ErrBusy) {
 		t.Errorf("Restore: err = %v, want ErrBusy", err)
 	}
-	if _, err := Run(dir, "", RetentionConfig{}, nil); !errors.Is(err, ErrBusy) {
+	if _, err := Run(dir, Options{}); !errors.Is(err, ErrBusy) {
 		t.Errorf("Run: err = %v, want ErrBusy", err)
 	}
 }
@@ -253,7 +253,7 @@ func TestNothingInTheBackupFolderIsWrittenThroughALink(t *testing.T) {
 	if took := time.Since(from); took > 4*time.Second {
 		t.Skipf("making the links took %s", took)
 	}
-	if _, err := Run(dir, "", RetentionConfig{}, nil); err == nil {
+	if _, err := Run(dir, Options{}); err == nil {
 		t.Error("the backup used a work folder that was there already")
 	}
 	if left := remaining(t, victim); len(left) != 1 {

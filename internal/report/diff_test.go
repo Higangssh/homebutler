@@ -881,3 +881,19 @@ func TestAPortThatChangedHandsIsReportedOnce(t *testing.T) {
 		t.Errorf("a takeover on two listeners gave %d lines, %d findings, %d actions; want 1 each", lines, findings, len(r.SuggestedActions))
 	}
 }
+
+// A report taken during a nightly backup would say that apps went down, and the
+// next one that they came back.
+func TestAContainerABackupHasPausedIsNotAChange(t *testing.T) {
+	inv := &inventory.Inventory{
+		Containers: []docker.Container{{ID: "1", Name: "db", State: "paused"}, {ID: "2", Name: "web", State: "paused"}},
+		HeldStill:  map[string]bool{"db": true},
+	}
+	snap := buildSnapshot(inv)
+	if snap.Containers[0].State != "running" || snap.Containers[1].State != "paused" || snap.RunningCount != 1 {
+		t.Errorf("snapshot %+v, %d running, want only what the backup paused to run", snap.Containers, snap.RunningCount)
+	}
+	if inv.Containers[0].State != "paused" {
+		t.Error("the inventory itself was changed")
+	}
+}
