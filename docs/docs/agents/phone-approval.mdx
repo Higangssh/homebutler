@@ -1,0 +1,191 @@
+---
+title: Phone approval
+description: "Have the homebutler MCP server ask you on Telegram before an agent restarts, stops, installs or deletes anything, and know what that does and does not stop."
+---
+
+# Phone approval
+
+This page shows how to make `homebutler mcp` ask you on Telegram before an agent changes something. Reads run as before. A call that changes something waits until you tap **Approve** on your phone, and runs only then.
+
+<Warning title="This limits what goes through homebutler mcp, and nothing else">
+  An agent with a shell as you, or one that can edit your files, can call `docker`, run `homebutler`, change this config or start its own server. One that can use a desktop where your Telegram is signed in can tap **Approve** itself. Approval doesn't stop any of that.
+</Warning>
+
+It is useful when the agent has homebutler's tools and no shell, and as a second look at what a well-meaning agent is about to do. The dashboard, the command line and alert rules don't ask, so don't give an agent the dashboard token. For a boundary that holds against an agent with a shell, see [Run homebutler as another user](#run-homebutler-as-another-user).
+
+## Turn it on
+
+You need Telegram on your phone, and a bot that nothing else uses.
+
+<Steps>
+  <Step title="Make a bot">
+    In Telegram, open a chat with `@BotFather`, send `/newbot`, and answer its two questions. It sends you a token such as `123456789:AAH…`.
+
+    Make one bot for each machine, even if you already have one for [notifications](/monitoring/notifications) or the [chat](/monitoring/chat). Telegram gives each tap to one reader, so with two programs on one bot your answer can go to the wrong one.
+  </Step>
+  <Step title="Press Start in the bot">
+    Open the new bot and press **Start**. A bot can't write to somebody who hasn't done that.
+  </Step>
+  <Step title="Find your user ID">
+    Open `https://api.telegram.org/bot<bot-token>/getUpdates` in a browser after you pressed **Start**, and read the number at `message.from.id`. It is you, not the bot. `@userinfobot` on Telegram also tells you the number, and is run by somebody else.
+  </Step>
+  <Step title="Add it to the config">
+    In `~/.config/homebutler/config.yaml`:
+
+    ```yaml
+    mcp:
+      approval:
+        bot_token: "<bot-token>"   # a bot of its own
+        approver: 123456789        # your user ID, one person
+        min_risk: write            # write (the default) or destructive
+    ```
+
+    The file now holds a secret, so homebutler refuses to start while others can read it:
+
+    ```bash
+    chmod 600 ~/.config/homebutler/config.yaml
+    homebutler config validate
+    ```
+
+    `config validate` shows `asks on Telegram before write and destructive tools` next to `mcp`.
+  </Step>
+  <Step title="Restart the client">
+    The server reads its config once, when the client starts it. Restart the client after every change to the block, or it goes on with the old settings.
+  </Step>
+</Steps>
+
+To try it without touching anything, add `--demo` to the server's arguments and ask the agent for a restart of `nginx`. The question on your phone is real and says `Demo: nothing real will change.`
+
+When approval is on, the server prints one line to its standard error, which most clients keep in a log:
+
+```text
+approval: write and destructive tools run only after the owner approves them on Telegram
+```
+
+## What asks
+
+| Call | Asks |
+| --- | --- |
+| A `read` tool | Never |
+| A `write` or `destructive` tool | Yes. With `min_risk: destructive`, only the `destructive` ones. |
+| `install_update` with `dry_run: true` | No, it only looks |
+| `watch_check` | No, it only looks for restarts |
+| `report` | No. With `min_risk: write` it never saves a snapshot, whatever the agent sends, as in [read-only mode](/agents/read-only-mode#report-without-saving). Take snapshots with cron or by hand. |
+| A tool above `--max-risk` | No, it is refused |
+
+The classes are listed under [Risk classes](/mcp#risk-classes). A client that has a question of its own, such as Claude Code's permission prompt, still asks it.
+
+## What you see on your phone
+
+The message names the tool, every argument, what the tool does, the machine it runs on, the risk class, and what the agent's client calls itself, which homebutler can't check. **Approve** runs exactly that call, once. A `destructive` call takes a second tap on **Confirm**, which is where **Decline** was, so a double tap doesn't confirm.
+
+- Only the user in `approver` counts, in the private chat with the bot.
+- You have 5 minutes. After that the buttons do nothing.
+- One question is open at a time, whichever client asks.
+- After three questions in a row without an Approve, homebutler asks nothing for 15 minutes. A Decline counts too. This is so an agent can't tire you into tapping.
+- When the call has run, the message says how it ended.
+
+You approve the words on the screen, not the state of the machine. If the container is replaced by another one with the same name in between, the new one is restarted.
+
+A call that can't be shown whole and as it is gets refused instead of shortened: more than 512 bytes of arguments, or an argument that has the wrong type, isn't one of the tool's, starts with `-` or isn't plain ASCII. The refusal tells the agent which one.
+
+## What the agent is told
+
+Every answer to a call that needs you has the status in `_meta`, under `dev.homebutler/approval`, and a sentence for the model. Everything but `approved` has `isError` set to `true`.
+
+| `status` | Meaning |
+| --- | --- |
+| `approved` | You approved it and it ran. The result is the tool's own, which can be an error. |
+| `waiting` | You haven't answered yet. `expires_at` says until when you can. The agent is told to make the same call again, which waits on and doesn't ask you twice. |
+| `running` | You approved it and it hasn't finished. The same call again gets the result, and doesn't run it twice. |
+| `declined` | You declined. The agent is told not to try another way. |
+| `expired` | You didn't answer in 5 minutes. |
+| `busy` | You weren't asked, because another question is open or because of the 15 minutes. |
+| `unavailable` | You couldn't be asked, or your answer couldn't be used. The sentence says why, and nothing was run. |
+
+```json
+{"status": "waiting", "expires_at": "2026-12-23T05:05:00Z"}
+```
+
+## When the agent gives up before you answer
+
+Most clients wait about a minute for a tool. homebutler therefore answers `waiting` after 45 seconds, and the agent has to call again. What happens when it doesn't depends on whether the client is still running:
+
+- **The client is open.** The question stays on your phone until its 5 minutes are over, and **Approve** still runs the call. The agent gets the result if it makes the same call within 10 minutes, and is told how old it is. Otherwise the message on your phone and [`homebutler actions`](/cli/actions) are where you see how it ended.
+- **The client has closed.** The question is withdrawn. The message says so, and its buttons are gone.
+- **A one-shot run**, such as `claude -p "restart nginx"`, is the second case: when the model stops calling, the program ends and takes the server and the question with it. The sentence with `waiting` tells the model so. Use an interactive session when you may take a while.
+- **The server was killed.** The buttons stay, and do nothing.
+
+This was tried with Claude Code and its Haiku model in one-shot runs. Other clients haven't been tried. One that never calls again is safe, because nothing runs without your tap, but its agent won't hear how it ended.
+
+## Refuse when approval isn't set up
+
+A mistake in the `mcp` block never turns approval off. The server starts and answers reads, and refuses everything that isn't a `read` as `unavailable`, with the reason. `config validate` and [`doctor`](/changes/doctor) name the same problem. This covers an `mcp:` with nothing under it, a misspelt key inside it, a missing token or approver, the bot of `notify.telegram`, and a block in `./homebutler.yaml`. That file belongs to whatever folder the client was started in, which can be a repository somebody else wrote.
+
+A config file that isn't found is different: homebutler then runs on its defaults, which is approval off. So does one where `mcp:` itself is misspelt. To close that, start the server with `--require-approval`:
+
+```json
+{
+  "mcpServers": {
+    "homebutler": {
+      "command": "homebutler",
+      "args": ["mcp", "--require-approval"]
+    }
+  }
+}
+```
+
+It refuses every `write` and `destructive` tool unless a block that can be used was loaded, and changes nothing when one was. With `npx`, the arguments are `["-y", "homebutler@latest", "--require-approval"]`.
+
+## Run homebutler as another user
+
+If the agent has a shell, give homebutler to a user the agent can't become, and let the client reach it over SSH with a key that can do only this. In `~/.ssh/authorized_keys` of that user, on one line:
+
+```text
+restrict,command="/usr/local/bin/homebutler mcp --require-approval" ssh-ed25519 AAAA… agent
+```
+
+Then make it the client's command:
+
+```json
+{
+  "mcpServers": {
+    "homebutler": {
+      "command": "ssh",
+      "args": ["-T", "-i", "/home/you/.ssh/agent_key", "owner@localhost"]
+    }
+  }
+}
+```
+
+Without `command=` in that line, the agent can use the same key to run anything as `owner`. The agent's own user must not be in the `docker` group or have `sudo` either.
+
+## Where it is kept
+
+Everything is in `~/.homebutler/approval`, for the user homebutler runs as. When one of these can't be written, nothing is run.
+
+| File | Holds |
+| --- | --- |
+| `audit.jsonl` | One line for each question asked and one for how it ended: `proposed`, then `approved`, `declined`, `expired`, `withdrawn` or `refused`. Moved to `audit.jsonl.1` at 10 MB. |
+| `state.json` | How many questions in a row ended without an Approve. |
+| `ask.lock` | Keeps two servers from asking at once. |
+
+An action you approved also says `approved on telegram` in [`homebutler actions`](/cli/actions). With `server` in the call, you are asked by the machine the agent talks to, and the other server's list says that it was told so. A server whose homebutler is older runs the action and doesn't record the approval.
+
+## When it says unavailable
+
+| Reason | What to do |
+| --- | --- |
+| `the owner has to open the approval bot and press Start` | Press **Start** in the bot, from the account in `approver`. |
+| `Telegram does not recognise mcp.approval.bot_token` | The token is wrong or was revoked. `@BotFather` shows the current one. |
+| `another process is reading this bot's updates, or a webhook is set` | Something else uses the bot. Make one for this machine alone. |
+| `its settings in … cannot be used` | Run `homebutler config validate`, correct the block and restart the client. |
+| `this server was started with --require-approval but …` | The config that was loaded has no `mcp` block, or none was found. |
+| `there is no place to keep the records of it` | `HOME` isn't set for the server. Set it in the client's `env`. |
+
+## Related
+
+- [Read-only mode](/agents/read-only-mode)
+- [`homebutler mcp`](/cli/mcp)
+- [Configuration reference](/reference/configuration#mcp)
+- [Telegram chat](/monitoring/chat), where you ask and homebutler proposes

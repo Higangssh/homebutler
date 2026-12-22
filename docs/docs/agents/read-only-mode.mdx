@@ -129,6 +129,8 @@ Read-only mode limits what an agent can change. It doesn't limit what the agent 
 
 Remote reads are SSH round trips to the server named in the call, so an agent that polls in a loop costs that server a connection each time.
 
+To let an agent change things only after you say so, use [phone approval](/agents/phone-approval). The two work together: a tool above `--max-risk` is refused and never asked about.
+
 <Warning title="Read mode is a limit on one process">
   An agent with a shell on the same machine can still run `homebutler docker restart`. Combine `--max-risk read` with a client that doesn't give the agent a shell if you need the agent to be unable to change anything.
 </Warning>

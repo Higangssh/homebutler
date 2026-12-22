@@ -64,6 +64,15 @@ web:
   # on the machine. A config file holding this must be 0600; doctor checks.
   # token: your-long-random-token
 
+# Ask on your phone before homebutler mcp changes anything for an agent.
+# Anything wrong in this block refuses every change; it never means "off".
+# See https://docs.homebutler.dev/agents/phone-approval
+# mcp:
+#   approval:
+#     bot_token: "<bot-token>"  # a Telegram bot of its own, one per machine
+#     approver: 123456789       # your Telegram user ID
+#     min_risk: write           # write (default) or destructive
+
 # Output format is a per-command flag, not a config key: homebutler <cmd> --json
 
 # Check this file with: homebutler config validate

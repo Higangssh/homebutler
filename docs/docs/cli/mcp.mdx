@@ -13,7 +13,7 @@ homebutler mcp [flags]
 
 The server speaks JSON-RPC over stdio. Run it from your agent's MCP configuration, not in an interactive shell.
 
-To connect an agent, see [MCP server](/agents/mcp-server). For limiting what an agent can change, see [Read-only mode](/agents/read-only-mode).
+To connect an agent, see [MCP server](/agents/mcp-server). For limiting what an agent can change, see [Read-only mode](/agents/read-only-mode). To approve each change on your phone, see [Phone approval](/agents/phone-approval).
 
 ## Flags
 
@@ -21,6 +21,7 @@ To connect an agent, see [MCP server](/agents/mcp-server). For limiting what an 
 | --- | --- | --- | --- |
 | `--demo` | boolean | `false` | Answer with realistic demo data. |
 | `--max-risk` | string | `destructive` | Highest tool risk to offer: `read`, `write`, or `destructive`. With `read`, the agent can look and the server changes nothing; `report` runs without saving a snapshot, and `install_update` runs as a dry run. |
+| `--require-approval` | boolean | `false` | Refuse every `write` and `destructive` tool unless the config has an [`mcp.approval`](/reference/configuration#mcp) block that can be used. Without the flag, a config file that isn't found means nobody is asked. |
 
 ## Examples
 

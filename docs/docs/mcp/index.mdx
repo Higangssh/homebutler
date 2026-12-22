@@ -26,7 +26,9 @@ The pages in this tab show the parsed JSON inside `text`, not the envelope. When
 {"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"failed to stop missing: Error response from daemon: No such container: missing"}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"homebutler","version":"1.16.0"}}}}
 ```
 
-Arguments are checked by the tool, not by the transport. A missing required argument returns `missing required parameter: <name>`, with these exceptions: `watch_add` and `watch_remove` return `container is required`; `install_status`, `install_uninstall` and `install_purge` return `app name must not be empty`; `install_app` returns `unknown app ""`; and `proxmox_guest_start`, `proxmox_guest_reboot`, `proxmox_guest_shutdown` and `proxmox_task_status` return `missing or invalid required parameter: <name>`. A tool name that doesn't exist returns `unknown tool: <name>`. A number can be sent as a string, and a boolean as `"true"`; the tool converts it. The Proxmox guest actions are the exception: their `vmid` must be a number and `confirm` the boolean `true`.
+Arguments are checked by the tool, not by the transport. A missing required argument returns `missing required parameter: <name>`, with these exceptions: `watch_add` and `watch_remove` return `container is required`; `install_status`, `install_uninstall` and `install_purge` return `app name must not be empty`; `install_app` returns `unknown app ""`; and `proxmox_guest_start`, `proxmox_guest_reboot`, `proxmox_guest_shutdown` and `proxmox_task_status` return `missing or invalid required parameter: <name>`. A tool name that doesn't exist returns `unknown tool: <name>`. A number can be sent as a string, and a boolean as `"true"`; the tool converts it. The Proxmox guest actions are the exception: their `vmid` must be a number and `confirm` the boolean `true`. So is a call that needs the owner's approval, whose arguments must have the types of the schema, because what is shown has to be what runs.
+
+When [phone approval](/agents/phone-approval) is on, a call that changes something waits for the owner. Its result then also has `dev.homebutler/approval` in `_meta`, with a `status` of `waiting`, `running`, `approved`, `declined`, `expired`, `busy` or `unavailable`. See [what the agent is told](/agents/phone-approval#what-the-agent-is-told).
 
 ## Risk classes
 
@@ -74,4 +76,4 @@ These tools take no `server` argument: `config_validate`, `install_list`, `insta
 
 ## Check the list
 
-`tools/list` returns the tools sorted by name, each with a `description` and an `inputSchema`. The result also carries `ttlMs` (300000) and `cacheScope`, which is `public` for the full list and `private` for a list reduced by `--max-risk`. The names, arguments, required arguments and risk classes match `internal/contract/testdata/surface.golden` in the source repository.
+`tools/list` returns the tools sorted by name, each with a `description` and an `inputSchema`. The result also carries `ttlMs` (300000) and `cacheScope`, which is `public` for the full list, and `private` for a list reduced by `--max-risk` or one from a server that asks for [approval](/agents/phone-approval). The names, arguments, required arguments and risk classes match `internal/contract/testdata/surface.golden` in the source repository.

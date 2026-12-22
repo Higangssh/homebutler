@@ -217,6 +217,30 @@ day, recorded in `digest.json` next to the audit log, so a restart does not
 send it again, and one more than an hour late is skipped rather than sent.
 `config validate` reports an `at` that is not a time of day.
 
+## Phone Approval
+
+`homebutler mcp` can ask one person on Telegram before an agent changes
+something, and run it only when they press Approve. Reads are not asked about.
+See [the docs](https://docs.homebutler.dev/agents/phone-approval) for how to set
+it up, and for what it does not stop: it covers `homebutler mcp` only, and an
+agent with a shell as you goes around it.
+
+```yaml
+mcp:
+  approval:
+    bot_token: "<bot-token>"    # a bot of its own, one per machine; the config must be 0600
+    approver: 123456789         # the Telegram user ID of the one person who is asked
+    min_risk: write             # write (default) or destructive: the lowest class asked about
+```
+
+The `mcp` key turns it on. Anything wrong in the block is an error in `config
+validate` and never means off: `homebutler mcp` then answers reads and refuses
+the rest, with the reason. That includes an `mcp:` with nothing under it, a
+misspelt key, the bot of `notify.telegram`, and a block in `./homebutler.yaml`,
+which is the file of whatever folder a client starts in. A config file that is
+not found still means that nobody is asked, unless the server was started with
+`homebutler mcp --require-approval`.
+
 ## Alert Thresholds
 
 **Default thresholds** (no config needed):

@@ -80,6 +80,8 @@ Representative tools include:
 - `network_scan`
 - `alerts`
 
+With an `mcp.approval` block in the config, `homebutler mcp` asks the owner on Telegram before every tool that changes something, and refuses it when it cannot ask.
+
 ## Notes
 - Prefer SSH key auth over password auth.
 - Config files containing plaintext passwords should be owner-readable only.

@@ -114,6 +114,23 @@ Two things about reads that are easy to miss:
   comparing against the last snapshot, which is why it is the first thing to
   reach for rather than a tour of every tool.
 
+### When the owner has to approve
+
+A server can be set up to ask its owner on their phone before it changes
+anything. Its tool descriptions then say "Asks the owner on their phone first".
+Make the call as usual and do what the answer says:
+
+- **waiting** — not run yet. Make the same call again, with exactly the same
+  arguments, and keep doing that until the answer changes. It does not ask
+  twice. Do not end the turn on it: if the session ends, the question is
+  withdrawn.
+- **running** — approved, and not finished. The same call again gets the result
+  and does not run it twice.
+- **declined** — the owner said no. Do not call it again, and do not do the
+  same thing with another tool or in a shell. Ask what they want instead.
+- **expired**, **busy**, **unavailable** — nothing ran. Say why, and leave it to
+  the owner. None of them is a reason to go around homebutler.
+
 ## Start here: what changed?
 
 `report` is the answer to "how is my server doing?" — it compares the machine
