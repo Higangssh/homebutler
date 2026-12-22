@@ -527,7 +527,7 @@ var cutOffAt = map[string]string{
 	"snapshotting": "It had stopped the app to copy its data, and did not start it again. The data was not changed.",
 	"switching":    "It was starting the new version, which may have changed the data. The copy from before is kept.",
 	"checking":     "It had started the new version and not yet seen whether that works. The copy of the data from before is kept.",
-	"rolling_back": "The new version did not work, and the old one was being put back. The app is down until that is finished.",
+	"rolling_back": "The new version did not work, and the old one was being put back. The app may be down until that is finished.",
 }
 
 // checkCutOffUpdates says which apps an update left half way. Nothing goes on
@@ -548,16 +548,19 @@ func checkCutOffUpdates(r *Result, inv *inventory.Inventory) {
 		if failed {
 			r.add(SeverityFail, "docker", fmt.Sprintf("An update of %s failed and was not undone", app),
 				fmt.Sprintf("It ended%s, and the old version could not be brought back to where it works.", when),
-				"Update it again: that goes on with putting the old version back, and says what is in the way.", command)
+				"Run the update again: it goes on with putting the old version back, and says what is in the way.", command)
 			continue
 		}
 		what, known := cutOffAt[n.State]
-		if !known {
-			what = fmt.Sprintf("How far it got cannot be told: %s cannot be read.", filepath.Join(install.UpdateDir(app), install.UpdateNoteName))
+		if !known { // which an update cannot go on from either
+			r.add(SeverityFail, "docker", fmt.Sprintf("How the last update of %s went cannot be told", app),
+				install.UpdateNotePath(app)+" cannot be read.",
+				"See that the app and its data are as they should be, then move that file away. Until then install, uninstall, backup, restore and update leave the app alone.", "")
+			continue
 		}
 		r.add(SeverityFail, "docker", fmt.Sprintf("An update of %s was cut off before it finished", app),
 			fmt.Sprintf("It stopped%s. %s", when, what),
-			"Update it again: that finishes or undoes the one that was cut off. Until then install, uninstall, backup and restore leave the app alone.", command)
+			"Run the update again: it finishes or undoes the one that was cut off, or says what you have to decide, and begins no new one. Until then install, uninstall, backup and restore leave the app alone.", command)
 	}
 }
 

@@ -138,6 +138,9 @@ func lockSettled(appName, what string) (*AppLock, error) {
 	}
 	if n, cut := UnfinishedUpdate(appName); cut {
 		l.Release()
+		if n.Unreadable() {
+			return nil, fmt.Errorf("%s, which says how the last update of %s went, cannot be read. See that the app and its data are as they should be, then move that file away", UpdateNotePath(appName), appName)
+		}
 		return nil, fmt.Errorf("an update of %s was cut off (%s). Run homebutler update %s first: that finishes or undoes it", appName, n.State, appName)
 	}
 	return l, nil
@@ -204,6 +207,9 @@ func InstalledApps() []string {
 // app's data.
 func UpdateDir(appName string) string { return filepath.Join(GetInstalledPath(appName), ".update") }
 
+// UpdateNotePath is the note.
+func UpdateNotePath(appName string) string { return filepath.Join(UpdateDir(appName), UpdateNoteName) }
+
 // UpdateNoteName is the note's name in there.
 const UpdateNoteName = "state.json"
 
@@ -217,18 +223,22 @@ type UpdateNote struct {
 	Finished bool `json:"finished"`
 }
 
+// Unreadable reports whether UnfinishedUpdate could not read the note. An update
+// cannot go on from it either.
+func (n UpdateNote) Unreadable() bool { return n.State == "" }
+
 // UnfinishedUpdate reads an app's note, and says whether it is of an update that
 // is not finished: one that is running, or, for a caller that has the app's
 // lock, one that was cut off. A note that cannot be read counts, because nothing
 // then says that the app's data is whole.
 func UnfinishedUpdate(appName string) (UpdateNote, bool) {
-	data, err := os.ReadFile(filepath.Join(UpdateDir(appName), UpdateNoteName))
+	data, err := os.ReadFile(UpdateNotePath(appName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return UpdateNote{}, false
 	}
 	var n UpdateNote
 	if err != nil || json.Unmarshal(data, &n) != nil || n.State == "" {
-		return UpdateNote{State: "its note cannot be read"}, true
+		return UpdateNote{}, true
 	}
 	return n, !n.Finished
 }

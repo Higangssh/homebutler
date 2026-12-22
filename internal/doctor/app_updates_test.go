@@ -3,10 +3,12 @@ package doctor
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/inventory"
@@ -44,6 +46,7 @@ func TestACutOffUpdateIsAFailure(t *testing.T) {
 		"while switching":           {`{"state":"switching","at":"2026-12-22T10:00:00Z"}`, running, "starting the new version"},
 		"while copying":             {`{"state":"snapshotting"}`, down, "data was not changed"},
 		"unreadable":                {`{"sta`, running, "cannot be read"},
+		"of a state there is not":   {`{"state":"sideways"}`, running, "cannot be read"},
 		"failed":                    {`{"state":"rollback_failed","finished":true}`, down, "failed and was not undone"},
 		"failed, and docker silent": {`{"state":"rollback_failed","finished":true}`, &inventory.Inventory{Failed: []string{"docker"}}, ""},
 		"failed, and seen to":       {`{"state":"rollback_failed","finished":true}`, running, ""},
@@ -64,6 +67,12 @@ func TestACutOffUpdateIsAFailure(t *testing.T) {
 				t.Fatalf("%d findings", len(r.Findings))
 			}
 			f := r.Findings[0]
+			if c.says == "cannot be read" { // homebutler update refuses it too
+				if f.Severity != SeverityFail || f.Command != "" || !strings.Contains(f.Action, "move that file away") {
+					t.Errorf("%+v", f)
+				}
+				return
+			}
 			if f.Severity != SeverityFail || f.Command != "homebutler update gitea" || f.Tool != "install_update" || !strings.Contains(f.Title+f.Detail, c.says) {
 				t.Errorf("%+v", f)
 			}
@@ -78,6 +87,19 @@ func TestACutOffUpdateIsAFailure(t *testing.T) {
 				t.Errorf("while it runs: %+v", r.Findings)
 			}
 		})
+	}
+}
+
+func TestDoctorLooksForCutOffUpdates(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installedApp(t, "gitea", `{"state":"checking"}`)
+	fns := doctorFuncs(healthyStatus(), []docker.Container{{Name: "gitea", State: "running"}}, nil, nil, nil)
+	r, err := Run(&config.Config{}, fns, Options{Now: fixedNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Title == "An update of gitea was cut off before it finished" }) {
+		t.Errorf("%+v", r.Findings)
 	}
 }
 
