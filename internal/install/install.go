@@ -694,7 +694,7 @@ func portInUseBy(port string) string {
 	out, err = util.RunCmd("sh", "-c",
 		fmt.Sprintf("ss -tlnp 2>/dev/null | grep ':%s ' | head -1 || true", port))
 	if err == nil && out != "" {
-		return "in use"
+		return ssHolderName(out)
 	}
 
 	return ""
@@ -1443,4 +1443,22 @@ func aggregateState(declared []string, containers []composeContainer) string {
 		return best[declared[0]]
 	}
 	return strings.Join(down, ", ")
+}
+
+// ssHolderName names the process holding a port from `ss -tlnp` output.
+// The users:(("name",pid=...,fd=...)) field is only present when the
+// caller may see the owning process; without it, say so plainly instead
+// of returning a phrase that reads as "in use by in use" (#495).
+func ssHolderName(out string) string {
+	const marker = `users:(("`
+	i := strings.Index(out, marker)
+	if i < 0 {
+		return "another process"
+	}
+	rest := out[i+len(marker):]
+	j := strings.Index(rest, `"`)
+	if j <= 0 {
+		return "another process"
+	}
+	return rest[:j]
 }

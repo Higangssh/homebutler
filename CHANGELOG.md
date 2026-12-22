@@ -48,6 +48,7 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 - `backup drill homepage` failed with `HTTP 400` for a good archive: homepage refuses a host name and port it was not told about, and the drill's port is a new one every time. It is now asked by a name it always accepts
 - A drill by a user who is not root left a full copy of the app's data in the temporary folder, and said nothing, when the image had given the data to a user of its own, as `uptime-kuma`'s does. It is now removed, by a container when it has to be, and a warning names the folder if that fails, in `--json` as well. A drill also removes the copies that earlier ones left, `homebutler-drill-*` in the temporary folder: those of 1.15.0 and earlier when they are yours, older than a day and in use by no container, and what a killed drill of this version left (#493)
 - A failed drill of one app now prints why it failed. The reason was only in `--json`
+- The pre-check of `install` said a port was "in use by in use" when it could not tell what had it. It now names the process when `ss` does, and says "another process" when it does not (#495)
 
 ### 📝 Documentation
 
