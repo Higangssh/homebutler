@@ -16,9 +16,9 @@ homebutler upgrade
 `upgrade` asks GitHub for the latest release, then handles the local binary and each remote server in turn. It updates only what is out of date. Progress goes to standard error:
 
 ```text
-checking latest version... v1.15.0
+checking latest version... v1.16.0
 
-upgrading local... ─ already v1.15.0
+upgrading local... ─ already v1.16.0
 
 1 already up-to-date
 ```
@@ -27,14 +27,14 @@ Pass `--local` to skip the remote servers and upgrade only the binary you are ru
 
 ```json
 {
-  "latest_version": "1.15.0",
+  "latest_version": "1.16.0",
   "results": [
     {
       "target": "local",
-      "prev_version": "1.15.0",
-      "new_version": "1.15.0",
+      "prev_version": "1.16.0",
+      "new_version": "1.16.0",
       "status": "up-to-date",
-      "message": "already v1.15.0"
+      "message": "already v1.16.0"
     }
   ]
 }
@@ -58,7 +58,7 @@ With `bin` set, `upgrade` replaces that file and no other. `deploy` doesn't inst
 The output for a server that was upgraded and a server that was unreachable, shortened to those lines:
 
 ```text
-upgrading edge... ✓ v1.14.1 → v1.15.0 (linux/amd64)
+upgrading edge... ✓ v1.15.0 → v1.16.0 (linux/amd64)
 upgrading dead... ✗ ssh connect: [dead] SSH connection failed (127.0.0.1:2209): dial tcp 127.0.0.1:2209: connect: connection refused
   → Check: server online? correct host/port? firewall rules?
   → Config: /home/you/.config/homebutler/config.yaml
@@ -95,6 +95,18 @@ The binary on each remote server is separate from the one on the hub. After you 
 
 The newest release comes first. Skip what is older than the version you run now.
 
+- **Scheduled backups pause apps:** from 1.16.0, `backup` pauses every container that can write to the data while it copies it, for a minute at most. The app doesn't answer until that is done, and Docker can call it `unhealthy` for up to a minute after, so a tool that restarts unhealthy containers, such as autoheal, would restart it. Look at what your cron job covers and when it runs. `--no-pause` or `backup.pause: false` copies as before, and a database can then be archived damaged. See [Apps are paused while they are copied](/backups/backup-and-restore#apps-are-paused-while-they-are-copied).
+- **A database in a very large mount:** data that takes longer than that minute to copy is copied while the app runs, a database in it included, and `backup` names it in a warning. Run one backup by hand after upgrading and read its output. Allow more with `--max-pause` or `backup.max_pause`, or give the database a mount of its own.
+- **`backup` needs more free space:** from 1.16.0 it needs a little over twice the size of the data it copies in a pause, in the backup folder and only while it runs. With less, it compresses in the pause, which is much slower, and says so.
+- **Archives are readable by their owner only:** from 1.16.0 a new archive has mode `0600`. A job that copies archives as another user can't read new ones. Archives that are there keep their mode, so run `chmod 600` on them.
+- **Drills can fail where they passed:** from 1.16.0, `backup drill` runs the image the backup was taken from, fails on a damaged SQLite database, and asks some apps a stricter question: `nginx-proxy-manager`, `pi-hole`, `jellyfin` and `portainer`, which has to be 2.9 or later. `--all` also drills `filebrowser`, `it-tools`, `stirling-pdf`, `speedtest-tracker` and `mealie`, so it takes longer, and an archive of `speedtest-tracker` without an `APP_KEY` fails. See [Backup drill](/backups/drill#apps-with-a-health-check).
+- **One job at a time per app:** from 1.16.0, `install`, `install uninstall`, `install purge`, `backup` and `restore` are refused while another homebutler command works on the same installed app. After an [update that was cut off](/apps/install-apps#if-an-update-was-cut-off), all but `purge` are refused until `homebutler update` has finished or undone it. A script that starts two at once can see one fail. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
+- **Archives from somebody else:** in 1.15.0 and earlier, `restore` could change the mode and the time of a file or folder outside the one it restores, of any on the machine with `sudo`, from an archive made for that. `backup` never makes one. Upgrade before you restore an archive you didn't make.
+- **Archives with a named pipe:** 1.15.0 and earlier refuse to restore an archive that has one in it. 1.16.0 restores it, whichever version made it. Upgrade every machine that may have to.
+- **`doctor --strict` after an update or a backup:** from 1.16.0 it exits `1` while an app update that was cut off or couldn't be undone needs you, or while a killed backup has left containers paused.
+- **Homepage and Speedtest Tracker:** one that 1.15.0 or earlier installed doesn't work until you [install it again](/apps/install-apps#app-specific-notes) with 1.16.0. Its data stays.
+- **One more MCP tool:** from 1.16.0 a client sees [`install_update`](/mcp/install#install_update), which is destructive. A server started with `--max-risk read` or `write` offers it too, and there it only looks.
+- **`backup --json` that exits `1`:** from 1.16.0 it prints the result as well when the archive was written and something after it failed, such as retention. It printed only the error.
 - **`restore` stops containers and needs more space:** from 1.15.0, it stops every running container that uses the data, replaces the data and starts them again. It keeps what it replaced, so it needs room for a second copy of a folder, and for a second and a third copy of a volume, the third on Docker's own disk. A volume that doesn't fit there isn't restored; `--no-keep` restores it and deletes the old data. See [What restore changes](/backups/backup-and-restore#what-restore-changes).
 - **`restore` in a script:** from 1.15.0 it exits non-zero when every mount was refused, where it exited `0`. When only some were refused it still exits `0`, so read `status` in `--json`. `volumes` counts only the mounts that were restored.
 - **Archives and older versions:** 1.14.1 and earlier don't restore everything from an archive made by 1.15.0 when it has a bind mount of a single file, or two mounts whose names come down to the same file name. Upgrade every machine that may have to restore one.
@@ -151,7 +163,7 @@ From 1.0, the parts that scripts, agents and widgets build on don't change in a 
 - JSON field names and types in every command's `--json` output, and the words fields such as `kind`, `category` and `status` can hold.
 - The documented config keys, with their names and meanings.
 - The web dashboard's HTTP routes, and what each one asks the caller to send.
-- The exit codes of `doctor`.
+- The exit codes of `doctor` and `update`.
 - Snapshots that earlier releases saved: `report` reads a snapshot written by any release from 0.18.0 on and compares against it.
 
 New tools, optional fields, config keys, routes and `kind` words can appear in any release, each with a changelog entry, so a script should ignore fields it doesn't know. Terminal output, log lines, tool descriptions, the order of items in a list, and the dashboard's page markup can change at any time.

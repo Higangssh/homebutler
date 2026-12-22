@@ -184,7 +184,7 @@ homebutler install purge uptime-kuma
 
 ## Update an app
 
-`homebutler update` takes the image the tag in the app's compose file names now. It works for the apps `homebutler install` put on this machine, and never writes the compose file.
+`homebutler update` takes the image the tag in the app's compose file names now. It works for the apps `homebutler install` put on this machine, on Linux and macOS, and never writes the compose file.
 
 ```bash
 homebutler update vaultwarden --dry-run
@@ -220,7 +220,8 @@ Exit codes and all the output are on the [`update`](/cli/update) page.
 
 An update starts only where homebutler can go back. It changes nothing and says what to do when, among other things:
 
-- the app isn't running, or doesn't answer its health check already
+- the app isn't running, is paused, or doesn't answer its health check already
+- another homebutler command works on the app
 - the compose file was changed since the app was started, or names an image by digest, or one built on this machine
 - the app can write to a Docker volume or to a folder that isn't its own, or another container uses its data
 - a file in the data can't be copied and moved back, such as one made immutable with `chattr +i`

@@ -47,10 +47,11 @@ app               docker     2026-10-25 11:25:16    0          2026-10-25 11:25:
 cron.service              systemd    2026-10-25 11:25:16    -          -
 ```
 
-A restart or stop that homebutler performs itself, through `homebutler docker restart`, MCP, the dashboard, the chat or an alert rule, is not a crash, and neither is removing an app with `homebutler install uninstall` or `purge`, or installing again over one that keeps crashing, which replaces its container. homebutler notes each action in `~/.homebutler/watch/deliberate/`, and the monitors skip the death and start it caused. `watch start` prints a line instead of recording an incident:
+A restart or stop that homebutler performs itself, through `homebutler docker restart`, MCP, the dashboard, the chat or an alert rule, is not a crash, and neither is removing an app with `homebutler install uninstall` or `purge`, installing again over one that keeps crashing, which replaces its container, a [`homebutler update`](/cli/update), or a restore. A container that a [backup has paused](/backups/backup-and-restore#apps-are-paused-while-they-are-copied) has not stopped either. homebutler notes each action in `~/.homebutler/watch/deliberate/`, and the monitors skip the death and start it caused. `watch start` prints a line instead of recording an incident:
 
 ```text
-[docker-monitor] web stopped for a restart asked for through homebutler; not an incident
+[docker-monitor] vaultwarden stopped for an update asked for through homebutler; not an incident
+[docker-monitor] vaultwarden stopped for a restart asked for through homebutler; not an incident
 ```
 
 A restart by `docker restart` or anything else outside homebutler is still recorded.
@@ -75,6 +76,8 @@ Checked 1 docker target(s).
 ```
 
 `check` sees that a restart happened but not why. Its incidents hold the logs from the moment of the check, no exit code, and no crash analysis, and systemd and PM2 targets are skipped. Use `watch start` for the full record.
+
+A check leaves out what homebutler itself did to a container since the check before, also when that was more than one thing, and still records a crash before, between or after them. It knows the last eight days and the last 100 actions for each container, so it can run once a day. It also resumes a container that a killed backup left paused.
 
 ## Monitor continuously
 

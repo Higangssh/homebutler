@@ -49,7 +49,7 @@ Backup complete: /home/you/backups/backup_2026-10-25_111634.343.tar.gz
   Paused:   uptime-kuma-uptime-kuma-1 for 0.3s
 ```
 
-Back up everything, send the archive to another folder, and leave out one bind mount. The second `--exclude` matches nothing, and the output says so.
+Back up everything, send the archive to another folder, and leave out one bind mount. The second `--exclude` matches nothing, and the output says so. It is shortened here: the `Paused` line is removed.
 
 ```bash
 homebutler backup --to /home/you/archive --exclude /srv/media --exclude /srv/typo

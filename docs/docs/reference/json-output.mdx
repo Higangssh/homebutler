@@ -45,7 +45,7 @@ homebutler status --json
 
 The output above is shortened to one disk. Three behaviors apply to every command:
 
-- Errors go to standard error as text, such as `error: server "nope" not found in config. Available servers: [homelab]`, and the exit code is `1`. JSON mode doesn't change that.
+- Errors go to standard error as text, such as `error: server "nope" not found in config. Available servers: [homelab]`, and the exit code is `1`. JSON mode doesn't change that. When a command did its work and something after it failed, such as [retention](/backups/backup-and-restore#retention) after a backup, the result is printed on standard output as well.
 - `version` prints its single line of text with or without `--json`.
 - With `--all`, the JSON is an array with one object per server: `{"server": "<name>", "data": {…}}` or `{"server": "<name>", "error": "<message>"}`. See [Multi-server](/running/multi-server#run-commands-on-servers).
 
@@ -109,6 +109,8 @@ Treat a count as trustworthy only when its collector isn't in `failed_collectors
 | Crash `confidence` | `high`, `medium`, `low` |
 | Install `status` | `installed`, `failed`, `uninstalled`, `purged` |
 | `restore` `status` | `complete`, `partial`, `none` |
+| `update` `status` | `available`, `unchanged`, `updated`, `refused`, `not_updated`, `rolled_back`, `rollback_failed` |
+| `update` `running` | `old`, `new`, `none`, `unknown` |
 | `actions` `via` | `mcp`, `chat`, `dashboard`, `cli`, `rule` |
 | `actions` `result` | `ok`, `failed`, `unfinished` |
 | Proxmox guest action | `start`, `shutdown`, `reboot` |

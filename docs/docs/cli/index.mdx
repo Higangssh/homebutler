@@ -68,7 +68,7 @@ error: cannot create backup dir /root/missing: mkdir /root/missing: permission d
 
 ## Output
 
-Commands print text for people by default and JSON with `--json`. A few commands print their text to standard error: `install list`, `install status`, `install uninstall`, `install purge`, `upgrade`, `trust`, and the progress lines of `deploy`. Use `2>&1` to capture it.
+Commands print text for people by default and JSON with `--json`. A few commands print their text to standard error: `install list`, `install status`, `install uninstall`, `install purge`, `upgrade`, `trust`, and the progress lines of `deploy` and `update`. Use `2>&1` to capture it.
 
 Errors print as one line, `error: <message>`, to standard error, followed by lines that start with an arrow when the command knows a next step.
 
@@ -78,10 +78,9 @@ Errors print as one line, `error: <message>`, to standard error, followed by lin
 | --- | --- |
 | `0` | The command ran. Commands that report findings, such as `doctor`, `alerts`, `report`, and `proxmox status`, exit `0` even when the findings are bad. |
 | `1` | The command failed: a flag or argument error, a missing config entry, a failed connection, or a check you asked to fail the run. |
+| `2` to `5` | Only from [`update`](/cli/update#exit-codes): the update was refused, given up, undone, or could not be undone. |
 
 These checks turn findings into exit code `1`: `doctor --strict` for warnings and failures, `config validate --strict` for warnings, `config validate` for errors, and `backup drill` when an app does not come back. A single `--all` drill with one failed app also exits `1`.
-
-`update` has exit codes of its own, from `2` to `5`, for an update that was refused, given up, undone, or could not be undone. See [`update`](/cli/update#exit-codes).
 
 With `--all`, a command exits `1` when any server couldn't be asked or its command failed there. Every server is still printed first, and standard error names the ones that failed, such as `status failed on 1 of 2 servers: edge`.
 

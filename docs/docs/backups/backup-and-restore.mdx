@@ -184,7 +184,7 @@ Backup complete: /home/you/backups/backup_2026-10-25_111321.342.tar.gz
     /tmp/nothing-here
 ```
 
-The match works on whole path segments: `/mnt/media` covers `/mnt/media/movies` and doesn't cover `/mnt/media-backup`. Named volumes can't be excluded, because they have no host path to match.
+The `Paused` line is removed from this output. The match works on whole path segments: `/mnt/media` covers `/mnt/media/movies` and doesn't cover `/mnt/media-backup`. Named volumes can't be excluded, because they have no host path to match.
 
 The manifest records the exclusion. The mount stays in the service's entry with `"excluded": true`, and the paths you passed are listed under a top-level `excluded` key, so a later restore shows what the archive doesn't hold. In `--json` output the skipped mounts appear under `skipped` and paths that matched nothing under `unmatched_excludes`.
 
@@ -317,7 +317,7 @@ backup:
     max_archives: 2
 ```
 
-`max_archives` keeps that many of the newest archives. `max_bytes` keeps the newest archives while their combined size stays within the limit. It takes a number with a unit, such as `20GB`. You can set both, and the stricter one applies. With `max_archives: 2`, the third backup removes the oldest:
+`max_archives` keeps that many of the newest archives. `max_bytes` keeps the newest archives while their combined size stays within the limit. It takes a number with a unit, such as `20GB`. You can set both, and the stricter one applies. With `max_archives: 2`, the third backup removes the oldest. The output, shortened: the `Paused` line is removed.
 
 ```text
 Backup complete: /home/you/backups/backup_2026-10-25_111340.991.tar.gz
@@ -348,6 +348,14 @@ Versions up to 1.14.1 left a folder named `backup_<time>` instead. An archive yo
 ## One job at a time
 
 A backup, a drill and a restore each lock the backup folder while they run, wherever they were started: the CLI, cron, `homebutler mcp` or the dashboard. A second one is refused at once with the name, process ID and start time of the one running. Nothing is queued. The lock is `.homebutler.lock` in the backup folder (a restore locks the folder its archive is in), and the operating system lets go of it when the job ends or its process dies. A folder the lock can't be created in, such as a read-only copy, works without one.
+
+An app that `homebutler install` put on this machine has a lock of its own, whichever folder the backup goes to. Only one of `install`, `install uninstall`, `install purge`, [`update`](/cli/update), `backup` and `restore` works on it at a time. A drill works on a copy and doesn't take it. A backup that covers the app during an update is refused as a whole:
+
+```text
+error: an update (pid 3181, since 2026-12-22T12:32:41Z) is already running on vaultwarden; wait for it to finish, then try again
+```
+
+After an update that was cut off, all of these but `purge` are refused until `homebutler update <app>` has [finished or undone it](/apps/install-apps#if-an-update-was-cut-off).
 
 Each docker or tar command these jobs run is stopped after 2 hours, so a docker daemon that stops answering can't hold the lock forever.
 
