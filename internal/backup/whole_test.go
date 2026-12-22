@@ -837,7 +837,7 @@ func TestAFilePayloadHoldsOneFile(t *testing.T) {
 		if err := os.Mkdir(filepath.Dir(staged), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := unpackFile(context.Background(), payload, staged, nil, nil); err == nil {
+		if err := unpackFile(context.Background(), payload, staged, nil, nil, nil); err == nil {
 			t.Errorf("%s: unpacked", name)
 		}
 		if _, err := os.Stat(filepath.Join(filepath.Dir(staged), "evil")); err == nil {

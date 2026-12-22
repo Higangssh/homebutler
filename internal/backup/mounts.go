@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Higangssh/homebutler/internal/util"
@@ -162,7 +163,7 @@ func copyMount(j *job, mc *mountCopy, volDir string) error {
 	}
 	// Whatever was written is part of a mount, and must not be packed as one.
 	_ = os.Remove(payload)
-	if j.interrupted() {
+	if j.interrupted() || errors.Is(err, errRestoring) {
 		return err
 	}
 	if !mc.running {
@@ -178,22 +179,6 @@ func copyMount(j *job, mc *mountCopy, volDir string) error {
 	return err
 }
 
-// ourFolder matches what a restore names its own folders inside a mount: its
-// staging, and the old data of a mount it could not rename. A backup leaves
-// those out, so it matches exactly the names homebutler makes and nothing that
-// only begins like one. ourFolderGlobs is the same for a shell.
-var ourFolder = regexp.MustCompile(`^(` + regexp.QuoteMeta(stagePrefix) + `\d+-[0-9a-f]{8}|` +
-	regexp.QuoteMeta(insidePrefix) + `\d{8}-\d{6}(-\d{1,2})?)$`)
-
-var ourFolderGlobs = func() string {
-	digits := func(n int) string { return strings.Repeat("[0-9]", n) }
-	kept := insidePrefix + digits(8) + "-" + digits(6)
-	return strings.Join([]string{
-		stagePrefix + "[0-9]*-" + strings.Repeat("[0-9a-f]", 8),
-		kept, kept + "-[0-9]", kept + "-[0-9][0-9]",
-	}, " ")
-}()
-
 // whyOurs says what such a folder is, for the list of what was left out.
 func whyOurs(name string) string {
 	if strings.HasPrefix(name, stagePrefix) {
@@ -207,7 +192,7 @@ func ourFolders(dir string) []string {
 	entries, _ := os.ReadDir(dir)
 	var names []string
 	for _, e := range entries {
-		if e.IsDir() && ourFolder.MatchString(e.Name()) {
+		if e.IsDir() && ourFolder(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -226,29 +211,71 @@ func topOfTar(ctx context.Context) string {
 }
 
 // copyScript archives /source as $1, and prints the folders it leaves out.
-var copyScript = helperWatchdog + `cd /source || exit 1
+//
+// It does not begin on a volume with the staging of a restore in it that is not
+// named after $1: it prints "asks", and the names, and leaves it to the host to
+// say whether that restore is running; see stageScript. A tar that fails prints
+// the same, for a restore that began meanwhile.
+var copyScript = helperWatchdog + stagingFunc + `cd /source || exit 1
 to=/backup/$1
+dead=" $* "
 set --
-for d in ` + ourFolderGlobs + `; do
-  if [ -d "$d" ] && [ ! -L "$d" ]; then echo "$d"; set -- "$@" --exclude "./$d"; fi
+asks=
+for d in ` + stagingGlob + " " + strings.Join(insideGlobs, " ") + `; do
+  if [ ! -d "$d" ] || [ -L "$d" ]; then continue; fi
+  case $d in ` + stagePrefix + `*)
+    staging "$d" || continue
+    case $dead in *" $d "*) ;; *) asks=asks ;; esac ;;
+  esac
+  echo "$d"
+  set -- "$@" --exclude "./$d"
 done
+if [ -n "$asks" ]; then echo asks; exit 0; fi
 tar czf "$to" "$@" . &
-wait $!
+wait $! && exit 0
+for d in ` + stagingGlob + `; do if [ -d "$d" ]; then echo "$d"; fi; done
+exit 1
 `
 
 // copyVolume archives a named volume through a container, since the host
 // cannot be relied on to reach Docker's own folders.
 func copyVolume(j *job, mc *mountCopy, payload string) error {
-	out, err := j.helper(helperRun{
-		mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"},
-		script: copyScript,
-		args:   []string{filepath.Base(payload)},
-	})
-	if err != nil {
-		return fmt.Errorf("failed to backup volume %s: %w", mc.mount.Name, err)
+	args := []string{filepath.Base(payload)}
+	for {
+		out, err := j.helper(helperRun{
+			mounts: []string{mc.mount.Name + ":/source:ro", filepath.Dir(payload) + ":/backup"},
+			script: copyScript,
+			args:   args,
+		})
+		names := ourNames(out)
+		if slices.ContainsFunc(names, restoreRuns) {
+			return errRestoring
+		}
+		if err != nil {
+			return fmt.Errorf("failed to backup volume %s: %w", mc.mount.Name, meanwhile(err))
+		}
+		if !strings.HasSuffix(out, "asks") {
+			mc.ours = names
+			return nil
+		}
+		if len(args) > 1 {
+			return errRestoring // another one since, and that is no accident
+		}
+		args = append(args, names...)
 	}
-	mc.ours = strings.Fields(out)
-	return nil
+}
+
+// errRestoring fails a backup of data that a restore is replacing. What it read
+// would be old files and restored ones in one archive.
+var errRestoring = errors.New("a homebutler restore is replacing this data; wait for it to finish, then back up again")
+
+// meanwhile turns tar's complaint about a restore's staging, which came or went
+// while it was reading, into what it means.
+func meanwhile(err error) error {
+	if stagingIn.MatchString(err.Error()) {
+		return errRestoring
+	}
+	return err
 }
 
 func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
@@ -267,6 +294,9 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 	case mode.IsDir():
 		args := []string{"czf", payload}
 		mc.ours = ourFolders(source)
+		if slices.ContainsFunc(mc.ours, restoreRuns) {
+			return errRestoring
+		}
 		if len(mc.ours) > 0 {
 			top := topOfTar(ctx)
 			for _, name := range mc.ours {
@@ -275,7 +305,7 @@ func copyBind(ctx context.Context, mc *mountCopy, payload string) error {
 		}
 		out, err := util.RunCmdContext(ctx, commandTimeout, "tar", append(args, "-C", source, ".")...)
 		if err != nil {
-			return fmt.Errorf("failed to backup bind mount %s: %w", source, withReason(err, out.Stderr))
+			return fmt.Errorf("failed to backup bind mount %s: %w", source, meanwhile(withReason(err, out.Stderr)))
 		}
 	case mode.IsRegular():
 		if err := packFile(ctx, source, payload); err != nil {

@@ -351,7 +351,7 @@ func (u dataUser) why() string {
 func (u dataUser) canStop() string {
 	switch {
 	case u.helper != "":
-		return fmt.Sprintf("another homebutler %s is using the same data (container %s); wait for it to finish", u.helper, u.Name)
+		return fmt.Sprintf("another homebutler %s is using the same data (container %s); wait for it to finish, then restore again", u.helper, u.Name)
 	case u.status == "paused":
 		return fmt.Sprintf("container %s %s and is paused; run docker unpause %s, or docker stop %s, first", u.Name, u.why(), u.Name, u.Name)
 	case u.autoRemove:

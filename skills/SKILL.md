@@ -285,7 +285,8 @@ answer.
 
 A backup says what it does not hold: read `left_out` in `backup --json`, where
 each entry has a reason, before telling somebody everything is backed up. An
-entry with `"incomplete": true` in `backup list --json` cannot be restored.
+entry with `"incomplete": true` in `backup list --json` cannot be restored. Repeat what `warnings` says: the archive may hold half replaced
+data that a killed restore left.
 
 ## Installing apps
 

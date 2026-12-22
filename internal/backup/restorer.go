@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/util"
 )
@@ -36,6 +37,8 @@ type restorer struct {
 	// runs what each of them last ran, taken when all of them were stopped.
 	watched bool
 	runs    map[string]dataUser
+	// readBy is a backup that was reading the data during the swap.
+	readBy string
 	// unsettled is set when a container that started during the swap could
 	// not be stopped again.
 	unsettled string
@@ -154,36 +157,39 @@ func (r *restorer) needsRoot(op string, cause error) error {
 	if cause == nil {
 		cause = os.ErrPermission
 	}
-	allow := append([]string(nil), r.opts.AllowBind...)
+	opts := r.opts
+	opts.AllowBind = slices.Clone(opts.AllowBind)
 	for _, t := range r.targets {
 		if b, ok := t.(*bindTarget); ok {
 			if _, own := ownAppData(b.path, r.opts.AppData); own {
-				allow = append(allow, b.path)
+				opts.AllowBind = append(opts.AllowBind, b.path)
 			}
 		}
 	}
-	return util.NewHintError(op+"; nothing was changed", cause, "sudo "+r.command(allow))
+	return util.NewHintError(op+"; nothing was changed", cause, "sudo "+restoreCommand(r.archive, opts))
 }
 
-// command runs this restore again, from any folder.
-func (r *restorer) command(allow []string) string {
-	full := func(path string) string {
-		if abs, err := filepath.Abs(path); err == nil {
-			path = abs
-		}
-		return util.ShellQuote(path)
+// restoreCommand is the command line of a restore, for any folder.
+func restoreCommand(archive string, opts RestoreOptions) string {
+	full := func(path string) string { return util.ShellQuote(absPath(path)) }
+	c := "homebutler restore " + full(archive)
+	if opts.Service != "" {
+		c += " --service " + util.ShellQuote(opts.Service)
 	}
-	c := "homebutler restore " + full(r.archive)
-	if r.opts.Service != "" {
-		c += " --service " + util.ShellQuote(r.opts.Service)
-	}
-	for _, path := range allow {
+	for _, path := range opts.AllowBind {
 		c += " --allow-bind " + full(path)
 	}
-	if r.opts.NoKeep {
+	if opts.NoKeep {
 		c += " --no-keep"
 	}
 	return c
+}
+
+func absPath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
 }
 
 // unchanged adds to an error that no data was touched, and says so in the
@@ -210,11 +216,14 @@ func (r *restorer) replace() error {
 	if r.watched, err = r.reachDocker(); err != nil {
 		return r.unchanged(err)
 	}
+	// No answer is not the same as no containers: with sudo, a rootless Docker
+	// or colima is out of sight, and its containers run on.
+	r.unsure = !r.watched
 
 	err = r.stageAll()
 	if err == nil && r.watched {
 		if err = r.stopUsers(); err == nil {
-			_, err = r.ranAgain()
+			_, _, err = r.ranAgain()
 		}
 	}
 	if err == nil {
@@ -223,9 +232,14 @@ func (r *restorer) replace() error {
 	if err == nil && r.watched {
 		// Something else may have started one meanwhile: a supervisor, a cron
 		// job, a person.
-		var back []dataUser
-		if back, err = r.ranAgain(); err == nil && len(back) > 0 {
+		var back, jobs []dataUser
+		back, jobs, err = r.ranAgain()
+		switch {
+		case err != nil:
+		case len(back) > 0:
 			err = fmt.Errorf("container %s started using the data again before it could be replaced; %s", back[0].Name, whoStartsIt)
+		case len(jobs) > 0:
+			err = errors.New(jobs[0].canStop())
 		}
 	}
 	if err != nil {
@@ -318,8 +332,13 @@ func (r *restorer) stageAll() error {
 	for _, t := range r.targets {
 		// Docker Desktop shows a container every shared file as its own, so
 		// the owner only matters where the daemon runs on this kernel.
-		if b, ok := t.(*bindTarget); ok && b.lostOwner != 0 && runtime.GOOS == "linux" {
+		b, ok := t.(*bindTarget)
+		switch {
+		case !ok || runtime.GOOS != "linux":
+		case b.lostOwner != 0:
 			r.warn("the archive has files of user %d in %s, and they now belong to you. If the app cannot use them, restore again with sudo", b.lostOwner, b.path)
+		case b.lostGroup != 0:
+			r.warn("the archive has files of group %d in %s, which you are not in, and they now have your group. If the app cannot use them, restore again with sudo", b.lostGroup, b.path)
 		}
 	}
 	return nil
@@ -344,16 +363,15 @@ func (r *restorer) stopUsers() error {
 	if err := r.takeOver(); err != nil {
 		return err
 	}
-	if len(users) > 0 {
-		r.noteStopped(users...)
-	}
 	for _, u := range users {
 		if err := r.ctx.Err(); err != nil {
 			return err
 		}
-		// Listed before it is stopped: a stop that reports a failure may
-		// have stopped it all the same.
+		// Listed and noted before it is stopped: a stop that reports a failure
+		// may have stopped it all the same, and a kill may come right after.
+		// Not earlier, or the note names containers that were never stopped.
 		r.stopped = append(r.stopped, u)
+		r.noteStopped(u)
 		if err := r.stopUser(u); err != nil {
 			return fmt.Errorf("could not stop container %s, which %s: %w", u.Name, strings.TrimSuffix(u.why(), ","), err)
 		}
@@ -365,20 +383,37 @@ func (r *restorer) stopUsers() error {
 // ranAgain returns the containers that use the data and have run since it was
 // last asked, or are up now. Looking only at what is up would miss a job that
 // came and went while the data was being replaced.
-func (r *restorer) ranAgain() ([]dataUser, error) {
-	out, err := r.docker("ps", "--all", "-q", "--no-trunc")
-	if err != nil {
-		return nil, err
-	}
-	users, _, err := r.usersOf(strings.Fields(out), r.places())
-	if err != nil {
-		return nil, err
+//
+// jobs are the helpers of other homebutler jobs, which are not the app's and
+// not to be stopped. One that starts now finds this restore's staging and gives
+// up by itself, so it is given a moment to; see copyScript and stageScript.
+func (r *restorer) ranAgain() (ran, jobs []dataUser, err error) {
+	var users []dataUser
+	for try := range 10 {
+		if try > 0 {
+			time.Sleep(otherJobPause)
+		}
+		out, err := r.docker("ps", "--all", "-q", "--no-trunc")
+		if err != nil {
+			return nil, nil, err
+		}
+		if users, _, err = r.usersOf(strings.Fields(out), r.places()); err != nil {
+			return nil, nil, err
+		}
+		jobs = nil
+		for _, u := range users {
+			if u.helper != "" && u.up() && !strings.HasPrefix(u.Name, r.helperPrefix()) {
+				jobs = append(jobs, u)
+			}
+		}
+		if len(jobs) == 0 {
+			break
+		}
 	}
 	runs := map[string]dataUser{}
-	var ran []dataUser
 	for _, u := range users {
-		if strings.HasPrefix(u.Name, r.helperPrefix()) {
-			continue // one of ours that docker is still removing
+		if u.helper != "" {
+			continue
 		}
 		runs[u.ID] = u
 		if u.up() || (r.runs != nil && !u.run.Equal(r.runs[u.ID].run)) {
@@ -386,14 +421,23 @@ func (r *restorer) ranAgain() ([]dataUser, error) {
 		}
 	}
 	r.runs = runs
-	return ran, nil
+	return ran, jobs, nil
 }
+
+// otherJobPause is between two looks at another job's helper.
+var otherJobPause = 300 * time.Millisecond
 
 // stopStrays stops what something else started since ranAgain was last asked,
 // so that it is started again with the rest, on data that no longer moves. It
 // returns every container that ran, and the first reason one is still up.
 func (r *restorer) stopStrays() (ran []dataUser, err error) {
-	if ran, err = r.ranAgain(); err != nil || len(ran) == 0 {
+	ran, jobs, err := r.ranAgain()
+	for _, u := range jobs {
+		if u.helper == "backup" {
+			r.readBy = u.Name
+		}
+	}
+	if err != nil || len(ran) == 0 {
 		return nil, err
 	}
 	out, err := r.docker("ps", "-q", "--no-trunc")
@@ -435,7 +479,10 @@ func (r *restorer) stopStrays() (ran []dataUser, err error) {
 // and starting them on it is not this run's decision. So do the first until
 // this run has succeeded. One that is up again, or gone, needs no note.
 func (r *restorer) takeOver() error {
-	note := readJournal(r.folder)
+	note, err := readJournal(r.folder)
+	if err != nil {
+		r.warn("the note of containers an earlier restore may have left stopped cannot be used (%v)", err)
+	}
 	var ids []string
 	for _, e := range note.Restores {
 		for _, u := range e.Stopped {
@@ -447,7 +494,7 @@ func (r *restorer) takeOver() error {
 	}
 	using, all, err := r.usersOf(ids, r.places())
 	if err != nil {
-		return err
+		return fmt.Errorf("look for the containers in %s: %w", filepath.Join(r.folder, journalName), err)
 	}
 	ours := map[string]bool{}
 	for _, u := range withAttached(using, all) {
@@ -475,7 +522,7 @@ func (r *restorer) takeOver() error {
 				r.inherited = append(r.inherited, now)
 				r.warn("container %s was left stopped by a restore that was cut off", now.Name)
 			default:
-				r.warn("container %s was stopped by a restore of %s that was cut off, and is still stopped. Run that restore again: %s", now.Name, e.Archive, e.Command)
+				r.warn("container %s was stopped by a restore of %s that was cut off, and is still stopped. Run that restore again: %s", now.Name, filepath.Join(r.folder, e.Archive), e.command(r.folder))
 			}
 			told[u.ID] = true
 		}
@@ -668,6 +715,9 @@ func (r *restorer) finish() (*RestoreResult, error) {
 			r.result.Kept = append(r.result.Kept, KeptData{Target: t.name(), Path: k.path, Volume: k.volume, Earlier: k.earlier, remove: k.remove})
 		}
 	}
+	if r.readBy != "" {
+		r.warn("a homebutler backup (container %s) was reading this data while it was being replaced. Its archive may hold some of the old data and some of the restored: delete that archive and back up again", r.readBy)
+	}
 	if r.opts.NoKeep && r.unsure && r.keptSentence() != "" {
 		r.warn("the data that was replaced was kept although --no-keep was given, because a container may still be using it")
 	}
@@ -720,15 +770,12 @@ func (r *restorer) keptSentence() string {
 	return ". The data it replaced is in " + strings.Join(at, ", ")
 }
 
-// tempPrefix starts the name of the folder an archive is unpacked in.
-const tempPrefix = "homebutler-restore-"
-
 // sweepTemp removes that folder of a run that was killed. It holds a copy of
 // everything in the archive.
 func sweepTemp() {
 	entries, _ := os.ReadDir(os.TempDir())
 	for _, e := range entries {
-		if id, ok := strings.CutPrefix(e.Name(), tempPrefix); ok && e.IsDir() && strings.Count(id, "-") == 2 && !ownerRuns(id) {
+		if m := tempName.FindStringSubmatch(e.Name()); m != nil && e.IsDir() && !ownerRuns(m[1]) {
 			_ = removeTree(filepath.Join(os.TempDir(), e.Name()))
 		}
 	}

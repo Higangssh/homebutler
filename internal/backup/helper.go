@@ -130,7 +130,11 @@ func startJob(what, folder string) *job {
 	}()
 
 	j := newJob(ctx, what, folder)
+	if what == "restore" {
+		restoring.Store(j.id, true)
+	}
 	j.end = sync.OnceFunc(func() {
+		restoring.Delete(j.id)
 		close(done)
 		signal.Stop(ch)
 		signal.Stop(pipe)
@@ -152,9 +156,18 @@ func randomHex(n int) string {
 // id may still be using it. An id carries its pid. This process is not
 // counted: a job looks for leftovers before it creates anything itself.
 func ownerRuns(id string) bool {
+	n := pidOf(id)
+	return n != os.Getpid() && util.ProcessAlive(n)
+}
+
+// pidOf is the process number in a job's id, or 0.
+func pidOf(id string) int {
 	pid, _, _ := strings.Cut(id, "-")
 	n, err := strconv.Atoi(pid)
-	return err == nil && n != os.Getpid() && util.ProcessAlive(n)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // docker runs a command that is not given up on a signal.

@@ -42,6 +42,10 @@ type extractOptions struct {
 	// entry, and keeps setuid, setgid and sticky bits when running as root.
 	// Without it a folder that had gone missing came back as root:root 0755,
 	// and an app running as another user could not write to it.
+	//
+	// Another user gets the group back where it is one of theirs, and on a
+	// folder the setgid and sticky bits: there they say who may share the
+	// folder, and nothing runs with them.
 	asOriginal bool
 	// dirMade is called for each directory the archive names, as it is made
 	// and before anything is put in it.
@@ -52,6 +56,8 @@ type extractOptions struct {
 	// lostOwner is called with an owner the archive records and this user
 	// cannot give back, which only root can.
 	lostOwner func(uid int)
+	// lostGroup is the same for a group this user is not in.
+	lostGroup func(gid int)
 }
 
 // extractTree is extractTarGz with a way to stop it and the options above. It
@@ -100,10 +106,18 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 
 	modeOf := func(hdr *tar.Header) os.FileMode {
 		mode := hdr.FileInfo().Mode()
-		if opts.asOriginal && restoreOwner {
+		switch {
+		case opts.asOriginal && restoreOwner:
 			return mode & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+		case opts.asOriginal && hdr.Typeflag == tar.TypeDir:
+			return mode & (os.ModePerm | os.ModeSetgid | os.ModeSticky)
 		}
 		return mode.Perm()
+	}
+	group := func(target string, gid int) {
+		if opts.asOriginal && !restoreOwner && !giveGroup(target, gid) && opts.lostGroup != nil {
+			opts.lostGroup(gid)
+		}
 	}
 
 	tr := tar.NewReader(gz)
@@ -163,6 +177,7 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 			if err := applyMetadata(target, hdr.ModTime, hdr.Uid, hdr.Gid, restoreOwner); err != nil {
 				return false, err
 			}
+			group(target, hdr.Gid)
 			// After the owner is set, because changing a file's owner clears
 			// its setuid and setgid bits.
 			if mode := modeOf(hdr); mode != mode.Perm() {
@@ -223,7 +238,8 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 
 	// Deepest first, so a directory made read-only cannot block the one inside it.
 	for i := len(dirs) - 1; i >= 0; i-- {
-		if err := os.Chmod(dirs[i].path, dirs[i].mode); err != nil {
+		group(dirs[i].path, dirs[i].gid) // before the mode: setgid needs the group
+		if err := chmodFolder(dirs[i].path, dirs[i].mode); err != nil {
 			return false, fmt.Errorf("set mode on %s: %w", dirs[i].path, err)
 		}
 		if err := applyMetadata(dirs[i].path, dirs[i].modTime, dirs[i].uid, dirs[i].gid, restoreOwner); err != nil {
@@ -242,6 +258,28 @@ func readToChecksum(gz *gzip.Reader) error {
 		return err
 	}
 	return nil
+}
+
+// giveGroup puts a file in a group, as its owner may when in that group too. It
+// reports whether the file is in it now, or this system has no such thing.
+func giveGroup(target string, gid int) bool {
+	info, err := os.Lstat(target)
+	if err != nil {
+		return false
+	}
+	now, ok := groupOf(info)
+	return !ok || now == gid || os.Lchown(target, -1, gid) == nil
+}
+
+// chmodFolder sets a folder's mode, without setgid and sticky where those are
+// not this user's to give: BSD refuses setgid for a group one is not in, where
+// Linux drops it.
+func chmodFolder(path string, mode os.FileMode) error {
+	err := os.Chmod(path, mode)
+	if os.IsPermission(err) && mode != mode.Perm() {
+		return os.Chmod(path, mode.Perm())
+	}
+	return err
 }
 
 // applyMetadata restores the modification time, and the ownership when there is

@@ -375,6 +375,7 @@ backup.BackupResult.size:string
 backup.BackupResult.skipped?:[]string
 backup.BackupResult.unmatched_excludes?:[]string
 backup.BackupResult.volumes:int
+backup.BackupResult.warnings?:[]string
 backup.DrillResult.app:string
 backup.DrillResult.archive:string
 backup.DrillResult.boot_seconds:int

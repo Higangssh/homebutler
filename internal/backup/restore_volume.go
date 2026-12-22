@@ -9,8 +9,11 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // volumeTarget is a named Docker volume, reached through helper containers.
@@ -72,18 +75,27 @@ func (v *volumeTarget) prepare(j *job) error {
 	return v.findEarlier(j)
 }
 
+// earlierScript says whether the copy into a kept volume was cut short. A kill
+// between making the volume and the first write leaves it empty, and a whole
+// copy never is: keep drops the volume when there was nothing to copy.
+const earlierScript = `if [ -e "/kept/$1" ] || [ -z "$(ls -A /kept)" ]; then echo unfinished; fi`
+
 // findEarlier lists the kept volumes of earlier restores, and removes the ones
 // a kill cut short: the swap comes after the copy, so the data such a copy was
 // made from never left the volume.
 func (v *volumeTarget) findEarlier(j *job) error {
-	out, err := j.docker("volume", "ls", "-q", "--filter", "label="+keptLabel+"="+v.volume)
+	out, err := j.docker("volume", "ls", "--format", `{{.Name}}|{{.Label "`+keptByLabel+`"}}`, "--filter", "label="+keptLabel+"="+v.volume)
 	if err != nil {
 		return err
 	}
-	for _, name := range strings.Fields(out) {
+	for _, line := range strings.Fields(out) {
+		name, by, _ := strings.Cut(line, "|")
+		if restoreRuns(stagePrefix + by) {
+			continue // being filled right now, by a restore that stage will find
+		}
 		state, err := j.helper(helperRun{
 			mounts: []string{name + ":/kept:ro"},
-			script: `[ -e "/kept/$1" ] && echo unfinished; true`,
+			script: earlierScript,
 			args:   []string{keptUnfinished},
 		})
 		if err != nil {
@@ -144,8 +156,8 @@ func checkPayload(ctx context.Context, file string, leaveOut func(top string) bo
 		if err != nil {
 			return false, err
 		}
-		// Only noted. What is left out is up to tar and the pattern
-		// stageScript gives it, so every member is held to the rules below.
+		// Only noted. stageScript has tar leave these out, so every member is
+		// held to the rules below.
 		if rest, ok := strings.CutPrefix(hdr.Name, "./"); ok {
 			top, _, _ := strings.Cut(rest, "/")
 			leaveOut(top)
@@ -172,40 +184,74 @@ func checkPayload(ctx context.Context, file string, leaveOut func(top string) bo
 	return hasRoot, nil
 }
 
-// stageScript unpacks stdin into $1/new in the volume. Staging a killed run
-// left is removed first, unless a swap had begun from it: that one may hold
-// old data, and waits for keepScript, when no container is using the volume.
-// What the archive has of earlier restores is not unpacked; see leaveOut.
-const stageScript = `set -e
+// stageScript unpacks stdin into $1/new in the volume, without the names after
+// "--", which the archive has of earlier restores; see leaveOut.
+//
+// The staging of another restore in the volume is either left by a killed run or
+// in use this moment, and only the host can tell. So the script prints what it
+// finds and stops, and is run again with the names of the dead ones before the
+// "--". Those are removed, unless a swap had begun from one: that may hold old
+// data, and waits for keepScript, when no container is using the volume.
+//
+// Its own folder is made before it looks, so of two that start together at
+// least one sees the other.
+var stageScript = stagingFunc + `set -e
 cd /target
-for d in ` + stagePrefix + `*; do
-  if [ -d "$d" ] && [ ! -e "$d/old" ]; then rm -rf -- "$d"; fi
+own=$1
+shift
+dead=" "
+while [ "$1" != -- ]; do dead="$dead$1 "; shift; done
+shift
+mkdir -m 700 "$own"
+found=
+for d in ` + stagingGlob + `; do
+  if [ ! -d "$d" ] || [ "$d" = "$own" ] || ! staging "$d"; then continue; fi
+  case $dead in
+  *" $d "*) if [ ! -e "$d/old" ]; then rm -rf -- "$d"; fi ;;
+  *) echo "$d"; found=1 ;;
+  esac
 done
-mkdir -m 700 "$1"
-mkdir "$1/new"
-into=$1/new
-set --
-for p in ` + stagePrefix + ` ` + insidePrefix + `; do set -- "$@" --exclude "./$p*"; done
-tar xzf - --numeric-owner "$@" -C "$into"
+if [ -n "$found" ]; then rmdir "$own" || true; exit 0; fi
+mkdir "$own/new"
+n=$#
+while [ "$n" -gt 0 ]; do set -- "$@" --exclude "./$1"; shift; n=$((n-1)); done
+tar xzf - --numeric-owner "$@" -C "$own/new"
 sync -f . 2>/dev/null || sync
 `
 
 func (v *volumeTarget) stage(j *job) error {
+	v.staged = true
+	var dead []string
+	for {
+		found, err := v.unpack(j, dead)
+		if err != nil || len(found) == 0 {
+			return err
+		}
+		for _, name := range found {
+			if restoreRuns(name) || slices.Contains(dead, name) {
+				return errors.New("another homebutler restore is replacing the same data; wait for it to finish")
+			}
+		}
+		dead = append(dead, found...)
+	}
+}
+
+// unpack runs stageScript, and returns the staging it stopped at.
+func (v *volumeTarget) unpack(j *job, dead []string) (found []string, err error) {
 	f, err := os.Open(v.payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
-	v.staged = true
 	// Wrapped, so that the client reads from a pipe this process feeds and
 	// not from the file itself: when the process dies the input ends.
-	_, err = j.helper(helperRun{
+	out, err := j.helper(helperRun{
 		mounts: []string{v.mount()},
 		script: stageScript,
-		args:   []string{v.dir},
+		args:   slices.Concat([]string{v.dir}, dead, []string{"--"}, v.leftOut),
 		stdin:  struct{ io.Reader }{f},
 	})
-	return err
+	return ourNames(out), err
 }
 
 // keepScript copies the volume, without the staging and the old data of earlier
@@ -214,11 +260,11 @@ func (v *volumeTarget) stage(j *job) error {
 // machine going down: during its first half the old entries are partly in old/,
 // and belong back; after it, old/ is a second copy of what an earlier kept volume
 // holds, and the volume is taken as it is.
-const keepScript = helperWatchdog + `(
+var keepScript = helperWatchdog + stagingFunc + `(
 set -e -o pipefail
 cd /target
-for d in ` + stagePrefix + `*; do
-  if [ ! -d "$d" ] || [ "$d" = "$1" ]; then continue; fi
+for d in ` + stagingGlob + `; do
+  if [ ! -d "$d" ] || [ "$d" = "$1" ] || ! staging "$d"; then continue; fi
   if [ -d "$d/old" ] && [ ! -e "$d/swapping" ]; then
     for e in "$d"/old/* "$d"/old/.[!.]* "$d"/old/..?*; do
       n=${e##*/}
@@ -228,9 +274,9 @@ for d in ` + stagePrefix + `*; do
   rm -rf -- "$d"
 done
 if [ -z "$2" ]; then exit 0; fi
-if [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name "$1" ! -name '` + insidePrefix + `*' | head -n 1)" ]; then echo empty; exit 0; fi
+if [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name "$1"` + notInside + ` | head -n 1)" ]; then echo empty; exit 0; fi
 echo "homebutler was copying old data here when it was stopped. The copy is not complete, and the volume it came from was not changed. This volume can be removed." > "/kept/$2"
-tar cf - --exclude "./$1" --exclude './` + insidePrefix + `*' . | tar xf - --numeric-owner -C /kept
+tar cf - --exclude "./$1"` + noInside + ` . | tar xf - --numeric-owner -C /kept
 sync -f /kept 2>/dev/null || sync
 rm "/kept/$2"
 ) &
@@ -252,7 +298,7 @@ func (v *volumeTarget) keep(j *job) error {
 		name = name[:200] // docker's limit is 255
 	}
 	name += keptInfix + time.Now().Format(stampLayout) + "-" + randomHex(2)
-	if _, err := j.docker("volume", "create", "--label", keptLabel+"="+v.volume, name); err != nil {
+	if _, err := j.docker("volume", "create", "--label", keptLabel+"="+v.volume, "--label", keptByLabel+"="+j.id, name); err != nil {
 		return fmt.Errorf("create a volume for the old data: %w", err)
 	}
 	v.keptVolume = name
@@ -291,11 +337,11 @@ func (v *volumeTarget) dropKept(j *job) {
 // folder into another, but for what a restore kept there, and fails unless all of
 // it went. busybox find does not
 // pass on the failure of a command it ran, so what is left is looked at.
-const moveAll = `
-left() { find . -mindepth 1 -maxdepth 1 ! -name "$skip" ! -name '` + insidePrefix + `*' | head -n 1; }
+var moveAll = `
+left() { find . -mindepth 1 -maxdepth 1 ! -name "$skip"` + notInside + ` | head -n 1; }
 moveall() {
   cd "$1" || return 1
-  find . -mindepth 1 -maxdepth 1 ! -name "$skip" ! -name '` + insidePrefix + `*' -exec sh -c 'd=$1; shift; mv -- "$@" "$d"' sh "$2" {} +
+  find . -mindepth 1 -maxdepth 1 ! -name "$skip"` + notInside + ` -exec sh -c 'd=$1; shift; mv -- "$@" "$d"' sh "$2" {} +
   [ -z "$(left)" ]
 }
 meta() { set -- $(cat "$1"); chown "$1" /target && chmod "$2" /target; }
@@ -306,7 +352,7 @@ W=/target/$1
 // gives the volume's top folder its archived owner and mode. The empty file
 // swapping stands between the halves; undoScript and keepScript read it. It
 // prints what earlier restores kept in the volume.
-const swapScript = moveAll + `
+var swapScript = moveAll + `
 stat -c '%u:%g %a' /target > "$W/was" || exit 1
 if [ "$2" = root ]; then stat -c '%u:%g %a' "$W/new" > "$W/is" || exit 1; else cp "$W/was" "$W/is" || exit 1; fi
 mkdir "$W/old" || exit 1
@@ -318,7 +364,7 @@ moveall "$W/new" /target || exit 1
 meta "$W/is" || exit 1
 sync -f /target 2>/dev/null || sync
 cd /target || exit 1
-for d in ` + insidePrefix + `*; do if [ -d "$d" ]; then echo "$d"; fi; done
+for d in ` + strings.Join(insideGlobs, " ") + `; do if [ -d "$d" ]; then echo "$d"; fi; done
 `
 
 // spareScript gives the old data the name $2 at the top of the volume instead of
@@ -334,7 +380,7 @@ rm -rf -- "$1"
 `
 
 // undoScript takes a swap back from wherever it stopped.
-const undoScript = moveAll + `
+var undoScript = moveAll + `
 [ -d "$W/old" ] || exit 0
 if [ -e "$W/swapping" ]; then
   skip=$1
@@ -364,7 +410,7 @@ func (v *volumeTarget) swap(j *job) error {
 	if err != nil {
 		return err
 	}
-	v.insideBefore = strings.Fields(out)
+	v.insideBefore = ourNames(out)
 	if len(v.insideBefore) > 0 {
 		v.findMountpoint(j)
 	}
@@ -449,6 +495,6 @@ func (v *volumeTarget) keptInside(name string, earlier bool) keptCopy {
 	return keptCopy{
 		path:    path.Join(v.mountpoint, name),
 		earlier: earlier,
-		remove:  "docker run --rm -v " + v.volume + ":/v " + helperImage + " rm -rf /v/" + name,
+		remove:  "docker run --rm -v " + v.volume + ":/v " + helperImage + " rm -rf " + util.ShellQuote("/v/"+name),
 	}
 }

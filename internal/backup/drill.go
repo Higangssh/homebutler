@@ -445,7 +445,7 @@ func bootContainer(svc *ServiceInfo, hc HealthCheck, iso *drillIsolation, extrac
 		archivePath := mountArchivePath(m, volDir)
 		mountPoint := filepath.Join(iso.mountDir, payloadStem(archivePath))
 		if m.Type == typeFile {
-			if err := unpackFile(context.Background(), archivePath, mountPoint, nil, nil); err != nil {
+			if err := unpackFile(context.Background(), archivePath, mountPoint, nil, nil, nil); err != nil {
 				return fmt.Errorf("failed to extract file %s: %w", m.Name, err)
 			}
 			volumeArgs = append(volumeArgs, "-v", mountPoint+":"+m.Destination)

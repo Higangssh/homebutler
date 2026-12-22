@@ -315,7 +315,9 @@ A mount that was restored holds what the archive holds and nothing else: a
 `-wal` file or a table written after the backup does not stay beside the restored
 database. The one thing left out is what an earlier restore had put in the folder,
 when a version before this one backed it up with that still there; a warning names
-it. The folder itself gets the owner and mode it had when it was backed up. A
+it. The folder itself gets the owner and mode it had when it was backed up.
+Without root, the files get back a group you are in and folders their setgid and
+sticky bits; for the rest, a warning says to restore again with `sudo`. A
 mount of a single file is replaced the same way, under stopped containers.
 
 A mount the archive does not hold is left as it is, and is not counted under
@@ -350,7 +352,13 @@ before that; it says to run the restore again. So does `doctor`, with the
 containers, the archive and the whole command, until that restore has run. It
 reads this from `.homebutler-restore.json` in the backup folder, so it does not
 know of a restore from an archive kept elsewhere. If you put things right by hand,
-delete that file.
+delete that file. A backup into that folder warns that the data may be half
+replaced.
+
+A backup and a restore of the same volume do not mix, whatever folders the
+archives are in. A backup that meets a restore at work fails and says so, and a
+restore does not start on a volume that a backup is reading or another restore is
+replacing.
 
 ### What was replaced is kept
 
@@ -378,8 +386,9 @@ homebutler restore ./backup.tar.gz --no-keep
 ```
 
 A restore that fails still puts the old data back. When a container that may be
-using the old data could not be stopped, nothing is deleted: the data is kept, a
-volume's in `.homebutler-before-restore-<time>` inside it, and named. After a
+using the old data could not be stopped, or Docker could not be asked, nothing is
+deleted: the data is kept, a volume's in `.homebutler-before-restore-<time>`
+inside it, and named. After a
 `kill -9` in the middle of the swap, though, running it again may delete old data
 that is nowhere else.
 
@@ -517,7 +526,8 @@ homebutler backup --json
 `left_out` is there when something is not in the archive that `--exclude` did not
 ask for: a list of `project`, `service`, `type`, `target` and `reason`.
 `leftover_folders` names work folders an interrupted backup of 1.14.1 or earlier
-left.
+left. `warnings` is there when the data itself may not be sound: a restore from
+this folder was cut off and left one of these services stopped.
 
 ## ⚠️ Important Notes
 

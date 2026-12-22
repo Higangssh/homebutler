@@ -59,7 +59,7 @@ type claimList struct {
 // backup taken while it was there holds it, and restoring that one failed for
 // as long as the original was still in the folder.
 func (c *claimList) leaveOut(top string) bool {
-	if !strings.HasPrefix(top, insidePrefix) && !strings.HasPrefix(top, stagePrefix) {
+	if !ourFolder(top) {
 		return false
 	}
 	if !slices.Contains(c.leftOut, top) {
@@ -77,18 +77,6 @@ type keptCopy struct {
 	// remove deletes it, for one that lies where rm cannot reach.
 	remove string
 }
-
-// Names of what a restore leaves on disk. The staging name is hidden and
-// removed again; the name of the old data is meant to be seen.
-const (
-	stagePrefix  = ".homebutler-restore-"
-	insidePrefix = ".homebutler-before-restore-"
-	keptInfix    = ".before-restore-"
-	keptLabel    = "homebutler.kept-for"
-	stampLayout  = "20060102-150405"
-	// keptUnfinished marks a kept volume the copy into was cut short.
-	keptUnfinished = ".homebutler-incomplete"
-)
 
 // bindTarget is a folder on the host, or one file.
 //
@@ -124,6 +112,7 @@ type bindTarget struct {
 	placed      bool // the staged folder has been renamed to path
 	earlierKept []string
 	lostOwner   int // a user the archive gives files to and this one cannot
+	lostGroup   int // the same for a group
 }
 
 // nestedPayload is a mount that lies inside another one of the same archive.
@@ -258,7 +247,7 @@ func (b *bindTarget) sweepBeside() {
 	prefix := "." + filepath.Base(b.path) + stagePrefix
 	entries, _ := os.ReadDir(parent)
 	for _, e := range entries {
-		if id, ok := strings.CutPrefix(e.Name(), prefix); ok && !ownerRuns(id) {
+		if id, ok := strings.CutPrefix(e.Name(), prefix); ok && jobID.MatchString(id) && !ownerRuns(id) {
 			_ = removeTree(filepath.Join(parent, e.Name()))
 		}
 	}
@@ -275,7 +264,7 @@ func (b *bindTarget) leftoversInside() []string {
 	var out []string
 	entries, _ := os.ReadDir(b.path)
 	for _, e := range entries {
-		if id, ok := strings.CutPrefix(e.Name(), stagePrefix); ok && e.IsDir() && !ownerRuns(id) {
+		if m := stagingName.FindStringSubmatch(e.Name()); m != nil && e.IsDir() && !ownerRuns(m[1]) {
 			if w := filepath.Join(b.path, e.Name()); w != b.stageDir {
 				out = append(out, w)
 			}
@@ -291,13 +280,13 @@ func (b *bindTarget) keptBefore() []string {
 	parent := filepath.Dir(b.path)
 	entries, _ := os.ReadDir(parent)
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), filepath.Base(b.path)+keptInfix) {
+		if stamp, ok := strings.CutPrefix(e.Name(), filepath.Base(b.path)+keptInfix); ok && keptStamp.MatchString(stamp) {
 			out = append(out, filepath.Join(parent, e.Name()))
 		}
 	}
 	entries, _ = os.ReadDir(b.path)
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), insidePrefix) {
+		if e.IsDir() && insideName.MatchString(e.Name()) {
 			out = append(out, filepath.Join(b.path, e.Name()))
 		}
 	}
@@ -360,7 +349,7 @@ func (b *bindTarget) unpackFile(j *job, payload, dest, live string) error {
 		if info, err := os.Lstat(live); err == nil && info.Mode().IsRegular() {
 			copyXattrs(live, dest)
 		}
-	}, b.loseOwner)
+	}, b.loseOwner, b.loseGroup)
 }
 
 // loseOwner notes a user the archive gives files to and this one cannot. Root's
@@ -368,6 +357,12 @@ func (b *bindTarget) unpackFile(j *job, payload, dest, live string) error {
 func (b *bindTarget) loseOwner(uid int) {
 	if uid != 0 {
 		b.lostOwner = uid
+	}
+}
+
+func (b *bindTarget) loseGroup(gid int) {
+	if gid != 0 {
+		b.lostGroup = gid
 	}
 }
 
@@ -385,6 +380,7 @@ func (b *bindTarget) unpack(j *job, payload, dest, live string) error {
 		asOriginal: true,
 		leaveOut:   b.leaveOut,
 		lostOwner:  b.loseOwner,
+		lostGroup:  b.loseGroup,
 		dirMade: func(rel, path string) {
 			if !known {
 				return
@@ -451,7 +447,7 @@ func (b *bindTarget) keep(*job) error {
 		_, halfway := os.Lstat(filepath.Join(w, "swapping"))
 		if err == nil && os.IsNotExist(halfway) {
 			from := filepath.Join(b.path, filepath.Base(string(name)))
-			if info, err := os.Lstat(from); err == nil && info.IsDir() && strings.HasPrefix(filepath.Base(from), insidePrefix) {
+			if info, err := os.Lstat(from); err == nil && info.IsDir() && insideName.MatchString(filepath.Base(from)) {
 				// A name the app has written again since stays in from,
 				// which is reported as kept by an earlier restore.
 				taken := func(name string) bool {
@@ -547,7 +543,7 @@ func (b *bindTarget) swapInside(stamp string) error {
 
 // staysInside are the entries of an in-place target that are not its data.
 func (b *bindTarget) staysInside(name string) bool {
-	return strings.HasPrefix(name, stagePrefix) || strings.HasPrefix(name, insidePrefix) || b.skipsLostFound(name)
+	return ourFolder(name) || b.skipsLostFound(name)
 }
 
 // skipsLostFound leaves the folder fsck uses at the top of a disk alone.
@@ -724,7 +720,7 @@ func copyOwnerAndMode(from, to string) error {
 			return err
 		}
 	}
-	return os.Chmod(to, info.Mode()&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky))
+	return chmodFolder(to, info.Mode()&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky))
 }
 
 // removeTree is os.RemoveAll for a tree that may hold folders its owner made

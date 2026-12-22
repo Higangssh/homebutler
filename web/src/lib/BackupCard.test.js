@@ -137,6 +137,17 @@ describe('the backup card', () => {
     await vi.waitFor(() => expect(screen.getByText(/Restored 1 volume for gitea/)).toBeTruthy());
   });
 
+  it('a backup of what a killed restore left says so', async () => {
+    createBackup.mockResolvedValue({
+      archive: two[1].path, services: ['gitea'], volumes: 1, size: '1.8 GB',
+      warnings: ['a restore of a.tar.gz was cut off and left gitea-1 stopped'],
+    });
+    await show({ canAct: true });
+    await screen.getByRole('button', { name: 'Create backup' }).click();
+    const notice = await vi.waitFor(() => screen.getByText(/left gitea-1 stopped/).closest('[role=status]'));
+    expect(notice.classList.contains('warn')).toBe(true);
+  });
+
   it('a restore that was refused everything does not say it restored', async () => {
     restoreBackup.mockResolvedValue({
       archive: two[1].path, services: ['notes'], volumes: 0, status: 'none', restored: [],

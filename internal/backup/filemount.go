@@ -78,8 +78,9 @@ func packFileOnce(ctx context.Context, source, payload string) error {
 // file. Unpacking it into a folder would let a second member write beside it.
 //
 // made, when set, is called once dest exists and is empty. lostOwner is called
-// with the file's owner when this user cannot give it back.
-func unpackFile(ctx context.Context, payload, dest string, made func(), lostOwner func(uid int)) error {
+// with the file's owner when this user cannot give it back, and lostGroup with
+// its group.
+func unpackFile(ctx context.Context, payload, dest string, made func(), lostOwner, lostGroup func(id int)) error {
 	f, err := os.Open(payload)
 	if err != nil {
 		return err
@@ -127,6 +128,9 @@ func unpackFile(ctx context.Context, payload, dest string, made func(), lostOwne
 	asRoot := os.Geteuid() == 0
 	if !asRoot && lostOwner != nil && hdr.Uid != os.Geteuid() {
 		lostOwner(hdr.Uid)
+	}
+	if !asRoot && !giveGroup(dest, hdr.Gid) && lostGroup != nil {
+		lostGroup(hdr.Gid)
 	}
 	mode := hdr.FileInfo().Mode()
 	if asRoot {

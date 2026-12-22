@@ -4132,6 +4132,11 @@ components:
           items:
             type: string
           description: Folders that look like ones an interrupted backup of 1.14.1 or earlier left. homebutler does not remove them.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: Sentences about the data itself, such as a restore that was cut off and may have left it half replaced. Absent when there are none.
         pruned:
           $ref: '#/components/schemas/PruneResult'
     BackupLeftOut:

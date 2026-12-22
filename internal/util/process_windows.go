@@ -21,3 +21,6 @@ func ProcessAlive(pid int) bool {
 	_ = p.Release()
 	return true
 }
+
+// SameProgram is not known here, so it says yes.
+func SameProgram(int) bool { return true }

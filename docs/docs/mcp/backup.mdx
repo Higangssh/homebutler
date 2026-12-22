@@ -97,6 +97,7 @@ Backs up the volumes and bind mounts of Docker Compose services, running or stop
 | `left_out[].target` | string | The host path or volume name. |
 | `left_out[].reason` | string | Why, such as `a socket holds no data`. |
 | `leftover_folders` | array of strings, optional | Folders in the backup directory that look like ones an interrupted backup of 1.14.1 or earlier left. homebutler doesn't remove them. |
+| `warnings` | array of strings, optional | Sentences about the data itself, such as a restore that was cut off and may have left it half replaced. Left out when there are none. |
 
 <Accordion title="Examples">
 

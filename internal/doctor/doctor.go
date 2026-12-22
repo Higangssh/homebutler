@@ -105,6 +105,14 @@ func classifyCommand(command string) (runner, tool string) {
 	if command == "" {
 		return "", ""
 	}
+	// With sudo it is still homebutler that does it, and no tool does: a tool
+	// runs as whoever started the server.
+	if rest, ok := strings.CutPrefix(command, "sudo "); ok && strings.HasPrefix(rest, "homebutler ") {
+		if runner, _ := classifyCommand(rest); runner != "" {
+			return RunnerCLI, ""
+		}
+		return "", ""
+	}
 	if !strings.HasPrefix(command, "homebutler ") {
 		return RunnerShell, ""
 	}

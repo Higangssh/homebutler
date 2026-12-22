@@ -229,7 +229,7 @@ func TestAVolumesOldDataIsCopiedBeforeTheSwap(t *testing.T) {
 	at := func(what string) int {
 		return slices.IndexFunc(d.calls, func(c string) bool { return strings.Contains(c, what) })
 	}
-	created, copied, swapped := at("volume create --label "+keptLabel+"=v "+kept), at(keepScript), at(swapScript)
+	created, copied, swapped := at("volume create --label "+keptLabel+"=v --label "+keptByLabel+"="), at(keepScript), at(swapScript)
 	if created < 0 || copied < created || swapped < copied {
 		t.Errorf("created at %d, copied at %d, swapped at %d", created, copied, swapped)
 	}
@@ -294,18 +294,21 @@ func TestNoKeepDeletesTheOldDataOnlyAfterTheSwap(t *testing.T) {
 	}
 }
 
-// Until the first container is stopped nobody needs the note, and from then on
-// a kill leaves nothing else that says what to start again.
-func TestTheNoteNamesEveryContainerBeforeTheFirstStop(t *testing.T) {
+// Until a container is stopped nobody needs it in the note, and from then on a
+// kill leaves nothing else that says what to start again.
+func TestTheNoteNamesAContainerFromItsStopOn(t *testing.T) {
 	s := oneSite(t)
 	mounts := []map[string]any{bindOf(s.path("data"), true)}
 	d := useDocker(t,
-		&fakeContainer{id: "c1", name: "one", status: "running", mounts: mounts},
-		&fakeContainer{id: "c2", name: "two", status: "running", mounts: mounts},
+		&fakeContainer{id: fullID("1"), name: "one", status: "running", mounts: mounts},
+		&fakeContainer{id: fullID("2"), name: "two", status: "running", mounts: mounts},
 	)
-	d.on["stop"] = func([]string) error {
-		if n := readJournal(filepath.Dir(s.archive)); len(n.Restores) != 1 || len(n.Restores[0].Stopped) != 2 {
-			t.Errorf("a container is being stopped with the note %+v", n)
+	stops := 0
+	d.on["stop"] = func(args []string) error {
+		stops++
+		n, err := readJournal(filepath.Dir(s.archive))
+		if err != nil || len(n.Restores) != 1 || len(n.Restores[0].Stopped) != stops || n.Restores[0].Stopped[stops-1].ID != args[1] {
+			t.Errorf("stop %d is of %s with the note %+v, %v", stops, args[1], n, err)
 		}
 		if c := CutOffRestores(filepath.Dir(s.archive)); len(c) != 0 {
 			t.Errorf("a restore that is running is reported as cut off: %+v", c)
@@ -315,8 +318,33 @@ func TestTheNoteNamesEveryContainerBeforeTheFirstStop(t *testing.T) {
 	if _, err := s.restore(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(s.archive), journalName)); !os.IsNotExist(err) {
-		t.Errorf("the note is still there: %v", err)
+	wantNothingLeft(t, filepath.Dir(s.archive))
+}
+
+// One that is cut short while it stops them has started them again, and there
+// is nothing left for doctor to report.
+func TestARestoreThatFailsWhileStoppingLeavesNoNote(t *testing.T) {
+	s := oneSite(t)
+	mounts := []map[string]any{bindOf(s.path("data"), true)}
+	d := useDocker(t,
+		&fakeContainer{id: fullID("1"), name: "one", status: "running", mounts: mounts},
+		&fakeContainer{id: fullID("2"), name: "two", status: "running", mounts: mounts},
+		&fakeContainer{id: fullID("3"), name: "three", status: "running", mounts: mounts},
+	)
+	d.on["stop"] = func([]string) error {
+		if len(d.called("stop")) == 2 {
+			return errors.New("it does not stop")
+		}
+		return nil
+	}
+	if _, err := s.restore(); err == nil || !strings.Contains(err.Error(), "it does not stop") {
+		t.Fatalf("err = %v", err)
+	}
+	wantNothingLeft(t, filepath.Dir(s.archive))
+	for _, c := range d.containers {
+		if c.status != "running" {
+			t.Errorf("%s was left %s", c.name, c.status)
+		}
 	}
 }
 
@@ -370,7 +398,7 @@ func TestWhatAnEarlierRestoreKeptIsNotRestored(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := first.Kept[0].Path
-	tree(t, s.path("data"), map[string]string{stagePrefix + "0-dead/new/f": "staging"})
+	tree(t, s.path("data"), map[string]string{stagePrefix + "0-0000dead/new/f": "staging"})
 	payload := payloadOf(s.path("data"), filepath.Join(filepath.Dir(s.archive), "backup_x", "volumes"))
 	if _, err := util.RunCmd("tar", "czf", payload, "-C", s.path("data"), "."); err != nil {
 		t.Fatal(err)

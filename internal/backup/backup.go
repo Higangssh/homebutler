@@ -96,6 +96,10 @@ type BackupResult struct {
 	// large as an archive. homebutler does not remove them, because an archive
 	// unpacked by hand has the same name.
 	LeftoverFolders []string `json:"leftover_folders,omitempty"`
+
+	// Warnings are sentences about the data itself: the archive holds what was
+	// there, and what was there may not be sound.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // ListEntry represents a single backup in the list.
@@ -155,7 +159,7 @@ func RunContext(ctx context.Context, backupDir, service string, retention Retent
 		oldFolders = sweepLeftovers(j, backupDir)
 	}
 
-	result, err := writeBackup(j, backupDir, service, exclude)
+	result, err := writeBackup(j, backupDir, service, exclude, held)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("the backup was interrupted, and what it had written was removed")
@@ -178,7 +182,7 @@ func RunContext(ctx context.Context, backupDir, service string, retention Retent
 }
 
 // writeBackup makes one archive in backupDir, or nothing.
-func writeBackup(j *job, backupDir, service string, exclude []string) (*BackupResult, error) {
+func writeBackup(j *job, backupDir, service string, exclude []string, held bool) (*BackupResult, error) {
 	ctx := j.ctx
 	projects, err := listComposeProjects(ctx)
 	if err != nil {
@@ -259,6 +263,12 @@ func writeBackup(j *job, backupDir, service string, exclude []string) (*BackupRe
 	// old stopped project can have one called the same as a running one's.
 	sort.SliceStable(containers, func(i, j int) bool { return containers[i].running && !containers[j].running })
 
+	// Only under the lock: without it, such a restore may be running.
+	var warnings []string
+	if held {
+		warnings = cutOffWarnings(backupDir, containers)
+	}
+
 	copies := planCopies(containers)
 	var skipped []string
 	matched := make(map[string]bool, len(exclude))
@@ -333,6 +343,7 @@ func writeBackup(j *job, backupDir, service string, exclude []string) (*BackupRe
 		Skipped:           skipped,
 		UnmatchedExcludes: unmatched,
 		LeftOut:           leftOut,
+		Warnings:          warnings,
 	}, nil
 }
 

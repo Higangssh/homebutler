@@ -52,6 +52,10 @@ func bindOf(source string, rw bool) map[string]any {
 	return map[string]any{"Type": "bind", "Source": source, "RW": rw}
 }
 
+// fullID is a container id of the form docker gives. The note a restore leaves
+// takes no other.
+func fullID(digit string) string { return strings.Repeat(digit, 64) }
+
 // fakeDocker answers the commands a restore gives.
 type fakeDocker struct {
 	t          *testing.T
@@ -63,6 +67,8 @@ type fakeDocker struct {
 	runs       int
 	// on is asked first, by the command's first words; it may return an error.
 	on map[string]func(args []string) error
+	// says is what a command with no answer of its own prints.
+	says func(args []string) string
 }
 
 func useDocker(t *testing.T, containers ...*fakeContainer) *fakeDocker {
@@ -143,6 +149,9 @@ func (f *fakeDocker) exec(_ context.Context, _ io.Reader, args ...string) (strin
 		}
 	default:
 		f.t.Errorf("unexpected docker %s", strings.Join(args, " "))
+	}
+	if f.says != nil {
+		return f.says(args), nil
 	}
 	return "", nil
 }
@@ -577,14 +586,14 @@ func TestAContainerThatDoesNotStartAgainIsAnErrorWithTheResult(t *testing.T) {
 // A restore that was killed cannot start what it stopped. It leaves a note,
 // and the next one does.
 func TestAContainerAKilledRestoreLeftStoppedIsStarted(t *testing.T) {
+	c1, c2 := fullID("1"), fullID("2")
 	s := oneSite(t)
 	d := useDocker(t,
-		&fakeContainer{id: "c1", name: "app", status: "exited", mounts: []map[string]any{bindOf(s.path("data"), true)}},
-		&fakeContainer{id: "c2", name: "unrelated", status: "exited", mounts: []map[string]any{bindOf("/elsewhere", true)}},
+		&fakeContainer{id: c1, name: "app", status: "exited", mounts: []map[string]any{bindOf(s.path("data"), true)}},
+		&fakeContainer{id: c2, name: "unrelated", status: "exited", mounts: []map[string]any{bindOf("/elsewhere", true)}},
 	)
 	folder := filepath.Dir(s.archive)
-	other := journalEntry{Archive: "/bk/other.tar.gz", Command: "homebutler restore /bk/other.tar.gz",
-		Stopped: []dataUser{{ID: "c1", Name: "app"}, {ID: "c2", Name: "unrelated"}, {ID: "c3", Name: "gone"}}}
+	other := journalEntry{Archive: "other.tar.gz", Stopped: []dataUser{{ID: c1, Name: "app"}, {ID: c2, Name: "unrelated"}, {ID: fullID("3"), Name: "gone"}}}
 	writeJournal(folder, journal{Restores: []journalEntry{other}})
 	noted := func() []string {
 		var out []string
@@ -599,8 +608,8 @@ func TestAContainerAKilledRestoreLeftStoppedIsStarted(t *testing.T) {
 	if _, err := s.restore(); err == nil {
 		t.Fatal("restored a damaged archive")
 	}
-	if n := noted(); len(n) != 1 || d.find("c1").status != "exited" {
-		t.Fatalf("after a failure: note = %q, app %s", n, d.find("c1").status)
+	if n := noted(); len(n) != 1 || d.find(c1).status != "exited" {
+		t.Fatalf("after a failure: note = %q, app %s", n, d.find(c1).status)
 	}
 
 	s.damage(t, "data") // flips the same byte back
@@ -608,11 +617,11 @@ func TestAContainerAKilledRestoreLeftStoppedIsStarted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(result.Started, []string{"app"}) || d.find("c2").status != "exited" {
+	if !slices.Equal(result.Started, []string{"app"}) || d.find(c2).status != "exited" {
 		t.Errorf("started %v, want only the container of this data", result.Started)
 	}
 	// The other one needs the restore that stopped it, not this one.
-	if n := noted(); !slices.Equal(n, []string{other.Command + ": unrelated"}) {
+	if n := noted(); !slices.Equal(n, []string{"homebutler restore " + filepath.Join(folder, "other.tar.gz") + ": unrelated"}) {
 		t.Errorf("note = %q, want the other container still in it, with its own restore", n)
 	}
 }
@@ -794,7 +803,7 @@ func TestAFolderThatCannotBeRenamedIsSwappedInPlace(t *testing.T) {
 func TestAHalfMovedFolderIsPutTogetherAgain(t *testing.T) {
 	s, _, _ := inPlaceSite(t)
 	kept := insidePrefix + "20260101-000000"
-	tree(t, s.path("data"), map[string]string{kept + "/app.db": "new", stagePrefix + "0-dead/kept": kept})
+	tree(t, s.path("data"), map[string]string{kept + "/app.db": "new", stagePrefix + "0-0000dead/kept": kept})
 	if err := os.Remove(s.path("data/app.db")); err != nil {
 		t.Fatal(err)
 	}
@@ -811,8 +820,8 @@ func TestAHalfMovedFolderIsPutTogetherAgain(t *testing.T) {
 
 func TestLeftoverStagingIsRemovedOnlyWhenItsOwnerIsGone(t *testing.T) {
 	s := oneSite(t)
-	dead := tree(t, s.path(".data"+stagePrefix+"0-dead"), map[string]string{"f": ""})
-	live := tree(t, s.path(fmt.Sprintf(".data%s%d-live", stagePrefix, os.Getppid())), map[string]string{"f": ""})
+	dead := tree(t, s.path(".data"+stagePrefix+"0-0000dead"), map[string]string{"f": ""})
+	live := tree(t, s.path(fmt.Sprintf(".data%s%d-0a0a0a0a", stagePrefix, os.Getppid())), map[string]string{"f": ""})
 	if _, err := s.restore(); err != nil {
 		t.Fatal(err)
 	}

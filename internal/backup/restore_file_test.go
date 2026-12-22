@@ -313,11 +313,12 @@ var oursAndNot = map[string]string{
 	"sub/" + insidePrefix + "20261222-101500/f":        "1",
 	".homebutler-restore-9-0a1b2c3e":                   "a file",
 	".homebutler-restore-812-0a1b2c3d-copy/f":          "1",
+	".homebutler-restore-9x-0a1b2c3d/f":                "1",
 	".homebutler-before-restore-20261222-101500.bak/f": "1",
 }
 
 const notOurs = ".homebutler-before-restore-20261222-101500-mine/f=1 .homebutler-before-restore-20261222-101500.bak/f=1 " +
-	".homebutler-restore-812-0a1b2c3d-copy/f=1 .homebutler-restore-9-0a1b2c3e=a file .homebutler-restore-notes/f=1 f=1 " +
+	".homebutler-restore-812-0a1b2c3d-copy/f=1 .homebutler-restore-9-0a1b2c3e=a file .homebutler-restore-9x-0a1b2c3d/f=1 .homebutler-restore-notes/f=1 f=1 " +
 	"sub/.homebutler-before-restore-20261222-101500/f=1"
 
 func unpacked(t *testing.T, payload string) string {
@@ -332,8 +333,14 @@ func unpacked(t *testing.T, payload string) string {
 func TestAVolumeIsCopiedWithoutWhatARestoreLeftInIt(t *testing.T) {
 	source, to := tree(t, t.TempDir(), oursAndNot), t.TempDir()
 	script := strings.ReplaceAll(copyScript, `--exclude "./`, `--exclude "`+topOfTar(context.Background()))
-	out := inDir(t, script, map[string]string{"/source": source, "/backup/": to + "/"}, "v.tar.gz")
-	names := strings.Fields(out)
+	run := func(args ...string) string {
+		return inDir(t, script, map[string]string{"/source": source, "/backup/": to + "/"}, append([]string{"v.tar.gz"}, args...)...)
+	}
+	// Not before it knows that the restore whose staging this is has ended.
+	if out := run(); !strings.HasSuffix(out, "\nasks") || len(remaining(t, to)) != 0 {
+		t.Errorf("began beside a restore's staging, and said %q", out)
+	}
+	names := ourNames(run(".homebutler-restore-812-0a1b2c3d"))
 	slices.Sort(names)
 	want := []string{insidePrefix + "20261222-101500", insidePrefix + "20261222-101500-2", ".homebutler-restore-812-0a1b2c3d"}
 	if !slices.Equal(names, want) {
@@ -368,7 +375,8 @@ func TestABackupSaysWhichOldCopiesItLeavesOut(t *testing.T) {
 func TestACutOffRestoreIsReportedUntilItIsRunAgain(t *testing.T) {
 	s := oneSite(t)
 	folder := filepath.Dir(s.archive)
-	d := useDocker(t, &fakeContainer{id: "c1", name: "app", status: "running", mounts: []map[string]any{bindOf(s.path("data"), true)}})
+	app := &fakeContainer{id: fullID("1"), name: "app", status: "running", mounts: []map[string]any{bindOf(s.path("data"), true)}}
+	d := useDocker(t, app)
 	d.on["stop"] = func([]string) error { panic(killed{}) }
 	opts := RestoreOptions{Service: "s0", AllowBind: []string{s.dir}, NoKeep: true}
 	func() {
@@ -377,8 +385,8 @@ func TestACutOffRestoreIsReportedUntilItIsRunAgain(t *testing.T) {
 	}()
 
 	// The process that was killed had another number than this one.
-	note := readJournal(folder)
-	if len(note.Restores) != 1 {
+	note, err := readJournal(folder)
+	if err != nil || len(note.Restores) != 1 {
 		t.Fatalf("note = %+v", note)
 	}
 	note.Restores[0].Pid = 1 << 30
@@ -413,12 +421,12 @@ func TestACutOffRestoreIsReportedUntilItIsRunAgain(t *testing.T) {
 	filelock.Unlock(f)
 
 	d.on["stop"] = nil
-	d.find("c1").status = "exited"
+	app.status = "exited"
 	if _, err := Restore(s.archive, opts); err != nil {
 		t.Fatal(err)
 	}
-	if got := CutOffRestores(folder); len(got) != 0 || d.find("c1").status != "running" {
-		t.Errorf("after running it again: %+v, app %s", got, d.find("c1").status)
+	if got := CutOffRestores(folder); len(got) != 0 || app.status != "running" {
+		t.Errorf("after running it again: %+v, app %s", got, app.status)
 	}
 }
 

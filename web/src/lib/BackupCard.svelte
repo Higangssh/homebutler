@@ -323,7 +323,7 @@
     {/if}
 
     {#if created}
-      <div class="notice done" class:warn={created.left_out?.length} role="status">
+      <div class="notice done" class:warn={created.left_out?.length || created.warnings?.length} role="status">
         <span class="mark ok"><Icon name="check" size={16} /></span>
         <p>
           Created <strong class="file">{archiveName(created.archive)}</strong>:
@@ -342,6 +342,9 @@
             {/each}
           </ul>
         {/if}
+        {#each created.warnings ?? [] as w}
+          <p>{w}</p>
+        {/each}
       </div>
     {/if}
 

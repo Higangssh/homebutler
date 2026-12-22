@@ -115,6 +115,9 @@ func output(data any, jsonOut bool) error {
 				fmt.Printf("    %s (%s, %s)\n      → %s\n", l.Target, l.Type, of, l.Reason)
 			}
 		}
+		for _, w := range v.Warnings {
+			fmt.Printf("\n⚠️  %s\n", w)
+		}
 		if len(v.LeftoverFolders) > 0 {
 			fmt.Printf("\n  Left by an interrupted backup of an earlier version, unless you unpacked them yourself; safe to delete: %s\n", strings.Join(v.LeftoverFolders, ", "))
 		}
