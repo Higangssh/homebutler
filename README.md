@@ -976,6 +976,7 @@ Flags:
   --local <path>      Use local binary for deploy (air-gapped)
   --service <name>    Target a specific Docker service (backup/restore)
   --allow-bind <path> Host path a restore may write a bind mount to (repeatable)
+  --no-keep           Delete the data a restore replaced instead of keeping it
   --endpoint <name>   Proxmox endpoint from config (optional if only one)
   --confirm           Required for a Proxmox guest power action
   --to <path>         Custom backup destination directory

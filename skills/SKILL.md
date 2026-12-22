@@ -178,7 +178,8 @@ machine.
 It stops the containers that use the data and starts them again, so the app is
 down for a moment. Read `status` before saying it worked: `partial` and `none`
 mean mounts are listed in `refused`. `kept` says where the replaced data is;
-leave deleting it to the user.
+leave deleting it to the user, and do not add `--no-keep`, which deletes it,
+unless they ask for that.
 
 ```bash
 homebutler restore <archive>

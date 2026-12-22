@@ -11,7 +11,7 @@ Restores the volumes and bind mounts from a backup archive.
 homebutler restore <archive> [flags]
 ```
 
-Each mount is replaced by what the archive holds. Containers that use it are stopped for the swap and started again, and the data that was there is kept in a volume or folder the output names.
+Each mount is replaced by what the archive holds. Containers that use it are stopped for the swap and started again, and the data that was there is kept in a volume or folder the output names. `--no-keep` deletes it instead.
 
 Bind mounts are restored only to host paths that you list with `--allow-bind`, because the paths come from the archive. The data folders of apps you installed with [`homebutler install`](/cli/install) need no flag. A mount that is refused is reported. The command exits `0` when at least one mount was restored, and non-zero when every mount was refused or when the restore failed.
 
@@ -26,6 +26,7 @@ For restore steps and checks, see [Backup and restore](/backups/backup-and-resto
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--allow-bind` | string, repeatable | - | Host path a bind mount may be restored to. Repeat for several paths. Without it, bind mounts in the archive are refused, except the data folders of apps homebutler installed here. |
+| `--no-keep` | boolean | `false` | Delete the replaced data once every mount is in place, instead of keeping it. Use it when a volume is too big to copy to Docker's own disk. |
 | `--service` | string | - | Restore this service only. |
 
 ## Examples

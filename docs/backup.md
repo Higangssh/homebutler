@@ -241,13 +241,14 @@ When you run `homebutler restore ./backup.tar.gz`:
 2. Unpacks every selected mount next to the data it will replace, and reads each
    one to its checksum. The apps keep running, and nothing they use has changed
 3. Stops the running containers that use that data, whichever Compose project
-   they belong to
+   they belong to, and the ones attached to them with `network_mode: service:`
 4. Swaps every mount, setting the old data aside
 5. Starts the containers it stopped, and prints where the old data is
 
 A mount that was restored holds what the archive holds and nothing else: a
 `-wal` file or a table written after the backup does not stay beside the restored
-database. The folder itself gets the owner and mode it had when it was backed up.
+database. The one thing left out is what an earlier restore had put in the folder,
+when the backup was taken with that still there; a warning names it. The folder itself gets the owner and mode it had when it was backed up.
 Compose files stay in the archive; extract `compose/` yourself if you need them.
 
 Use `--service <name>` to restore only a specific service.
@@ -259,11 +260,18 @@ was. A mount that fails in step 4 takes the others back with it. Ctrl-C,
 `SIGTERM` and a closed terminal undo the step, start the containers again and
 exit non-zero.
 
+The same happens when something else starts one of the containers during step 4:
+cron, a systemd unit, a person. It would go on writing to the old folder, so the
+swap is taken back and the error names the container. homebutler's own alert rules
+wait for the restore. A container started with `--rm` that is gone again by the
+end of the swap is not seen.
+
 `kill -9` or a power cut from step 3 on leaves the containers stopped, and some
 mounts may be swapped and others not. Run the same restore again: it cleans up,
 restores every mount and starts the containers the first run had stopped. The
 data from before the first run is still there, listed under **Kept by earlier
-restores**.
+restores**. An alert rule with `action: restart` does not start those containers
+before that; it says to run the restore again.
 
 ### What was replaced is kept
 
@@ -278,13 +286,26 @@ the next backup both see the third kind until you delete it.
 
 This takes room. Step 2 needs space for the restored data beside the live data,
 and a named volume needs it once more for the copy of its old data. That copy is
-made while the containers are stopped, so a big volume means a longer stop.
+made while the containers are stopped, so a big volume means a longer stop. It is
+an ordinary volume, so it lands on the disk with Docker's data folder, even when
+the volume itself is on another disk or on NFS, and a sparse file takes its full
+size there.
+
+When there is no room for it, or no need, `--no-keep` skips the copy and deletes
+the old data once every mount is in place:
+
+```bash
+homebutler restore ./backup.tar.gz --no-keep
+```
+
+A restore that fails still puts the old data back. After a `kill -9` in the middle
+of the swap, though, running it again may delete old data that is nowhere else.
 
 ### When it refuses to start
 
 Restore stops before anything changes when it could not make the swap or put the
 containers back afterwards: a container using the data is paused, was started
-with `--rm` or belongs to a swarm service; another filesystem is mounted inside
+with `--rm` or belongs to a swarm service, or one attached to it is; another filesystem is mounted inside
 the target; the archive lies inside the target; or the target has files of
 another user and homebutler is not running as root. The last one prints the
 `sudo` command to run.

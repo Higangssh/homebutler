@@ -360,7 +360,7 @@ no health check defined for "myapp"
 
 <Badge tone="danger">destructive</Badge>
 
-Restores Docker volumes from an archive, replacing the data the app is running on. Confirm with the user before you call it. Containers that use the data are stopped for the swap and started again. The replaced data is kept, and `kept` says where.
+Restores Docker volumes from an archive, replacing the data the app is running on. Confirm with the user before you call it. Containers that use the data are stopped for the swap and started again. The replaced data is kept, and `kept` says where. A volume needs room for that copy on Docker's own disk; only the CLI can restore without it, with `--no-keep`.
 
 A bind mount that the archive declares is refused and listed in `refused`, because an agent can't name a host path it may write to. The data folder of an app that homebutler installed on that machine is the exception.
 
@@ -390,7 +390,7 @@ Read `status` before you report success. A call where every mount was refused an
 | `kept.earlier` | boolean, optional | `true` for data that an earlier restore of the same target left. |
 | `stopped` | array of strings, optional | Containers stopped for the swap. |
 | `started` | array of strings, optional | Containers started again afterwards. |
-| `warnings` | array of strings, optional | What to check by hand, such as a container that was left stopped by a restore that was cut off. |
+| `warnings` | array of strings, optional | What to check by hand, such as a container that was left stopped by a restore that was cut off, or data of an earlier restore that the archive also held and that was left out. |
 | `refused` | array of objects, optional | Mounts that the restore declined, one entry each. Left out when none were declined. |
 | `refused.reason` | string | Why it was declined. The text names the CLI option `--allow-bind`, which this tool doesn't have. |
 | `refused.service` | string | Service the mount belongs to. |
