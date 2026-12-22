@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/filelock"
 	"github.com/Higangssh/homebutler/internal/util"
 )
@@ -304,6 +305,24 @@ func InstalledApps() []string {
 // UpdateDir is where an update of an app keeps its note and its copies of the
 // app's data.
 func UpdateDir(appName string) string { return filepath.Join(GetInstalledPath(appName), ".update") }
+
+// UpdateHelper is the name of the container that an update of an app sees to the
+// app's files in, where this user may not.
+func UpdateHelper(appName string) string { return updateHelper + appName }
+
+const updateHelper = "homebutler-update-"
+
+var measureHelper = regexp.MustCompile(`-measure-\d+$`)
+
+// OwnContainer reports whether a container of this name is one that a job of
+// homebutler runs for a moment, and so nobody's app.
+func OwnContainer(name string) bool {
+	if app, ok := strings.CutPrefix(name, updateHelper); ok {
+		_, known := Registry[measureHelper.ReplaceAllString(app, "")]
+		return known
+	}
+	return deliberate.OwnContainer(name)
+}
 
 // UpdateNotePath is the note.
 func UpdateNotePath(appName string) string { return filepath.Join(UpdateDir(appName), UpdateNoteName) }

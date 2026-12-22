@@ -169,3 +169,14 @@ func TestTheHolderIsNotNamedByWhatIsLeftInTheFile(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnContainer(t *testing.T) {
+	for name, own := range map[string]bool{
+		UpdateHelper("gitea"): true, UpdateHelper("uptime-kuma") + "-measure-612": true, "homebutler-hold-12-0a1b2c3d": true,
+		"homebutler-update-checker": false, "gitea": false, "homebutler": false, UpdateHelper("gitea") + "-measure-x": false,
+	} {
+		if OwnContainer(name) != own {
+			t.Errorf("%s: %v", name, !own)
+		}
+	}
+}

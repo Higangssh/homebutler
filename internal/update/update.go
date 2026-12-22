@@ -912,7 +912,7 @@ func (e *engine) path(name string) string {
 	return filepath.Join(e.dir, ".update", e.rec.ID, name)
 }
 
-func (e *engine) helperName() string { return "homebutler-update-" + e.app }
+func (e *engine) helperName() string { return install.UpdateHelper(e.app) }
 
 // pending reports whether some of the snapshot is still to be put in place, which
 // only means something once the update has got as far as the new version.
