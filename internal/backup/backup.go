@@ -235,6 +235,7 @@ func RunContext(ctx context.Context, backupDir string, opts Options) (*BackupRes
 // that it paused and could not resume, whether it made one or not.
 func writeBackup(j *job, backupDir string, opts Options, held bool) (result *BackupResult, stuck []string, err error) {
 	ctx, service, exclude := j.ctx, opts.Service, opts.Exclude
+	j.service = service
 	projects, err := listComposeProjects(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list compose projects: %w", err)
@@ -262,7 +263,7 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	// somebody else's, and is neither written to nor removed.
 	err = os.MkdirAll(backupDir, 0o755)
 	if err == nil {
-		err = os.Mkdir(workDir, 0o755)
+		err = os.Mkdir(workDir, 0o700) // the copies in it are readable by everybody
 	}
 	if err == nil {
 		defer func() {
@@ -323,6 +324,12 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	// old stopped project can have one called the same as a running one's.
 	sort.SliceStable(containers, func(i, j int) bool { return containers[i].running && !containers[j].running })
 
+	release, err := lockApps(containers)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+
 	// Only under the lock: without it, such a restore may be running.
 	var warnings []string
 	if held {
@@ -352,10 +359,13 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	order := copyOrder(containers, copies)
 	recordImages(ctx, containers)
 	var paused []PausedContainer
+	if err = j.beforePausing(order); err != nil {
+		return nil, nil, err
+	}
 	if opts.NoPause {
 		markLive(order)
 		err = copyMounts(j, order, volDir)
-	} else if err = j.beforePausing(order); err == nil {
+	} else {
 		var still *stillCopy
 		still, err = j.copyStill(order, volDir, opts.MaxPause)
 		paused, stuck = still.paused, still.stuck

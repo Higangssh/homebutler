@@ -1,17 +1,18 @@
 ---
 title: Install apps
-description: Install one of 15 self-hosted apps with Docker Compose using homebutler install, check it, stop it, and delete it, with the default port and notes for each app.
+description: Install one of 15 self-hosted apps with Docker Compose using homebutler install, check it, update it, stop it, and delete it, with the default port and notes for each app.
 ---
 
 # Install apps
 
-`homebutler install <app>` writes a Docker Compose file for one of 15 self-hosted apps, starts it, and tracks it so you can check, stop, or delete it later. You need Docker with the Compose plugin and a free host port.
+`homebutler install <app>` writes a Docker Compose file for one of 15 self-hosted apps, starts it, and tracks it so you can check, update, stop, or delete it later. You need Docker with the Compose plugin and a free host port.
 
 | Command | What it does |
 | --- | --- |
 | `install list` | Lists the apps (alias `ls`). |
 | `install <app>` | Checks the machine, writes the compose file, and starts the app. |
 | `install status <app>` | Shows whether the app's containers are running. |
+| `update <app>` | Updates the app, and puts the old version and its data back when the new one doesn't work. |
 | `install uninstall <app>` | Stops and removes the containers and keeps the data (alias `rm`). |
 | `install purge <app>` | Stops the app and deletes its containers, volumes and data. |
 
@@ -181,6 +182,75 @@ homebutler install purge uptime-kuma
 
 `purge` lists any Docker volume that is still there afterward, as `kept volume <name> (still exists)`. A purged app can't be purged or checked again: both commands print `error: uptime-kuma is not installed`.
 
+## Update an app
+
+`homebutler update` takes the image the tag in the app's compose file names now. It works for the apps `homebutler install` put on this machine, and never writes the compose file.
+
+```bash
+homebutler update vaultwarden --dry-run
+homebutler update vaultwarden
+```
+
+The dry run asks the registry whether there is another image, pulls nothing and changes nothing. The update then does this:
+
+1. Pulls the image while the app runs.
+2. Stops the app and copies its data to `.update/` in the app's folder. The app is down from here.
+3. Starts the new version, waits until it answers its [health check](/backups/drill), and watches it for half a minute more.
+4. If it doesn't answer, stops answering, restarts or exits: stops it, moves its data aside, and starts the old image on the copied data.
+
+A container that starts is often not enough to know, and an old image alone is not a way back: a new version can change the data in a way the old one can't read. That is why both go back together. What the check can't show is that everything in the new version works, so have a look at the app afterward.
+
+While an update runs, `watch` and its self-healing leave the app alone, when both run as the same user. A `homebutler watch` or an [alert rule](/monitoring/alerts) that runs as another user, such as root, records the update as an incident, and a rule with `action: restart` can start the app while its data is copied. The update is then given up. Stop that one for the update.
+
+Ctrl-C and a closed terminal undo an update and leave the old version running. To stop one that a script started in the background, send it `SIGTERM`: a shell makes a background job ignore `SIGINT`.
+
+### If an update was cut off
+
+When homebutler itself is killed or the machine goes down, run `homebutler update <app>` again. It sees to that update and begins no new one:
+
+- **The new version had never run:** the update goes on, or the old version is started again.
+- **The new version had been started:** it may have been in use since. When it works, the update is finished.
+- **It had been started and doesn't work now,** or can't start because its port is taken: homebutler changes nothing and says why. Put that right and run the command again, or run `homebutler update <app> --undo`. That puts the old version back on the data from before the update. Everything written since is then in `failed/`, and not in the app.
+
+[`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `backup` and `restore` leave the app alone until it is finished or undone.
+
+Exit codes and all the output are on the [`update`](/cli/update) page.
+
+### What is refused
+
+An update starts only where homebutler can go back. It changes nothing and says what to do when, among other things:
+
+- the app isn't running, or doesn't answer its health check already
+- the compose file was changed since the app was started, or names an image by digest, or one built on this machine
+- the app can write to a Docker volume or to a folder that isn't its own, or another container uses its data
+- a file in the data can't be copied and moved back, such as one made immutable with `chattr +i`
+- there isn't enough room for a second copy of the data
+
+### What is kept
+
+| Where, under `~/.homebutler/apps/<app>/.update/` | What | Until |
+| --- | --- | --- |
+| `<update>/snapshot/` | The data from before an update that worked. | The next update. |
+| `<update>/failed/` and `failed.log` | What a version that didn't work left in the data, and its log. Anything written while it ran is only here. | You delete it, or `install purge` does. |
+
+The old image is kept too, tagged `homebutler-rollback/<app>:<update>-<service>`. `docker image prune -a` can take it once no container uses it; a rollback then pulls it again by its digest.
+
+`.update/` is not in a [backup](/backups/backup-and-restore). It is on the same disk as the app, so it doesn't replace one.
+
+### Go back after an update that worked
+
+homebutler undoes an update only while it runs or when it was cut off. To go back later, while the snapshot is still there, use Docker. Whatever was written since the update stays in `data.new` and is not in the app any more. Run this in `~/.homebutler/apps/<app>/`, with the names `ls .update` and `docker images 'homebutler-rollback/*'` show, and with `sudo` for `mv` and `cp` when the app's files belong to another user. If a `data.new` is there from an earlier time, rename or delete it first, or `mv` puts the data inside it:
+
+```bash
+docker compose down
+mv data data.new
+cp -a .update/<update>/snapshot/data data
+docker tag homebutler-rollback/<app>:<update>-<service> <image in docker-compose.yml>
+docker compose up -d --pull never
+```
+
+If `snapshot/` holds another folder than `data`, or more than one, do the same for each. The next `homebutler update` offers the newer image again.
+
 ## Available apps
 
 Image tags are `latest` except where noted. Data folders are under `~/.homebutler/apps/<app>/data/`. `--port` sets the host port that maps to the container port in the third column.
@@ -194,7 +264,7 @@ Image tags are `latest` except where noted. Data folders are under `~/.homebutle
 | `it-tools` | 8082 | 80 | Keeps no data. |
 | `jellyfin` | 8096 | 8096 | `--media` mounts a folder at `/media`, read-only. Config and cache folders under `data/`. |
 | `gitea` | 3002 | 3000 | Also publishes host port 2222 for SSH (container port 22). Data in `data/`. |
-| `homepage` | 3010 | 3000 | Config in `data/config`. |
+| `homepage` | 3010 | 3000 | Config in `data/config`. Answers only at the names in its compose file. See the note below. |
 | `stirling-pdf` | 8083 | 8080 | Image `frooodle/s-pdf`. Configs in `data/configs`. |
 | `speedtest-tracker` | 8084 | 80 | Image `lscr.io/linuxserver/speedtest-tracker`. Config in `data/config`. Its key is in the compose file. See the note below. |
 | `mealie` | 9925 | 9000 | Data in `data/data`. |
@@ -209,6 +279,20 @@ Image tags are `latest` except where noted. Data folders are under `~/.homebutle
 - **Pi-hole and AdGuard Home:** port 53 must be free on the host. On Linux, `systemd-resolved` often holds it, and the pre-check suggests `sudo systemctl disable --now systemd-resolved`. Installing one while the other is installed is reported as a problem, because two DNS servers on one host conflict. Point your devices or router at the host's IP address once the app runs.
 - **Gitea:** it doesn't run as root. When root installs it, it runs as uid and gid 1000, or as the owner of the data that is already in its folder.
 - **Speedtest Tracker:** it needs an `APP_KEY` to encrypt with. `install` generates one and writes it into the compose file, which only you can read, and `--dry-run` doesn't print it. Installing again keeps the key that is there, because what is encrypted with it can't be read with another. `purge` deletes the key with the data. To move the app to another machine, take its compose file out of the backup archive, which holds the key too, and put it in `~/.homebutler/apps/speedtest-tracker/` before you run `install` there. Installed by root, the app runs as uid and gid 911, or as the owner of the data that is already in its folder.
+- **Homepage:** it answers `HTTP 400` (`Host validation failed`) at every host name and port that isn't in `HOMEPAGE_ALLOWED_HOSTS` in its compose file. `install` writes these there, each with the port you chose: `localhost`, `127.0.0.1`, the server's host name, that name with `.local`, and its IPv4 addresses, without those of Docker's own networks.
+
+  To add another, such as an address that changed, a DNS name or a reverse proxy's domain, edit that line and start the app again. Write entries in lower case, with commas and no spaces between them, and with the port as it is in the browser's address bar: `nas.example.com:3010`, but only `home.example.com` for a proxy on port 80 or 443.
+
+  ```bash
+  docker compose -f ~/.homebutler/apps/homepage/docker-compose.yml up -d
+  ```
+
+  Installing again adds the addresses the server has by then and keeps every name in the list. With another `--port`, the entries that had the old port get the new one. For a Homepage that homebutler 1.15.0 or earlier installed, which answers `400` everywhere, install it again, with the same `--port` if you used one:
+
+  ```bash
+  homebutler install uninstall homepage
+  homebutler install homepage
+  ```
 - **Nginx Proxy Manager:** after the install, `install` prints `Default login: admin@example.com / changeme. Change immediately!`.
 - **filebrowser:** its upstream project is archived and gets no further releases or security fixes. The container runs as the user who installed it. If an install from before 1.4.0 still has its container, `uninstall` copies the accounts and settings out of its volumes first. If you changed the owner of `data/` to uid 1000 so uploads worked, change it back to your own user. An install already removed by an earlier release doesn't get its database back automatically, and `install` warns about it. To recover the newest copy from the unused volumes:
 

@@ -1040,3 +1040,34 @@ func TestOrphanedAnonymousOnlyPicksTheAppsOwnVolumes(t *testing.T) {
 		t.Fatalf("nothing dangling means nothing to remove, got %v", got)
 	}
 }
+
+func TestSSHolderName(t *testing.T) {
+	cases := []struct {
+		name string
+		out  string
+		want string
+	}{
+		{
+			name: "named process",
+			out:  `LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("docker-proxy",pid=1234,fd=4))`,
+			want: "docker-proxy",
+		},
+		{
+			name: "unnamed process",
+			out:  "LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:*",
+			want: "another process",
+		},
+		{
+			name: "empty output",
+			out:  "",
+			want: "another process",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ssHolderName(tc.out); got != tc.want {
+				t.Errorf("ssHolderName(%q) = %q, want %q", tc.out, got, tc.want)
+			}
+		})
+	}
+}

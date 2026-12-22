@@ -43,6 +43,16 @@ func linkedFile(info os.FileInfo) string {
 	return fmt.Sprint(st.Dev, ":", st.Ino)
 }
 
+// fileNumber is the same for one file or folder wherever this kernel has it
+// mounted, and is what stat prints for %d:%i.
+func fileNumber(info os.FileInfo) string {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprint(st.Dev, ":", st.Ino)
+}
+
 // holdOpen says what a file or folder is, and keeps it open. A filesystem gives
 // the number of a deleted one to the next one made, ext4 at once, so that
 // os.SameFile takes a replacement for the original; it can't while the original

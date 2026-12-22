@@ -55,6 +55,7 @@ func init() {
 		newBackupCmd(),
 		newRestoreCmd(),
 		newInstallCmd(),
+		newUpdateCmd(),
 		newDeployCmd(),
 		newUpgradeCmd(),
 		newServeCmd(),
@@ -303,5 +304,10 @@ func Execute(version, buildDate string) error {
 	// The dashboard stops waiting for its requests after a few seconds, and a
 	// restore among them may be starting containers again.
 	backup.WaitIdle()
+	// Said in the chosen way, and still with the exit status it had.
+	var exit *ExitError
+	if errors.As(err, &exit) {
+		return &ExitError{exit.Code, formatCommandError(err)}
+	}
 	return formatCommandError(err)
 }

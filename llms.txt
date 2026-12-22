@@ -8,6 +8,7 @@
 - `serve`: embedded web dashboard with no separate frontend runtime
 - Docker management: list, restart, stop, logs, stats
 - App install: one-command self-hosted app deployment
+- App update: copies the app's data first, and puts the old image and that data back when the new version fails its check
 - Backup/restore: Docker volume backup plus backup drill verification
 - Notifications: Telegram, Slack, Discord, webhook
 - Open ports, process list, network scan, Wake-on-LAN

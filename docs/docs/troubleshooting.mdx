@@ -259,6 +259,10 @@ error: unknown app "pihole". Available: vaultwarden, filebrowser, mealie, portai
 
 App names are exact. Use a name from the list, such as `pi-hole`.
 
+### Homepage answers `Host validation failed`
+
+Homepage answers `HTTP 400` at a host name, address or port that isn't in `HOMEPAGE_ALLOWED_HOSTS` in its compose file. One installed by homebutler 1.15.0 or earlier has no such list. The [note on Homepage](/apps/install-apps#app-specific-notes) says how to add a name and how to bring back an older install.
+
 ## Upgrades
 
 ### `upgrade` fails with a permission error

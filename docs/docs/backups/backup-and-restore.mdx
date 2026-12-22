@@ -80,6 +80,8 @@ For each service, homebutler runs `docker inspect` and archives every mount it f
 
 - **Named volumes:** archived by a short-lived container from the `alpine` image, which mounts the volume read-only. Docker pulls `alpine` the first time if the host doesn't have it.
 - **Bind mounts:** archived with `tar` straight from the host path. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file. A bind mount of a running service whose host path doesn't exist, or can't be read, stops the backup with an error that names the path.
+
+  Some apps, such as `gitea`, `pi-hole`, `portainer` and `nginx-proxy-manager`, keep files there that only a user of their own can read. When homebutler doesn't run as root and can't read all of a bind mount, an `alpine` container reads it, read-only, as it does a volume. The files keep their owners and modes in the archive. This gives you no right you didn't have, because whoever may use Docker can mount any folder into a container. But the archive is yours, so you can read in it what you can't read on disk. When a container can't read the folder either, as with a Docker on another machine or in a virtual one, the error says to run `sudo homebutler backup --to <folder>`. A folder that holds the backup folder or all of Docker's own data, such as `/` in a monitoring container, isn't read this way. Leave it out with `--exclude`.
 - **Other mount types:** such as `tmpfs`, are skipped.
 
 The archive also holds each project's compose files and its `.env` file, and a `manifest.json` that lists services and mounts:
@@ -257,6 +259,7 @@ An archive member with an absolute path, a `..` that climbs out of its folder, o
 ### What restore changes
 
 - **A restored mount holds only what the archive holds.** Files created after the backup are gone from it, including a `-wal` or `-shm` file that would corrupt the restored database. The folder gets the owner and mode it had in the backup.
+- **Without root, files that were root's become yours.** homebutler doesn't warn about it, because an app that runs as root in its container can still read them. To give them back to root, run the restore with `sudo`.
 - **Containers stop for the swap.** Every running container that has the volume, the folder, or a folder inside it mounted is stopped, and so is one that can write to a folder above it, or that is attached to a stopped one with `network_mode: service:`. The same containers are started again, also after a failure. A container you had stopped stays stopped. [`watch`](/monitoring/watch) doesn't record this as a crash.
 - **The replaced data is kept.** A volume's old data goes to a new volume, and a folder or a single file is renamed and stays beside the new one. A folder that can't be renamed, such as a mount point, keeps it in a hidden folder inside, which the app sees and a backup leaves out. homebutler never deletes any of them; the output has the command.
 - **It needs free space.** Unpacking takes room for a second copy next to the live data, and a volume needs a third for its old data while the containers are stopped. That third copy goes to Docker's own disk, even when the volume is on another one. When a disk is full, nothing has changed yet.

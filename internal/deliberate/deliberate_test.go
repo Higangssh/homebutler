@@ -348,6 +348,17 @@ func TestADeathWithoutAKillIsACrash(t *testing.T) {
 	}
 }
 
+func TestAnUpdateReplacesARun(t *testing.T) {
+	useTempDir(t)
+	c := clock(t, t0)
+	done := Begin("update", "nginx", oldRun)
+	*c = t0.Add(time.Second)
+	done(true)
+	if by, ok := Started("nginx", oldRun, t0.Add(500*time.Millisecond)); !ok || by != "update" {
+		t.Errorf("the version an update started counts as a restart nobody asked for: %q %v", by, ok)
+	}
+}
+
 // watch check: a restart is excused only when the run it replaced is the
 // one seen last, and when it recorded a run at all.
 func TestStartedNeedsTheRunSeenLast(t *testing.T) {

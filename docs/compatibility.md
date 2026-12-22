@@ -30,6 +30,7 @@ promise — the golden file there fails the build when any of it moves.
 | **Argument enums** | Where a tool's input schema lists the words an argument accepts, as `watch_add`'s `kind` does |
 | **Snapshots an earlier release saved** | `report` compares against the newest file in `~/.homebutler/reports/snapshots/`, and one written by any release from 0.18.0 on is read and compared against. A key an older release wrote is not renamed or dropped. A snapshot that cannot be read makes a new baseline, with a warning that names the file |
 | **`doctor` exit codes** | Including under `--strict` |
+| **`update` exit codes** | `0` for `updated`, `unchanged` and `available`; `2` refused, `3` not updated, `4` rolled back, `5` the rollback failed. `1` is a command that was given wrongly |
 | **Documented config keys** | Everything in [configuration.md](configuration.md) keeps its name and meaning |
 | **HTTP routes and their protection** | The path, the method, and what the tier below asks the caller to bring. A route that quietly stops needing one is the change nobody sees |
 | **Which decision an absence waits on** | A capability the dashboard cannot reach records why. The sentence is prose and improves; the decision it names is frozen, so a tool quietly moving from "waiting on a rule" to "never" is a diff. Additive change after 1.0 is allowed — [the registry](../internal/capability/capability.go) is what says how much is still coming |
@@ -106,6 +107,10 @@ are extra views rather than prerequisites; `proxmox_status` already answers for
 an endpoint; `network_scan`, `inventory_scan`, `inventory_export` and
 `config_validate` have no write beside them at all, and nothing acts on an
 entry of `actions_history`.
+
+`install_update` is absent for another reason. It fits neither destructive tier:
+it can take minutes, and it undoes itself only while it runs. It waits on a rule
+for that.
 
 The usual argument that adding a route later is additive, and so allowed after
 1.0, does not apply here. That argument is about a capability nobody is
@@ -190,7 +195,7 @@ this one has been wrong are worth writing down rather than discovering twice.
   containers were never counted was a change of meaning inside an unchanged
   `int`, and only a person reading the output found it.
 - **Behaviour at the edges.** Exit codes are in the table above for `doctor`
-  only. `backup drill` exited `0` on a failed drill until somebody ran one.
+  and `update` only. `backup drill` exited `0` on a failed drill until somebody ran one.
 - **Classified, not classified correctly.** The test that walks every command
   `doctor` prints checks that each one resolves to a runner and a tool. It
   cannot check that the tool is the right one: `homebutler backup drill --all`

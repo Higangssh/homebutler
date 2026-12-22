@@ -1022,6 +1022,26 @@ var Registry = []Capability{
 		},
 	},
 	{
+		// Destructive although it is made to be undone: it stops the app, a new
+		// version may change the data for good, and a rollback takes what was
+		// written since out of the live data.
+		Risk:    RiskDestructive,
+		Targets: []TargetKind{TargetLocal},
+		HTTP:    HTTP{Absent: AbsentNoDestructiveRuleYet},
+		Tool: Definition{
+			Name:        "install_update",
+			Description: "Update an app homebutler installed on this machine to the image its tag names now, and undo that when the new version does not work. It pulls while the app runs, stops the app, copies its data, starts the new version and watches it for half a minute, so a call takes a minute or more and the app is down for part of it. Read status before reporting success. updated: the new version answers its health check, which does not show that everything in it works. unchanged: there was nothing newer. refused: nothing was changed. not_updated: given up before the new version started; running says whether the old one runs. rolled_back: the new version did not work, and the old image and the data from before are back; what was written between snapshot_at and failed_at is not in the live data but in kept. rollback_failed: the app needs a person now. reason says why and next what to do. Call it with dry_run first and show the answer: that asks the registry, pulls and changes nothing, and answers available, unchanged or refused. An ending that is not updated is not an error of the call. A call after an update that was cut off sees to that one, says so in recovered, and begins no new one. If the new version may have been in use since and does not work, it is refused and left as it is: a person has to decide whether to undo it",
+			InputSchema: Schema{
+				Type: "object",
+				Properties: map[string]Property{
+					"app":     {Type: "string", Description: "App name, as homebutler install put it here"},
+					"dry_run": {Type: "boolean", Description: "Only say whether there is another image and whether homebutler would update to it (default false)"},
+				},
+				Required: []string{"app"},
+			},
+		},
+	},
+	{
 		Risk:    RiskDestructive,
 		Targets: []TargetKind{TargetLocal},
 		HTTP:    HTTP{Method: "POST", Path: "/api/install/{app}/purge", Protection: ProtectionTokenAndName, Target: "install_list"},

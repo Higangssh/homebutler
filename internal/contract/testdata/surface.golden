@@ -25,6 +25,7 @@ install_list risk=read args=[]
 install_purge risk=destructive args=[app:string] required=[app]
 install_status risk=read args=[app:string] required=[app]
 install_uninstall risk=write args=[app:string] required=[app]
+install_update risk=destructive args=[app:string dry_run:boolean] required=[app]
 inventory_export risk=read args=[format:string server:string]
 inventory_scan risk=read args=[server:string]
 network_scan risk=read args=[]
@@ -73,6 +74,7 @@ install_list {"readOnlyHint":true,"destructiveHint":false}
 install_purge {"readOnlyHint":false,"destructiveHint":true}
 install_status {"readOnlyHint":true,"destructiveHint":false}
 install_uninstall {"readOnlyHint":false,"destructiveHint":true}
+install_update {"readOnlyHint":false,"destructiveHint":true}
 inventory_export {"readOnlyHint":true,"destructiveHint":false}
 inventory_scan {"readOnlyHint":true,"destructiveHint":false}
 network_scan {"readOnlyHint":true,"destructiveHint":false}
@@ -176,6 +178,7 @@ install_list: []App
 install_purge: InstallResult
 install_status: InstallStatusResult
 install_uninstall: InstallResult
+install_update: Result
 inventory_export: InventoryExportResult
 inventory_scan: Inventory
 network_scan: []Device
@@ -209,6 +212,7 @@ docker_inspect: no-view-yet
 docker_logs: no-view-yet
 docker_top: no-view-yet
 incident_context: no-view-yet
+install_update: no-destructive-rule-yet
 inventory_export: no-view-yet
 inventory_scan: no-view-yet
 network_scan: no-view-yet
@@ -794,6 +798,30 @@ system.StatusDoc.os:string
 system.StatusDoc.schema_version:int
 system.StatusDoc.time:string
 system.StatusDoc.uptime:string
+update.Result.answers?:?bool
+update.Result.app:string
+update.Result.down_seconds?:int
+update.Result.earlier_kept?:[]string
+update.Result.failed_at?:Time
+update.Result.interrupted?:bool
+update.Result.kept?:string
+update.Result.log?:string
+update.Result.next?:string
+update.Result.reason?:string
+update.Result.recovered?:string
+update.Result.running:string
+update.Result.services.after?:string
+update.Result.services.after_version?:string
+update.Result.services.before?:string
+update.Result.services.before_version?:string
+update.Result.services.image:string
+update.Result.services.service:string
+update.Result.services:[]Image
+update.Result.snapshot?:string
+update.Result.snapshot_at?:Time
+update.Result.snapshot_bytes?:int64
+update.Result.status:string
+update.Result.warnings?:[]string
 wake.WakeResult.action:string
 wake.WakeResult.broadcast:string
 wake.WakeResult.mac:string
@@ -883,6 +911,8 @@ watch.crash.confidence: high medium low
 docker.action.status: ok
 backup.restore.status: complete partial none
 install.status: installed failed uninstalled purged
+update.status: available unchanged updated refused not_updated rolled_back rollback_failed
+update.running: old new none unknown
 wake.status: sent
 proxmox.guest.action: start shutdown reboot
 ledger.via: mcp chat dashboard cli rule

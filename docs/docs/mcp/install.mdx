@@ -1,6 +1,6 @@
 ---
 title: Install
-description: "Reference for the MCP tools that list, install, check, uninstall and purge self-hosted apps: install_list, install_app, install_status, install_uninstall and install_purge."
+description: "Reference for the MCP tools that list, install, check, uninstall, update and purge self-hosted apps: install_list, install_app, install_status, install_uninstall, install_update and install_purge."
 sidebar_position: 7
 ---
 
@@ -216,7 +216,7 @@ Response:
   "status": "failed",
   "app": "it-tools",
   "issues": [
-    "port 8101 is already in use by in use.\n    Use --port <number> to pick a different port"
+    "port 8101 is already in use by another process.\n    Use --port <number> to pick a different port"
   ]
 }
 ```
@@ -239,7 +239,7 @@ Response:
   "status": "failed",
   "app": "it-tools",
   "issues": [
-    "port 8104 is already in use by in use.\n    Use --port <number> to pick a different port",
+    "port 8104 is already in use by container \"it-tools\".\n    Use --port <number> to pick a different port",
     "it-tools is already running.\n    Run: homebutler install uninstall it-tools"
   ]
 }
@@ -334,6 +334,124 @@ Response:
   "status": "uninstalled",
   "app": "it-tools",
   "data_preserved": true
+}
+```
+
+</Accordion>
+
+</Tool>
+
+<Tool>
+
+### install_update
+
+<Badge tone="danger">destructive</Badge>
+
+Updates an app homebutler installed to the image its tag names now, and puts the old image and the data from before back when the new version doesn't work. The app is down while its data is copied, and the new version is watched for half a minute, so a call takes a minute or more. Call it with `dry_run` first. A server started with [`--max-risk read` or `write`](/agents/read-only-mode) offers it as a dry run only. The tool takes no `server` argument. See [Update an app](/apps/install-apps#update-an-app).
+
+An update that was refused, undone or failed is a normal result, and `isError` is not set for it: read `status` before you report success.
+
+A call after an update that was cut off sees to that one, says so in `recovered`, and begins no new one. When the new version had been started and doesn't work now, the answer is `refused`, and undoing it is left to a person, with [`homebutler update <app> --undo`](/apps/install-apps#if-an-update-was-cut-off).
+
+#### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `app` <Badge>required</Badge> | string | Name of an app installed on this machine. |
+| `dry_run` | boolean | Only say whether there is another image and whether homebutler would update to it. Asks the registry, and pulls and changes nothing. Default `false`. |
+
+#### Response
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `app` | string | The app name you passed. |
+| `status` | string | `updated`: the new version answers its health check, which doesn't show that everything in it works. `unchanged`: there was nothing newer. `available`: a dry run found another image. `refused`: nothing was changed. `not_updated`: given up before the new version started; `running` says whether the old one runs. `rolled_back`: the new version didn't work or the update was interrupted, and the old image and data are back. `rollback_failed`: the old version could not be brought back, and the app needs a person. |
+| `running` | string | The version the call left running: `old`, `new`, `none`, or `unknown`. `new` too when the app already ran the newest. |
+| `services` | array | One entry per service in the compose file. |
+| `services.service`, `services.image` | string | The service, and the image its compose file names. |
+| `services.before`, `services.before_version` | string, optional | Digest of the image it had, and the version that image says it is. |
+| `services.after`, `services.after_version` | string, optional | The same for the image the tag names now. A dry run knows only the digest. |
+| `answers` | boolean, optional | Whether what runs now answered its health check. Left out when it was not asked. |
+| `reason` | string, optional | Why the app was not updated, or what is wrong. |
+| `next` | string, optional | What to do about it. |
+| `down_seconds` | integer, optional | How long the app was down. |
+| `interrupted` | boolean, optional | `true` when a signal, a kill or a power cut ended the update, and not the new version. |
+| `recovered` | string, optional | What this call did about an earlier update that had been cut off. |
+| `snapshot`, `snapshot_bytes` | string and integer, optional | Folder with the data from before the update, and its size. |
+| `snapshot_at`, `failed_at` | string, optional | When the data was copied and when the new version was stopped. What was written between the two is not in the live data after a rollback. |
+| `kept` | string, optional | Folder with what was written in that time. |
+| `log` | string, optional | File with the log of the version that didn't work. |
+| `earlier_kept` | array of strings, optional | Folders that earlier updates kept and nobody deleted. |
+| `warnings` | array of strings, optional | Something that didn't stop the update and needs a look. |
+
+<Accordion title="Examples">
+
+Ask first:
+
+Arguments:
+
+```json
+{
+  "app": "vaultwarden",
+  "dry_run": true
+}
+```
+
+Response:
+
+```json
+{
+  "app": "vaultwarden",
+  "status": "available",
+  "services": [
+    {
+      "service": "vaultwarden",
+      "image": "vaultwarden/server:latest",
+      "before": "sha256:0a8562732fb0e595ba5e2a871df3230a15617e699edd91fb3c2185e6743abd64",
+      "before_version": "1.35.0",
+      "after": "sha256:42ba9e62be90a6b2c924b7ef559a3b24e7f37cdd7571b9991ddc17865a4e0ec2"
+    }
+  ],
+  "running": "old",
+  "answers": true
+}
+```
+
+A new version that kept crashing was undone:
+
+Arguments:
+
+```json
+{
+  "app": "vaultwarden"
+}
+```
+
+Response:
+
+```json
+{
+  "app": "vaultwarden",
+  "status": "rolled_back",
+  "reason": "the new version did not work: container vaultwarden keeps restarting, last with exit code 7",
+  "next": "Wait for another release, since homebutler update vaultwarden would try this one again. What the new version said is in /home/you/.homebutler/apps/vaultwarden/.update/20261222-110035.544/failed.log",
+  "services": [
+    {
+      "service": "vaultwarden",
+      "image": "vaultwarden/server:latest",
+      "before": "sha256:42ba9e62be90a6b2c924b7ef559a3b24e7f37cdd7571b9991ddc17865a4e0ec2",
+      "before_version": "1.36.0",
+      "after": "sha256:2c737c8847e50c9dbb226cd53d11646b48a64b1a0c7c05baa19ff6562975672b",
+      "after_version": "1.37.0"
+    }
+  ],
+  "running": "old",
+  "answers": true,
+  "down_seconds": 16,
+  "snapshot_at": "2026-12-22T11:00:46.416272334Z",
+  "failed_at": "2026-12-22T11:00:50.448147854Z",
+  "kept": "/home/you/.homebutler/apps/vaultwarden/.update/20261222-110035.544/failed",
+  "log": "/home/you/.homebutler/apps/vaultwarden/.update/20261222-110035.544/failed.log"
 }
 ```
 

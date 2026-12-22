@@ -1664,7 +1664,7 @@ paths:
                     app: it-tools
                     issues:
                       - |-
-                        port 8620 is already in use by in use.
+                        port 8620 is already in use by container "it-tools".
                             Use --port <number> to pick a different port
                       - |-
                         it-tools is already running.

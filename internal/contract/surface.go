@@ -35,6 +35,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/report"
 	"github.com/Higangssh/homebutler/internal/server"
 	"github.com/Higangssh/homebutler/internal/system"
+	appupdate "github.com/Higangssh/homebutler/internal/update"
 	"github.com/Higangssh/homebutler/internal/wake"
 	"github.com/Higangssh/homebutler/internal/watch"
 )
@@ -96,6 +97,8 @@ func Surface() string {
 	b.WriteString("docker.action.status: " + words(docker.ActionStatuses()) + "\n")
 	b.WriteString("backup.restore.status: " + words(backup.RestoreStatuses()) + "\n")
 	b.WriteString("install.status: " + words(install.Outcomes()) + "\n")
+	b.WriteString("update.status: " + words(appupdate.Statuses()) + "\n")
+	b.WriteString("update.running: " + words(appupdate.Versions()) + "\n")
 	b.WriteString("wake.status: " + words(wake.Statuses()) + "\n")
 	b.WriteString("proxmox.guest.action: " + words(proxmox.GuestActions()) + "\n")
 	b.WriteString("ledger.via: " + words(ledger.Vias()) + "\n")
@@ -396,7 +399,7 @@ func jsonFields(t reflect.Type, seen map[reflect.Type]bool) []string {
 		// field becoming optional was invisible to the golden. The two marks
 		// sit in the two positions they describe: `name?` is the key that can
 		// go missing, `?type` is the value that can be null.
-		if hasOption(opts, "omitempty") {
+		if hasOption(opts, "omitempty") || hasOption(opts, "omitzero") {
 			name += "?"
 		}
 

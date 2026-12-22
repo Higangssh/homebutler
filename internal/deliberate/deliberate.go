@@ -282,9 +282,9 @@ func records(container string) []string {
 // Started reports whether a run that started at the given time is the one
 // a restart homebutler performed started, in place of the run that started
 // at prevRun: the run seen last has to be the one the restart was recorded
-// ending. An install that replaced the app's container is such a restart. A
-// crash before the restart started another run first, and a restart of a
-// container that was down ended none, so neither is excused.
+// ending. An install or an update that replaced the app's container is such a
+// restart. A crash before the restart started another run first, and a restart
+// of a container that was down ended none, so neither is excused.
 //
 // There may have been more than one action since prevRun was seen. Then the
 // first has to have ended that run, and each other to have found the container
@@ -310,6 +310,9 @@ func Started(container string, prevRun, at time.Time) (string, bool) {
 // covers. A run the action itself started, which died after, is not, and nor
 // is one that homebutler should have followed with another; see LeftDown.
 func Stopped(container string, runStarted, finished time.Time) (string, bool) {
+	if by, ok := trying(container); ok {
+		return by, true
+	}
 	for _, p := range records(container) {
 		if r, ok := read(p); ok && r.excuses(runStarted, finished) && !LeftDown(container, runStarted) {
 			return r.Action, true
@@ -348,6 +351,9 @@ func sameRun(a, b time.Time) bool {
 // restart or a stop kills the run it ends, and a run that dies on its own
 // gets no kill. A death with no kill inside the action is not the action's.
 func ClaimDeath(container string, died, runStarted, killed time.Time) (string, bool) {
+	if by, ok := trying(container); ok {
+		return by, true
+	}
 	for _, p := range records(container) {
 		if r, ok := read(p); !ok || r.Died || !r.excuses(runStarted, died) {
 			continue // spares a lock on each of them

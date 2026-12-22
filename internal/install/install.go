@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/deliberate"
+	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -128,6 +129,9 @@ type App struct {
 	// AppKey marks an app that encrypts with a key it does not make itself.
 	// Install writes one into its compose file; see appKey.
 	AppKey bool `json:"-"`
+	// AllowedHosts marks an app that answers only at the names it is told.
+	// Install writes this server's into its compose file; see allowedHosts.
+	AllowedHosts bool `json:"-"`
 }
 
 // StateDir is one directory of an app's state: Name under the app
@@ -168,6 +172,7 @@ type composeContext struct {
 	MediaDir     string
 	DockerSocket string
 	AppKey       string // escaped for the double quotes it goes in
+	AllowedHosts string // so is this
 }
 
 // Registry holds all installable apps.
@@ -326,6 +331,8 @@ var Registry = map[string]App{
 		DefaultPort:   "3010",
 		ContainerPort: "3000",
 		DataPath:      "/app/config",
+		// Without the list no address a person can type is answered (#497).
+		AllowedHosts: true,
 		ComposeFile: `services:
   homepage:
     image: ghcr.io/gethomepage/homepage:latest
@@ -338,6 +345,7 @@ var Registry = map[string]App{
     environment:
       - PUID={{.UID}}
       - PGID={{.GID}}
+      - "HOMEPAGE_ALLOWED_HOSTS={{.AllowedHosts}}"
 `,
 	},
 	"stirling-pdf": {
@@ -573,26 +581,18 @@ func PreCheck(app App, port string) []string {
 		return issues
 	}
 
-	// Check port availability
-	if processInfo := checkPortInUse(port); processInfo != "" {
-		issues = append(issues, fmt.Sprintf("port %s is already in use by %s.\n"+
-			"    Use --port <number> to pick a different port", port, processInfo))
-	} else {
-		// Also check Docker containers (colima/podman may not show in lsof)
-		dockerOut, _ := dockerCmd("ps", "--format", "{{.Names}} {{.Ports}}")
-		if strings.Contains(dockerOut, ":"+port+"->") {
-			// Extract container name
-			for _, line := range strings.Split(dockerOut, "\n") {
-				if strings.Contains(line, ":"+port+"->") {
-					parts := strings.Fields(line)
-					if len(parts) > 0 {
-						issues = append(issues, fmt.Sprintf("port %s is already in use by container %q.\n"+
-							"    Use --port <number> to pick a different port", port, parts[0]))
-					}
-					break
-				}
-			}
+	// Check port availability. Docker is asked as well: it knows the container
+	// behind a port where the system names docker-proxy or nobody, and with
+	// colima or podman the port may not show up on this side at all.
+	process := checkPortInUse(port)
+	container := publishedBy(port)
+	if process != "" || container != "" {
+		by := process
+		if container != "" {
+			by = fmt.Sprintf("container %q", container)
 		}
+		issues = append(issues, fmt.Sprintf("port %s is already in use by %s.\n"+
+			"    Use --port <number> to pick a different port", port, by))
 	}
 
 	// DNS apps: check port 53 and mutual conflict
@@ -656,6 +656,10 @@ func PostInstallMessage(appName, port string) string {
 		return fmt.Sprintf("Complete initial setup at http://localhost:%s, then set your DNS.", port)
 	case "portainer":
 		return "Access via HTTPS at https://localhost:9443 (self-signed cert)."
+	case "homepage":
+		return fmt.Sprintf("Homepage answers only at the names and addresses in %s in its docker-compose.yml, and with HTTP 400 at any other. "+
+			"To add one, such as a new address or the domain of a reverse proxy, edit that line and run: docker compose -f %s up -d",
+			allowedHostsVar, util.ShellQuote(filepath.Join(GetInstalledPath(appName), "docker-compose.yml")))
 	case "nginx-proxy-manager":
 		return "Default login: admin@example.com / changeme. Change immediately!"
 	default:
@@ -671,7 +675,27 @@ func IsSpecialWarning(appName string) string {
 	return ""
 }
 
-// portInUseBy checks if a port is in use (cross-platform).
+// publishedBy names the running container that publishes a host port, on
+// whatever address, or "" when Docker knows none.
+func publishedBy(port string) string {
+	out, err := dockerStdout("ps", "--format", "{{.Names}}\t{{.Ports}}")
+	if err != nil {
+		return ""
+	}
+	var running []docker.Container
+	for _, line := range strings.Split(out, "\n") {
+		name, ports, _ := strings.Cut(line, "\t")
+		running = append(running, docker.Container{Name: name, Ports: ports})
+	}
+	c, _ := docker.ContainerFor(running, port, "tcp")
+	return c.Name
+}
+
+// unknownProcess is what portInUseBy answers for a port that is taken by
+// something it cannot name, as an ordinary user cannot on Linux.
+const unknownProcess = "another process"
+
+// portInUseBy names what listens on a port, and is "" when nothing does.
 func portInUseBy(port string) string {
 	// Validate port is purely numeric to prevent shell injection.
 	for _, c := range port {
@@ -688,14 +712,14 @@ func portInUseBy(port string) string {
 		if len(fields) >= 2 {
 			return fmt.Sprintf("%s (PID %s)", fields[0], fields[1])
 		}
-		return "unknown process"
+		return unknownProcess
 	}
 
 	// Try ss (Linux)
 	out, err = util.RunCmd("sh", "-c",
 		fmt.Sprintf("ss -tlnp 2>/dev/null | grep ':%s ' | head -1 || true", port))
 	if err == nil && out != "" {
-		return "in use"
+		return ssHolderName(out)
 	}
 
 	return ""
@@ -750,6 +774,15 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, fmt.Errorf("invalid compose template: %w", err)
 	}
 
+	composeFile := filepath.Join(appDir, "docker-compose.yml")
+	if app.AllowedHosts {
+		hosts, err := allowedHosts(app, composeFile, port)
+		if err != nil {
+			return carried, err
+		}
+		ctx.AllowedHosts = inDoubleQuotes(hosts)
+	}
+
 	if opts.DryRun {
 		if app.AppKey {
 			// Neither the key that is there nor one that will not be used.
@@ -759,11 +792,16 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		if err := tmpl.Execute(os.Stdout, ctx); err != nil {
 			return carried, fmt.Errorf("failed to render compose file to stdout: %w", err)
 		}
-		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", filepath.Join(appDir, "docker-compose.yml"))
+		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", composeFile)
 		return carried, nil
 	}
 
-	composeFile := filepath.Join(appDir, "docker-compose.yml")
+	lock, err := lockSettled(app.Name, "an install")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
+
 	if app.AppKey {
 		key, err := appKey(app, composeFile)
 		if err != nil {
@@ -1035,11 +1073,15 @@ func Uninstall(appName string) (Carryover, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return carried, fmt.Errorf("%s is not installed", appName)
 	}
+	lock, err := lockSettled(appName, "an uninstall")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
 
 	// down removes the container, and with it the only record of which
 	// anonymous volumes held an older install's state, so copy that first.
 	if app, ok := Registry[appName]; ok {
-		var err error
 		carried, err = carryOverState(app, appDir)
 		if err != nil {
 			return carried, fmt.Errorf("did not remove %s's container: %w", appName, err)
@@ -1095,6 +1137,12 @@ func Purge(appName string) (PurgeResult, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return PurgeResult{}, fmt.Errorf("%s is not installed", appName)
 	}
+	// Whatever an update that was cut off left goes with the rest.
+	lock, err := LockApp(appName, "a purge")
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	defer lock.Release()
 
 	// Read before the containers go, since they are what names the volumes.
 	// Best effort: a purge that cannot list them still removes them.
@@ -1147,8 +1195,9 @@ func Purge(appName string) (PurgeResult, error) {
 	if err := removeInstalled(appName); err != nil {
 		return PurgeResult{}, err
 	}
+	RemoveRollbackImages(appName, "")
 	// Try normal remove first
-	err := os.RemoveAll(appDir)
+	err = os.RemoveAll(appDir)
 	if err != nil {
 		// Docker may create files as root — try passwordless sudo
 		_, sudoErr := util.RunCmd("sudo", "-n", "rm", "-rf", appDir)
@@ -1174,6 +1223,27 @@ func Purge(appName string) (PurgeResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// RollbackImages is the repository an update keeps the image it replaced under,
+// so that neither docker image prune nor a tag that moves can take it. With -a,
+// prune takes every image no container uses, this one too; a rollback then pulls
+// it again by its digest.
+func RollbackImages(appName string) string { return "homebutler-rollback/" + appName }
+
+// RemoveRollbackImages removes the names of an app's kept images, and with them
+// the images nothing else uses, except those of the update with this ID. Best
+// effort: one that is left takes disk and nothing more.
+func RemoveRollbackImages(appName, except string) {
+	out, err := dockerStdout("image", "ls", "--format", "{{.Tag}}", RollbackImages(appName))
+	if err != nil {
+		return
+	}
+	for _, tag := range strings.Fields(out) {
+		if except == "" || !strings.HasPrefix(tag, except+"-") {
+			_, _ = dockerCmd("image", "rm", RollbackImages(appName)+":"+tag)
+		}
+	}
 }
 
 // anonymousVolumeID is what Docker names an anonymous volume.
@@ -1435,4 +1505,22 @@ func aggregateState(declared []string, containers []composeContainer) string {
 		return best[declared[0]]
 	}
 	return strings.Join(down, ", ")
+}
+
+// ssHolderName names the process holding a port from `ss -tlnp` output.
+// The users:(("name",pid=...,fd=...)) field is only present when the
+// caller may see the owning process; without it, say so plainly instead
+// of returning a phrase that reads as "in use by in use" (#495).
+func ssHolderName(out string) string {
+	const marker = `users:(("`
+	i := strings.Index(out, marker)
+	if i < 0 {
+		return unknownProcess
+	}
+	rest := out[i+len(marker):]
+	j := strings.Index(rest, `"`)
+	if j <= 0 {
+		return unknownProcess
+	}
+	return rest[:j]
 }

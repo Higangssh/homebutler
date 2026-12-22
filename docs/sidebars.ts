@@ -36,7 +36,7 @@ const sidebars: SidebarsConfig = {
     group('Know what changed', ['cli/report', 'cli/actions', 'cli/doctor', 'cli/status', 'cli/inventory', 'cli/ports', 'cli/processes']),
     group('Watch and alerts', ['cli/watch', 'cli/alerts', 'cli/notify', 'cli/chat']),
     group('Backups', ['cli/backup', 'cli/restore']),
-    group('Manage your server', ['cli/docker', 'cli/install', 'cli/proxmox', 'cli/wake', 'cli/network']),
+    group('Manage your server', ['cli/docker', 'cli/install', 'cli/update', 'cli/proxmox', 'cli/wake', 'cli/network']),
     group('Running homebutler', [
       'cli/init',
       'cli/config',

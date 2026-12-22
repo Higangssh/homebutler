@@ -66,7 +66,7 @@ Every finding carries one of eleven `category` values. A script can filter on th
 | Category | What it covers |
 | --- | --- |
 | `system` | CPU, memory and disk against the `alerts` thresholds, pending package updates, and a pending reboot. |
-| `docker` | Stopped containers, running containers that mount the Docker socket, and running containers whose tag names a different image in their registry. |
+| `docker` | Stopped containers, an app update that was cut off, running containers that mount the Docker socket, and running containers whose tag names a different image in their registry. |
 | `exposure` | Ports listening on all interfaces, the installed web dashboard, and TLS certificates near or past expiry. |
 | `backup` | Whether backups exist, how old they are, whether they were drilled, and directory size. |
 | `report` | Whether a [report](/changes/report) baseline exists. |
@@ -138,6 +138,9 @@ With no `certificates` list and no Proxmox endpoint there is nothing to check, a
 | Finding | Severity | Fires when |
 | --- | --- | --- |
 | `N container(s) are stopped` | `warn` | Any container is in a state other than `running`. The detail lists the names. |
+| `An update of <app> was cut off before it finished` | `fail` | A [`homebutler update`](/cli/update) ended half way, for example because the machine went down. The detail says how far it got and whether the app may be down. |
+| `How the last update of <app> went cannot be told` | `fail` | The note the update keeps in the app's folder can't be read. The action says what to do with it. |
+| `An update of <app> failed and was not undone` | `fail` | The old version could not be brought back, and the app isn't running or its data is not in place. |
 | `<name> mounts the Docker socket` | `warn` | A running container has `/var/run/docker.sock` mounted. It can create containers on the host as root. One finding per container. |
 | `N port(s) are listening on all interfaces` | `warn` | Any listener is bound to `0.0.0.0`, `::` or `*`. |
 | `Dashboard installed on <address>` | `pass` | A `serve install` unit exists. The detail says whether it is reachable only from this machine or from the network with `web.token` set. |
@@ -152,7 +155,7 @@ A tag that moved is `info`, not a fault, and so is a container the check could n
 
 | Finding | Severity | Fires when |
 | --- | --- | --- |
-| `<name>: <tag> now names a different image in the registry` | `info` | The registry's digest for the tag, asked for this run, is not one Docker recorded for this container's image. The detail names both digests and how old the registry's answer is. One finding per container. |
+| `<name>: <tag> now names a different image in the registry` | `info` | The registry's digest for the tag, asked for this run, is not one Docker recorded for this container's image. The detail names both digests and how old the registry's answer is. For an app homebutler installed, the command is `homebutler update <app> --dry-run`. One finding per container. |
 | `N running container(s) match what their registry serves` | `pass` | The registry's digest is the one the container runs. |
 | `N running container(s) not checked against their registry` | `info` | A container was skipped. The detail gives the reason for each: pinned by digest, built on this machine, pulled under another name, a Docker too old to say whether an image was pulled or built under the containerd image store, a registry that wants credentials, rate limits (`429`) or does not answer. |
 | `Registry answers could not be saved` | `info` | `~/.homebutler/registry/digests.json` could not be written, so every run asks the registries again. |
