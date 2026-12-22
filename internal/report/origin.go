@@ -62,6 +62,10 @@ var (
 // stamps a start, a stop and a create before its command returns, by 29 ms or
 // more in the 37 measured, so a stamp after the end is somebody else's.
 //
+// That is as far as docker's times reach. Somebody who kills a container while
+// homebutler's stop is still waiting for it to exit ends it inside the action,
+// and the action is named: it had asked for the same thing.
+//
 // When two actions ran at once and either could have done it, neither is
 // named, and one that failed or never ended counts there: it may still have
 // done it. A change that matches nothing is left without an origin, which says

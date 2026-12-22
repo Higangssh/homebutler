@@ -232,3 +232,27 @@ func TestATornEntryDoesNotTakeTheNextWithIt(t *testing.T) {
 		t.Errorf("the partial entry was left behind: %q", b)
 	}
 }
+
+// A log somebody made write-only still takes entries, as it always has.
+func TestAWriteOnlyAuditLogStillWorks(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a file this user cannot read")
+	}
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o200); err != nil {
+		t.Fatal(err)
+	}
+	a, err := openAudit(path, time.Now, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.writeSynced(Entry{Tool: "docker_restart", Decision: DecisionApproved}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); strings.Count(string(b), "\n") != 2 {
+		t.Errorf("%q", b)
+	}
+}

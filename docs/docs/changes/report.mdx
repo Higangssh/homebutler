@@ -161,6 +161,8 @@ A matching name isn't enough. The action has to have succeeded between the two s
 
 So a container that a person started, and homebutler restarted later, has no origin: the person is who brought it back. When two actions on the same container overlap and either could have done it, the line names neither.
 
+An origin says the action was running when the change happened. Someone who kills a container while homebutler is still waiting for it to stop can't be told apart from the stop itself.
+
 **A change without an origin isn't a change a person made.** It is one that no recorded action is known to have made. An agent with a shell can run `docker` itself, and that leaves no record. Homebutler's own record can be missing too, for [the reasons listed there](/cli/actions#how-to-read-it). A restart of a container that was running at both snapshots isn't a change to `report` at all, so look for it in `homebutler actions`.
 
 ## Needs Attention

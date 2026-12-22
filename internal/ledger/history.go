@@ -138,7 +138,7 @@ func openFiles(dir string) (files []*io.SectionReader, err error) {
 		}
 		if err != nil {
 			closeAll(files)
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", path, appendfile.OpenError(err, "action ledger"))
 		}
 		info, err := f.Stat()
 		if err == nil && !info.Mode().IsRegular() {

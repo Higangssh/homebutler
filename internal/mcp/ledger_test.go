@@ -176,9 +176,15 @@ func TestARefusedCallIsNotAnAction(t *testing.T) {
 // A drill that ran and did not pass comes back without an error.
 func TestADrillThatDidNotPassIsAFailedAction(t *testing.T) {
 	s := harmless(t)
-	result, err := s.executeTool("backup_drill", map[string]any{"app": "uptime-kuma"})
-	if drill, ok := result.(*backup.DrillResult); err == nil && ok && drill != nil && drill.Passed {
-		t.Fatal("the drill passed with nothing to drill")
+	// A broken archive is an answer and not an error, so the verdict is the
+	// only thing that says it did not pass.
+	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+	if err := os.WriteFile(archive, []byte("not an archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.executeTool("backup_drill", map[string]any{"app": "uptime-kuma", "archive": archive})
+	if drill, ok := result.(*backup.DrillResult); err != nil || !ok || drill.Passed {
+		t.Fatalf("want a drill that ran and did not pass, got %+v, %v", result, err)
 	}
 	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultFailed {
 		t.Errorf("%+v", got)
@@ -206,7 +212,9 @@ func TestTheClientsNameComesFromEachModernRequest(t *testing.T) {
 		}
 		return `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{` + meta + `},"name":"docker_restart","arguments":{"name":"web"}}}`
 	}
-	rpc(t, s, call(`{"name":"first","version":"1"}`), call(""), call(`"not an object"`), call(`{"name":"second"}`))
+	rpc(t, s,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"earlier"}}}`,
+		call(`{"name":"first","version":"1"}`), call(""), call(`"not an object"`), call(`{"name":"second"}`))
 	got := recordedActions(t)
 	var names []string
 	for _, a := range got {

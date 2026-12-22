@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -183,7 +184,16 @@ func write(e event) error {
 	}
 	defer release()
 	f := appendfile.File{Path: filepath.Join(dir, fileName), Name: "action ledger", MaxBytes: maxBytes}
-	return explain(dir, f.Append(append(line, '\n'), false))
+	line = append(line, '\n')
+	err = f.Append(line, false)
+	if errors.Is(err, appendfile.ErrRotate) {
+		// Windows does not rename a file somebody is reading. A file a little
+		// past its size is better than an action missing from it, and the next
+		// one rotates.
+		f.MaxBytes = math.MaxInt64
+		err = f.Append(line, false)
+	}
+	return explain(dir, err)
 }
 
 // explain adds whose the ledger is, and the command that puts it right, to an

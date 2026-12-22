@@ -14,6 +14,7 @@ import (
 // made; orphan is one of a service the compose file no longer declares.
 type ctr struct {
 	service, state string
+	id             string // what ps -q prints
 	oneOff, orphan bool
 }
 
@@ -60,11 +61,13 @@ func (f fakeCompose) answer(args []string) string {
 	default:
 		return ""
 	}
-	all, format := false, "{{.Name}}"
+	all, orphans, format := false, true, "{{.Name}}"
 	for i, a := range args {
 		switch a {
 		case "-a", "--all":
 			all = true
+		case "--orphans=false":
+			orphans = false
 		case "--format":
 			format = args[i+1]
 		}
@@ -73,6 +76,13 @@ func (f fakeCompose) answer(args []string) string {
 	for _, c := range f.containers {
 		up := c.state == "running" || c.state == "paused" || c.state == "restarting"
 		if !all && (!up || c.oneOff) {
+			continue
+		}
+		if c.orphan && !orphans {
+			continue
+		}
+		if slices.Contains(args, "-q") {
+			lines = append(lines, c.id)
 			continue
 		}
 		if format == "json" {
@@ -216,5 +226,17 @@ func TestPreCheckRunningAcrossServices(t *testing.T) {
 				t.Errorf("PreCheck refused as already running = %v, want %v", refused, tt.wantRefused)
 			}
 		})
+	}
+}
+
+// `down` leaves an orphan running, so an uninstall did not remove it, however
+// soon after somebody else does.
+func TestContainerIDsAreTheOnesDownRemoves(t *testing.T) {
+	withInstalledCompose(t, "uptime-kuma", fakeCompose{containers: []ctr{
+		{service: "uptime-kuma", state: "exited", id: "aaaaaaaaaaaa"},
+		{service: "side", state: "running", id: "bbbbbbbbbbbb", orphan: true},
+	}})
+	if got := ContainerIDs("uptime-kuma"); !slices.Equal(got, []string{"aaaaaaaaaaaa"}) {
+		t.Errorf("got %v", got)
 	}
 }

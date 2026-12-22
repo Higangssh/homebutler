@@ -842,6 +842,9 @@ var containerID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
 
 // ContainerIDs is the app's containers as they are now, running or not. Nil
 // is none, or that docker did not say.
+//
+// Orphans are left out: `ps` lists a container that carries the project's name
+// and is no service in its compose file, and `down` leaves that one running.
 func ContainerIDs(appName string) []string {
 	if ValidateAppName(appName) != nil {
 		return nil
@@ -850,7 +853,7 @@ func ContainerIDs(appName string) []string {
 	if _, err := os.Stat(composeFile); err != nil {
 		return nil
 	}
-	out, err := dockerStdout("compose", "-f", composeFile, "ps", "-a", "-q")
+	out, err := dockerStdout("compose", "-f", composeFile, "ps", "-a", "-q", "--orphans=false")
 	if err != nil {
 		return nil
 	}

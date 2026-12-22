@@ -81,6 +81,8 @@ func TestEveryWriteCommandLeavesOneRecord(t *testing.T) {
 	defer hook.Close()
 	proxmoxConfig := writeProxmoxActionTestConfig(t, pve.URL)
 	notifyConfig := filepath.Join(t.TempDir(), "config.yaml")
+	broken := filepath.Join(t.TempDir(), "backup.tar.gz")
+	writeFile(t, broken, "not an archive")
 	writeFile(t, notifyConfig, "notify:\n  webhook:\n    url: "+hook.URL+"\n")
 
 	guest := func(action string) []string {
@@ -98,7 +100,7 @@ func TestEveryWriteCommandLeavesOneRecord(t *testing.T) {
 		"watch_remove":           {"", []string{"watch", "remove", "web"}, ledger.ResultOK},
 		"notify_test":            {notifyConfig, []string{"notify", "test"}, ledger.ResultOK},
 		"backup_create":          {"", []string{"backup", "--service", "web"}, ledger.ResultFailed},
-		"backup_drill":           {"", []string{"backup", "drill", "uptime-kuma"}, ledger.ResultFailed},
+		"backup_drill":           {"", []string{"backup", "drill", "uptime-kuma", "--archive", broken}, ledger.ResultFailed},
 		"backup_restore":         {"", []string{"restore", "/nonexistent/b.tar.gz"}, ledger.ResultFailed},
 		"install_app":            {"", []string{"install", "uptime-kuma"}, ledger.ResultOK},
 		"install_uninstall":      {"", []string{"install", "uninstall", "uptime-kuma"}, ledger.ResultFailed},

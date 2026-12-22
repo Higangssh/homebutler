@@ -15,6 +15,10 @@ import (
 	"os"
 )
 
+// ErrRotate is that the file was full and could not be renamed. Nothing was
+// written.
+var ErrRotate = errors.New("rotate")
+
 // File is one such file. Each line is opened, written and closed: an O_APPEND
 // write of one short line is atomic, so two processes sharing the file
 // interleave whole lines, and a file rotated by one of them is picked up by
@@ -44,6 +48,11 @@ func Open(path, name string) (f *os.File, created bool, err error) {
 	created = err == nil
 	if errors.Is(err, fs.ErrExist) {
 		f, err = OpenNoFollow(path, os.O_RDWR|os.O_APPEND, 0)
+		if errors.Is(err, fs.ErrPermission) {
+			// Somebody may have made a log write-only on purpose. It can
+			// still be appended to, without the look at its last byte.
+			f, err = OpenNoFollow(path, os.O_WRONLY|os.O_APPEND, 0)
+		}
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("%s %s: %w", name, path, OpenError(err, name))
@@ -92,7 +101,7 @@ func (a *File) Append(line []byte, sync bool) error {
 	if info, err := os.Lstat(a.Path); err == nil && info.Mode().IsRegular() &&
 		info.Size() > 0 && info.Size()+int64(len(line)) > a.MaxBytes {
 		if err := os.Rename(a.Path, a.Path+".1"); err != nil {
-			return fmt.Errorf("%s: rotate: %w", a.Name, err)
+			return fmt.Errorf("%s: %w: %w", a.Name, ErrRotate, err)
 		}
 	}
 	f, _, err := Open(a.Path, a.Name)
@@ -105,12 +114,10 @@ func (a *File) Append(line []byte, sync bool) error {
 		return fmt.Errorf("%s: %w", a.Name, err)
 	}
 	if size := info.Size(); size > 0 {
+		// A file that cannot be read is written to as if its last line were
+		// whole, which it nearly always is.
 		last := make([]byte, 1)
-		if _, err := f.ReadAt(last, size-1); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("%s: read the last line: %w", a.Name, err)
-		}
-		if last[0] != '\n' {
+		if _, err := f.ReadAt(last, size-1); err == nil && last[0] != '\n' {
 			line = append([]byte{'\n'}, line...)
 		}
 	}

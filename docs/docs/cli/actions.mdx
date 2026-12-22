@@ -61,7 +61,7 @@ Everything classed `write` or `destructive` in the [MCP tools](/mcp#risk-classes
 
 Commands with no MCP tool, such as `deploy`, `upgrade` and `trust`, aren't recorded, and neither are settings saved in the dashboard.
 
-Each tool has a list of arguments that are safe to write, such as a container's name. No other argument is written. The text of an error isn't either, and an `exec` rule is recorded by the rule's name, never its command.
+Each tool has a list of arguments that are safe to write, such as a container's name. No other argument is written. The ones that are, such as a backup folder, an archive's path or a broadcast address, are written as they were given, even when the action then fails, so don't put a secret in a path. The text of an error isn't either, and an `exec` rule is recorded by the rule's name, never its command.
 
 ## Where it is kept
 

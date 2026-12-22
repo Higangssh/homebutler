@@ -490,3 +490,26 @@ func TestReadingDoesNotHoldTheLock(t *testing.T) {
 		t.Errorf("read %q, want %q", seen, want)
 	}
 }
+
+// A full file that cannot be renamed, as on Windows while somebody reads it,
+// grows a little rather than losing the action.
+func TestAFileThatCannotBeRotatedStillTakesTheAction(t *testing.T) {
+	dir, warnings := tempLedger(t)
+	Begin(Origin{Via: ViaCLI}, "docker_stop", map[string]any{"name": "before"}).End(true)
+	if err := os.MkdirAll(filepath.Join(dir, fileName+".1", "in-the-way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := maxBytes
+	t.Cleanup(func() { maxBytes = old })
+	maxBytes = 1
+	Begin(Origin{Via: ViaCLI}, "docker_restart", map[string]any{"name": "after"}).End(true)
+	if len(*warnings) != 0 {
+		t.Errorf("warnings %q", *warnings)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, fileName+".1")); err != nil {
+		t.Fatal(err)
+	}
+	if h := read(t); h.Total != 2 || h.Actions[0].Target != "after" || h.Actions[0].Result != ResultOK {
+		t.Errorf("%+v", h)
+	}
+}
