@@ -50,3 +50,43 @@ func TestAHoldIsAboutTheRunItEnded(t *testing.T) {
 		t.Error("wrote outside its folder")
 	}
 }
+
+// An update makes a new container and tries it, so its runs are not known before.
+func TestAHoldWithNoRunIsAboutTheName(t *testing.T) {
+	dir := useTempDir(t)
+	clock(t, t0)
+	died := t0.Add(time.Second)
+	if _, ok := ClaimDeath("app", died, t0, time.Time{}); ok {
+		t.Fatal("excused a death with nothing going on")
+	}
+	Hold("app", "update", time.Time{})
+	for _, run := range []time.Time{oldRun, t0, {}} {
+		if by, going, held := Held("app", run); by != "update" || !going || !held {
+			t.Errorf("run %v: held = %q %v %v", run, by, going, held)
+		}
+	}
+	for range 2 { // a new version may restart more than once
+		if by, ok := ClaimDeath("app", died, t0, time.Time{}); !ok || by != "update" {
+			t.Errorf("a death on trial = %q %v", by, ok)
+		}
+	}
+	if by, ok := Stopped("app", t0, died); !ok || by != "update" {
+		t.Errorf("stopped = %q %v", by, ok)
+	}
+
+	Release("app")
+	if _, ok := ClaimDeath("app", died, t0, time.Time{}); ok {
+		t.Error("excused a crash after the update")
+	}
+
+	// Nobody is trying anything any more once the update is gone.
+	if err := write(filepath.Join(dir, "hold-app.json"), hold{By: "update", Pid: 1 << 30, At: t0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, held := Held("app", time.Time{}); held {
+		t.Error("held for an update that was killed")
+	}
+	if _, ok := ClaimDeath("app", died, t0, time.Time{}); ok {
+		t.Error("excused a crash after the update was killed")
+	}
+}

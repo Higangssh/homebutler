@@ -712,7 +712,10 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 func heldDown(name string) (job string, going, held, up bool) {
 	started, finished, ok := lastRun(name)
 	if !ok {
-		return "", false, false, false
+		// An update has it gone for a moment, between the old container and
+		// the new one.
+		job, going, held = deliberate.Held(name, time.Time{})
+		return job, going, held, false
 	}
 	job, going, held = deliberate.Held(name, started)
 	return job, going, held, started.After(finished)
