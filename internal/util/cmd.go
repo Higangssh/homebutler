@@ -65,7 +65,7 @@ func runCmdContext(ctx context.Context, timeout time.Duration, stdin io.Reader, 
 	defer cancel()
 	cmd := exec.CommandContext(timed, name, args...)
 	if apart {
-		ownProcessGroup(cmd)
+		OwnProcessGroup(cmd)
 	}
 	if lock != nil {
 		cmd.ExtraFiles = []*os.File{lock}

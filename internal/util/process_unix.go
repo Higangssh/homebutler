@@ -9,7 +9,9 @@ import (
 	"syscall"
 )
 
-func ownProcessGroup(cmd *exec.Cmd) {
+// OwnProcessGroup keeps a command out of reach of what is sent to this process's
+// group, as Ctrl-C and a closing terminal are.
+func OwnProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
