@@ -86,9 +86,26 @@ func TestAFirstInstallIsAnnounced(t *testing.T) {
 	waitUp = func(App) error { return nil }
 	t.Cleanup(func() { deliberate.Dir, waitUp = savedDir, savedWait })
 	began := time.Now()
+	var pulled []string
 	var during map[string]bool
-	dockerStdout = func(...string) (string, error) { return "", nil }
+	dockerStdout = func(args ...string) (string, error) {
+		switch {
+		case slices.Contains(args, "--images"):
+			return "here:latest\nmissing:1", nil
+		case args[0] == "image" && args[len(args)-1] == "missing:1":
+			return "", errors.New("No such image: missing:1")
+		}
+		return "", nil
+	}
 	dockerCmd = func(args ...string) (string, error) {
+		if args[0] == "pull" {
+			// It can take longer than an action is believed to go on.
+			pulled = append(pulled, args[len(args)-1])
+			if during != nil || len(deliberate.Acting(began)) != 0 {
+				t.Error("announced before the image was there")
+			}
+			return "", errors.New("no route to host")
+		}
 		if slices.Contains(args, "up") {
 			during = deliberate.Acting(began)
 		}
@@ -99,6 +116,10 @@ func TestAFirstInstallIsAnnounced(t *testing.T) {
 	}
 	if _, ok := during["uptime-kuma"]; !ok {
 		t.Errorf("announced %v", during)
+	}
+	// One that is here stays as it is: an install is not an update.
+	if !slices.Equal(pulled, []string{"missing:1"}) {
+		t.Errorf("pulled %v first", pulled)
 	}
 	if _, excused := deliberate.ClaimDeath("uptime-kuma", time.Now(), time.Time{}, time.Now()); excused {
 		t.Error("a crash right after a first install was excused")

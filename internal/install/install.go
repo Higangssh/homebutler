@@ -817,6 +817,10 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, err
 	}
 
+	// Before the watcher is told below: it takes an install that has not ended
+	// after a while for one that was killed, and a pull can take long.
+	pullMissing(composeFile)
+
 	// Run docker compose up, which replaces a container that is still here
 	// from an earlier install when the compose file has changed. PreCheck
 	// refuses an app that is up, so it is one that is crash-looping.
@@ -842,6 +846,21 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, err
 	}
 	return carried, waitUp(app)
+}
+
+// pullMissing pulls the images of a compose file that are not on this machine.
+// Compose's own "pull --policy missing" asks for a newer "latest" as well. Up
+// pulls what this could not, or says why it cannot.
+func pullMissing(composeFile string) {
+	refs, err := dockerStdout("compose", "-f", composeFile, "config", "--images")
+	if err != nil {
+		return
+	}
+	for _, ref := range strings.Fields(refs) {
+		if _, err := dockerStdout("image", "inspect", "--format", "{{.Id}}", ref); err != nil {
+			_, _ = dockerCmd("pull", "--quiet", ref)
+		}
+	}
 }
 
 // writeCompose renders the compose file into place.
