@@ -66,12 +66,12 @@ func namesDatabase(file string) bool {
 }
 
 // measureScript prints what a tar of /data is long, and whether there is a
-// database in it.
+// database in it. A file with several names is in a tar once.
 var measureScript = helperWatchdog + `cd /data || exit 1
-(find . \( -path './` + strings.Join(append([]string{stagingGlob}, insideGlobs...), "' -o -path './") + `' \) -prune -o \( -type f -o -type d \) -exec stat -c '%s %F|%n' {} + |
+(find . \( -path './` + strings.Join(append([]string{stagingGlob}, insideGlobs...), "' -o -path './") + `' \) -prune -o \( -type f -o -type d \) -exec stat -c '%s %F|%h %d:%i|%n' {} + |
 awk '!/^[0-9]+ (regular|directory)/ {next}
 {s+=512}
-/^[0-9]+ regular/ {s+=int(($1+511)/512)*512; n=tolower($0); sub(/.*[|\/]/,"",n); if (n!="thumbs.db" && n ~ /` + databaseFiles + `/) d=1}
+/^[0-9]+ regular/ {split($0,f,"|"); if (f[2] ~ /^1 / || !had[f[2]]++) s+=int(($1+511)/512)*512; n=tolower($0); sub(/.*[|\/]/,"",n); if (n!="thumbs.db" && n ~ /` + databaseFiles + `/) d=1}
 END {printf "%.0f %d\n", s, d}') & wait $!
 `
 
@@ -86,7 +86,7 @@ func (j *job) measure(p *part) {
 		}
 		return
 	}
-	total := int64(0)
+	total, had := int64(0), map[string]bool{}
 	root := p.mount.Source
 	if at, err := filepath.EvalSymlinks(root); err == nil {
 		root = at
@@ -104,7 +104,11 @@ func (j *job) measure(p *part) {
 		total += 512
 		if d.Type().IsRegular() {
 			if info, err := d.Info(); err == nil {
-				total += (info.Size() + 511) / 512 * 512
+				link := linkedFile(info)
+				if link == "" || !had[link] {
+					total += (info.Size() + 511) / 512 * 512
+				}
+				had[link] = true
 			}
 			p.database = p.database || namesDatabase(d.Name())
 		}

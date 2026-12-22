@@ -5,6 +5,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -30,6 +31,16 @@ func groupOf(info os.FileInfo) (int, bool) {
 		return 0, false
 	}
 	return int(st.Gid), true
+}
+
+// linkedFile is the same for all names of a file that has several, and empty for
+// one that has not.
+func linkedFile(info os.FileInfo) string {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink < 2 {
+		return ""
+	}
+	return fmt.Sprint(st.Dev, ":", st.Ino)
 }
 
 // sameFilesystem reports whether two files are on one device.

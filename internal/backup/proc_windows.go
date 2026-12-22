@@ -12,6 +12,8 @@ func ownerOf(os.FileInfo) (int, bool) { return 0, false }
 
 func groupOf(os.FileInfo) (int, bool) { return 0, false }
 
+func linkedFile(os.FileInfo) string { return "" }
+
 func sameFilesystem(_, _ os.FileInfo) bool { return true }
 
 // freeBytes is the room a folder's disk has for this user.

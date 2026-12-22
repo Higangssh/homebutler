@@ -253,6 +253,15 @@ func TestAMountIsMeasuredAsItsCopyWillBe(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "sub", "App.SQLite3"), "")
 	want += 512
 	check(true)
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// Another name for a file that is there is only a name in the copy.
+	if err := os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "sub", "same as a")); err != nil {
+		t.Fatal(err)
+	}
+	want += 512
+	check(true)
 }
 
 func TestADrillSaysWhatWasCopiedLive(t *testing.T) {
