@@ -87,6 +87,9 @@ type job struct {
 	id      string
 	helpers atomic.Int64
 	end     func()
+	// told ends what tell began, and cannotTell is set when it could not.
+	told       []func()
+	cannotTell bool
 	// sqlite gets a drill the program that reads databases; see startDrills.
 	sqlite func() (dir string, err error)
 }

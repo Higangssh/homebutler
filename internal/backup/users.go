@@ -401,8 +401,12 @@ func (u dataUser) why() string {
 // canStop says why a container cannot be stopped and started again, or "".
 func (u dataUser) canStop() string {
 	by, going, _ := deliberate.Held(u.Name, u.run)
+	copied := by == "backup" && going
+	if u.status == "paused" && !copied {
+		_, copied = new(deliberate.Look).Held(u.Name, u.status) // by another user's
+	}
 	switch {
-	case u.status == "paused" && by == "backup" && going:
+	case u.status == "paused" && copied:
 		return fmt.Sprintf("a homebutler backup is copying the same data and has paused container %s; wait for it to finish, then restore again", u.Name)
 	case u.helper != "":
 		return fmt.Sprintf("another homebutler %s is using the same data (container %s); wait for it to finish, then restore again", u.helper, u.Name)

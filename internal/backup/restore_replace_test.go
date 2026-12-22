@@ -28,6 +28,8 @@ func init() {
 	execDocker = noDocker
 	restoreLocks = os.TempDir()
 	startResumer = func([]string) (func(string), func()) { return func(string) {}, func() {} }
+	tellAll = func(context.Context, string, []string) (func(), error) { return func() {}, nil }
+	deliberate.SharedHolds = func() []deliberate.SharedHold { return nil }
 	deliberate.Dir = func() (string, error) {
 		return filepath.Join(os.TempDir(), "homebutler-test-deliberate"), nil
 	}
@@ -566,6 +568,12 @@ func TestAContainerThatCannotBeStoppedStopsTheRestore(t *testing.T) {
 			c.status, c.started = "paused", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 			deliberate.HoldPaused(c.name, "backup", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 		},
+		"a homebutler backup is copying": func(c *fakeContainer, _ *fakeDocker) { // another user's
+			c.status = "paused"
+			deliberate.SharedHolds = func() []deliberate.SharedHold {
+				return []deliberate.SharedHold{{By: "backup", Containers: []string{c.name}}}
+			}
+		},
 		"swarm service": func(c *fakeContainer, _ *fakeDocker) {
 			c.labels = map[string]string{"com.docker.swarm.service.name": "x"}
 		},
@@ -581,8 +589,10 @@ func TestAContainerThatCannotBeStoppedStopsTheRestore(t *testing.T) {
 			}
 		},
 	}
+	nobody := deliberate.SharedHolds
 	for want, set := range cases {
 		t.Run(want, func(t *testing.T) {
+			t.Cleanup(func() { deliberate.SharedHolds = nobody })
 			s := oneSite(t)
 			mounts := []map[string]any{bindOf(s.path("data"), true)}
 			c := &fakeContainer{id: "c2", name: "two", status: "running", mounts: mounts}

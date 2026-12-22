@@ -8,10 +8,15 @@ All notable changes to this project will be documented in this file.
 
 An `mcp.approval` block in the config turns it on, and `homebutler mcp --require-approval` refuses to change anything when no such block was loaded. [Phone approval](https://docs.homebutler.dev/agents/phone-approval) says how to set it up. It covers what goes through `homebutler mcp` and nothing else: an agent with a shell as you, or one that can edit your files, goes around it.
 
+A backup from root's crontab looked like a crash to a watcher that runs as you, and an alert rule could restart the app in the middle of the copy; now every homebutler on the same Docker knows what the others have paused or stopped.
+
 ### ⚠️ Behavior changes
 
 - **`mcp` is a key of the config now.** `config validate` warned about it as an unknown key and nothing read it. If you have one, `homebutler mcp` refuses every tool that changes something until the block is right or gone. Without one, nothing asks and nothing changes
 - **With approval on, `report` over MCP never saves a snapshot** when `min_risk` is `write`, the default, as on a server started with `--max-risk read`. Take snapshots with cron or by hand
+- **An alert rule with `action: restart` leaves a paused container alone**, whoever paused it, also when it restarts the rule's other containers. It still triggers, and says to resume the container with `docker unpause`. It ran `docker restart`, which ends a pause that somebody may be copying data in. An app that a killed backup of another user left paused is reported and no longer brought back by such a rule (#515)
+- **A `backup` or `restore` that runs as root is refused while the user who installed an app updates it**, and after an update of theirs that was cut off, until `homebutler update` has finished or undone it. The user's `update`, `install`, `uninstall` and `purge` are refused while root's backup or restore works on the app. So a backup in root's crontab, of all apps, can now fail for one of them. A user who is neither that one nor root is not refused, as before (#515)
+- `backup`, `restore` and `update` start a small container, `homebutler-hold-<id>`, for as long as they have containers paused or stopped. It runs the `alpine` image, which Docker pulls when it is not there. Offline without that image they go on after the pull has failed, or a minute at most, and the watchers of other users then do not know of the job. Nothing is paused or stopped while they wait for it (#515)
 
 ### ✨ Features
 
@@ -20,6 +25,16 @@ An `mcp.approval` block in the config turns it on, and `homebutler mcp --require
 - An agent is told what became of its call in words and in `_meta`, under `dev.homebutler/approval`: `waiting`, `running`, `approved`, `declined`, `expired`, `busy` or `unavailable`. Clients give up on a tool after about a minute, so a call that is still `waiting` after 45 seconds says to make it again, which does not ask you twice. When the client closes, the question is withdrawn
 - `homebutler actions` says `approved on telegram` on an action you approved, and `~/.homebutler/approval/audit.jsonl` keeps every question and how it ended
 - `config validate` and `doctor` say when the block has a mistake in it
+
+### 🐛 Fixes
+
+- `watch start`, `alerts --watch` and alert rules reported a container that a backup by another user had paused as down, and a rule with `action: restart` restarted it in the middle of the copy, so a database in the archive could be damaged. They now know what a `backup`, `restore` or `update` of any user on the same Docker has paused or stopped, while that runs, and `report` and `doctor` know a pause. Both sides have to be newer than 1.16.0. When a job is killed, what it left paused or stopped is reported (#515)
+- Any user of the machine who could look into `~/.homebutler/apps/` could keep an app's lock file, `.<app>.lock`, locked, also without access to Docker. The app's `update`, `install`, `uninstall` and `purge` were then refused, as root's `backup` would be now. Only the app's user and root can open the file from now on. One that is there already is changed by the next job on the app
+- `restore` said to run `docker unpause` on a container that a backup by another user had paused, which would have spoiled that backup. It says to wait for the backup (#515)
+- `watch start` and `alerts --watch` now and then said that a helper container of a backup, such as `homebutler-backup-612-d1686f8a-1`, "is created", and `report` listed such a container as new and then as gone. `report`, `doctor` and `inventory` leave the helpers of a `backup`, `restore` and `update` out. `docker list` still has them
+- An MCP client that starts with `initialize` and sends a progress token got `invalid request metadata` for every call that carried it. Only a request with some of the metadata of the 2026-07-28 revision, and not all it needs, is refused now
+
+A restart or stop by another user's homebutler is still taken for a crash, and `watch check` still records an update or a restore by another user as a restart.
 
 ### 📝 Documentation
 

@@ -29,7 +29,8 @@ func dockerWith(t *testing.T, states map[string]string) (restarts func() string)
 	if err := os.WriteFile(filepath.Join(bin, "list"), []byte(list.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\ncase $1 in\nps) cat " + bin + "/list; if [ -e " + bin + "/next ]; then mv " + bin + "/next " + bin + "/list; fi;;\n" +
+	script := "#!/bin/sh\ncase \"$*\" in\n*label=homebutler.holds*) echo asked >>" + bin + "/asked; cat " + bin + "/shared 2>/dev/null; exit 0;;\nesac\n" +
+		"case $1 in\nps) cat " + bin + "/list; if [ -e " + bin + "/next ]; then mv " + bin + "/next " + bin + "/list; fi;;\n" +
 		"inspect) echo '2026-12-01T00:00:00Z|0001-01-01T00:00:00Z';;\nrestart) echo \"$2\" >> " + bin + "/restarts;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -153,10 +154,168 @@ func TestAContainerABackupHasPausedIsNotDown(t *testing.T) {
 		t.Errorf("said %q about a container that stays paused", out)
 	}
 
-	// Paused by somebody else, it is what it has always been.
+	// Paused by somebody else, it is reported, and theirs to resume.
 	deliberate.Release("app")
-	if out := evaluateOnce(rule); !strings.Contains(out, "app is paused") || restarts() != "app" {
+	if out := evaluateOnce(rule); !strings.Contains(out, "app is paused") || !strings.Contains(out, "docker unpause app") || restarts() != "" {
 		t.Errorf("paused by somebody else: restarted %q and said\n%s", restarts(), out)
+	}
+	// Nor is it when docker restarts the rule's others.
+	rule.Watch = []string{"app", "web"}
+	lastRun = func(string) (time.Time, time.Time, bool) { return run, run.Add(time.Minute), true }
+	restarts = dockerWith(t, map[string]string{"app": "paused", "web": "exited"})
+	if out := evaluateOnce(rule); restarts() != "web" {
+		t.Errorf("paused by somebody else, and web is down: restarted %q and said\n%s", restarts(), out)
+	}
+}
+
+// fakeDockerDir is where dockerWith has the docker it made last.
+func fakeDockerDir() string {
+	bin, _, _ := strings.Cut(os.Getenv("PATH"), string(os.PathListSeparator))
+	return bin
+}
+
+// sharedHold has the docker of dockerWith list what a job of another user says it
+// has. An empty by is no job.
+func sharedHold(t *testing.T, by, containers string) {
+	t.Helper()
+	line := ""
+	if by != "" {
+		line = "homebutler-hold-1-0a1b2c3d|" + time.Now().UTC().Format("2006-01-02 15:04:05 -0700 MST") + "|" + by + "|" + containers + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(fakeDockerDir(), "shared"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func asked() int {
+	data, _ := os.ReadFile(filepath.Join(fakeDockerDir(), "asked"))
+	return strings.Count(string(data), "\n")
+}
+
+// A job of another user leaves no note where this watcher looks. It says so in
+// Docker, for as long as it goes on.
+func TestAContainerAJobOfAnotherUserHasIsNotDown(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	rule := Rule{Name: "heal", Metric: "container", Watch: []string{"app", "web"}, Action: "restart"}
+	for _, c := range []struct{ by, state string }{{"backup", "paused"}, {"update", "exited"}, {"update", "not found"}, {"restore", "exited"}} {
+		what := c.by + ", " + c.state
+		list := func(app, web string) (restarts func() string) {
+			states := map[string]string{"app": app, "web": web}
+			if app == "not found" {
+				delete(states, "app")
+			}
+			return dockerWith(t, states)
+		}
+		restarts := list(c.state, "running")
+		sharedHold(t, c.by, "db,app")
+		if out := evaluateOnce(rule); strings.Contains(out, "triggered") || !strings.Contains(out, "not checked: heal") || restarts() != "" {
+			t.Errorf("%s: restarted %q and said\n%s", what, restarts(), out)
+		}
+		// Another target is down for real, and docker restarts all of a rule's.
+		restarts = list(c.state, "exited")
+		sharedHold(t, c.by, "db,app")
+		if out := evaluateOnce(rule); !strings.Contains(out, "web is exited") || restarts() != "web" {
+			t.Errorf("%s: restarted %q and said\n%s", what, restarts(), out)
+		}
+		// The job is over, or was killed, and left it so.
+		restarts = list(c.state, "running")
+		sharedHold(t, "", "")
+		want := "app web"
+		if c.state == "paused" {
+			want = ""
+		}
+		if out := evaluateOnce(rule); !strings.Contains(out, "app is "+c.state) || restarts() != want {
+			t.Errorf("%s, and it is over: restarted %q and said\n%s", what, restarts(), out)
+		}
+	}
+}
+
+// The backup says what it is about to pause, and the rule acts just then.
+func TestARuleDoesNotRestartWhatABackupIsAboutToPause(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	restarts := dockerWith(t, map[string]string{"app": "running", "web": "exited"})
+	sharedHold(t, "backup", "app")
+	rule := Rule{Name: "heal", Metric: "container", Watch: []string{"app", "web"}, Action: "restart"}
+	if out := evaluateOnce(rule); restarts() != "web" {
+		t.Errorf("restarted %q and said\n%s", restarts(), out)
+	}
+}
+
+// A container can die while it is paused. The rule trips on every check then, and
+// has to say why it does nothing about it.
+func TestARuleSaysWhyItDoesNotRestartWhatDiedInABackup(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	restarts := dockerWith(t, map[string]string{"app": "exited", "web": "running"})
+	sharedHold(t, "backup", "app,web")
+	rule := Rule{Name: "heal", Metric: "container", Watch: []string{"app", "web"}, Action: "restart"}
+	out := evaluateOnce(rule)
+	if !strings.Contains(out, `Not acted on: a homebutler backup is at work on "app"`) || strings.Contains(out, `"web"`) || restarts() != "" {
+		t.Errorf("during a backup: restarted %q and said\n%s", restarts(), out)
+	}
+	sharedHold(t, "", "")
+	if out := evaluateOnce(rule); restarts() != "app web" || strings.Contains(out, "Not acted on") {
+		t.Errorf("after it: restarted %q and said\n%s", restarts(), out)
+	}
+
+	// Paused between the list and the restart, by somebody else.
+	restarts = dockerWith(t, map[string]string{"app": "exited"})
+	if err := os.WriteFile(filepath.Join(fakeDockerDir(), "next"), []byte("id\tapp\timage\tstatus\tpaused\t\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule.Watch = []string{"app"}
+	if out := evaluateOnce(rule); !strings.Contains(out, "docker unpause app") || restarts() != "" {
+		t.Errorf("paused just now: restarted %q and said\n%s", restarts(), out)
+	}
+}
+
+func TestWatchStartLeavesAJobOfAnotherUserAlone(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	check := func(prev *prevState, state string) string {
+		ch := make(chan Event, 20)
+		emitContainerChanges(WatchConfig{}, prev, []docker.Container{{Name: "app", State: state}, {Name: "homebutler-hold-1-0a1b2c3d", State: "created"}}, time.Now(), ch)
+		close(ch)
+		var out []string
+		for e := range ch {
+			out = append(out, e.Message)
+		}
+		return strings.Join(out, "\n")
+	}
+	for by, state := range map[string]string{"backup": "paused", "update": "exited", "restore": "exited"} {
+		dockerWith(t, map[string]string{"app": state})
+		prev := newPrevState()
+		prev.containers["app"] = "running"
+		sharedHold(t, by, "app")
+		if out := check(prev, state) + check(prev, state) + check(prev, "running"); out != "" {
+			t.Errorf("%s: said %q", by, out)
+		}
+		// Killed, or paused by somebody else.
+		sharedHold(t, "", "")
+		if out := check(prev, state); out != "Container 'app' is "+state {
+			t.Errorf("%s, and it is over: said %q", by, out)
+		}
+		before := asked()
+		if out := check(prev, state); out != "" || asked() != before {
+			t.Errorf("%s: a container that stays %s: said %q and asked docker %d times", by, state, out, asked()-before)
+		}
+	}
+
+	// The backup ended between the list and the look.
+	dockerWith(t, map[string]string{"app": "running"})
+	prev := newPrevState()
+	prev.containers["app"] = "running"
+	if out := check(prev, "paused"); out != "" {
+		t.Errorf("resumed since it was listed: said %q", out)
+	}
+}
+
+func TestDockerIsNotAskedForJobsWhileEverythingRuns(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	dockerWith(t, map[string]string{"app": "running"})
+	evaluateOnce(Rule{Name: "heal", Metric: "container", Watch: []string{"app"}, Action: "restart"})
+	ch := make(chan Event, 20)
+	emitContainerChanges(WatchConfig{}, newPrevState(), []docker.Container{{Name: "app", State: "running"}}, time.Now(), ch)
+	if n := asked(); n != 0 {
+		t.Errorf("asked %d times", n)
 	}
 }
 

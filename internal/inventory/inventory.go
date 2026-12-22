@@ -2,10 +2,12 @@ package inventory
 
 import (
 	"os"
+	"slices"
 
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/system"
 )
@@ -104,7 +106,15 @@ func Collect(cfg *config.Config, fns CollectFuncs) (*Inventory, error) {
 		inv.Warnings = append(inv.Warnings, CollectorDocker+": "+err.Error())
 		inv.Failed = append(inv.Failed, CollectorDocker)
 	} else {
-		inv.Containers = containers
+		var others deliberate.Look
+		for _, c := range containers {
+			if c.State == "paused" && !inv.HeldStill[c.Name] {
+				_, inv.HeldStill[c.Name] = others.Held(c.Name, c.State)
+			}
+		}
+		// A helper of a backup or an update is there for a moment, and would
+		// be news in two reports.
+		inv.Containers = slices.DeleteFunc(slices.Clone(containers), func(c docker.Container) bool { return install.OwnContainer(c.Name) })
 		inv.ImageIDs = collectImageIDs(inv, fns.ImageIDsFn)
 	}
 
@@ -116,7 +126,7 @@ func Collect(cfg *config.Config, fns CollectFuncs) (*Inventory, error) {
 	} else {
 		// Attributed here, where both halves are in hand, so every consumer
 		// of an inventory sees the same owner for a port.
-		inv.Ports = AttributePorts(result.Ports, inv.Containers)
+		inv.Ports = AttributePorts(result.Ports, containers)
 	}
 
 	// Processes: best-effort, and optional so existing callers that build

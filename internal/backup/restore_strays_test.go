@@ -78,7 +78,7 @@ func TestAContainerStartedDuringTheSwapTakesItBack(t *testing.T) {
 			_, err := s.restore()
 			if err == nil || !strings.Contains(err.Error(), "container app") ||
 				!strings.Contains(err.Error(), "started by something else") || !strings.Contains(err.Error(), "nothing was changed") ||
-				!strings.Contains(err.Error(), "alert rule with action: restart that runs as another user") {
+				!strings.Contains(err.Error(), "alert rule with action: restart in a homebutler of 1.16.0 or earlier that runs as another user") {
 				t.Fatalf("err = %v, want it to name the container and say nothing was changed", err)
 			}
 			wantContents(t, s.path("data"), "f=new n=new")

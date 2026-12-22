@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/ports"
 	"github.com/Higangssh/homebutler/internal/system"
@@ -456,5 +457,50 @@ func TestCollectLeavesFailedEmptyOnSuccess(t *testing.T) {
 	}
 	if strings.Contains(string(data), "failed_collectors") {
 		t.Errorf("an empty Failed must not appear in JSON\n%s", data)
+	}
+}
+
+// A backup of another user leaves no note here, and says in docker what it has.
+func TestCollect_KnowsWhatABackupOfAnotherUserHasPaused(t *testing.T) {
+	saved := deliberate.SharedHolds
+	t.Cleanup(func() { deliberate.SharedHolds = saved })
+	asked := 0
+	deliberate.SharedHolds = func() []deliberate.SharedHold {
+		asked++
+		return []deliberate.SharedHold{{By: "backup", Containers: []string{"db", "web"}}}
+	}
+	collect := func(state string) map[string]bool {
+		fns := fakeFuncs([]docker.Container{{Name: "db", State: state}, {Name: "theirs", State: state}, {Name: "web", State: "exited"}}, nil, nil, nil)
+		inv, err := Collect(&config.Config{}, fns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inv.HeldStill
+	}
+	if held := collect("paused"); !held["db"] || held["theirs"] || held["web"] || asked != 1 {
+		t.Errorf("held %v, asked %d times", held, asked)
+	}
+	if collect("running"); asked != 1 {
+		t.Error("asked although nothing is paused")
+	}
+}
+
+// They were new in one report and gone in the next.
+func TestCollect_LeavesOutTheHelpersOfABackupAndAnUpdate(t *testing.T) {
+	list := []docker.Container{{Name: "web", State: "running"}, {Name: "homebutler-hold-12-0a1b2c3d", State: "running"},
+		{Name: "homebutler-backup-12-0a1b2c3d-1", State: "running"}, {Name: "homebutler-update-gitea", State: "created"}, {Name: "homebutler", State: "running"}}
+	list = append(list, docker.Container{Name: "homebutler-drill-12-0a1b2c3d-1", State: "running", Ports: "127.0.0.1:49153->80/tcp"})
+	inv, err := Collect(&config.Config{}, fakeFuncs(list, []ports.PortInfo{{Protocol: "tcp", Address: "127.0.0.1", Port: "49153"}}, nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inv.Ports[0].Container; got != "homebutler-drill-12-0a1b2c3d-1" {
+		t.Errorf("the port of a drill is said to be of %q", got)
+	}
+	if len(inv.Containers) != 2 || inv.Containers[0].Name != "web" || inv.Containers[1].Name != "homebutler" {
+		t.Errorf("containers = %v", inv.Containers)
+	}
+	if list[1].Name != "homebutler-hold-12-0a1b2c3d" {
+		t.Error("changed the list it was given")
 	}
 }

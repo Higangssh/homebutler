@@ -11,6 +11,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/system"
 	"github.com/Higangssh/homebutler/internal/util"
 	"github.com/Higangssh/homebutler/internal/watch"
@@ -396,6 +397,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 	}
 
 	triggered := false
+	var others deliberate.Look
 	var unchecked []string
 	for _, rule := range rulesCfg.Rules {
 		if cooldowns.InCooldown(rule.Name, rule.CooldownDuration()) {
@@ -469,13 +471,16 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 				if kind == watch.KindDocker && !s.Running {
 					var up bool
 					job, going, held, up = heldDown(s.Name)
+					if !held && !s.Running {
+						if job, held = others.Held(s.Name, s.State); held {
+							going = true // what says so ends with the job
+						}
+					}
 					// A job may have started it again between the list and
 					// this look at it.
 					s.Running = up && s.State == "exited"
 					if s.State == "paused" && !held {
-						// Or a backup have resumed it.
-						again, err := CheckContainers([]string{s.Name})
-						s.Running = err == nil && again[0].Running
+						s.Running = resumed(s.Name)
 					}
 				}
 				_, busy := acting[s.Name]
@@ -517,6 +522,10 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 						// Down for good unless somebody acts, so it is
 						// reported, but not on this data.
 						leftAlone = append(leftAlone, fmt.Sprintf("%q was stopped by a homebutler %s that was cut off, and its data may be half replaced; run that %s again", s.Name, job, job))
+					} else if kind == watch.KindDocker && s.State == "paused" {
+						// Nothing pauses a container but a person or a program
+						// that means to, and may be copying its data.
+						leftAlone = append(leftAlone, isPaused(s.Name))
 					} else if kind != watch.KindDocker && s.State == "not found" {
 						// Nothing to restart: systemctl or pm2 would only
 						// say the same.
@@ -552,8 +561,8 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 		// that are down and known, not the rule's others: those are
 		// running, unknown, or their supervisor is already starting or
 		// stopping them. Docker restarts every target, as it always has,
-		// except one that a job of homebutler has down. An exec runs only
-		// when something is down.
+		// except one that is paused or that a job of homebutler has down. An
+		// exec runs only when something is down.
 		acted := rule
 		run := true
 		if rule.Metric == "container" {
@@ -561,8 +570,14 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 			case "restart":
 				if rule.EffectiveKind() != watch.KindDocker {
 					acted.Watch = restartable
-				} else {
-					acted.Watch = notHeld(rule.Watch)
+				} else if len(restartable) > 0 {
+					var why map[string]string
+					acted.Watch, why = notHeld(rule.Watch)
+					for _, name := range restartable {
+						if why[name] != "" {
+							leftAlone = append(leftAlone, why[name])
+						}
+					}
 				}
 				run = len(restartable) > 0 && len(acted.Watch) > 0
 			case "exec":
@@ -669,6 +684,7 @@ func actionDescription(rule Rule) string {
 // container that stays stopped is reported once, not on every check. Names in
 // cfg.Alert.Ignore are skipped in both directions.
 func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.Container, now time.Time, ch chan<- Event) {
+	var others deliberate.Look
 	// Track which containers still exist to prune stale entries
 	seen := make(map[string]bool, len(containers))
 	down := func(name, status string) {
@@ -682,7 +698,7 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 	for _, c := range containers {
 		status := strings.ToLower(c.State)
 		name := c.Name
-		if slices.Contains(cfg.Alert.Ignore, name) {
+		if slices.Contains(cfg.Alert.Ignore, name) || install.OwnContainer(name) {
 			continue
 		}
 		seen[name] = true
@@ -695,6 +711,12 @@ func emitContainerChanges(cfg WatchConfig, prev *prevState, containers []docker.
 		// one that went down by itself before that.
 		if ours, busy := prev.acting[name]; busy && status != "running" && (ours || prev.containers[name] != "running") {
 			continue
+		}
+		// Nor one that a job of another user has paused or down.
+		if status != "running" && status != prev.containers[name] {
+			if _, held := others.Held(name, status); held || status == "paused" && resumed(name) {
+				continue
+			}
 		}
 		changed := prev.containerChanged(name, status)
 
@@ -773,16 +795,45 @@ func heldDown(name string) (job string, going, held, up bool) {
 	return job, going, held, started.After(finished)
 }
 
-// notHeld leaves out the containers a job of homebutler has down. It asks at
-// the moment of acting, since the job may have begun after the states were read.
-func notHeld(names []string) []string {
-	var out []string
+// resumed reports whether a container that was listed as paused runs by now, as
+// one does when a backup ended between the list and the look at who paused it.
+func resumed(name string) bool {
+	again, err := CheckContainers([]string{name})
+	return err == nil && again[0].Running
+}
+
+// notHeld leaves out the containers a job of homebutler has down, whoever runs
+// it, and those that are paused. It asks at the moment of acting, since the job
+// may have begun after the states were read. why has a sentence for each that is
+// left out.
+func notHeld(names []string) (out []string, why map[string]string) {
+	var others deliberate.Look
+	why = map[string]string{}
+	paused := map[string]bool{}
+	if statuses, err := CheckContainers(names); err == nil {
+		for _, s := range statuses {
+			paused[s.Name] = s.State == "paused"
+		}
+	}
 	for _, name := range names {
-		if _, _, held, _ := heldDown(name); !held {
+		job, _, held, _ := heldDown(name)
+		if !held && !paused[name] {
+			job, held = others.Held(name, "")
+		}
+		switch {
+		case held:
+			why[name] = fmt.Sprintf("a homebutler %s is at work on %q; it can be restarted once that has ended", job, name)
+		case paused[name]:
+			why[name] = isPaused(name)
+		default:
 			out = append(out, name)
 		}
 	}
-	return out
+	return out, why
+}
+
+func isPaused(name string) string {
+	return fmt.Sprintf("%q is paused, and may be paused for a reason; resume it with docker unpause %s", name, name)
 }
 
 // lastRun is when a container's last run started and finished, from docker
