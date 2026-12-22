@@ -388,7 +388,7 @@ Returns the alert rules that fired and the action each one took, including a `co
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `action_result` | string | How that action ended. |
+| `action_result` | string | How that action ended: `success`, `failed`, or `skipped` when the rule fired and had nothing to act on. See [Alert history](/monitoring/alerts#alert-history). |
 | `action_taken` | string | What homebutler did about it. |
 | `details` | string | Description of the event. |
 | `metric` | string | The measurement the rule watches. |

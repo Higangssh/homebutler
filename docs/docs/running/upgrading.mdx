@@ -16,9 +16,9 @@ homebutler upgrade
 `upgrade` asks GitHub for the latest release, then handles the local binary and each remote server in turn. It updates only what is out of date. Progress goes to standard error:
 
 ```text
-checking latest version... v1.12.0
+checking latest version... v1.15.0
 
-upgrading local... ─ already v1.12.0
+upgrading local... ─ already v1.15.0
 
 1 already up-to-date
 ```
@@ -27,14 +27,14 @@ Pass `--local` to skip the remote servers and upgrade only the binary you are ru
 
 ```json
 {
-  "latest_version": "1.12.0",
+  "latest_version": "1.15.0",
   "results": [
     {
       "target": "local",
-      "prev_version": "1.12.0",
-      "new_version": "1.12.0",
+      "prev_version": "1.15.0",
+      "new_version": "1.15.0",
       "status": "up-to-date",
-      "message": "already v1.12.0"
+      "message": "already v1.15.0"
     }
   ]
 }
@@ -58,7 +58,7 @@ With `bin` set, `upgrade` replaces that file and no other. `deploy` doesn't inst
 The output for a server that was upgraded and a server that was unreachable, shortened to those lines:
 
 ```text
-upgrading edge... ✓ v1.11.0 → v1.12.0 (linux/amd64)
+upgrading edge... ✓ v1.14.1 → v1.15.0 (linux/amd64)
 upgrading dead... ✗ ssh connect: [dead] SSH connection failed (127.0.0.1:2209): dial tcp 127.0.0.1:2209: connect: connection refused
   → Check: server online? correct host/port? firewall rules?
   → Config: /home/you/.config/homebutler/config.yaml
@@ -91,8 +91,28 @@ A container keeps your config and snapshots in the mounted folder and volume, so
 
 The binary on each remote server is separate from the one on the hub. After you upgrade the hub, run `homebutler upgrade` from a machine with SSH access to bring the servers level, or the [commands the hub runs on them](/running/multi-server#keep-versions-level) fail with `does not have` errors.
 
-## Check these when upgrading to 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 1.10, 1.11 or 1.12
+## Check these when upgrading to 1.4 or later
 
+The newest release comes first. Skip what is older than the version you run now.
+
+- **`restore` stops containers and needs more space:** from 1.15.0, it stops every running container that uses the data, replaces the data and starts them again. It keeps what it replaced, so it needs room for a second copy of a folder, and for a second and a third copy of a volume, the third on Docker's own disk. A volume that doesn't fit there isn't restored; `--no-keep` restores it and deletes the old data. See [What restore changes](/backups/backup-and-restore#what-restore-changes).
+- **`restore` in a script:** from 1.15.0 it exits non-zero when every mount was refused, where it exited `0`. When only some were refused it still exits `0`, so read `status` in `--json`. `volumes` counts only the mounts that were restored.
+- **Archives and older versions:** 1.14.1 and earlier don't restore everything from an archive made by 1.15.0 when it has a bind mount of a single file, or two mounts whose names come down to the same file name. Upgrade every machine that may have to restore one.
+- **`backup` covers more:** from 1.15.0 it includes stopped projects and services, so an archive can be larger. Compose files are in `compose/<project>/`, so a script that takes one out has to add the project. A container that can't be inspected fails the backup, where it was skipped. See [What goes into the archive](/backups/backup-and-restore#what-goes-into-the-archive).
+- **New exit codes:** from 1.15.0, `install` exits `1` when the app doesn't stay up for five seconds, `doctor --strict` exits `1` while the backup folder holds an archive that was cut short, and a backup ended by Ctrl-C or `SIGTERM` exits `1` with a message.
+- **`install_app` and `POST /api/install/{app}`:** from 1.15.0 they answer `failed`, with the reason in `issues`, for an app that was started and didn't stay up. `path` is present then, because the app is still there.
+- **Servers with `bin`:** from 1.15.0, `upgrade` replaces the file `bin` names, where it checked and replaced the `homebutler` on the server's `PATH`. When `bin` is a script that runs homebutler, `upgrade` leaves it alone and reports an error, so upgrade the binary on that server. See [How remote servers are upgraded](#how-remote-servers-are-upgraded).
+- **A record of what homebutler does:** from 1.15.0, each action it performs is written to `~/.homebutler/actions/`, kept to about 10 MB. See [actions](/cli/actions).
+- **systemd and PM2 alert rules:** from 1.14.0, a rule with `kind: systemd` or `kind: pm2` checks that service. Before, it tripped every time its cooldown ran out, whatever the service was doing, and a rule with `action: restart` restarted a service that was running. Expect such a rule to go quiet. A `restart` rule has no `cooldown` by default, so give it one. See [systemd and PM2 targets](/monitoring/alerts#systemd-and-pm2-targets).
+- **Hand edits and the dashboard:** from 1.14.0, `serve` with a token picks up an edit to `config.yaml` the next time the dashboard reads the settings, not at its next restart. A running `watch` still reads the file only when it starts.
+- **`PUT /api/config/proxmox`:** from 1.14.0 it also needs `confirm: true` when removing a pin or `ca_file` leaves the decision about the certificate to a `ca_file` or `insecure: true` that is already in the file.
+- **One backup job at a time:** from 1.13.0, a second backup, drill or restore in the same folder is refused while one runs, with `409` over HTTP. Cron jobs that overlapped now see a failure. Each docker or tar command is stopped after 2 hours, so a volume that takes longer than that to copy fails. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
+- **`on_incident` without `notify_on`:** from 1.13.0, `on_incident: true` sends every incident, where it sent only flapping, and `on_flapping: false` alone sends nothing, where it sent flapping. Set `notify_on` to say which you want. See [the flat form](/monitoring/notifications#the-flat-form).
+- **Drills and `doctor`:** from 1.13.0, `backup drill --all` leaves a record for each app, so `doctor` can name an app whose last drill failed even when another passed after it. A drill of an app the archive doesn't hold leaves no record.
+- **Rules in `~/.homebutler/alerts.yaml`:** from 1.13.0, while that file exists, the dashboard refuses a save that would start or stop its rules, such as adding the first notification channel. Move the rules into `alerts.rules` in `config.yaml`, or delete the file.
+- **`certificates` entries:** from 1.13.0, a link-local or cloud metadata address there is an error in `config validate`, and `doctor` doesn't connect to one.
+- **Restart loops outside UTC:** from 1.12.1, flapping is judged in the host's time zone. If you started the watcher with `TZ=UTC` to get around that, remove it. See [Detect restart loops](/monitoring/watch#detect-restart-loops).
+- **Container status text:** from 1.12.1, `status` in `docker list --json` and `docker_list` has a space before a health check result, `Running · 5m (healthy)`, and shows `1m` where it showed `Aboutam`.
 - **Thresholds wait a minute:** from 1.12.0, a CPU, memory or disk threshold is reported by `watch start` and `alerts --watch` only after its new level has held for `alerts.sustain`, one minute by default, and so is its recovery. Set `alerts.sustain: 0s` to report on one sample, as before.
 - **Restarts homebutler performed are not incidents:** from 1.12.0, a restart or stop through the chat, MCP, the dashboard, `homebutler docker restart` or an alert rule is not recorded as an incident, a notification or a flapping restart. A script that counted those incidents sees fewer.
 - **Notification wording:** from 1.12.0, plain Telegram, Slack, Discord, ntfy and Gotify messages give a threshold event a title such as `🔴 CPU at 91% (threshold 90%)` and leave out empty Action and Result lines. A filter that matched the old text, such as `cpu critical`, needs updating. The webhook payload is unchanged.

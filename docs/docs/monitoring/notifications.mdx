@@ -164,7 +164,7 @@ Action: notify (success)
 }
 ```
 
-The color is green when `Result` is `success` and red otherwise. `telegram` posts `chat_id`, `parse_mode` set to `HTML`, and a `text` of the form `<icon> <b>name</b> status`, the details, the action, the result, and the time. It isn't covered by a live test because the endpoint is fixed to the Telegram servers.
+The color is green when `Result` is `success`, orange when it is `skipped`, which is a rule that tripped and [had nothing to act on](/monitoring/alerts#systemd-and-pm2-targets), and red otherwise. `telegram` posts `chat_id`, `parse_mode` set to `HTML`, and a `text` of the form `<icon> <b>name</b> status`, the details, the action, the result, and the time. It isn't covered by a live test because the endpoint is fixed to the Telegram servers.
 
 ## Choose which incidents watch sends
 
@@ -214,4 +214,15 @@ watch:
   cooldown: 5m
 ```
 
-When a `watch.notify` block exists, the flat keys are ignored, and `config validate` warns that both are set. `on_incident` and `on_flapping` are older booleans for the same choice; `notify_on` takes precedence when set.
+When a `watch.notify` block exists, the flat keys are ignored, and `config validate` warns that both are set.
+
+`on_incident` (`false` by default) and `on_flapping` (`true` by default) are older booleans for the same choice. When `notify_on` is set, it decides and they have no effect. When it isn't, they do:
+
+| `on_incident` | `on_flapping` | Same as `notify_on` |
+| --- | --- | --- |
+| `false` | `true` | `flapping` |
+| `true` | `true` | `all` |
+| `true` | `false` | `incident` |
+| `false` | `false` | `off` |
+
+`config validate` warns about a boolean that `notify_on` overrides, and when notifications are enabled and the booleans leave nothing to send.

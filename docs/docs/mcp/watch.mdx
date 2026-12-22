@@ -324,8 +324,8 @@ Lists the recorded restart incidents, newest first. The captured logs are left o
 | `flapping` | object or null, optional | Whether the target restarts too often. Set by a running watcher. |
 | `flapping.count` | integer | Number of restarts in the window. |
 | `flapping.is_flapping` | boolean | `true` when the restart count in a window reached its threshold. |
-| `flapping.level` | string | `acute` (restarts in the short window) or `chronic` (restarts in the long window). On a host whose time zone is west of UTC the level is always `chronic`. |
-| `flapping.since` | string | Time of the oldest restart in the window, in RFC 3339 format with a `Z` suffix. On a host whose time zone is not UTC the value is the local clock time. |
+| `flapping.level` | string | `acute` (restarts in the short window) or `chronic` (restarts in the long window). |
+| `flapping.since` | string | Time of the oldest restart in the window, in RFC 3339 format with the local offset. |
 | `flapping.window` | string | `short` or `long`. |
 | `oom_killed` | boolean, optional | `true` when the process was killed for running out of memory. Left out otherwise. |
 | `proxmox_class` | string, optional | For a Proxmox incident, the failure behind `proxmox_state`: `configuration`, `tls`, `authentication`, `authorization`, `response`, `transport` or `empty_result`. |

@@ -112,7 +112,7 @@ The SSH connection works, but the server has no `homebutler` on its `PATH`. The 
 
 ```text
 error: [edge] the homebutler on edge is 0.17.0, and does not have `report`
-  → This one is 1.12.0. Bring them level: homebutler upgrade
+  → This one is 1.15.0. Bring them level: homebutler upgrade
 ```
 
 The server runs an older binary that predates the command. Run `homebutler upgrade`. See [Upgrading](/running/upgrading).
@@ -263,7 +263,7 @@ App names are exact. Use a name from the list, such as `pi-hole`.
 
 ### `upgrade` fails with a permission error
 
-`upgrade` replaces the binary in its own folder. When your user can't write there, the error suggests `sudo homebutler upgrade`. On a remote server whose binary another user owns, run `homebutler deploy --server <name>`, which installs through `sudo` where the account has it.
+`upgrade` replaces the binary in its own folder. When your user can't write there, the error suggests `sudo homebutler upgrade`. On a remote server whose binary another user owns, run `homebutler deploy --server <name>`, which installs through `sudo` where the account has it. If the server's entry sets `bin`, `deploy` doesn't write to that file. Run the command from the message on the server instead, `<bin> upgrade --local`, as a user who can write it.
 
 ## Report a bug
 
