@@ -150,6 +150,10 @@ snapshot that was saved, by cron or by hand, and writes nothing. Whatever
 `no_save` or `keep` the agent sends is overridden. With no saved snapshot yet,
 it says so rather than creating one.
 
+`install_update` is classed `destructive`. A server with a lower ceiling, `read`
+or `write`, still offers it, and it always runs as `dry_run`: it says whether
+the registry has another image for an app, and pulls and changes nothing.
+
 What read mode does and does not mean:
 
 - **It stops changes, not reading.** A read tool can still show you, and the
@@ -271,6 +275,7 @@ the ceiling is refused by this server whatever the client does with its hints.
 | `install_app`            | Install an app via generated docker-compose.yml, and wait a few seconds to see that it stays up. Says in `warning` when an earlier install's state could not be carried over |
 | `install_status`         | Check installed app status                                                                                             |
 | `install_uninstall`      | Stop an app while preserving data. Says in `warning` when part of that data is in Docker volumes outside the app directory |
+| `install_update`         | Update an app homebutler installed, and put the old image and its data back when the new version does not work. `dry_run` only looks. Read `status` before reporting success |
 | `install_purge`          | Stop an app and delete all data. Names any volume left behind in `kept_volumes` or `unchecked_volumes`                  |
 | `processes`              | Top processes by CPU or memory, with zombies broken out separately                                                     |
 | `config_validate`        | Check the config file this server is running on                                                                        |
@@ -285,7 +290,7 @@ the ceiling is refused by this server whatever the client does with its hints.
 | `proxmox_script_list`    | List the curated Proxmox VE Community Scripts catalog                                                                  |
 | `proxmox_script_command` | Render the pinned install command for one Community Script; never fetches or runs it                                   |
 
-Most read/check tools support an optional `server` parameter — manage every server from a single prompt. Destructive tools such as `backup_restore`, `install_purge`, and container stop/restart should only be called after the user clearly confirms intent.
+Most read/check tools support an optional `server` parameter — manage every server from a single prompt. Destructive tools such as `backup_restore`, `install_purge`, `install_update`, and container stop/restart should only be called after the user clearly confirms intent.
 
 `config_validate` is the exception: it has no `server` parameter. It answers whether the config this MCP server is running on is valid, which is a question about this machine, and pointing it at a remote would answer about a different file.
 

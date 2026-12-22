@@ -174,6 +174,7 @@ homebutler report --json
 ## What else it does
 
 - **Install apps** — deploy Uptime Kuma, Jellyfin, Pi-hole, Gitea, Portainer, and more with one command
+- **Update them with a way back** — `update` copies an app's data first, and puts the old version and that data back when the new one does not work
 - **Map your server** — see containers, exposed ports, system ports, and service topology
 - **Run a doctor check** — diagnose resource pressure, stopped containers, image tags their registry has moved, public ports, backup hygiene, notifications, report baseline readiness, configured Proxmox endpoint reachability, expiring certificates, and pending security updates or reboots
 - **Catch crashes** — save logs before/after Docker, systemd, or PM2 restarts and detect flapping loops
@@ -197,7 +198,7 @@ homebutler doctor --json            # automation / MCP friendly
 
 `doctor` is a read-only preflight for the problems homelab users usually discover too late: high disk or memory usage, stopped containers, public bind ports, stale or missing backups, missing notifications, whether `report` has a baseline for change detection, whether each configured Proxmox endpoint is reachable with the token it has, a TLS certificate that has expired or expires within 14 days, and a reboot or security updates the package manager already knows are pending. Every finding names the next command to run, so `--strict` makes it usable from cron or CI — including a Proxmox host that is unreachable or rebooting. Certificates are read from the `host:port` entries under `certificates:` in the config, plus every Proxmox endpoint; with neither, doctor says nothing about certificates.
 
-It also says when a running container's tag names a different image in its registry than the one it runs: `web: nginx:1.27 now names a different image in the registry`, with both digests. It sends an anonymous `HEAD` for each tag (and, for a container behind a multi-arch tag, may `GET` the tag's index, which Docker Hub counts as a pull), keeps the answers in `~/.homebutler/registry/digests.json` for six hours so `doctor` from cron does not spend the Docker Hub limit, and pulls nothing. A cached answer that disagrees with what runs is asked again once before it is reported. A digest-pinned reference, a locally built image, and a registry that wants credentials, rate limits, or does not answer are each listed under `not checked` with the reason. These findings are `info`, a severity that never sets the status, so they never change `--strict`'s exit code. Set `doctor.image_updates.enabled: false` to turn the check off; under `--server`, the server's config decides ([configuration](docs/configuration.md#doctor)).
+It also says when a running container's tag names a different image in its registry than the one it runs: `web: nginx:1.27 now names a different image in the registry`, with both digests. It sends an anonymous `HEAD` for each tag (and, for a container behind a multi-arch tag, may `GET` the tag's index, which Docker Hub counts as a pull), keeps the answers in `~/.homebutler/registry/digests.json` for six hours so `doctor` from cron does not spend the Docker Hub limit, and pulls nothing. A cached answer that disagrees with what runs is asked again once before it is reported. A digest-pinned reference, a locally built image, and a registry that wants credentials, rate limits, or does not answer are each listed under `not checked` with the reason. These findings are `info`, a severity that never sets the status, so they never change `--strict`'s exit code. For an app homebutler installed, the finding names `homebutler update <app> --dry-run`. Set `doctor.image_updates.enabled: false` to turn the check off; under `--server`, the server's config decides ([configuration](docs/configuration.md#doctor)).
 
 Every finding carries a `category`, and `--json` carries the same word, so a
 caller filters on it without reading the title:
@@ -205,7 +206,7 @@ caller filters on it without reading the title:
 | Category | What it is about |
 | --- | --- |
 | `system` | CPU, memory, disk, pending updates, a pending reboot |
-| `docker` | containers that are stopped or unhealthy, or whose tag names a different image upstream |
+| `docker` | containers that are stopped or unhealthy, an app update that was cut off, or a container whose tag names a different image upstream |
 | `exposure` | ports listening on every interface, certificates near or past expiry |
 | `backup` | backups missing, stale, never drilled, or growing without a retention limit |
 | `report` | whether there is a baseline to compare against |
@@ -570,6 +571,10 @@ homebutler install jellyfin --media /mnt/movies
 
 # Check status
 homebutler install status uptime-kuma
+
+# Is there another image? Then update, or go back by itself
+homebutler update uptime-kuma --dry-run
+homebutler update uptime-kuma
 
 # Stop (data preserved)
 homebutler install uninstall uptime-kuma
@@ -966,6 +971,7 @@ Commands:
   install status <a>  Check installed app status
   install uninstall   Stop app (keep data)
   install purge       Stop app + delete all data
+  update <app>        Update an installed app, and undo it if that fails
   mcp                 Start MCP server (JSON-RPC over stdio; --max-risk read to look only)
   version             Print version
 
@@ -1058,7 +1064,7 @@ Works with Claude Desktop, ChatGPT, Cursor, Windsurf, and any MCP client.
 
 ### Handing work to an agent
 
-- **Limit it.** `--max-risk` sets the highest class of tool an agent is offered; without it, every tool is. To let an agent look without being able to change anything, add `"--max-risk", "read"` to `args`. Tools that change something are not offered and are refused if called by name, and `report` runs without saving a snapshot. Read mode stops changes, not reading: logs, container details and everything else a read returns are still visible. [What read mode covers →](docs/mcp-server.md#read-only-mode)
+- **Limit it.** `--max-risk` sets the highest class of tool an agent is offered; without it, every tool is. To let an agent look without being able to change anything, add `"--max-risk", "read"` to `args`. Tools that change something are not offered and are refused if called by name, `report` runs without saving a snapshot, and `install_update` only says whether there is an update. Read mode stops changes, not reading: logs, container details and everything else a read returns are still visible. [What read mode covers →](docs/mcp-server.md#read-only-mode)
 - **Approve it.** Over MCP homebutler does not ask first, so the class you set is the limit. In the [Telegram chat](https://docs.homebutler.dev/monitoring/chat) a model can only read until you raise `chat.max_risk`. Above `read` it proposes the call, which runs only when the person who asked taps Approve, within 5 minutes. A destructive call asks twice.
 - **Check it.** `homebutler actions`, or `actions_history` over MCP, lists what homebutler did and which way it was asked for. An agent with a shell can still run `docker` itself, and [that is not in the list](https://docs.homebutler.dev/cli/actions).
 - **Put data back.** `backup drill` shows beforehand that an archive boots. A restore keeps the data it replaced until you delete it, unless you pass `--no-keep`.

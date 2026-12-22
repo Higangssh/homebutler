@@ -4,13 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-**`install speedtest-tracker` gave a container that never served its page, and a backup drill passed for apps that were not working; now it is installed with the key it needs, and every app homebutler installs has a health check that a broken one fails.**
+**Updating a self-hosted app meant pulling the new image and hoping, with no way back once it had changed the data, `install speedtest-tracker` gave a container that never served its page, and a backup drill passed for apps that were not working; now `homebutler update` puts the old version and its data back when the new one does not work, and every app homebutler installs has a health check that a broken one fails.**
+
+`homebutler update <app>`, `--dry-run` and `--wait`, and `install_update` over MCP.
 
 ### ⚠️ Behavior changes
 
 - **`backup drill --all` drills five more apps**: `filebrowser`, `it-tools`, `stirling-pdf`, `speedtest-tracker` and `mealie` had no health check, so it passed over them without a word. A schedule that runs it can now fail for one of them, and takes longer. An archive of `speedtest-tracker` without an `APP_KEY` fails: the app does not start without one
 - **A drill can fail where it passed**, because some apps answered it with `200` while they were broken. `nginx-proxy-manager` passed with the app behind its page down, `pi-hole` with its DNS server down, and `jellyfin` could while it was still migrating its database. `portainer` is asked over HTTPS on 9443, the port homebutler publishes, and not on 9000 any more; a Portainer older than 2.9 has no 9443. An app that sets up or migrates a database gets three minutes to answer instead of 30 seconds, and a container that exits fails the drill at once
 - **A backup archive is readable by its owner only.** It holds compose files and `.env` files, with the passwords in them, and had the mode the umask gave it, usually `0644`. It is now `0600`, and with `sudo` it belongs to the owner of the folder it is written to. A job that copies archives as another user can't read new ones. Archives that are there keep their mode: `chmod 600` them
+- **An MCP client sees one more destructive tool, `install_update`.** A server started with `--max-risk read` or `write` offers it too, and there it only looks: it says whether the registry has another image for an app, and pulls and changes nothing
+- **One job at a time per installed app.** `install`, `install uninstall`, `install purge`, `backup` and `restore` are refused while another homebutler command works on the same app, and the message names that command. All but `purge` are refused too after an update that was cut off, until `homebutler update` has finished or undone it. A script that starts two at once can now see one fail
+
+### ✨ Features
+
+- `homebutler update <app>` updates an app `homebutler install` put on this machine. It pulls the image its tag names now, stops the app, copies its data, starts the new version, waits until that answers its health check and watches it for half a minute. When it does not work, or you press Ctrl-C, the old image and the data from before both go back, and what was written in between is kept and named. The app is down while its data is copied, and the output says for how long. A passed check does not show that everything in the new version works, and the output says that too. The snapshot is on the same disk as the app and is not a backup. The compose file is never written. It is refused, with the reason and the next step, where homebutler could not go back: for an app that does not work already, a compose file edited since the app was started, or data outside the app's folder. `--dry-run` asks the registry and pulls nothing. It exits with 0 when the app is up to date or was updated, and with 2, 3, 4 or 5 for an update that was refused, given up, undone, or could not be undone (#476)
+- `doctor` reports an update that was cut off or could not be undone, as a failure, and names `homebutler update <app> --dry-run` when the image of an installed app has moved in its registry
+- `report` names `homebutler update` as what replaced a container
 
 ### 🐛 Fixes
 

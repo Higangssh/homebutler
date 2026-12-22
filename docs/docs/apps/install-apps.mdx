@@ -1,17 +1,18 @@
 ---
 title: Install apps
-description: Install one of 15 self-hosted apps with Docker Compose using homebutler install, check it, stop it, and delete it, with the default port and notes for each app.
+description: Install one of 15 self-hosted apps with Docker Compose using homebutler install, check it, update it, stop it, and delete it, with the default port and notes for each app.
 ---
 
 # Install apps
 
-`homebutler install <app>` writes a Docker Compose file for one of 15 self-hosted apps, starts it, and tracks it so you can check, stop, or delete it later. You need Docker with the Compose plugin and a free host port.
+`homebutler install <app>` writes a Docker Compose file for one of 15 self-hosted apps, starts it, and tracks it so you can check, update, stop, or delete it later. You need Docker with the Compose plugin and a free host port.
 
 | Command | What it does |
 | --- | --- |
 | `install list` | Lists the apps (alias `ls`). |
 | `install <app>` | Checks the machine, writes the compose file, and starts the app. |
 | `install status <app>` | Shows whether the app's containers are running. |
+| `update <app>` | Updates the app, and puts the old version and its data back when the new one doesn't work. |
 | `install uninstall <app>` | Stops and removes the containers and keeps the data (alias `rm`). |
 | `install purge <app>` | Stops the app and deletes its containers, volumes and data. |
 
@@ -180,6 +181,63 @@ homebutler install purge uptime-kuma
 ```
 
 `purge` lists any Docker volume that is still there afterward, as `kept volume <name> (still exists)`. A purged app can't be purged or checked again: both commands print `error: uptime-kuma is not installed`.
+
+## Update an app
+
+`homebutler update` takes the image the tag in the app's compose file names now. It works for the apps `homebutler install` put on this machine, and never writes the compose file.
+
+```bash
+homebutler update vaultwarden --dry-run
+homebutler update vaultwarden
+```
+
+The dry run asks the registry whether there is another image, pulls nothing and changes nothing. The update then does this:
+
+1. Pulls the image while the app runs.
+2. Stops the app and copies its data to `.update/` in the app's folder. The app is down from here.
+3. Starts the new version, waits until it answers its [health check](/backups/drill), and watches it for half a minute more.
+4. If it doesn't answer, stops answering, restarts or exits: stops it, moves its data aside, and starts the old image on the copied data.
+
+A container that starts is often not enough to know, and an old image alone is not a way back: a new version can change the data in a way the old one can't read. That is why both go back together. What the check can't show is that everything in the new version works, so have a look at the app afterward.
+
+While an update runs, `watch` and its self-healing leave the app alone. Ctrl-C and a closed terminal undo it and leave the old version running. If homebutler itself is killed or the machine goes down, run `homebutler update <app>` again: it finishes or undoes what was cut off. [`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `backup` and `restore` leave the app alone until then.
+
+Exit codes and all the output are on the [`update`](/cli/update) page.
+
+### What is refused
+
+An update starts only where homebutler can go back. It changes nothing and says what to do when, among other things:
+
+- the app isn't running, or doesn't answer its health check already
+- the compose file was changed since the app was started, or names an image by digest, or one built on this machine
+- the app can write to a Docker volume or to a folder that isn't its own, or another container uses its data
+- a file in the data can't be copied and moved back, such as one made immutable with `chattr +i`
+- there isn't enough room for a second copy of the data
+
+### What is kept
+
+| Where, under `~/.homebutler/apps/<app>/.update/` | What | Until |
+| --- | --- | --- |
+| `<update>/snapshot/` | The data from before an update that worked. | The next update. |
+| `<update>/failed/` and `failed.log` | What a version that didn't work left in the data, and its log. Anything written while it ran is only here. | You delete it, or `install purge` does. |
+
+The old image is kept too, tagged `homebutler-rollback/<app>:<update>-<service>`. `docker image prune -a` can take it once no container uses it; a rollback then pulls it again by its digest.
+
+`.update/` is not in a [backup](/backups/backup-and-restore). It is on the same disk as the app, so it doesn't replace one.
+
+### Go back after an update that worked
+
+homebutler undoes an update only while it runs. To go back later, while the snapshot is still there, use Docker. Whatever was written since the update stays in `data.new` and is not in the app any more. Run this in `~/.homebutler/apps/<app>/`, with the names `ls .update` and `docker images 'homebutler-rollback/*'` show, and with `sudo` for `mv` and `cp` when the app's files belong to another user:
+
+```bash
+docker compose down
+mv data data.new
+cp -a .update/<update>/snapshot/data data
+docker tag homebutler-rollback/<app>:<update>-<service> <image in docker-compose.yml>
+docker compose up -d --pull never
+```
+
+If `snapshot/` holds another folder than `data`, or more than one, do the same for each. The next `homebutler update` offers the newer image again.
 
 ## Available apps
 
