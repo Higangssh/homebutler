@@ -7,9 +7,25 @@ description: What changed in each homebutler release from 1.0.0 on, in summary, 
 
 What changed in each release, newest first. The [full changelog](https://github.com/Higangssh/homebutler/blob/main/CHANGELOG.md) in the repository covers every release since 0.1 in detail. To update, see [Upgrading](/running/upgrading).
 
+## 1.16.0
+
+December 23, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+
+- **[`homebutler update`](/cli/update) updates an app `homebutler install` put on this machine.** It pulls the image, copies the data, starts the new version and waits until that answers its health check. When it doesn't work, the old image and the data from before both go back. `--dry-run` only looks, and [`--undo`](/apps/install-apps#if-an-update-was-cut-off) goes back after an update that was cut off. Agents get [`install_update`](/mcp/install#install_update), which is a dry run in [read-only mode](/agents/read-only-mode).
+- **`backup` [pauses the apps that write to the data](/backups/backup-and-restore#apps-are-paused-while-they-are-copied) while it copies it**, a minute at most, so a database is no longer archived damaged. What takes longer is copied while the app runs and named in a warning. `--no-pause` copies as before, and `--max-pause` allows more.
+- **[`backup drill`](/backups/drill#which-image-runs) runs the image the backup was taken from**, by its digest, and [checks SQLite databases](/backups/drill#the-sqlite-check). Every app homebutler installs [has a health check](/backups/drill#apps-with-a-health-check), and several are stricter, so a drill can fail where it passed. The copy it runs is reachable from this machine only.
+- **`backup drill --all` names the services it didn't drill**, and an interrupted drill cleans up after itself.
+- **A backup archive is readable by its owner only.** A user who isn't root can back up apps whose files belong to another user, such as Gitea and Pi-hole.
+- **[One job at a time](/backups/backup-and-restore#one-job-at-a-time) runs on an installed app.** A second one is refused and names the first.
+- **Run `backup` as the user that runs `watch start` and the alert rules.** Under another user those take the pause for a container that is down, and a rule with `action: restart` can restart the app in the middle of the copy. The lock on an app holds only between commands of the same user as well.
+- **[Homepage and Speedtest Tracker](/apps/install-apps#app-specific-notes) work after `homebutler install`.** Homepage answered `HTTP 400` at every address, and Speedtest Tracker never served its page. Install them again to fix one that is there.
+- **`watch` tells more of homebutler's own work from a crash.** An update or a restore is not an incident, [`watch check`](/monitoring/watch#check-once) knows what homebutler did in the last eight days, and a container that a killed restart or restore left down is reported.
+- `restore` and `backup drill` accept an archive with a named pipe in it, and `backup` warns about a device, which can't be restored.
+- `restore` could change the mode and time of a file outside the folder it restores, from an archive made for that. Upgrade before you restore an archive from somebody else.
+
 ## 1.15.0
 
-December 22, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+December 22, 2026 · <Badge tone="warning">Check when upgrading</Badge>
 
 - **[`restore`](/backups/backup-and-restore#what-restore-changes) replaces the data instead of unpacking over it.** It checks the whole archive first, stops the containers that use the data, swaps every mount and starts them again. A restored mount holds only what the archive holds, and a mount that can't be swapped puts the others back.
 - **What a restore replaced is kept**, and the output has the command that deletes it. That takes free space: a second copy of a folder, and a second and third copy of a volume. `--no-keep` skips the third.
@@ -21,7 +37,7 @@ December 22, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning"
 - **[`upgrade`](/running/upgrading#how-remote-servers-are-upgraded) replaces the file a server's `bin` names**, where it looked at the `homebutler` on that server's `PATH`.
 - Uninstalling, purging or reinstalling an app through homebutler is no longer recorded as a crash by `watch start`. Gitea installed by root starts.
 
-A database that is written to while `backup` copies it can still be archived damaged. See [Limits of a backup](/backups/backup-and-restore#limits-of-a-backup).
+In 1.15.0 a database that is written to while `backup` copies it can still be archived damaged. 1.16.0 pauses the app for the copy.
 
 ## 1.14.1
 

@@ -66,7 +66,7 @@ Every finding carries one of eleven `category` values. A script can filter on th
 | Category | What it covers |
 | --- | --- |
 | `system` | CPU, memory and disk against the `alerts` thresholds, pending package updates, and a pending reboot. |
-| `docker` | Stopped containers, an app update that was cut off, running containers that mount the Docker socket, and running containers whose tag names a different image in their registry. |
+| `docker` | Stopped containers, an app update that was cut off or not undone, running containers that mount the Docker socket, and running containers whose tag names a different image in their registry. |
 | `exposure` | Ports listening on all interfaces, the installed web dashboard, and TLS certificates near or past expiry. |
 | `backup` | Whether backups exist, how old they are, whether they were drilled, and directory size. |
 | `report` | Whether a [report](/changes/report) baseline exists. |
@@ -137,7 +137,7 @@ With no `certificates` list and no Proxmox endpoint there is nothing to check, a
 
 | Finding | Severity | Fires when |
 | --- | --- | --- |
-| `N container(s) are stopped` | `warn` | Any container is in a state other than `running`. The detail lists the names. |
+| `N container(s) are stopped` | `warn` | Any container is in a state other than `running`, except one that a running backup has paused. The detail lists the names. |
 | `An update of <app> was cut off before it finished` | `fail` | A [`homebutler update`](/cli/update) ended half way, for example because the machine went down. The detail says how far it got and whether the app may be down. |
 | `How the last update of <app> went cannot be told` | `fail` | The note the update keeps in the app's folder can't be read. The action says what to do with it. |
 | `An update of <app> failed and was not undone` | `fail` | The old version could not be brought back, and the app isn't running or its data is not in place. |
@@ -196,6 +196,7 @@ Docker before 29.2, or a client pinned below API 1.53, doesn't say whether an im
 | Finding | Fires when |
 | --- | --- |
 | `A restore was cut off before it finished` | A restore was killed after it had stopped containers. The finding names them and the archive, and has the command that finishes the restore and starts them. This one is `fail`. |
+| `A backup that was cut off left containers paused` | A backup was killed while it copied their data, so they don't answer. The finding names them and has the `docker unpause` command. The next backup resumes them too, and so does a running `watch start`. This one is `fail`. |
 | `No backups found` | The directory has no `.tar.gz` file. |
 | `Some backups were cut short` | An archive is incomplete and can't be restored. It is left out of the checks below. |
 | `No backup can be restored` | Every archive in the directory was cut short. |
