@@ -192,6 +192,10 @@ func TestARootInstallGivesGiteaAUserItRunsAs(t *testing.T) {
 	if uid, gid, own := processUser(gitea, empty); uid != 1000 || gid != 1000 || !own {
 		t.Errorf("a new install: %d:%d own=%v, want 1000:1000 and the folder", uid, gid, own)
 	}
+	// php-fpm in speedtest-tracker's image refuses to run as root too (#490).
+	if uid, gid, own := processUser(Registry["speedtest-tracker"], empty); uid != 911 || gid != 911 || !own {
+		t.Errorf("speedtest-tracker: %d:%d own=%v, want 911:911 and the folder", uid, gid, own)
+	}
 	// Other templates get what they always got.
 	if uid, _, own := processUser(Registry["uptime-kuma"], empty); uid != 0 || own {
 		t.Errorf("uptime-kuma: uid %d own=%v", uid, own)

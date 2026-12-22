@@ -195,6 +195,12 @@ func TestABackupIsWholeUnderItsNameAndLeavesNothingElse(t *testing.T) {
 	if got := archiveStateOf(res.Archive); got != archiveWhole {
 		t.Errorf("state = %v, want whole", got)
 	}
+	// It holds the compose files, and the passwords in them.
+	if info, err := os.Stat(res.Archive); err != nil {
+		t.Error(err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the archive is %04o, want 0600", info.Mode().Perm())
+	}
 	if !readsThrough(res.Archive) {
 		t.Error("the archive does not read to its end")
 	}
@@ -206,6 +212,30 @@ func TestABackupIsWholeUnderItsNameAndLeavesNothingElse(t *testing.T) {
 	}
 	if res.LeftOut != nil {
 		t.Errorf("left out = %+v, want none", res.LeftOut)
+	}
+}
+
+// With sudo the archive goes to the owner of the folder, who would otherwise
+// have a backup there that they cannot read.
+func TestAnArchiveMadeWithSudoIsTheFolderOwners(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	work, dir := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(work, "manifest.json"), "{}")
+	if err := os.Chown(dir, 1001, 1001); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "backup_2026-12-22_1200.tar.gz")
+	if err := writeArchive(context.Background(), work, "backup_2026-12-22_1200", archive); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid, _ := ownerOf(info); uid != 1001 || info.Mode().Perm() != 0o600 {
+		t.Errorf("the archive is uid %d's with mode %04o", uid, info.Mode().Perm())
 	}
 }
 

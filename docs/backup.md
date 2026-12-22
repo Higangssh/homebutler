@@ -234,6 +234,32 @@ Step 6 runs whether the drill passed or failed. Nothing it creates outlives it,
 and it never touches the running copy of the app: the drill boots a second copy
 beside it, on its own port, from the archive's data.
 
+### Which apps can be drilled
+
+Every app `homebutler install` offers. `--all` drills those the archive holds
+and passes over the rest without naming them. An app is found by the name of its
+service in the compose file, so one you set up yourself counts too when the
+service has the same name. What each is asked, and on which port, is in
+[the table on the docs site](docs/backups/drill.mdx#apps-with-a-health-check).
+
+An app gets 30 seconds to answer, and three minutes when it sets up or migrates
+a database first. A container that exits ends the drill at once.
+
+The drill starts the app's image on the restored data and leaves out the rest
+of its compose file, with these exceptions. The first three apps do not work
+without theirs:
+
+- `speedtest-tracker` gets the `APP_KEY` from the compose file or the `.env` in
+  the archive. When neither has it the drill fails and says so.
+- `filebrowser` runs as the `user:` in its compose file, which owns its database.
+- `pi-hole` gets `NET_ADMIN`, which its DHCP server needs.
+- `mealie`, `speedtest-tracker` and `stirling-pdf` get `PUID` and `PGID`, when the
+  compose file has them, so that the unpacked data stays that user's.
+
+`jellyfin` does not start with less than 2 GiB free, and the drill unpacks into
+the temporary folder. Where `/tmp` is held in memory and smaller than that, name
+another one: `TMPDIR=/var/tmp homebutler backup drill jellyfin`.
+
 ### A failed drill exits non-zero
 
 The verdict leaves through the exit code as well as the screen, so the command
@@ -244,6 +270,7 @@ is usable from cron or CI without parsing anything:
 ⏱️  Total: 0s
 
 ❌ DRILL FAILED
+boot failed: docker run failed: exit status 125
 💡 Run: homebutler backup --service vaultwarden
 error: vaultwarden did not come back from the backup
 ```
@@ -324,7 +351,12 @@ A mount the archive does not hold is left as it is, and is not counted under
 `Volumes`. A warning names it when the archive says why it is missing, unless it is
 a socket, a pipe or a device. Archives from 1.14.1 and earlier do not say.
 
-Compose files stay in the archive; extract `compose/` yourself if you need them.
+The compose files are in the archive under `compose/<project>/` and `restore`
+leaves them there. Take one out by hand when it holds something the data is no
+use without: on a new machine, put `speedtest-tracker`'s in
+`~/.homebutler/apps/speedtest-tracker/` before `homebutler install
+speedtest-tracker`, which then keeps the `APP_KEY` in it. Without it `install`
+makes a new key, and what was encrypted with the old one cannot be read.
 
 Use `--service <name>` to restore only a specific service.
 
@@ -565,7 +597,7 @@ homebutler backup  # backs up everything else
 ### Security
 
 - Backup archives are **not encrypted**. They may contain sensitive data (database contents, environment variables with passwords, API keys).
-- Store backups in a secure location with appropriate file permissions.
+- An archive is readable by its owner only (`0600`). With `sudo` it belongs to the owner of the backup folder. Archives from 1.15.0 and earlier are usually readable by every user on the machine; `chmod 600` them.
 - Consider encrypting with `gpg` for offsite storage:
 
 ```bash

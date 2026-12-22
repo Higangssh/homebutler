@@ -41,25 +41,34 @@ The newest archive is the last one in the folder when sorted by file name, which
 
 ### Apps with a health check
 
-The drill knows how to check these apps. An app counts as a match by its service name in the archive.
+Every app that [`homebutler install`](/apps/install-apps) offers has one. An app counts as a match by its service name in the archive, so an app you set up yourself is drilled too when its service has the same name.
 
-| App | Path | Accepted status codes | Container port |
+An app passes when it answers `200`, after any redirect, and the answer holds the text in the last column. The text is there for apps that answer `200` while they don't work.
+
+| App | Path | Container port | What the answer has to hold |
 | --- | --- | --- | --- |
-| `adguard-home` | `/` | 200, 302 | 3000 |
-| `gitea` | `/` | 200 | 3000 |
-| `homepage` | `/` | 200 | 3000 |
-| `jellyfin` | `/health` | 200 | 8096 |
-| `nginx-proxy-manager` | `/` | 200, 301 | 81 |
-| `pi-hole` | `/admin` | 200, 301 | 80 |
-| `plex` | `/web` | 200, 301, 302 | 32400 |
-| `portainer` | `/` | 200, 301, 302 | 9000 |
-| `uptime-kuma` | `/` | 200 | 3001 |
-| `vaultwarden` | `/alive` | 200 | 80 |
+| `adguard-home` | `/` | 3000 | |
+| `filebrowser` | `/health` | 80 | `"status":"OK"` |
+| `gitea` | `/api/healthz` | 3000 | `"status":"pass"` |
+| `homepage` | `/` | 3000 | |
+| `it-tools` | `/` | 80 | `<title>IT Tools` |
+| `jellyfin` | `/health` | 8096 | `Healthy`. It says `Degraded` while it starts. |
+| `mealie` | `/api/app/about` | 9000 | `"version":` |
+| `nginx-proxy-manager` | `/api/` | 81 | `"status":"OK"`. The page on `/` is there without the app behind it. |
+| `pi-hole` | `/api/info/login` | 80 | `"dns":true`. The pages are there without the DNS server. |
+| `plex` | `/identity` | 32400 | `machineIdentifier=` |
+| `portainer` | `/api/system/status`, over HTTPS | 9443 | `"Version":` |
+| `speedtest-tracker` | `/api/healthcheck` | 80 | `is running` |
+| `stirling-pdf` | `/api/v1/info/status` | 8080 | `"status":"UP"` |
+| `uptime-kuma` | `/` | 3001 | |
+| `vaultwarden` | `/alive` | 80 | |
+
+Images from before an app had its path are asked the older one when the first is a `404`: `/admin` for Pi-hole 5, `/` for Gitea before 1.17 and `/api/status` for Portainer. A Portainer older than 2.9 doesn't serve port 9443 and can't be drilled.
 
 For any other app, the drill stops before it starts anything:
 
 ```text
-error: no health check defined for "it-tools"
+error: no health check defined for "notes"
 ```
 
 ### What a drill does
@@ -68,12 +77,18 @@ error: no health check defined for "it-tools"
 2. Reads `manifest.json` and finds the app in it.
 3. Creates a Docker network named `drill-net-<id>` and asks the operating system for a free host port.
 4. Unpacks each of the app's mounts into a temporary folder.
-5. Starts the app's image, as recorded in the manifest, in a container named `drill-<app>-<id>`. The container joins the new network, mounts the unpacked folders at the original container paths, and publishes the health check's container port on the free host port.
+5. Starts the app's image, as recorded in the manifest, in a container named `drill-<app>-<id>`. The container joins the new network, mounts the unpacked folders at the original container paths, and publishes the health check's container port on the free host port. Some apps get one more setting. The first three don't work without it:
+   - `speedtest-tracker` gets the `APP_KEY` from the compose file or the `.env` file in the archive. When neither has it, the drill fails and says so.
+   - `filebrowser` runs as the `user:` in its compose file, which owns its database.
+   - `pi-hole` gets the `NET_ADMIN` capability, which its DHCP server needs.
+   - `mealie`, `speedtest-tracker` and `stirling-pdf` get the `PUID` and `PGID` from the compose file when it has them, so that the unpacked data stays that user's.
 6. Waits up to 60 seconds for the container to run. The container exiting early ends the wait with a failure.
-7. Requests the health check path on `localhost`, every 2 seconds for up to 30 seconds, until the status code is one of the accepted ones.
-8. Removes the container, the network and the temporary folder, whether the drill passed or failed.
+7. Requests the health check path on `localhost`, every 2 seconds, until the app gives the answer in the table. An app that sets up or migrates a database before it answers gets three minutes, and the others 30 seconds. The container exiting ends the wait with a failure.
+8. Removes the container, the network and the temporary folder, whether the drill passed or failed. When the app gave the unpacked data to another user, a short-lived `alpine` container removes it, and a warning names the folder if that fails.
 
 The running copy of the app isn't touched. The image has to be on the machine or pullable, because the drill starts it by name from the manifest.
+
+Jellyfin doesn't start with less than 2 GiB free, and the drill unpacks into the temporary folder. Where `/tmp` is held in memory and is smaller than that, name another folder: `TMPDIR=/var/tmp homebutler backup drill jellyfin`.
 
 ### A failed drill
 
@@ -94,11 +109,12 @@ homebutler backup drill gitea
   ⏱️  Total: 0s
 
   ❌ DRILL FAILED
+  service "gitea" not found in backup
   💡 Run: homebutler backup --service gitea
 error: gitea did not come back from the backup
 ```
 
-The `Boot` line is the same for every failure before the container runs. The cause is in the `error` field of the JSON output; here it is `service "gitea" not found in backup`. A damaged archive fails earlier, at the `Integrity` line:
+The `Boot` line is the same for every failure before the container runs. The cause is the line under `DRILL FAILED`, and the `error` field of the JSON output. A damaged archive fails earlier, at the `Integrity` line:
 
 ```text
   🔐 Integrity: ❌ tar invalid
@@ -162,9 +178,9 @@ With `--json`, the output holds `results`, one entry per app in the shape above,
 
 ## What a drill proves
 
-A passing drill proves three things: the archive can be read, the app's image starts with the archived data mounted, and the app answers its health path with an accepted status code.
+A passing drill proves three things: the archive can be read, the app's image starts with the archived data mounted, and the app answers its health check the way it does when it works.
 
-It doesn't prove that your data is in the archive. An app that starts on an empty database answers its health check too. The drill also starts the image with the archived mounts and nothing else. Environment variables, extra ports and other settings from your compose file aren't applied, so an app that needs them to start fails the drill even when the archive is good.
+It doesn't prove that your data is in the archive. An app that starts on an empty database answers its health check too. Apart from the settings named under [What a drill does](#what-a-drill-does), the drill starts the image with the archived mounts and nothing else. Other environment variables, extra ports and other settings from your compose file aren't applied, so an app that needs them to start fails the drill even when the archive is good.
 
 ## The record that doctor reads
 

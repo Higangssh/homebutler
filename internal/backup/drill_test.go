@@ -15,36 +15,6 @@ import (
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
-func TestHealthCheckRegistryComplete(t *testing.T) {
-	required := []string{
-		"nginx-proxy-manager", "vaultwarden", "uptime-kuma",
-		"pi-hole", "gitea", "jellyfin", "plex",
-		"portainer", "homepage", "adguard-home",
-	}
-	for _, app := range required {
-		hc, ok := HealthChecks[app]
-		if !ok {
-			t.Errorf("HealthChecks missing app %q", app)
-			continue
-		}
-		if hc.Path == "" {
-			t.Errorf("HealthChecks[%q].Path is empty", app)
-		}
-		if len(hc.ExpectCodes) == 0 {
-			t.Errorf("HealthChecks[%q].ExpectCodes is empty", app)
-		}
-		if hc.ContainerPort == "" {
-			t.Errorf("HealthChecks[%q].ContainerPort is empty", app)
-		}
-		if hc.BootTimeout == 0 {
-			t.Errorf("HealthChecks[%q].BootTimeout is zero", app)
-		}
-		if hc.HealthTimeout == 0 {
-			t.Errorf("HealthChecks[%q].HealthTimeout is zero", app)
-		}
-	}
-}
-
 func TestHealthCheckTimeouts(t *testing.T) {
 	if DefaultBootTimeout != 60*time.Second {
 		t.Errorf("DefaultBootTimeout = %v, want 60s", DefaultBootTimeout)
@@ -374,9 +344,6 @@ func TestDrillFindsEveryInstalledApp(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	for name, app := range install.Registry {
-		if _, ok := HealthChecks[name]; !ok {
-			continue
-		}
 		t.Run(name, func(t *testing.T) {
 			service := app.ContainerName()
 			if !strings.Contains(app.ComposeFile, "\n  "+service+":\n") {
@@ -549,19 +516,28 @@ func TestProveHealthSuccessAndFailure(t *testing.T) {
 		HealthTimeout: 3 * time.Second,
 	}
 
-	code, err := proveHealth(hc, port)
+	running := func() bool { return false }
+	code, err := proveHealth(hc, port, running)
 	if err != nil || code != 200 {
 		t.Fatalf("proveHealth() = (%d, %v), want (200, nil)", code, err)
 	}
 
 	status = http.StatusServiceUnavailable
 	hc.HealthTimeout = 2 * time.Second
-	code, err = proveHealth(hc, port)
+	code, err = proveHealth(hc, port, running)
 	if err == nil {
 		t.Fatal("expected error for non-matching status")
 	}
 	if code != 503 {
 		t.Fatalf("expected last status 503, got %d", code)
+	}
+
+	// A container that is gone is not waited for.
+	server.Close()
+	hc.HealthTimeout = time.Minute
+	began := time.Now()
+	if _, err = proveHealth(hc, port, func() bool { return true }); err == nil || time.Since(began) > 20*time.Second {
+		t.Fatalf("an exited container took %s: %v", time.Since(began), err)
 	}
 }
 
@@ -973,26 +949,6 @@ func TestListEntryJSON(t *testing.T) {
 	}
 	if parsed.Name != e.Name {
 		t.Errorf("Name = %q, want %q", parsed.Name, e.Name)
-	}
-}
-
-func TestHealthCheckPaths(t *testing.T) {
-	// Verify specific health check paths for known apps
-	checks := map[string]string{
-		"vaultwarden": "/alive",
-		"pi-hole":     "/admin",
-		"jellyfin":    "/health",
-		"plex":        "/web",
-	}
-	for app, path := range checks {
-		hc, ok := HealthChecks[app]
-		if !ok {
-			t.Errorf("HealthChecks missing %q", app)
-			continue
-		}
-		if hc.Path != path {
-			t.Errorf("HealthChecks[%q].Path = %q, want %q", app, hc.Path, path)
-		}
 	}
 }
 
