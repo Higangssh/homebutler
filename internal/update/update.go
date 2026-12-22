@@ -39,7 +39,7 @@ const (
 	Unchanged      Status = "unchanged"       // the app runs what its tag names
 	Updated        Status = "updated"         // the new version runs, and answered for a while
 	Refused        Status = "refused"         // homebutler will not begin, or will not undo a cut-off one unasked; nothing was changed
-	NotUpdated     Status = "not_updated"     // it was given up before the new version started; the old one runs on its data
+	NotUpdated     Status = "not_updated"     // it was given up before the new version started; Running says whether the old one runs
 	RolledBack     Status = "rolled_back"     // it was undone; the old image and data are back, and work
 	RollbackFailed Status = "rollback_failed" // the old version could not be brought back to where it works
 )
@@ -853,9 +853,9 @@ func (e *engine) describe() {
 	case up == 0:
 		e.res.Running, e.res.Answers = None, new(bool)
 	case up < len(e.rec.Services):
-	case e.runs(all, oldImage):
+	case e.runs(all, oldImage) && e.res.Status != Unchanged:
 		e.res.Running = Old
-	case e.runs(all, newImage):
+	case e.runs(all, newImage), e.res.Status == Unchanged:
 		e.res.Running = New
 	}
 }

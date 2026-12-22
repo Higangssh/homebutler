@@ -31,7 +31,12 @@ func updateText(r update.Result, dryRun bool) string {
 		}
 		line("%s was not updated, and nothing was changed.", r.App)
 	case update.NotUpdated:
-		line("⚠️  %s was not updated. The version it had runs, on its own data.", r.App)
+		line("⚠️  %s was not updated. %s", r.App, map[update.Version]string{
+			update.None: "It is down.",
+			update.Old:  "The version it had runs, on its own data.",
+			update.New:  "The new version runs.",
+			update.Else: "homebutler could not see which version runs.",
+		}[r.Running])
 	case update.RolledBack:
 		line("⚠️  %s was not updated. The old version runs again, on the data from before.", r.App)
 	case update.RollbackFailed:
@@ -90,7 +95,7 @@ func updateText(r update.Result, dryRun bool) string {
 	case update.NotUpdated, update.RolledBack:
 		if r.DownSeconds > 0 {
 			line("\n  It was away for %s, and answers its health check again.", seconds(r.DownSeconds))
-		} else if r.Status == update.NotUpdated && r.Recovered == "" {
+		} else if r.Status == update.NotUpdated && r.Recovered == "" && r.Running == update.Old {
 			line("\n  It was not stopped.")
 		}
 	}

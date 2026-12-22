@@ -117,6 +117,8 @@ func TestTheUpdateIsSaidInWords(t *testing.T) {
 		"left to the person": {update.Result{Status: update.Refused, Running: update.None, Reason: "why", Recovered: "It had not ended."},
 			[]string{"It had not ended.", "still to be finished or undone. It is down."}, []string{"nothing was changed", "was not updated"}},
 		"not updated": {update.Result{Status: update.NotUpdated, Running: update.Old, Reason: "why", Next: "do that"}, []string{"The version it had runs", "It was not stopped", "do that"}, nil},
+		"not updated, and down": {update.Result{Status: update.NotUpdated, Running: update.None, Services: service, Reason: "something else stopped it"},
+			[]string{"was not updated. It is down.", "had  1.0"}, []string{"runs", "It was not stopped"}},
 		"rolled back": {update.Result{Status: update.RolledBack, Reason: "why", Next: "do that", Kept: "/k", SnapshotAt: at, FailedAt: at.Add(time.Minute), DownSeconds: 9, EarlierKept: []string{"/earlier"}},
 			[]string{"The old version runs again", "2026-01-02 03:04:05 to 2026-01-02 03:05:05 is not in the live data", "/k", "/earlier", "away for 9s"}, []string{"did not work"}},
 		"failed": {update.Result{Status: update.RollbackFailed, Running: update.None, Services: service, Reason: "why", Next: "do that"}, []string{"needs you. It is down.", "had  1.0", "do that"}, []string{"answers its health check"}},

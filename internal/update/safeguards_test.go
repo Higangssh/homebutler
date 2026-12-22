@@ -162,6 +162,16 @@ func TestAnInterruptedUpdateDoesNotStartTheNewVersion(t *testing.T) {
 	}
 }
 
+func TestNothingNewerRunsTheNewest(t *testing.T) {
+	w := newWorld(t, "")
+	w.hub[imgName] = oldID
+	for _, dry := range []bool{true, false} {
+		if res := w.update(Options{DryRun: dry}); res.Status != Unchanged || res.Running != New {
+			t.Errorf("dry run %v: %+v", dry, res)
+		}
+	}
+}
+
 // A note is a file in the app's folder, and its words are paths and images.
 func TestANoteThatNamesOtherThingsIsNotActedOn(t *testing.T) {
 	const id = "20260101-000000.000"

@@ -109,7 +109,7 @@ func updateVerdict(r update.Result) error {
 		}
 		return &ExitError{exitRefused, fmt.Errorf("%s was not updated", r.App)}
 	case update.NotUpdated:
-		return &ExitError{exitNotUpdated, fmt.Errorf("%s was not updated, and runs the version it had", r.App)}
+		return &ExitError{exitNotUpdated, fmt.Errorf("%s was not updated", r.App)}
 	case update.RolledBack:
 		return &ExitError{exitRolledBack, fmt.Errorf("%s was not updated: the old version is back, with its data", r.App)}
 	case update.RollbackFailed:
