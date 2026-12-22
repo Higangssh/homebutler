@@ -315,6 +315,10 @@ app was not updated. Then:
 - `rollback_failed` means the app needs a person now. Pass on `reason` and `next`
   and do not try to repair its data yourself.
 - Do not run the same update again after `rolled_back`: it pulls the same image.
+- `recovered` means the call saw to an earlier update that had been cut off, and
+  began no new one. If it is `refused` then, the operator decides: do not run
+  `homebutler update <app> --undo` unasked, since it takes what was written since
+  out of the app.
 
 Never do it by hand with `docker compose pull` and `up` instead: there is no way
 back from that when the new version has changed the data.

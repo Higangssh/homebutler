@@ -200,7 +200,19 @@ The dry run asks the registry whether there is another image, pulls nothing and 
 
 A container that starts is often not enough to know, and an old image alone is not a way back: a new version can change the data in a way the old one can't read. That is why both go back together. What the check can't show is that everything in the new version works, so have a look at the app afterward.
 
-While an update runs, `watch` and its self-healing leave the app alone. Ctrl-C and a closed terminal undo it and leave the old version running. If homebutler itself is killed or the machine goes down, run `homebutler update <app>` again: it finishes or undoes what was cut off. [`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `backup` and `restore` leave the app alone until then.
+While an update runs, `watch` and its self-healing leave the app alone, when both run as the same user. A `homebutler watch` or an [alert rule](/monitoring/alerts) that runs as another user, such as root, records the update as an incident, and a rule with `action: restart` can start the app while its data is copied. The update is then given up. Stop that one for the update.
+
+Ctrl-C and a closed terminal undo an update and leave the old version running. To stop one that a script started in the background, send it `SIGTERM`: a shell makes a background job ignore `SIGINT`.
+
+### If an update was cut off
+
+When homebutler itself is killed or the machine goes down, run `homebutler update <app>` again. It sees to that update and begins no new one:
+
+- **The new version had never run:** the update goes on, or the old version is started again.
+- **The new version had been started:** it may have been in use since. When it works, the update is finished.
+- **It had been started and doesn't work now,** or can't start because its port is taken: homebutler changes nothing and says why. Put that right and run the command again, or run `homebutler update <app> --undo`. That puts the old version back on the data from before the update. Everything written since is then in `failed/`, and not in the app.
+
+[`doctor`](/changes/doctor) reports an update that was cut off, and `install`, `backup` and `restore` leave the app alone until it is finished or undone.
 
 Exit codes and all the output are on the [`update`](/cli/update) page.
 
@@ -227,7 +239,7 @@ The old image is kept too, tagged `homebutler-rollback/<app>:<update>-<service>`
 
 ### Go back after an update that worked
 
-homebutler undoes an update only while it runs. To go back later, while the snapshot is still there, use Docker. Whatever was written since the update stays in `data.new` and is not in the app any more. Run this in `~/.homebutler/apps/<app>/`, with the names `ls .update` and `docker images 'homebutler-rollback/*'` show, and with `sudo` for `mv` and `cp` when the app's files belong to another user:
+homebutler undoes an update only while it runs or when it was cut off. To go back later, while the snapshot is still there, use Docker. Whatever was written since the update stays in `data.new` and is not in the app any more. Run this in `~/.homebutler/apps/<app>/`, with the names `ls .update` and `docker images 'homebutler-rollback/*'` show, and with `sudo` for `mv` and `cp` when the app's files belong to another user. If a `data.new` is there from an earlier time, rename or delete it first, or `mv` puts the data inside it:
 
 ```bash
 docker compose down

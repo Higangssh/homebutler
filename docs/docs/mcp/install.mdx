@@ -349,7 +349,9 @@ Response:
 
 Updates an app homebutler installed to the image its tag names now, and puts the old image and the data from before back when the new version doesn't work. The app is down while its data is copied, and the new version is watched for half a minute, so a call takes a minute or more. Call it with `dry_run` first. A server started with [`--max-risk read` or `write`](/agents/read-only-mode) offers it as a dry run only. The tool takes no `server` argument. See [Update an app](/apps/install-apps#update-an-app).
 
-An update that was refused or undone is a normal result: read `status` before you report success.
+An update that was refused, undone or failed is a normal result, and `isError` is not set for it: read `status` before you report success.
+
+A call after an update that was cut off sees to that one, says so in `recovered`, and begins no new one. When the new version had been started and doesn't work now, the answer is `refused`, and undoing it is left to a person, with [`homebutler update <app> --undo`](/apps/install-apps#if-an-update-was-cut-off).
 
 #### Arguments
 
@@ -363,8 +365,8 @@ An update that was refused or undone is a normal result: read `status` before yo
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `app` | string | The app name you passed. |
-| `status` | string | `updated`: the new version answers its health check, which doesn't show that everything in it works. `unchanged`: there was nothing newer. `available`: a dry run found another image. `refused`: nothing was updated. `not_updated`: given up before the new version started. `rolled_back`: the new version didn't work or the update was interrupted, and the old image and data are back. `rollback_failed`: the old version could not be brought back, and the app needs a person. |
-| `running` | string | The version the call left running: `old`, `new`, `none`, or `unknown`. |
+| `status` | string | `updated`: the new version answers its health check, which doesn't show that everything in it works. `unchanged`: there was nothing newer. `available`: a dry run found another image. `refused`: nothing was changed. `not_updated`: given up before the new version started; `running` says whether the old one runs. `rolled_back`: the new version didn't work or the update was interrupted, and the old image and data are back. `rollback_failed`: the old version could not be brought back, and the app needs a person. |
+| `running` | string | The version the call left running: `old`, `new`, `none`, or `unknown`. `new` too when the app already ran the newest. |
 | `services` | array | One entry per service in the compose file. |
 | `services.service`, `services.image` | string | The service, and the image its compose file names. |
 | `services.before`, `services.before_version` | string, optional | Digest of the image it had, and the version that image says it is. |
@@ -373,7 +375,7 @@ An update that was refused or undone is a normal result: read `status` before yo
 | `reason` | string, optional | Why the app was not updated, or what is wrong. |
 | `next` | string, optional | What to do about it. |
 | `down_seconds` | integer, optional | How long the app was down. |
-| `interrupted` | boolean, optional | `true` when a signal ended the update. |
+| `interrupted` | boolean, optional | `true` when a signal, a kill or a power cut ended the update, and not the new version. |
 | `recovered` | string, optional | What this call did about an earlier update that had been cut off. |
 | `snapshot`, `snapshot_bytes` | string and integer, optional | Folder with the data from before the update, and its size. |
 | `snapshot_at`, `failed_at` | string, optional | When the data was copied and when the new version was stopped. What was written between the two is not in the live data after a rollback. |
