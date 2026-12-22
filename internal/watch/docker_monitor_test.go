@@ -240,6 +240,32 @@ func TestDockerMonitor_Watch_ContextCancel(t *testing.T) {
 	}
 }
 
+// lateDone gives the stream time to end before select looks at both.
+type lateDone struct{ context.Context }
+
+func (c lateDone) Done() <-chan struct{} {
+	time.Sleep(time.Millisecond)
+	return c.Context.Done()
+}
+
+// Cancelling ends the stream as well, so both are ready at once. Repeated,
+// because which one select sees is chance.
+func TestAStreamEndedByCancellingIsNotAnError(t *testing.T) {
+	dm := &DockerMonitor{
+		Run: func(string, ...string) (string, error) { return "", nil },
+		Events: func(context.Context) (io.ReadCloser, func(), error) {
+			return io.NopCloser(strings.NewReader("")), func() {}, nil
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 50 {
+		if err := dm.watchOnce(lateDone{ctx}, []Target{{Container: "nginx", Kind: "docker"}}, make(chan Incident, 1)); err != context.Canceled {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+	}
+}
+
 func TestDockerMonitor_Watch_EventStreamerError(t *testing.T) {
 	dm := &DockerMonitor{
 		Events: func(ctx context.Context) (io.ReadCloser, func(), error) {
