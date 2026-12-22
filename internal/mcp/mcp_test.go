@@ -660,6 +660,47 @@ func TestDiscoverProbeWorksWithoutMetadata(t *testing.T) {
 	}
 }
 
+// _meta is older than the revision that puts the version in it. A client that
+// did a handshake sends a progress token there, and keys of its own.
+func TestLegacyRequestMayCarryMetadata(t *testing.T) {
+	for _, meta := range []string{
+		`{"progressToken":2}`,
+		`{"progressToken":"a","example.com/toolUseId":"b"}`,
+		`{}`,
+	} {
+		s, out := newTestServer()
+		sendAndReceive(t, s, out, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"some-agent","version":"1"},"_meta":`+meta+`}}`)
+		resp := sendAndReceive(t, s, out, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":`+meta+`}}`)
+		if resp.Error != nil {
+			t.Errorf("%s: %+v", meta, resp.Error)
+		}
+		if s.origin.Client != "some-agent 1" {
+			t.Errorf("%s: the client of the handshake is now %q", meta, s.origin.Client)
+		}
+		if resp = sendAndReceive(t, s, out, `{"jsonrpc":"2.0","id":3,"method":"ping","params":{"_meta":`+meta+`}}`); resp.Error != nil {
+			t.Errorf("%s: ping: %+v", meta, resp.Error)
+		}
+	}
+}
+
+// One that has begun to be a modern request is not taken for a legacy one.
+func TestHalfOfTheModernMetadataIsRejected(t *testing.T) {
+	for _, meta := range []string{
+		`{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`,
+		`{"io.modelcontextprotocol/protocolVersion":"","io.modelcontextprotocol/clientCapabilities":{}}`,
+		`{"io.modelcontextprotocol/clientCapabilities":{}}`,
+		`{"io.modelcontextprotocol/clientInfo":{"name":"some-agent"}}`,
+		`"text"`,
+		`null`,
+	} {
+		s, out := newTestServer()
+		resp := sendAndReceive(t, s, out, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":`+meta+`}}`)
+		if resp.Error == nil || resp.Error.Code != -32602 {
+			t.Errorf("%s: %+v, want -32602", meta, resp.Error)
+		}
+	}
+}
+
 func TestLegacyVersionInModernMetadataIsRejected(t *testing.T) {
 	s, out := newTestServer()
 	req := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + modernMeta(legacyProtocolVersions[0]) + `}}`
