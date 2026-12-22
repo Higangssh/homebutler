@@ -157,6 +157,7 @@ A matching name isn't enough. The action has to have succeeded between the two s
 | `state`, to running | `docker_restart` of that container | Docker says the container started while the restart ran, and wasn't running when it began. |
 | `state`, to exited | `docker_stop` of that container | Docker says it finished while the stop ran. |
 | `new`, `replaced` | `install_app` of the app the container belongs to | Docker says it was created while the install ran. |
+| `replaced` | `install_update` of the app the container belongs to | Docker says it was created while the update ran. |
 | `gone` | `install_uninstall` or `install_purge` of that app | The action found this very container there when it began. |
 
 So a container that a person started, and homebutler restarted later, has no origin: the person is who brought it back. When two actions on the same container overlap and either could have done it, the line names neither.

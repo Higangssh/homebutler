@@ -3,6 +3,7 @@ package mcp
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/notify"
+	"github.com/Higangssh/homebutler/internal/update"
 )
 
 // actionArgs is a call for every tool that changes something which gets as
@@ -37,6 +39,7 @@ var actionArgs = map[string]map[string]any{
 	"install_app":            {"app": "uptime-kuma"},
 	"install_uninstall":      {"app": "uptime-kuma"},
 	"install_purge":          {"app": "uptime-kuma"},
+	"install_update":         {"app": "uptime-kuma"},
 	"proxmox_guest_start":    {"endpoint": "pve", "node": "pve1", "type": "qemu", "vmid": float64(100), "confirm": true},
 	"proxmox_guest_reboot":   {"endpoint": "pve", "node": "pve1", "type": "qemu", "vmid": float64(100), "confirm": true},
 	"proxmox_guest_shutdown": {"endpoint": "pve", "node": "pve1", "type": "qemu", "vmid": float64(100), "confirm": true},
@@ -56,15 +59,22 @@ func harmless(t *testing.T) *Server {
 	dir := filepath.Join(home, "ledger")
 	old := ledger.Dir
 	ledger.Dir = func() (string, error) { return dir, nil }
-	oldInstall, oldUninstall, oldPurge, oldPre := installApp, uninstallApp, purgeApp, preCheckApp
+	oldInstall, oldUninstall, oldPurge, oldPre, oldUpdate := installApp, uninstallApp, purgeApp, preCheckApp, updateApp
 	t.Cleanup(func() {
 		ledger.Dir = old
-		installApp, uninstallApp, purgeApp, preCheckApp = oldInstall, oldUninstall, oldPurge, oldPre
+		installApp, uninstallApp, purgeApp, preCheckApp, updateApp = oldInstall, oldUninstall, oldPurge, oldPre, oldUpdate
 	})
 	installApp = func(install.App, install.InstallOptions) (install.Carryover, error) { return install.Carryover{}, nil }
 	uninstallApp = func(string) (install.Carryover, error) { return install.Carryover{}, nil }
 	purgeApp = func(string) (install.PurgeResult, error) { return install.PurgeResult{}, nil }
 	preCheckApp = func(install.App, string) []string { return nil }
+	updateApp = func(_ context.Context, app string, opts update.Options) update.Result {
+		if opts.DryRun {
+			return update.Result{App: app, Status: update.Available}
+		}
+		opts.Begin()
+		return update.Result{App: app, Status: update.Updated}
+	}
 
 	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":"UPID:pve1:1:2:3:qmstart:100:power@pve:"}`))
@@ -154,7 +164,8 @@ func TestARefusedCallIsNotAnAction(t *testing.T) {
 		"backup_drill":           {"app": "SEKRET"},       // not one that can be drilled
 		"install_uninstall":      {"app": "../SEKRET"},    // not an app name
 		"install_purge":          {"app": "../SEKRET"},    // not an app name
-		"docker_list":            {},                      // a read
+		"install_update":         {"app": "web", "dry_run": true},
+		"docker_list":            {}, // a read
 	}
 	for name, args := range refused {
 		_, _ = s.executeTool(name, args)
@@ -170,6 +181,56 @@ func TestARefusedCallIsNotAnAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	rpc(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"docker_restart","arguments":{"name":"web"}}}`)
+	if got := recordedActions(t); len(got) != 0 {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+// Neither does an update that was undone, or refused, come back as an error.
+func TestAnUpdateIsRecordedAsItEnded(t *testing.T) {
+	s := harmless(t)
+	for status, want := range map[update.Status]string{
+		update.Updated: "ok", update.Unchanged: "ok", update.NotUpdated: "failed", update.RolledBack: "failed",
+		update.RollbackFailed: "failed", update.Refused: "",
+	} {
+		updateApp = func(_ context.Context, app string, opts update.Options) update.Result {
+			if status != update.Refused {
+				opts.Begin()
+			}
+			return update.Result{App: app, Status: status}
+		}
+		before := len(recordedActions(t))
+		result, err := s.executeTool("install_update", map[string]any{"app": "vaultwarden"})
+		if r, ok := result.(update.Result); err != nil || !ok || r.Status != status {
+			t.Fatalf("%s: %+v, %v", status, result, err)
+		}
+		all, got := recordedActions(t), ""
+		if len(all) > before {
+			got = string(all[0].Result)
+		}
+		if got != want {
+			t.Errorf("%s is recorded as %q, want %q", status, got, want)
+		}
+	}
+}
+
+// A server that may not update may look, whatever the caller asks for.
+func TestAServerBelowDestructiveOnlyLooksForAnUpdate(t *testing.T) {
+	s := harmless(t)
+	for _, ceiling := range []capability.Risk{capability.RiskRead, capability.RiskWrite} {
+		if err := s.SetMaxRisk(ceiling); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range []map[string]any{{"app": "web"}, {"app": "web", "dry_run": false}, {"app": "web", "dry_run": "no"}} {
+			call, err := s.Prepare("install_update", args)
+			if err != nil || call.Risk != capability.RiskRead {
+				t.Fatalf("%+v, %v", call, err)
+			}
+			if r, _ := s.Execute(call); r.(update.Result).Status != update.Available {
+				t.Errorf("under %s, %v updated the app: %+v", ceiling, args, r)
+			}
+		}
+	}
 	if got := recordedActions(t); len(got) != 0 {
 		t.Errorf("recorded %+v", got)
 	}

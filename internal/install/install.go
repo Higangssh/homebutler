@@ -762,6 +762,12 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, nil
 	}
 
+	lock, err := lockSettled(app.Name, "an install")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
+
 	composeFile := filepath.Join(appDir, "docker-compose.yml")
 	if app.AppKey {
 		key, err := appKey(app, composeFile)
@@ -1005,11 +1011,15 @@ func Uninstall(appName string) (Carryover, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return carried, fmt.Errorf("%s is not installed", appName)
 	}
+	lock, err := lockSettled(appName, "an uninstall")
+	if err != nil {
+		return carried, err
+	}
+	defer lock.Release()
 
 	// down removes the container, and with it the only record of which
 	// anonymous volumes held an older install's state, so copy that first.
 	if app, ok := Registry[appName]; ok {
-		var err error
 		carried, err = carryOverState(app, appDir)
 		if err != nil {
 			return carried, fmt.Errorf("did not remove %s's container: %w", appName, err)
@@ -1065,6 +1075,12 @@ func Purge(appName string) (PurgeResult, error) {
 	if _, err := os.Stat(composeFile); os.IsNotExist(err) {
 		return PurgeResult{}, fmt.Errorf("%s is not installed", appName)
 	}
+	// Whatever an update that was cut off left goes with the rest.
+	lock, err := LockApp(appName, "a purge")
+	if err != nil {
+		return PurgeResult{}, err
+	}
+	defer lock.Release()
 
 	// Read before the containers go, since they are what names the volumes.
 	// Best effort: a purge that cannot list them still removes them.
@@ -1117,8 +1133,9 @@ func Purge(appName string) (PurgeResult, error) {
 	if err := removeInstalled(appName); err != nil {
 		return PurgeResult{}, err
 	}
+	RemoveRollbackImages(appName, "")
 	// Try normal remove first
-	err := os.RemoveAll(appDir)
+	err = os.RemoveAll(appDir)
 	if err != nil {
 		// Docker may create files as root — try passwordless sudo
 		_, sudoErr := util.RunCmd("sudo", "-n", "rm", "-rf", appDir)
@@ -1144,6 +1161,27 @@ func Purge(appName string) (PurgeResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// RollbackImages is the repository an update keeps the image it replaced under,
+// so that neither docker image prune nor a tag that moves can take it. With -a,
+// prune takes every image no container uses, this one too; a rollback then pulls
+// it again by its digest.
+func RollbackImages(appName string) string { return "homebutler-rollback/" + appName }
+
+// RemoveRollbackImages removes the names of an app's kept images, and with them
+// the images nothing else uses, except those of the update with this ID. Best
+// effort: one that is left takes disk and nothing more.
+func RemoveRollbackImages(appName, except string) {
+	out, err := dockerStdout("image", "ls", "--format", "{{.Tag}}", RollbackImages(appName))
+	if err != nil {
+		return
+	}
+	for _, tag := range strings.Fields(out) {
+		if except == "" || !strings.HasPrefix(tag, except+"-") {
+			_, _ = dockerCmd("image", "rm", RollbackImages(appName)+":"+tag)
+		}
+	}
 }
 
 // anonymousVolumeID is what Docker names an anonymous volume.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ type CmdOutput struct {
 // command is not enough on its own: a child it started can keep the output
 // pipe open, and the wait would go on for as long as that child does.
 func RunCmdContext(ctx context.Context, timeout time.Duration, name string, args ...string) (CmdOutput, error) {
-	return runCmdContext(ctx, timeout, nil, false, name, args)
+	return runCmdContext(ctx, timeout, nil, false, nil, name, args)
 }
 
 // RunCmdApart is RunCmdContext for a command that puts something right, or must
@@ -48,15 +49,26 @@ func RunCmdContext(ctx context.Context, timeout time.Duration, name string, args
 // a `docker start` that brings an app back must not die of the signal that made
 // it necessary. stdin may be nil.
 func RunCmdApart(ctx context.Context, timeout time.Duration, stdin io.Reader, name string, args ...string) (CmdOutput, error) {
-	return runCmdContext(ctx, timeout, stdin, true, name, args)
+	return runCmdContext(ctx, timeout, stdin, true, nil, name, args)
 }
 
-func runCmdContext(ctx context.Context, timeout time.Duration, stdin io.Reader, apart bool, name string, args []string) (CmdOutput, error) {
+// RunCmdHolding is RunCmdApart for a command that goes on when this process is
+// killed, as anything in a group of its own does. It is given lock, an open file
+// this process has locked, and so keeps that lock until it has ended too: the
+// next run would otherwise work beside it. stdin and lock may be nil.
+func RunCmdHolding(ctx context.Context, timeout time.Duration, stdin io.Reader, lock *os.File, name string, args ...string) (CmdOutput, error) {
+	return runCmdContext(ctx, timeout, stdin, true, lock, name, args)
+}
+
+func runCmdContext(ctx context.Context, timeout time.Duration, stdin io.Reader, apart bool, lock *os.File, name string, args []string) (CmdOutput, error) {
 	timed, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(timed, name, args...)
 	if apart {
 		ownProcessGroup(cmd)
+	}
+	if lock != nil {
+		cmd.ExtraFiles = []*os.File{lock}
 	}
 	cmd.Stdin = stdin
 	cmd.WaitDelay = 10 * time.Second

@@ -308,6 +308,7 @@ func TestToolDefinitionsHaveRequiredFields(t *testing.T) {
 		"install_status":         {"app"},
 		"install_uninstall":      {"app"},
 		"install_purge":          {"app"},
+		"install_update":         {"app"},
 		"backup_restore":         {"archive"},
 		"proxmox_node":           {"node"},
 		"proxmox_tasks":          {"node"},

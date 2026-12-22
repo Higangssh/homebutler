@@ -94,6 +94,19 @@ func TestARuleLeavesAContainerARestoreHasDownAlone(t *testing.T) {
 	}
 }
 
+// An update has the container gone for a moment before the new one is there.
+func TestAContainerThatIsGoneIsHeldByAnUpdateOnly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if _, _, held, _ := heldDown("app"); held {
+		t.Error("held although nothing has it")
+	}
+	deliberate.Hold("app", "update", time.Time{})
+	t.Cleanup(func() { deliberate.Release("app") })
+	if job, going, held, up := heldDown("app"); job != "update" || !going || !held || up {
+		t.Errorf("heldDown = %q %v %v %v", job, going, held, up)
+	}
+}
+
 // A backup pauses what it copies for a moment. That is no crash, and a restart
 // would change the data in the middle of it.
 func TestAContainerABackupHasPausedIsNotDown(t *testing.T) {

@@ -81,6 +81,8 @@ Errors print as one line, `error: <message>`, to standard error, followed by lin
 
 These checks turn findings into exit code `1`: `doctor --strict` for warnings and failures, `config validate --strict` for warnings, `config validate` for errors, and `backup drill` when an app does not come back. A single `--all` drill with one failed app also exits `1`.
 
+`update` has exit codes of its own, from `2` to `5`, for an update that was refused, given up, undone, or could not be undone. See [`update`](/cli/update#exit-codes).
+
 With `--all`, a command exits `1` when any server couldn't be asked or its command failed there. Every server is still printed first, and standard error names the ones that failed, such as `status failed on 1 of 2 servers: edge`.
 
 ## Commands
@@ -121,6 +123,7 @@ Each command links to its page. Pages for commands with subcommands hold one sec
 | --- | --- |
 | [`docker`](/cli/docker) | Lists, restarts, and stops containers, and shows their logs, stats, processes, and configuration. Subcommands: `inspect`, `list`, `logs`, `restart`, `stats`, `stop`, `top`. |
 | [`install`](/cli/install) | Installs a self-hosted app with Docker Compose, and stops or removes it later. Subcommands: `list`, `purge`, `status`, `uninstall`. |
+| [`update`](/cli/update) | Updates an app homebutler installed, and puts the old version and its data back when the new one does not work. |
 | [`proxmox`](/cli/proxmox) | Reads status, guests, nodes, and tasks from Proxmox VE, and starts, shuts down, or reboots a guest. Subcommands: `guest`, `guests`, `node`, `script`, `status`, `task`, `tasks`. |
 | [`wake`](/cli/wake) | Sends a Wake-on-LAN magic packet to a MAC address or to a device from your config. |
 | [`network`](/cli/network) | Discovers the devices on the local network. Subcommands: `scan`. |

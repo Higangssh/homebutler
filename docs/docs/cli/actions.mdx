@@ -57,7 +57,7 @@ Everything classed `write` or `destructive` in the [MCP tools](/mcp#risk-classes
 
 - Saving a `report` snapshot. It changes nothing on the server, and run from cron it would be most of the list.
 - `watch check`, for the same reasons.
-- Demo mode, `install --dry-run`, and calls homebutler refused, such as one above `--max-risk`, without its confirmation, or with a name that isn't a valid one. An action on something that isn't there is recorded, as `failed`.
+- Demo mode, `install --dry-run`, `update --dry-run`, and calls homebutler refused, such as one above `--max-risk`, without its confirmation, or with a name that isn't a valid one. An action on something that isn't there is recorded, as `failed`.
 
 Commands with no MCP tool, such as `deploy`, `upgrade` and `trust`, aren't recorded, and neither are settings saved in the dashboard.
 
