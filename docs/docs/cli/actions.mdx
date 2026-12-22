@@ -40,7 +40,7 @@ TIME                 ACTION          TARGET    RESULT      VIA
 | --- | --- |
 | `ACTION` | The MCP tool's name, whichever way the action was asked for. An alert rule also has `systemd_restart`, `pm2_restart` and `exec`. |
 | `RESULT` | `ok`: homebutler's command succeeded. For a Proxmox guest action that is the task being accepted, and for `wake` the packet being sent.<br />`failed`: it returned an error, a drill didn't pass, or a test notification didn't reach every channel.<br />`unfinished`: no end was recorded, so it is still running, its process was killed, or its end couldn't be written. Check before you repeat it. |
-| `VIA` | `mcp`, `chat`, `dashboard`, `cli`, or `rule` with the alert rule's name. An MCP client's name is what that client called itself. Nothing verifies it. |
+| `VIA` | `mcp`, `chat`, `dashboard`, `cli`, or `rule` with the alert rule's name. An MCP client's name is what that client called itself. Nothing verifies it.<br />`approved on` says how a person approved the action before it ran, never who. This version asks nobody, so only an action that a newer homebutler sent here with `--server` can carry it, as `which says it was approved on "telegram"`. That is the other server's claim. |
 
 A target with a space in it, or anything else that could pass for the next column, is printed in quotes.
 

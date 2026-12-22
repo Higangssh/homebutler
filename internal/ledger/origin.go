@@ -28,6 +28,10 @@ type Origin struct {
 	Client string `json:"client,omitempty"`
 	// Rule is the alert rule that fired.
 	Rule string `json:"rule,omitempty"`
+	// ApprovedBy is the way a person approved the action before it ran, such
+	// as "telegram", and empty when nobody was asked. It is never who: the
+	// ledger is read by hosted models, and an account's ID is not for them.
+	ApprovedBy string `json:"approved_by,omitempty"`
 	// Remote is set on a machine that was sent the action with --server, by
 	// another homebutler. The rest is then what that one said.
 	Remote bool `json:"-"`
@@ -35,6 +39,7 @@ type Origin struct {
 
 func (o Origin) clean() Origin {
 	o.Client, o.Rule = clean(o.Client, maxClient), clean(o.Rule, maxValue)
+	o.ApprovedBy = clean(o.ApprovedBy, maxApprovedBy)
 	return o
 }
 

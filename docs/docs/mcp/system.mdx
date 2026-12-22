@@ -436,6 +436,7 @@ Returns what homebutler itself did on this machine, newest first: over MCP, in t
 | `actions.via` | string | `mcp`, `chat`, `dashboard`, `cli` or `rule`. |
 | `actions.claimed_client` | string, optional | What the MCP client called itself. Nothing verifies it. |
 | `actions.rule` | string, optional | The alert rule that fired. |
+| `actions.approved_by` | string, optional | The way a person approved the action before it ran, such as `telegram`, never who. This version asks nobody, so it is only on an action a newer homebutler sent here, and is that server's claim. |
 | `actions.remote` | boolean, optional | `true` when another homebutler sent the action here with `--server`. |
 | `actions.result` | string | `ok`, `failed` or `unfinished`. `unfinished` means no end was recorded: it is still running, its process was killed, or its end couldn't be written. |
 | `total` | integer | How many are recorded, before `limit`. |

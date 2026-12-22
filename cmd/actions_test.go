@@ -202,9 +202,9 @@ func TestWhatDidNotRunLeavesNoRecord(t *testing.T) {
 
 // What another homebutler sent here is recorded with the origin it had there.
 func TestACommandSentFromAnotherServerKeepsItsOrigin(t *testing.T) {
-	env := ledger.OriginEnv + "=" + ledger.Origin{Via: ledger.ViaMCP, Client: "some-agent 1"}.Encode()
+	env := ledger.OriginEnv + "=" + ledger.Origin{Via: ledger.ViaMCP, Client: "some-agent 1", ApprovedBy: "telegram"}.Encode()
 	got, out, _ := runHomebutler(t, "", []string{env}, "docker", "restart", "web")
-	if len(got) != 1 || got[0].Via != ledger.ViaMCP || got[0].ClaimedClient != "some-agent 1" || !got[0].Remote {
+	if len(got) != 1 || got[0].Via != ledger.ViaMCP || got[0].ClaimedClient != "some-agent 1" || got[0].ApprovedBy != "telegram" || !got[0].Remote {
 		t.Errorf("%+v\n%s", got, out)
 	}
 }

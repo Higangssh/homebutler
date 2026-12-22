@@ -21,11 +21,15 @@ type Origin struct {
 	// ClaimedClient is what the MCP client said it was. Nothing verifies it.
 	ClaimedClient string `json:"claimed_client,omitempty"`
 	Rule          string `json:"rule,omitempty"`
-	Remote        bool   `json:"remote,omitempty"`
+	// ApprovedBy is the way a person approved it. With Remote, it is what the
+	// server that sent the action said.
+	ApprovedBy string `json:"approved_by,omitempty"`
+	Remote     bool   `json:"remote,omitempty"`
 }
 
 func (o *Origin) String() string {
-	return "by homebutler: " + o.Tool + " via " + ledger.Who(o.Via, o.ClaimedClient, o.Rule, o.Remote)
+	who := ledger.Origin{Via: o.Via, Client: o.ClaimedClient, Rule: o.Rule, ApprovedBy: o.ApprovedBy, Remote: o.Remote}
+	return "by homebutler: " + o.Tool + " via " + who.Who()
 }
 
 // The two places a run reads from, held so a test can answer for them.
@@ -136,7 +140,7 @@ func addOrigins(r *Report, prev, snap *Snapshot, until time.Time) {
 		}
 		o := &Origin{
 			ActionID: made.ID, Tool: made.Tool, StartedAt: made.StartedAt, Via: made.Via,
-			ClaimedClient: made.ClaimedClient, Rule: made.Rule, Remote: made.Remote,
+			ClaimedClient: made.ClaimedClient, Rule: made.Rule, ApprovedBy: made.ApprovedBy, Remote: made.Remote,
 		}
 		r.changes[i].origin, r.NotableChanges[i].Origin = o, o
 	}
