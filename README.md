@@ -499,7 +499,7 @@ A restore stops the containers that use the data, replaces it with what the arch
 
 **"Having a backup" and "being able to restore" are different things.**
 
-Backup Drill boots your backup in an isolated Docker environment and verifies the app actually responds — like a fire drill for your data. A failed drill exits non-zero.
+Backup Drill boots your backup in an isolated Docker environment and verifies the app actually responds — like a fire drill for your data. A failed drill exits non-zero. Every app `homebutler install` offers can be drilled.
 
 ```bash
 homebutler backup drill uptime-kuma        # verify one app
@@ -603,7 +603,7 @@ homebutler install purge uptime-kuma
 | `jellyfin` | 8096 | Media system (movies, TV, music) | `--media /path` to mount media dir |
 | `homepage` | 3010 | Modern homelab dashboard | |
 | `stirling-pdf` | 8083 | All-in-one PDF tool (merge, split, convert, OCR) | |
-| `speedtest-tracker` | 8084 | Internet speed test with historical graphs | |
+| `speedtest-tracker` | 8084 | Internet speed test with historical graphs | Its `docker-compose.yml` holds the generated `APP_KEY`; installing again keeps it |
 | `mealie` | 9925 | Recipe manager and meal planner | |
 | `pi-hole` | 8088 | DNS ad blocking | ⚠️ Uses port 53 (DNS), NET_ADMIN capability |
 | `adguard-home` | 3000 | DNS ad blocker and privacy | ⚠️ Uses port 53 (DNS) |

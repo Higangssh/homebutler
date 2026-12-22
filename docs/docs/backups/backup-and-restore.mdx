@@ -325,5 +325,5 @@ homebutler backup
 </Warning>
 
 - **Not in the archive:** Docker images, container logs, Docker networks, and system files outside Docker. Compose recreates networks and pulls images again.
-- **Not encrypted:** the archive holds volume contents and `.env` files, which can include passwords and API keys. Its file mode follows your `umask`; the example archives were `-rw-rw-r--`. Store archives where only you can read them, and encrypt them before they leave the machine, for example with `gpg --symmetric`.
+- **Not encrypted:** the archive holds volume contents and `.env` files, which can include passwords and API keys. Only you can read the file: its mode is `0600`, and with `sudo` it belongs to the owner of the backup folder. Archives from 1.15.0 and earlier have the mode your `umask` gave them, usually readable by every user; `chmod 600` them. Encrypt archives before they leave the machine, for example with `gpg --symmetric`.
 - **Not proven by writing it:** an archive that was never restored may not come back. [Backup drill](/backups/drill) boots an app from the archive to check, and [Scheduled backups](/backups/scheduled) runs both on a timer.

@@ -69,7 +69,8 @@ const sizeOffset = 10 + 2 + 4
 // made: no links, no ownership or attributes that need a real tar.
 func writeArchive(ctx context.Context, workDir, prefix, final string) error {
 	partial := strings.TrimSuffix(final, archiveSuffix) + partialSuffix
-	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
+	// Compose files and .env files are in it, and the passwords in them.
+	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -83,6 +84,14 @@ func writeArchive(ctx context.Context, workDir, prefix, final string) error {
 		}
 	}()
 
+	// With sudo it would be root's, and the folder's owner, who can read every
+	// earlier one, could not drill or restore it. Where the owner cannot be
+	// changed, as on some network shares, root can still read it.
+	if info, err := os.Stat(filepath.Dir(final)); err == nil && os.Geteuid() == 0 {
+		if uid, ok := ownerOf(info); ok && uid != 0 {
+			_ = f.Chown(uid, -1)
+		}
+	}
 	if err := packFolder(ctx, f, workDir, prefix); err != nil {
 		return err
 	}
