@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"net"
 	"os"
@@ -39,6 +40,15 @@ func runInit() error {
 	if _, err := os.Stat(cfgPath); err == nil {
 		fmt.Printf("  📂 Config found: %s\n", cfgPath)
 		fmt.Println()
+
+		approval, err := approvalToKeep(cfgPath)
+		if err != nil {
+			return err
+		}
+		if cfg.MCP = approval; approval != nil {
+			fmt.Println("  " + approvalStays)
+			fmt.Println()
+		}
 
 		existingCfg, loadErr := config.Load(cfgPath)
 		if loadErr == nil && len(existingCfg.Servers) > 0 {
@@ -214,6 +224,23 @@ func runInit() error {
 		fmt.Println()
 	}
 	return nil
+}
+
+const approvalStays = "The mcp block of the file is kept. To turn approval of an agent's changes off, delete it by hand."
+
+// approvalToKeep is the mcp block of the config at path, for a command that is
+// about to write that file anew. Without the block nobody is asked any more,
+// and nothing would say so. A file that may hold one and does not load is an
+// error, because it would be lost.
+func approvalToKeep(path string) (*config.MCPConfig, error) {
+	existing, err := config.Load(path)
+	if err == nil {
+		return existing.MCP, nil
+	}
+	if data, readErr := os.ReadFile(path); readErr == nil && !bytes.Contains(data, []byte("mcp")) {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("not writing over %s, which may say who approves an agent's changes: %w", path, err)
 }
 
 // nextSteps is what init offers once the config is written. The commands are

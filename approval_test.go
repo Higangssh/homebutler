@@ -725,6 +725,83 @@ func (h *household) homeConfig(content string) string {
 	return dir
 }
 
+// Both wizards write the config anew, and the server after that has to ask as
+// the one before did.
+func TestAWizardKeepsTheApproval(t *testing.T) {
+	homebutler, _ := built(t)
+	const server = "servers:\n  - {name: here, host: 127.0.0.1, local: true}\n"
+	for name, tt := range map[string]struct {
+		config, answers string
+		args            []string
+	}{
+		"init":              {approvalBlock, "\nn\ny\n", []string{"init"}},
+		"init, add servers": {server + approvalBlock, "1\nn\ny\n", []string{"init"}},
+		"init, start fresh": {server + approvalBlock, "2\ny\n\nn\ny\n", []string{"init"}},
+		"alerts init":       {approvalBlock, "y\n", []string{"alerts", "init"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHousehold(t, "")
+			path := filepath.Join(h.homeConfig(tt.config), "config.yaml")
+			before, _ := os.ReadFile(path)
+			out, err := h.wizard(homebutler, tt.answers, tt.args...)
+			if err != nil || !strings.Contains(out, "The mcp block of the file is kept.") {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if after, _ := os.ReadFile(path); string(after) == string(before) {
+				t.Fatalf("nothing was written:\n%s", out)
+			}
+			s := h.start(homebutler, "mcp", "--api-url", h.phone.url)
+			s.call(1, "docker_restart", restartWeb)
+			q := h.phone.question(1)
+			h.phone.press(approvalOwner, q, q.button(t, "Approve"))
+			s.answer(1).want(t, "approved", `"status":"ok"`)
+		})
+	}
+
+	// What cannot be read cannot be kept.
+	for name, tt := range map[string]struct {
+		config string
+		mode   fs.FileMode
+		args   []string
+	}{
+		"init, open to others":        {approvalBlock, 0o644, []string{"init"}},
+		"init, not YAML":              {"mcp:\n\tapproval:\n", 0o600, []string{"init"}},
+		"alerts init, open to others": {approvalBlock, 0o644, []string{"alerts", "init"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHousehold(t, "")
+			path := filepath.Join(h.homeConfig(tt.config), "config.yaml")
+			if err := os.Chmod(path, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			out, err := h.wizard(homebutler, "y\nn\ny\n", tt.args...)
+			if err == nil || !strings.Contains(out, "not writing over "+path) {
+				t.Errorf("%v\n%s", err, out)
+			}
+			if after, _ := os.ReadFile(path); string(after) != tt.config {
+				t.Errorf("the file is now\n%s", after)
+			}
+		})
+	}
+	t.Run("init, not YAML and no approval", func(t *testing.T) {
+		t.Parallel()
+		h := newHousehold(t, "")
+		h.homeConfig("alerts:\n\tcpu: 5\n")
+		if out, err := h.wizard(homebutler, "\nn\ny\n", "init"); err != nil || strings.Contains(out, "mcp block") {
+			t.Errorf("%v\n%s", err, out)
+		}
+	})
+}
+
+func (h *household) wizard(binary, answers string, args ...string) (string, error) {
+	cmd := exec.Command(binary, args...)
+	cmd.Dir, cmd.Env, cmd.Stdin = h.work, h.env, strings.NewReader(answers)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
 // A block that can be used is not enough without a place for the records: a
 // count of questions in the working directory limits nothing.
 func TestNoHomeRefusesEveryChange(t *testing.T) {
