@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+**`install speedtest-tracker` gave a container that never served its page, and a backup drill passed for apps that were not working; now it is installed with the key it needs, and every app homebutler installs has a health check that a broken one fails.**
+
+### 🐛 Fixes
+
+- `install speedtest-tracker` gave a container that kept running and never served its page, because the image wants an `APP_KEY` and the compose file had none. `install` now generates one, and installing again keeps the key that is there, since what is encrypted with it cannot be read with another. The compose file is readable by its owner only, and the key is not printed, `--dry-run` included. Installed as root the app had a second reason not to start, `PUID=0`, and now gets 911, the user its image names. To bring back one that is installed: `homebutler install uninstall speedtest-tracker`, then `homebutler install speedtest-tracker` (#490)
+
 ## [1.15.0](https://github.com/Higangssh/homebutler/compare/v1.14.1...v1.15.0) - 2026-12-22
 
 **`restore` said `Restore complete` over a corrupt database or after writing nothing, an interrupted backup left a broken archive that every command took for the newest, and nothing could say whether homebutler had made a change; now a restore replaces the data under stopped containers and keeps what it replaced, an archive is whole or it is not there, and every action homebutler performs is written down with which way it was asked for.**

@@ -1,6 +1,7 @@
 package install
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,6 +124,9 @@ type App struct {
 	// app without state dirs it is set when the image does not run as root,
 	// and is what the template then gets as UID and GID; see processUser.
 	ImageUser string `json:"-"`
+	// AppKey marks an app that encrypts with a key it does not make itself.
+	// Install writes one into its compose file; see appKey.
+	AppKey bool `json:"-"`
 }
 
 // StateDir is one directory of an app's state: Name under the app
@@ -162,6 +166,7 @@ type composeContext struct {
 	User         string // user: for an app with state dirs; see containerUser
 	MediaDir     string
 	DockerSocket string
+	AppKey       string // escaped for the double quotes it goes in
 }
 
 // Registry holds all installable apps.
@@ -360,6 +365,11 @@ var Registry = map[string]App{
 		DefaultPort:   "8084",
 		ContainerPort: "80",
 		DataPath:      "/config",
+		// Without a key the image stops its setup and keeps running (#490).
+		AppKey: true,
+		// The user linuxserver's images run the app as when they get no PUID.
+		// With PUID=0 its php-fpm refuses to start.
+		ImageUser: "911:911",
 		ComposeFile: `services:
   speedtest-tracker:
     image: lscr.io/linuxserver/speedtest-tracker:latest
@@ -372,6 +382,7 @@ var Registry = map[string]App{
     environment:
       - PUID={{.UID}}
       - PGID={{.GID}}
+      - "APP_KEY={{.AppKey}}"
 `,
 	},
 	"mealie": {
@@ -739,12 +750,25 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 	}
 
 	if opts.DryRun {
+		if app.AppKey {
+			// Neither the key that is there nor one that will not be used.
+			ctx.AppKey = "<kept from the compose file here, or generated>"
+		}
 		fmt.Printf("✨ [Dry Run] Rendered docker-compose.yml for %s:\n\n", app.Name)
 		if err := tmpl.Execute(os.Stdout, ctx); err != nil {
 			return carried, fmt.Errorf("failed to render compose file to stdout: %w", err)
 		}
 		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", filepath.Join(appDir, "docker-compose.yml"))
 		return carried, nil
+	}
+
+	composeFile := filepath.Join(appDir, "docker-compose.yml")
+	if app.AppKey {
+		key, err := appKey(app, composeFile)
+		if err != nil {
+			return carried, err
+		}
+		ctx.AppKey = inDoubleQuotes(key)
 	}
 
 	// Create directories (only for real installs)
@@ -785,20 +809,11 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 	// Asked of the old compose file, which is the one that names them.
 	replaced := ContainerIDs(app.Name)
 
-	composeFile := filepath.Join(appDir, "docker-compose.yml")
-	f, err := os.Create(composeFile)
-	if err != nil {
+	if err := writeCompose(composeFile, tmpl, ctx); err != nil {
 		if util.IsPermissionError(err) {
 			return carried, util.NewHintError("cannot create "+composeFile, err, "sudo homebutler install "+app.Name)
 		}
-		return carried, fmt.Errorf("failed to create %s: %w", composeFile, err)
-	}
-	defer f.Close()
-
-	if err := tmpl.Execute(f, ctx); err != nil {
-		f.Close()
-		os.Remove(composeFile)
-		return carried, fmt.Errorf("failed to render compose file: %w", err)
+		return carried, err
 	}
 
 	// Run docker compose up, which replaces a container that is still here
@@ -818,6 +833,22 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, err
 	}
 	return carried, waitUp(app)
+}
+
+// writeCompose renders the compose file into place.
+func writeCompose(composeFile string, tmpl *template.Template, ctx composeContext) error {
+	var content bytes.Buffer
+	if err := tmpl.Execute(&content, ctx); err != nil {
+		return fmt.Errorf("failed to render compose file: %w", err)
+	}
+	write := func(name string, data []byte) error { return os.WriteFile(name, data, 0666) }
+	if ctx.AppKey != "" {
+		write = writeSecretCompose
+	}
+	if err := write(composeFile, content.Bytes()); err != nil {
+		return fmt.Errorf("failed to create %s: %w", composeFile, err)
+	}
+	return nil
 }
 
 // containerUser is the user an app with state dirs runs as, and the owner to

@@ -324,7 +324,12 @@ A mount the archive does not hold is left as it is, and is not counted under
 `Volumes`. A warning names it when the archive says why it is missing, unless it is
 a socket, a pipe or a device. Archives from 1.14.1 and earlier do not say.
 
-Compose files stay in the archive; extract `compose/` yourself if you need them.
+The compose files are in the archive under `compose/<project>/` and `restore`
+leaves them there. Take one out by hand when it holds something the data is no
+use without: on a new machine, put `speedtest-tracker`'s in
+`~/.homebutler/apps/speedtest-tracker/` before `homebutler install
+speedtest-tracker`, which then keeps the `APP_KEY` in it. Without it `install`
+makes a new key, and what was encrypted with the old one cannot be read.
 
 Use `--service <name>` to restore only a specific service.
 
