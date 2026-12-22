@@ -153,3 +153,23 @@ test('a backup still running after a tab switch keeps the actions held', async (
   await expect(page.getByRole('status').filter({ hasText: 'Created' })).toBeVisible();
   expect(posts).toBe(1);
 });
+
+// What an archive does not hold, and one that is not whole, are both said on
+// the page: neither is in the demo, so the answers are written here.
+test('what a backup left out and an archive that was cut short are said', async ({ page }) => {
+  const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const entry = (name, h, more) => ({ name, path: `/b/${name}`, size: '1.0 GB', created_at: at(h), ...more });
+  await page.route('**/api/backup', route => route.fulfill({
+    json: route.request().method() === 'POST'
+      ? { archive: '/b/new.tar.gz', services: ['portainer'], volumes: 1, size: '1.0 GB', left_out: [
+          { project: 'p', service: 'portainer', type: 'bind', target: '/var/run/docker.sock', reason: 'a socket holds no data' }] }
+      : [entry('cut.tar.gz', 1, { incomplete: true }), entry('whole.tar.gz', 72)],
+  }));
+  await page.getByRole('button', { name: 'Create backup' }).click();
+
+  await expect(page.getByRole('status').filter({ hasText: 'Created new.tar.gz' })).toContainText('/var/run/docker.sock — a socket holds no data');
+  const rows = page.locator('table.archives tbody tr');
+  await expect(rows.filter({ hasText: 'cut.tar.gz' }).getByText('Incomplete')).toBeVisible();
+  await expect(rows.filter({ hasText: 'whole.tar.gz' }).getByText('Incomplete')).toHaveCount(0);
+  await expect(page.locator('.stat').filter({ hasText: 'Last archive' }).locator('.stat-value')).toHaveText(/3 ?d/);
+});

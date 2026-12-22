@@ -30,6 +30,7 @@ Lists the archives in the backup directory with name, size and creation time. An
 | `path` | string | Full path of the archive. Pass it as `archive` to `backup_drill` or `backup_restore`. |
 | `size` | string | Size as text, such as `1.7 KB`. |
 | `created_at` | string | When the archive was written, in RFC 3339 format with the local offset. |
+| `incomplete` | boolean, optional | `true` when the archive was cut short and can't be restored. Left out otherwise. |
 
 <Accordion title="Examples">
 
@@ -62,7 +63,7 @@ The response is an array with one entry per archive:
 
 <Badge tone="warning">write</Badge>
 
-Backs up the volumes and bind mounts of Docker Compose services into one `.tar.gz` archive. Volumes are read while the containers run, so a database that is mid-write can land inconsistent. An archive is not evidence that it restores: run [`backup_drill`](#backup_drill) for that.
+Backs up the volumes and bind mounts of Docker Compose services, running or stopped, into one `.tar.gz` archive. Read `left_out` in the answer: it names what the archive doesn't hold. Volumes are read while the containers run, so a database that is mid-write can land inconsistent. An archive is not evidence that it restores: run [`backup_drill`](#backup_drill) for that.
 
 #### Arguments
 
@@ -85,9 +86,17 @@ Backs up the volumes and bind mounts of Docker Compose services into one `.tar.g
 | `pruned.freed_bytes` | integer, optional | Bytes freed. Left out when nothing was deleted. |
 | `pruned.kept` | integer | Number of archives left in the directory. |
 | `pruned.kept_bytes` | integer | Their total size, in bytes. |
+| `pruned.incomplete` | array of strings, optional | File names of archives that were cut short. They are still in the directory and don't count against the limits. Left out when there are none. |
 | `pruned.removed` | array of strings, optional | File names of the archives that were deleted. Left out when none were. |
 | `skipped` | array of strings, optional | Bind mounts that `exclude` left out, as `service:path`. Left out when nothing was excluded. |
 | `unmatched_excludes` | array of strings, optional | Paths in `exclude` that matched no mount. A misspelled path backs up what it was meant to skip. Left out when every path matched. |
+| `left_out` | array of objects, optional | What the archive doesn't hold that `exclude` didn't ask for. Left out when it holds everything. |
+| `left_out[].project` | string, optional | The Compose project. |
+| `left_out[].service` | string, optional | The Compose service. Left out for a compose file. |
+| `left_out[].type` | string | `bind`, `volume`, `compose` for a compose file or `.env`, or Docker's own name for another kind of mount. |
+| `left_out[].target` | string | The host path or volume name. |
+| `left_out[].reason` | string | Why, such as `a socket holds no data`. |
+| `leftover_folders` | array of strings, optional | Folders in the backup directory that look like ones an interrupted backup of 1.14.1 or earlier left. homebutler doesn't remove them. |
 
 <Accordion title="Examples">
 
@@ -213,7 +222,7 @@ Verifies a backup by booting an app from the archive in an isolated Docker envir
 | --- | --- | --- |
 | `all` | boolean | `true` drills every service in the archive that has a health check defined. The response then has a different shape, listed below the table. Default: `false`. |
 | `app` | string | Name of the Compose service in the archive to drill. Required unless `all` is `true`. It must be one of `nginx-proxy-manager`, `vaultwarden`, `uptime-kuma`, `pi-hole`, `pihole` (Pi-hole's Compose service), `gitea`, `jellyfin`, `plex`, `portainer`, `homepage` or `adguard-home`. Another name returns `no health check defined for "<name>"`. |
-| `archive` | string | Path of the archive to drill. Defaults to the newest archive in the backup directory. |
+| `archive` | string | Path of the archive to drill. Defaults to the newest whole archive in the backup directory. |
 | `server` | string | Server from your config to run on. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
 
 #### Response

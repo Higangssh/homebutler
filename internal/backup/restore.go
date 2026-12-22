@@ -233,7 +233,7 @@ func findExtractedDir(tmpDir string) (string, error) {
 // worth refusing: refusing them would report a permission problem where there
 // is only an empty mount.
 func mountHasPayload(m Mount, volDir string) bool {
-	_, err := os.Stat(mountArchivePath(m.Name, volDir))
+	_, err := os.Stat(mountArchivePath(m, volDir))
 	return err == nil
 }
 
@@ -243,14 +243,20 @@ func mountHasPayload(m Mount, volDir string) bool {
 // every caller agrees which archive a mount refers to. mountHasPayload decides
 // whether refuseMount runs at all, and restoreMount decides what to write; if
 // those two ever disagreed about the name, a mount could be cleared as empty
-// and then restored anyway.
-func mountArchivePath(name, volDir string) string {
-	return filepath.Join(volDir, sanitizeName(name)+".tar.gz")
+// and then restored anyway. The backup writes to the same name.
+//
+// Payload is read from the manifest like everything else in it, so it goes
+// through sanitizeName too and can only ever be a file directly in volDir.
+func mountArchivePath(m Mount, volDir string) string {
+	if m.Payload != "" {
+		return filepath.Join(volDir, sanitizeName(strings.TrimSuffix(m.Payload, archiveSuffix))+archiveSuffix)
+	}
+	return filepath.Join(volDir, sanitizeName(m.Name)+archiveSuffix)
 }
 
 // mountTarget names what a mount would write to, for reporting a refusal.
 func mountTarget(m Mount) string {
-	if m.Type == "bind" {
+	if m.Type == "bind" || m.Type == typeFile {
 		return m.Source
 	}
 	return m.Name
@@ -268,7 +274,7 @@ func refuseMount(m Mount, opts RestoreOptions) (Mount, string) {
 			return m, fmt.Sprintf("%q is not a Docker volume name; the archive may be trying to select a host path", m.Name)
 		}
 		return m, ""
-	case "bind":
+	case "bind", typeFile:
 		if m.Source == "" {
 			return m, "the archive declares a bind mount with no source path"
 		}
@@ -293,8 +299,7 @@ func refuseMount(m Mount, opts RestoreOptions) (Mount, string) {
 // Callers must have cleared the mount through refuseMount first; this function
 // assumes m.Name is a volume name and m.Source is an operator-permitted path.
 func restoreMount(m Mount, volDir, sourceArchive string) error {
-	safeName := sanitizeName(m.Name)
-	archivePath := mountArchivePath(m.Name, volDir)
+	archivePath := mountArchivePath(m, volDir)
 
 	if _, err := os.Stat(archivePath); err != nil {
 		return nil // skip if archive doesn't exist (e.g., empty mount)
@@ -307,7 +312,7 @@ func restoreMount(m Mount, volDir, sourceArchive string) error {
 			"-v", m.Name+":/target",
 			"-v", volDir+":/backup:ro",
 			"alpine",
-			"sh", "-c", "cd /target && tar xzf /backup/"+safeName+".tar.gz")
+			"tar", "xzf", "/backup/"+filepath.Base(archivePath), "-C", "/target")
 		if err != nil {
 			return fmt.Errorf("failed to restore volume %s: %w", m.Name, err)
 		}
@@ -321,6 +326,10 @@ func restoreMount(m Mount, volDir, sourceArchive string) error {
 		}
 		if err := extractTarGz(archivePath, m.Source); err != nil {
 			return fmt.Errorf("failed to restore bind mount %s: %w", m.Source, err)
+		}
+	case typeFile:
+		if err := restoreFile(archivePath, m.Source, sourceArchive); err != nil {
+			return fmt.Errorf("failed to restore file mount %s: %w", m.Source, err)
 		}
 	}
 	return nil
