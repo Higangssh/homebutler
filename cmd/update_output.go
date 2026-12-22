@@ -25,15 +25,15 @@ func updateText(r update.Result, dryRun bool) string {
 	case update.Updated:
 		line("✅ %s was updated.", r.App)
 	case update.Refused:
-		line("%s was not updated%s.", r.App, map[bool]string{true: ", and nothing was changed"}[r.Recovered == ""])
+		if r.Recovered != "" {
+			line("⚠️  %s needs you: that update is still to be finished or undone.%s", r.App, map[update.Version]string{update.None: " It is down."}[r.Running])
+			break
+		}
+		line("%s was not updated, and nothing was changed.", r.App)
 	case update.NotUpdated:
 		line("⚠️  %s was not updated. The version it had runs, on its own data.", r.App)
 	case update.RolledBack:
-		why := "The new version did not work"
-		if r.Interrupted {
-			why = "The update was interrupted"
-		}
-		line("⚠️  %s was not updated. %s, so the old version runs again, on the data from before.", r.App, why)
+		line("⚠️  %s was not updated. The old version runs again, on the data from before.", r.App)
 	case update.RollbackFailed:
 		line("❌ %s needs you. %s", r.App, map[update.Version]string{
 			update.None: "It is down.",

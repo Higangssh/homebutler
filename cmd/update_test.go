@@ -81,7 +81,10 @@ func TestAnUpdateLeavesWithTheStatusItEndedIn(t *testing.T) {
 	if h, _ := ledger.Read(0); len(h.Actions) != 0 {
 		t.Errorf("a dry run is recorded: %+v", h.Actions)
 	}
-	for _, args := range [][]string{{}, {"a", "b"}, {"a", "--wait", "-1m"}, {"a", "--nope"}} {
+	if _, _, opts = runUpdate(t, update.Result{Status: update.RolledBack}, "vaultwarden", "--undo"); !opts.Undo {
+		t.Errorf("--undo is not passed on: %+v", opts)
+	}
+	for _, args := range [][]string{{}, {"a", "b"}, {"a", "--undo", "--dry-run"}, {"a", "--wait", "-1m"}, {"a", "--nope"}} {
 		if _, code, _ := runUpdate(t, update.Result{Status: update.Updated}, args...); code != 1 {
 			t.Errorf("%v exits %d, want 1", args, code)
 		}
@@ -111,13 +114,12 @@ func TestTheUpdateIsSaidInWords(t *testing.T) {
 			[]string{"was updated", "was 1.0 (sha256:aaaaaaaaaaaa)", "now 2.0 (sha256:bbbbbbbbbbbb)", "down for 1m15s", "does not show that everything", "/s"}, []string{"Next:"}},
 		"available": {update.Result{Status: update.Available, Running: update.Old, Services: service}, []string{"another image", "runs 1.0", "new  2.0", "homebutler update web", "Nothing was pulled"}, []string{"was updated"}},
 		"refused":   {update.Result{Status: update.Refused, Reason: "why", Next: "do that"}, []string{"nothing was changed", "why", "do that"}, nil},
-		"refused after a recovery": {update.Result{Status: update.Refused, Reason: "why", Recovered: "It was finished."},
-			[]string{"It was finished."}, []string{"nothing was changed"}},
-		"not updated": {update.Result{Status: update.NotUpdated, Reason: "why", Next: "do that"}, []string{"The version it had runs", "It was not stopped", "do that"}, nil},
+		"left to the person": {update.Result{Status: update.Refused, Running: update.None, Reason: "why", Recovered: "It had not ended."},
+			[]string{"It had not ended.", "still to be finished or undone. It is down."}, []string{"nothing was changed", "was not updated"}},
+		"not updated": {update.Result{Status: update.NotUpdated, Running: update.Old, Reason: "why", Next: "do that"}, []string{"The version it had runs", "It was not stopped", "do that"}, nil},
 		"rolled back": {update.Result{Status: update.RolledBack, Reason: "why", Next: "do that", Kept: "/k", SnapshotAt: at, FailedAt: at.Add(time.Minute), DownSeconds: 9, EarlierKept: []string{"/earlier"}},
-			[]string{"The new version did not work", "2026-01-02 03:04:05 to 2026-01-02 03:05:05 is not in the live data", "/k", "/earlier", "away for 9s"}, []string{"interrupted"}},
-		"interrupted": {update.Result{Status: update.RolledBack, Interrupted: true, Reason: "it was interrupted"}, []string{"The update was interrupted"}, []string{"did not work"}},
-		"failed":      {update.Result{Status: update.RollbackFailed, Running: update.None, Services: service, Reason: "why", Next: "do that"}, []string{"needs you. It is down.", "had  1.0", "do that"}, []string{"answers its health check"}},
+			[]string{"The old version runs again", "2026-01-02 03:04:05 to 2026-01-02 03:05:05 is not in the live data", "/k", "/earlier", "away for 9s"}, []string{"did not work"}},
+		"failed": {update.Result{Status: update.RollbackFailed, Running: update.None, Services: service, Reason: "why", Next: "do that"}, []string{"needs you. It is down.", "had  1.0", "do that"}, []string{"answers its health check"}},
 	} {
 		c.r.App = "web"
 		text := updateText(c.r, c.r.Status == update.Available)

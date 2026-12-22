@@ -273,8 +273,8 @@ func syncDir(dir string) error {
 	return toDisk(d)
 }
 
-// freeSpace is what this user may still write on the disk that holds dir.
-func freeSpace(dir string) (int64, error) {
+// diskFree is what this user may still write on the disk that holds dir.
+func diskFree(dir string) (int64, error) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(dir, &st); err != nil {
 		return 0, err

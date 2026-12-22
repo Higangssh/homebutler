@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,9 +38,9 @@ const (
 	Available      Status = "available"       // the registry has another image; only a dry run says so
 	Unchanged      Status = "unchanged"       // the app runs what its tag names
 	Updated        Status = "updated"         // the new version runs, and answered for a while
-	Refused        Status = "refused"         // homebutler will not begin; nothing was changed
+	Refused        Status = "refused"         // homebutler will not begin, or will not undo a cut-off one unasked; nothing was changed
 	NotUpdated     Status = "not_updated"     // it was given up before the new version started; the old one runs on its data
-	RolledBack     Status = "rolled_back"     // the new version did not work; the old image and data are back, and work
+	RolledBack     Status = "rolled_back"     // it was undone; the old image and data are back, and work
 	RollbackFailed Status = "rollback_failed" // the old version could not be brought back to where it works
 )
 
@@ -72,6 +73,10 @@ type Options struct {
 	// Wait is how long the new version may take to answer, for an app with a
 	// large database to migrate. Zero is the limit of its health check.
 	Wait time.Duration
+	// Undo puts the old version and its data back after an update that was cut
+	// off, whatever the new version does now. Without it one that was started is
+	// not undone: it may have been in use since.
+	Undo bool
 	// Step is told each state once it is on disk and before the step is taken.
 	Step func(State)
 	// Begin is called once, before the first thing that changes anything. It is
@@ -114,7 +119,8 @@ type Result struct {
 	SnapshotBytes int64  `json:"snapshot_bytes,omitempty"`
 	// EarlierKept are the folders earlier failed updates kept.
 	EarlierKept []string `json:"earlier_kept,omitempty"`
-	// Recovered says what became of an earlier update that was cut off.
+	// Recovered says what became of an earlier update that was cut off. The run
+	// that says so begins no new one.
 	Recovered   string   `json:"recovered,omitempty"`
 	Interrupted bool     `json:"interrupted,omitempty"`
 	Warnings    []string `json:"warnings,omitempty"`
@@ -131,7 +137,20 @@ type Image struct {
 	AfterVersion  string `json:"after_version,omitempty"`
 }
 
-var errInterrupted = errors.New("it was interrupted")
+// What an update can be given up for without the new version being at fault.
+var (
+	errInterrupted = errors.New("it was interrupted")
+	errNotStarted  = errors.New("the new version could not be started")
+)
+
+// pastCause is why an update was given up, as the note remembers it.
+type pastCause struct {
+	msg  string
+	kind error // one of the above, or nil
+}
+
+func (p *pastCause) Error() string { return p.msg }
+func (p *pastCause) Unwrap() error { return p.kind }
 
 type engine struct {
 	app         string
@@ -191,20 +210,24 @@ func (e *engine) run(ctx context.Context) {
 	if last.State != "" && (!last.Finished || last.State == string(RollbackFailed)) {
 		if e.opts.DryRun {
 			e.refuse(advise(fmt.Errorf("the update of %s did not end (%s)", last.StartedAt.Format(time.DateTime), last.State),
-				"Run %s: it finishes or undoes that one first", e.again()))
+				"Run %s: it sees to that one, and begins no new one", e.again()))
 			return
 		}
 		e.begin()
 		e.rec, e.recovering = last, true
-		if e.recover(ctx) {
-			return
-		}
-		e.recovering = false
-		e.res = Result{App: e.app, Services: e.res.Services, Recovered: e.res.Recovered, Warnings: e.res.Warnings}
-		last = e.rec
+		e.recover(ctx)
+		return
+	}
+	if e.opts.Undo {
+		e.refuse(advise(fmt.Errorf("no update of %s was cut off, so there is none to undo", e.app),
+			"To go back after an update that worked, see https://docs.homebutler.dev/apps/install-apps#go-back-after-an-update-that-worked"))
+		return
 	}
 	e.rec = record{SnapshotBytes: last.SnapshotBytes} // it is there until this one makes its own
 	if err := e.plan(ctx); err != nil {
+		if ctx.Err() != nil {
+			err = advise(errInterrupted, "Run %s when you want to try it again", e.again())
+		}
 		e.refuse(err)
 		return
 	}
@@ -430,8 +453,12 @@ func (e *engine) replace(ctx context.Context) {
 		e.startOld(err)
 		return
 	}
+	if ctx.Err() != nil {
+		e.startOld(errInterrupted)
+		return
+	}
 	if err := e.up(bg, nil, "--force-recreate"); err != nil {
-		e.rollBack(fmt.Errorf("the new version could not be started: %w", err))
+		e.rollBack(fmt.Errorf("%w: %w", errNotStarted, err))
 		return
 	}
 	if err := e.save(Checking); err != nil {
@@ -453,9 +480,7 @@ func (e *engine) replace(ctx context.Context) {
 func (e *engine) startOld(cause error) {
 	ctx := context.Background()
 	e.rec.Switched = false
-	if e.rec.Reason == "" { // or an earlier run already failed here
-		e.rec.Reason = cause.Error()
-	}
+	e.rec.because(cause)
 	// The note must not say that there is a snapshot when it goes.
 	err := e.save(Stopping)
 	if err == nil {
@@ -490,8 +515,9 @@ func (e *engine) startOld(cause error) {
 func (e *engine) rollBack(cause error) {
 	ctx := context.Background()
 	if e.rec.FailedAt.IsZero() { // or this run finishes what another began
-		e.rec.FailedAt, e.rec.Reason = time.Now(), cause.Error()
+		e.rec.FailedAt = time.Now()
 	}
+	e.rec.because(cause)
 	e.rec.SnapshotBytes = 0
 	fail := func(what string, err error) {
 		e.finish(RollbackFailed, advise(fmt.Errorf("%w. %s: %w", cause, what, err), "%s",
@@ -561,14 +587,14 @@ func (e *engine) rollBack(cause error) {
 	e.finish(RolledBack, cause)
 }
 
-// recover finishes or undoes an update that was cut off. done is false when the
-// app is as it was before that one, so that a new one can begin.
-func (e *engine) recover(ctx context.Context) (done bool) {
+// recover sees to an update that was cut off, and to nothing else: whoever runs
+// it to get the app back did not ask for a new update.
+func (e *engine) recover(ctx context.Context) {
 	bg := context.WithoutCancel(ctx)
 	was := e.rec
-	cause := fmt.Errorf("the update of %s was cut off (%s)", was.StartedAt.Format(time.DateTime), was.State)
+	var cause error = &pastCause{fmt.Sprintf("the update of %s was cut off (%s)", was.StartedAt.Format(time.DateTime), was.State), errInterrupted}
 	if was.Reason != "" {
-		cause = errors.New(was.Reason)
+		cause = was.cause()
 	}
 	say := func(what string) {
 		e.res.Recovered = fmt.Sprintf("The update of %s had not ended (%s). %s", was.StartedAt.Format(time.DateTime), was.State, what)
@@ -578,7 +604,7 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 	all, err := e.containers(bg)
 	if err != nil {
 		e.finishLater(advise(fmt.Errorf("%w, and docker does not say how the app is: %w", cause, err), "See that docker ps works for this user, then run %s", e.again()))
-		return true
+		return
 	}
 	e.found = all
 	up := len(all) > 0
@@ -592,7 +618,7 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 		e.putTagsBack()
 		e.finish(NotUpdated, cause)
 		say("The app had not been touched.")
-		return false
+		return
 	case Stopping, Snapshotting:
 		e.startOld(cause)
 		if e.res.Status == NotUpdated {
@@ -600,65 +626,114 @@ func (e *engine) recover(ctx context.Context) (done bool) {
 		} else {
 			say("The app was stopped for it and could not be started again. Its data was not touched.")
 		}
-		return e.res.Status != NotUpdated
+		return
 	case Switching, Checking:
-		// The new version may have been in use since. So it is looked at as it
-		// is, before anything is undone.
-		if !up {
-			if err := e.up(bg, all); err != nil {
-				e.rollBack(fmt.Errorf("%w, and the new version could not be started: %w", cause, err))
-				say("It was undone.")
-				return true
-			}
-		}
-		if all, err := e.containers(bg); err == nil && e.runs(all, oldImage) && !e.runs(all, newImage) {
-			// It may have been put back by hand, on data that the new version
-			// changed. The snapshot goes only if it works on that.
-			if err := e.check(bg, e.limit(false), steadyOld, oldImage); err != nil {
-				e.rollBack(cause)
-				say("It was undone.")
-				return true
-			}
-			e.startOld(cause)
-			say("The old version was running on the data.")
-			return e.res.Status != NotUpdated
-		}
-		err := e.save(Checking)
-		if err == nil {
-			err = e.check(ctx, e.limit(true), steadyNew, nil)
-		}
-		switch {
-		case err == nil:
-			e.finish(Updated, nil)
-			say("It was finished.")
-		case errors.Is(err, errInterrupted):
-			// Not undone, for the same reason. The note still says checking.
-			e.refuse(advise(fmt.Errorf("%w, and %w while homebutler looked at the new version", cause, err), "Run %s to finish or undo it", e.again()))
-			say("It is still to be finished or undone.")
-		default:
-			e.rollBack(fmt.Errorf("%w, and the new version did not work: %w", cause, err))
+		if e.opts.Undo {
+			e.rollBack(cause)
 			say("It was undone.")
+			return
 		}
-		return true
+		if !up && e.untried(all) {
+			if e.replace(ctx); e.res.Status == Updated {
+				say("It was finished.")
+			} else {
+				say("It was undone.")
+			}
+			return
+		}
+		say(e.takeUp(ctx, all, up, cause))
+		return
 	case RollingBack:
 		e.rollBack(cause)
 		say("The rollback was finished.")
-		return true
+		return
 	}
 	// A rollback that failed. Somebody may have seen to the app since.
 	if up && !e.pending() && e.check(ctx, nowLimit, steadyOld, nil) == nil {
-		e.finish(RolledBack, cause)
+		status := RolledBack
+		if e.lost() != "" || !e.runs(all, oldImage) {
+			status = NotUpdated // it was put right by other means
+		}
+		e.finish(status, cause)
 		say("The app works now.")
-		return false
+		return
 	}
 	if !was.Switched {
 		e.startOld(cause)
 		say("The old version was started again, on its own data.")
-		return e.res.Status != NotUpdated
+		return
 	}
 	e.rollBack(cause)
 	say("The rollback was tried again.")
-	return true
+}
+
+// untried reports whether an update was cut off before the new version ever ran,
+// and the app was not in use since: the old version did not run again either, so
+// the snapshot is still what the data is.
+func (e *engine) untried(all []container) bool {
+	for _, c := range all {
+		if c.State.StartedAt.IsZero() {
+			continue
+		}
+		if !slices.ContainsFunc(e.rec.Services, func(s service) bool {
+			return s.Name == c.service() && s.OldImage == c.Image && s.Run.Equal(c.State.StartedAt)
+		}) {
+			return false
+		}
+	}
+	return e.rec.state() == Switching && len(all) > 0
+}
+
+// takeUp goes on with an update whose new version was started. It may have been
+// in use ever since, for all homebutler knows, so it is finished when it works
+// and otherwise left as it is: undoing it takes what was written since out of the
+// live data, and that is for a person to say.
+func (e *engine) takeUp(ctx context.Context, all []container, up bool, cause error) (outcome string) {
+	bg := context.WithoutCancel(ctx)
+	then := "See to that, then run " + e.again()
+	if !up {
+		err := e.up(bg, all)
+		if err == nil {
+			all, err = e.containers(bg)
+		}
+		if err != nil {
+			return e.leave(fmt.Errorf("%w: %w", errNotStarted, err), then)
+		}
+	}
+	if e.runs(all, oldImage) && !e.runs(all, newImage) {
+		// It may have been put back by hand, on data that the new version
+		// changed. The snapshot goes only if it works on that.
+		if err := e.check(bg, e.limit(false), steadyOld, oldImage); err != nil {
+			return e.leave(fmt.Errorf("the old version runs on the data as it is now, and does not work: %w", err), then)
+		}
+		e.startOld(cause)
+		return "The old version was running on the data."
+	}
+	err := e.save(Checking)
+	if err == nil {
+		err = e.check(ctx, e.limit(true), steadyNew, nil)
+	}
+	var late *lateError
+	switch {
+	case err == nil:
+		e.finish(Updated, nil)
+		return "It was finished."
+	case errors.Is(err, errInterrupted):
+		return e.leave(fmt.Errorf("%w while homebutler looked at the new version", err), "Run "+e.again())
+	case errors.As(err, &late):
+		then += ", with --wait 15m if it only needs more time"
+	}
+	return e.leave(fmt.Errorf("the new version does not work: %w", err), then)
+}
+
+// leave ends this run with the app, its data and the note as they are.
+func (e *engine) leave(why error, then string) (outcome string) {
+	e.refuse(advise(why, "%s. That looks at it again. To go back to the old version instead, run %s --undo: the data from %s comes back, and what was written since is kept, but is not in the app any more",
+		then, e.again(), e.rec.SnapshotAt.Local().Format(time.DateTime)))
+	for _, s := range e.rec.Services {
+		deliberate.Release(s.Container)
+	}
+	return "Nothing was undone, since the app may have been in use."
 }
 
 // finishLater ends this run with the note left as it is.
@@ -675,7 +750,7 @@ func (e *engine) nextAfter(s Status, cause error) string {
 		return nextOf(cause, "See to that, then run "+e.again())
 	case errors.Is(cause, errInterrupted):
 		return "Run " + e.again() + " when you want to try it again"
-	case s == RolledBack:
+	case s == RolledBack && !errors.Is(cause, errNotStarted):
 		next := "Wait for another release, since " + e.again() + " would try this one again"
 		if exists(e.path(logName)) {
 			next += ". What the new version said is in " + e.path(logName)
@@ -698,9 +773,7 @@ func (e *engine) finish(s Status, cause error) {
 	if cause != nil {
 		e.res.Reason = cause.Error()
 		e.res.Interrupted = errors.Is(cause, errInterrupted)
-		if e.rec.Reason == "" {
-			e.rec.Reason = e.res.Reason
-		}
+		e.rec.because(cause)
 	}
 	// What a rollback left undone keeps every other job off the app: data that is
 	// not back, or an image name that would start the new version on data that is.

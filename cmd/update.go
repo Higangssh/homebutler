@@ -26,7 +26,7 @@ const (
 var updateApp = update.Run
 
 func newUpdateCmd() *cobra.Command {
-	var dryRun bool
+	var dryRun, undo bool
 	var wait time.Duration
 
 	cmd := &cobra.Command{
@@ -44,16 +44,16 @@ An app that answers its health check is up. That does not show that everything i
 it works.
 
 Ctrl-C undoes the update. If homebutler was killed, run the same command again:
-it finishes or undoes the update that was cut off.
+it sees to the update that was cut off, and begins no new one. A new version that
+had been started may have been in use since: when it does not work now, nothing is
+undone unless you say --undo, which puts the old version and its data back.
 
 Exit status:
   0  updated, or there was nothing newer; with --dry-run, also when there is
   1  another error, such as a wrong flag
-  2  refused: not updated, and the app was left as it was
-  3  not updated: it was given up before the new version started, and the old
-     version runs
-  4  rolled back: the new version did not work, and the old one runs on the data
-     from before
+  2  refused: the app was left as it was
+  3  not updated: it was given up before the new version started
+  4  rolled back: the old version runs on the data from before
   5  the app needs you: the old version could not be brought back
 
 To upgrade homebutler itself, run homebutler upgrade.`,
@@ -67,11 +67,14 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if dryRun && undo {
+				return errors.New("--undo changes the app, so it cannot be a --dry-run")
+			}
 			if wait < 0 {
 				return errors.New("--wait cannot be negative")
 			}
 			app := args[0]
-			opts := update.Options{DryRun: dryRun, Wait: wait}
+			opts := update.Options{DryRun: dryRun, Wait: wait, Undo: undo}
 			done := func(bool) {}
 			if !dryRun {
 				opts.Step = updateProgress(os.Stderr)
@@ -92,6 +95,7 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 	}
 
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Ask the registry whether there is another image, and pull and change nothing")
+	cmd.Flags().BoolVar(&undo, "undo", false, "Put the old version and its data back after an update that was cut off")
 	cmd.Flags().DurationVar(&wait, "wait", 0, "How long the new version may take before it answers, such as 15m for a large database to migrate (default: 90s or 4m, by app)")
 	return cmd
 }
@@ -100,6 +104,9 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 func updateVerdict(r update.Result) error {
 	switch r.Status {
 	case update.Refused:
+		if r.Recovered != "" {
+			return &ExitError{exitRefused, fmt.Errorf("the update of %s is still to be finished or undone", r.App)}
+		}
 		return &ExitError{exitRefused, fmt.Errorf("%s was not updated", r.App)}
 	case update.NotUpdated:
 		return &ExitError{exitNotUpdated, fmt.Errorf("%s was not updated, and runs the version it had", r.App)}

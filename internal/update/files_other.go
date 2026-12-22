@@ -21,6 +21,6 @@ func flushDisk(string) error { return nil }
 
 func syncDir(string) error { return nil }
 
-func freeSpace(string) (int64, error) { return 0, errors.ErrUnsupported }
+func diskFree(string) (int64, error) { return 0, errors.ErrUnsupported }
 
 func giveTo(string, string) error { return nil }

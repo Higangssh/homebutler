@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,7 +59,14 @@ type world struct {
 	// broken is what is wrong with the new version: "", exits, silent, migrates
 	// (and then exits), or grows (works, and writes).
 	broken string
-	pull   func() error
+	// image is what the compose file names, and build that it builds it too.
+	image string
+	build bool
+	pull  func() error
+	// digestHas is what a pull by digest gets.
+	digestHas string
+	// wrong is an image a new container has whatever the compose file says.
+	wrong string
 	// noPort is a port something else has: nothing of the app can start.
 	noPort bool
 	// asked is what a pull by digest was asked for.
@@ -74,20 +82,20 @@ type world struct {
 func newWorld(t *testing.T, broken string) *world {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	w := &world{t: t, dir: install.AppDir(appName), broken: broken, hash: "h1", killAt: -1,
+	w := &world{t: t, dir: install.AppDir(appName), broken: broken, hash: "h1", killAt: -1, image: imgName, digestHas: oldID,
 		images: map[string]string{imgName: oldID}, hub: map[string]string{imgName: newID}}
 	w.write("docker-compose.yml", "services: {}\n")
 	w.write("../installed.json", fmt.Sprintf(`{%q:{"name":%q,"path":%q,"port":"8080"}}`, appName, appName, w.dir))
 	w.write("data/db", "v1 rows")
 	w.write("data/sub/key", "secret")
 	w.box(oldID)
-	w.boxes[0].State.Status = "running"
+	w.boxes[0].State.Status, w.boxes[0].State.StartedAt = "running", time.Unix(1000, 0)
 
 	hc := backup.HealthChecks[appName]
 	short := hc
 	short.BootTimeout, short.HealthTimeout = 15*time.Millisecond, 15*time.Millisecond
 	backup.HealthChecks[appName] = short
-	saved := []any{runDocker, runLogs, ask, imageOrigins, imageStore, resolve}
+	saved := []any{runDocker, runLogs, ask, imageOrigins, imageStore, resolve, freeSpace, flush, toDisk}
 	runDocker, runLogs, ask = w.docker, func(context.Context, string) (string, error) { return "it says why\n", nil }, w.answer
 	imageOrigins = func(ids []string) (map[string]docker.ImageOrigin, error) {
 		return map[string]docker.ImageOrigin{ids[0]: {Known: true, PulledFrom: []string{"docker.io/vaultwarden/server"},
@@ -104,6 +112,9 @@ func newWorld(t *testing.T, broken string) *world {
 		imageOrigins = saved[3].(func([]string) (map[string]docker.ImageOrigin, error))
 		imageStore = saved[4].(func() (string, error))
 		resolve = saved[5].(func(context.Context, registry.Ref) registry.Result)
+		freeSpace = saved[6].(func(string) (int64, error))
+		flush = saved[7].(func(string) error)
+		toDisk = saved[8].(func(*os.File) error)
 	})
 	return w
 }
@@ -125,8 +136,7 @@ func (w *world) box(image string) *container {
 	w.made++
 	c := &container{ID: fmt.Sprintf("%064x", w.made), Name: appName, Image: image}
 	c.State.Status = "created"
-	c.State.StartedAt = time.Unix(int64(1000*w.made), 0)
-	c.Config.Image = imgName
+	c.Config.Image = w.image
 	c.Config.Labels = map[string]string{"com.docker.compose.service": appName, "com.docker.compose.version": "5.0.0", "com.docker.compose.config-hash": "h1"}
 	ports, _ := json.Marshal(map[string]any{"Ports": map[string]any{"80/tcp": []map[string]string{{"HostIp": "0.0.0.0", "HostPort": "8080"}}}})
 	_ = json.Unmarshal(ports, &c.NetworkSettings)
@@ -156,7 +166,7 @@ func (w *world) boot(c *container) {
 		w.write("data/db", "v2 rows")
 		w.write("data/new", "made by v2")
 		c.State.Status, c.State.ExitCode = "exited", 3
-	case "", "silent":
+	case "", "silent", "stops", "loops":
 		w.write("data/db", "v2 rows")
 	}
 }
@@ -164,6 +174,9 @@ func (w *world) boot(c *container) {
 func (w *world) answer(backup.HealthCheck, string) error {
 	for _, c := range w.boxes {
 		if c.running() && (c.Image == oldID || w.broken != "silent") {
+			if c.Image != oldID && w.broken == "stops" { // right after its first answer
+				c.State.Status, c.State.ExitCode = "exited", 4
+			}
 			return nil
 		}
 	}
@@ -201,7 +214,11 @@ func (w *world) run(line string, args []string) (string, error) {
 	case is("compose config --hash"):
 		return appName + " " + w.hash, nil
 	case is("compose config"):
-		return fmt.Sprintf(`{"services":{%q:{"image":%q}}}`, appName, imgName), nil
+		build := "null"
+		if w.build {
+			build = `{"context":"."}`
+		}
+		return fmt.Sprintf(`{"services":{%q:{"image":%q,"build":%s}}}`, appName, w.image, build), nil
 	case is("compose ps"):
 		var ids []string
 		for _, c := range w.boxes {
@@ -218,6 +235,9 @@ func (w *world) run(line string, args []string) (string, error) {
 		var found []*container
 		for _, c := range append(slices.Clone(w.boxes), w.others...) {
 			if slices.Contains(args, c.ID) {
+				if c.Image == newID && w.broken == "loops" {
+					c.RestartCount++
+				}
 				found = append(found, c)
 			}
 		}
@@ -257,7 +277,7 @@ func (w *world) run(line string, args []string) (string, error) {
 				return "", err
 			}
 		}
-		w.images[last] = oldID
+		w.images[last] = w.digestHas
 		return "", nil
 	case is("compose stop"):
 		for _, c := range w.boxes {
@@ -293,7 +313,7 @@ func (w *world) run(line string, args []string) (string, error) {
 			return "", nil
 		}
 		w.boxes = nil
-		c := w.box(w.images[imgName])
+		c := w.box(cmp.Or(w.wrong, w.images[imgName]))
 		w.tick() // made and not started
 		w.boot(c)
 		return "", nil
@@ -473,13 +493,26 @@ func TestAKilledUpdateIsFinishedOrUndoneByTheNext(t *testing.T) {
 					t.Errorf("killed at %d: a dry run says %+v", at, res)
 				}
 			}
+			n, cut := install.UnfinishedUpdate(appName)
 			res := w.update(Options{})
-			w.settled(t, res)
-			want := []Status{RolledBack}
-			if broken == "" {
-				want = []Status{Updated, Unchanged}
+			if res.Status == Refused {
+				// The new version had been started, and it is not undone unasked.
+				if State(n.State) != Checking && State(n.State) != Switching || broken == "" || !strings.Contains(res.Next, "--undo") || !res.FailedAt.IsZero() {
+					t.Errorf("new version %q, killed at %d: %+v", broken, at, res)
+				}
+				res = w.update(Options{Undo: true})
 			}
-			// Killed after it had ended, it begins anew and ends the same.
+			if cut && (res.Recovered == "" || res.Status == Unchanged) {
+				t.Errorf("new version %q, killed at %d: %+v", broken, at, res)
+			}
+			w.settled(t, res)
+			want := []Status{RolledBack, NotUpdated}
+			if broken == "" {
+				want = []Status{Updated, NotUpdated}
+			}
+			if !cut { // killed after it had ended, it begins anew and ends the same
+				want = []Status{want[0], Unchanged}
+			}
 			if !slices.Contains(want, res.Status) {
 				t.Errorf("new version %q, killed at %d: %+v\n%s", broken, at, res, strings.Join(w.log, "\n"))
 			}
@@ -501,7 +534,7 @@ func TestASignalUndoesTheUpdate(t *testing.T) {
 		}})
 		w.settled(t, res)
 		want := NotUpdated
-		if s == Switching || s == Checking {
+		if s == Checking {
 			want = RolledBack
 		}
 		if res.Status != want || !res.Interrupted || res.Running != Old || w.images[imgName] != oldID {
@@ -746,7 +779,13 @@ func TestAnOldVersionThatCouldNotStartIsStartedByTheNextRun(t *testing.T) {
 	w.noPort = false
 	res = w.update(Options{})
 	w.settled(t, res)
-	if res.Status != Updated || !strings.Contains(res.Recovered, "on its own data") {
+	if res.Status != NotUpdated || !res.Interrupted || !strings.Contains(res.Recovered, "on its own data") {
+		t.Errorf("result = %+v", res)
+	}
+	if w.boxes[0].Image != oldID {
+		t.Error("whoever asked for the app back got the update that was cancelled")
+	}
+	if res = w.update(Options{}); res.Status != Updated {
 		t.Errorf("result = %+v", res)
 	}
 }
@@ -799,7 +838,7 @@ func TestAnInterruptedLookDoesNotSayItFinished(t *testing.T) {
 			cancel()
 		}
 	}})
-	if res.Status != Refused || !res.Interrupted || !strings.Contains(res.Recovered, "still to be finished") || res.Running != New {
+	if res.Status != Refused || !res.Interrupted || !strings.Contains(res.Recovered, "Nothing was undone") || res.Running != New {
 		t.Errorf("result = %+v", res)
 	}
 	res = w.update(Options{})

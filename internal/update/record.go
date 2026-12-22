@@ -43,8 +43,29 @@ type record struct {
 	Units    []string  `json:"units"`
 	// SnapshotBytes is what the snapshot takes, for the next update, which
 	// removes it.
-	SnapshotBytes int64  `json:"snapshot_bytes,omitempty"`
-	Reason        string `json:"reason,omitempty"`
+	SnapshotBytes int64 `json:"snapshot_bytes,omitempty"`
+	// Reason is why it was given up, and the other two which kind of reason
+	// that is, for a later run that finishes the job.
+	Reason      string `json:"reason,omitempty"`
+	Interrupted bool   `json:"interrupted,omitempty"`
+	NotStarted  bool   `json:"not_started,omitempty"`
+}
+
+// because notes the first cause: what failed after it was put right since.
+func (r *record) because(cause error) {
+	if r.Reason == "" {
+		r.Reason, r.Interrupted, r.NotStarted = cause.Error(), errors.Is(cause, errInterrupted), errors.Is(cause, errNotStarted)
+	}
+}
+
+func (r record) cause() error {
+	switch {
+	case r.Interrupted:
+		return &pastCause{r.Reason, errInterrupted}
+	case r.NotStarted:
+		return &pastCause{r.Reason, errNotStarted}
+	}
+	return errors.New(r.Reason)
 }
 
 type service struct {

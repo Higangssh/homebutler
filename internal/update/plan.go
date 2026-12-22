@@ -21,11 +21,13 @@ import (
 	"github.com/Higangssh/homebutler/internal/registry"
 )
 
-// What a plan asks of the registry and of docker about images. Vars for tests.
+// What a plan asks of the registry, of docker about images, and of the disk. Vars
+// for tests.
 var (
 	imageOrigins = docker.ImageOrigins
 	imageStore   = docker.ImageStore
 	resolve      = (&registry.Client{UserAgent: "homebutler"}).Resolve
+	freeSpace    = diskFree
 )
 
 // open finds the app and takes its lock. Its error is a reason to refuse.
