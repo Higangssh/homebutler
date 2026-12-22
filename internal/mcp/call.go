@@ -9,9 +9,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/capability"
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/system"
+	"github.com/Higangssh/homebutler/internal/wake"
+	"github.com/Higangssh/homebutler/internal/watch"
 )
 
 // Prepare and Execute are tools/call without the JSON-RPC around it, for a
@@ -149,40 +153,169 @@ func (s *Server) Check(call Call) error {
 }
 
 // CheckStrict is Check for a call that a person is about to be asked to
-// approve, and that arrived as JSON. What they read has to be what runs, and
-// the helpers a tool reads its arguments with convert a value of another type
-// or leave it out: "true" runs as true, 3.7 as 3, null as a server called
-// <nil>, and a number in a list of paths is not in the list. So the arguments
-// have to be what the tool's schema says, and nothing is converted.
+// approve, and that arrived as JSON. It returns the call to show and to run,
+// which is the one it was given without the arguments that say nothing.
+//
+// What a person reads has to be what runs, and the helpers a tool reads its
+// arguments with convert a value of another type or leave it out: "true" runs
+// as true, 3.7 as 3, null as a server called <nil>, and a number in a list of
+// paths is not in the list. So the arguments have to be what the tool's schema
+// says, and nothing is converted. A call that could only fail is refused here
+// too, before it rings anybody's phone.
 //
 // It does not say whether the call can be shown whole. Where it is shown
 // decides that.
-func (s *Server) CheckStrict(call Call) error {
+func (s *Server) CheckStrict(call Call) (Call, error) {
+	refuse := func(format string, args ...any) (Call, error) {
+		return Call{}, fmt.Errorf("tool %q: %w", call.Tool, fmt.Errorf(format, args...))
+	}
 	c, ok := capability.For(call.Tool)
 	if !ok {
-		return fmt.Errorf("unknown tool: %s", call.Tool)
+		return Call{}, fmt.Errorf("unknown tool: %s", call.Tool)
 	}
 	schema := c.Tool.InputSchema
+	call.Args = withoutUnset(call.Args, schema)
 	for _, name := range sortedKeys(call.Args) {
 		p, declared := schema.Properties[name]
 		if !declared {
-			return fmt.Errorf("tool %q has no argument %q", call.Tool, name)
+			return Call{}, fmt.Errorf("tool %q has no argument %q", call.Tool, name)
 		}
 		if err := matches(fmt.Sprintf("argument %q", name), p, call.Args[name]); err != nil {
-			return fmt.Errorf("tool %q: %w", call.Tool, err)
+			return refuse("%w", err)
+		}
+		if !slices.Contains(configNames, name) && !plainText(call.Args[name]) {
+			return refuse("argument %q must be printable ASCII, because another character can look like one and name something else", name)
 		}
 	}
 	for _, name := range schema.Required {
 		v, given := call.Args[name]
-		// A tool reads an empty string as an argument that was not sent.
 		if text, isText := v.(string); !given || isText && strings.TrimSpace(text) == "" {
-			return fmt.Errorf("tool %q: argument %q is required", call.Tool, name)
+			return refuse("argument %q is required", name)
 		}
 	}
 	if _, confirms := schema.Properties["confirm"]; confirms && call.Args["confirm"] != true {
-		return fmt.Errorf("tool %q: argument \"confirm\" must be true", call.Tool)
+		return refuse("argument \"confirm\" must be true")
 	}
-	return s.Check(call)
+	if err := s.Check(call); err != nil {
+		return Call{}, err
+	}
+	if err := s.couldRun(call); err != nil {
+		return refuse("%w", err)
+	}
+	return call, nil
+}
+
+// configNames are the arguments that name something in the config. The name has
+// to be one that is there, by Check and couldRun, so it cannot be another that
+// looks like it, and the owner may have written it in any script.
+var configNames = []string{"server", "endpoint", "target"}
+
+// plainText is whether every character of a value is printable ASCII. A
+// Cyrillic a in a path shows as the Latin one and is another file, and so does
+// a letter with its accent as a character of its own.
+func plainText(v any) bool {
+	switch t := v.(type) {
+	case string:
+		return !strings.ContainsFunc(t, func(r rune) bool { return r < ' ' || r > '~' })
+	case []any:
+		for _, item := range t {
+			if !plainText(item) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// withoutUnset is args without the ones that say nothing and would be shown as
+// if they did: null and an empty string, which clients send for an argument
+// they have no value for, and no_pause: false, which does not make a backup
+// pause where the config says not to.
+func withoutUnset(args map[string]any, schema capability.Schema) map[string]any {
+	kept := make(map[string]any, len(args))
+	for name, v := range args {
+		_, declared := schema.Properties[name]
+		unset := v == nil || v == "" || v == false && name == "no_pause"
+		if !declared || !unset {
+			kept[name] = v
+		}
+	}
+	return kept
+}
+
+// couldRun refuses, with the rules executeTool goes by, a call that would fail
+// whatever state the machine is in, and one whose arguments do not say what it
+// does. Check does not have these: the chat goes through it, and answers such
+// a call as it always has.
+func (s *Server) couldRun(call Call) error {
+	args := call.Args
+	switch call.Tool {
+	case "report":
+		if intArg(args, "keep", 1) < 1 {
+			return errors.New("argument \"keep\" must be at least 1, because the snapshot it saves is kept")
+		}
+	case "backup_drill":
+		app := stringArg(args, "app")
+		switch all := boolArg(args, "all"); {
+		case all && app != "":
+			return errors.New("argument \"app\" cannot be sent with all: true, which drills every app")
+		case !all && app == "":
+			return errors.New("argument \"app\" is required, or all: true")
+		case !all && s.runsHere(args): // another release has health checks of its own
+			return backup.CheckDrillable(app)
+		}
+	case "watch_add":
+		for _, name := range []string{"container", "unit"} {
+			if v := stringArg(args, name); v != "" && !watch.ValidName(v) {
+				return fmt.Errorf("argument %q is not a valid name: %s", name, v)
+			}
+		}
+	case "install_app":
+		app := stringArg(args, "app")
+		if _, ok := install.Registry[app]; !ok {
+			return fmt.Errorf("unknown app %q, use install_list to see available apps", app)
+		}
+		if port := stringArg(args, "port"); port != "" {
+			return install.ValidatePort(port)
+		}
+	case "install_uninstall", "install_update", "install_purge":
+		return install.ValidateAppName(stringArg(args, "app"))
+	}
+	if s.demo {
+		return nil // it answers for targets and endpoints that are in no config
+	}
+	cfg := s.cfg
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	switch call.Tool {
+	case "wake":
+		if target := stringArg(args, "target"); cfg.FindWakeTarget(target) == nil {
+			return wake.CheckMAC(target)
+		}
+	case "proxmox_guest_start", "proxmox_guest_reboot", "proxmox_guest_shutdown":
+		request, _, err := proxmoxGuestActionArgs(call.Tool, args)
+		if err != nil {
+			return err
+		}
+		endpoint, err := cfg.SelectProxmox(request.Endpoint)
+		if err != nil {
+			return err
+		}
+		_, _, err = endpoint.ResolveCredential(true)
+		return err
+	}
+	return nil
+}
+
+// runsHere is whether a call Check allowed is answered by this machine.
+func (s *Server) runsHere(args map[string]any) bool {
+	server := stringArg(args, "server")
+	if server == "" || s.cfg == nil {
+		return true
+	}
+	srv := s.cfg.FindServer(server)
+	return srv != nil && srv.Local
 }
 
 // matches is the rule of its schema that a value decoded from JSON breaks. what
