@@ -17,6 +17,7 @@ import (
 	"text/template"
 
 	"github.com/Higangssh/homebutler/internal/deliberate"
+	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/util"
 )
 
@@ -127,6 +128,9 @@ type App struct {
 	// AppKey marks an app that encrypts with a key it does not make itself.
 	// Install writes one into its compose file; see appKey.
 	AppKey bool `json:"-"`
+	// AllowedHosts marks an app that answers only at the names it is told.
+	// Install writes this server's into its compose file; see allowedHosts.
+	AllowedHosts bool `json:"-"`
 }
 
 // StateDir is one directory of an app's state: Name under the app
@@ -167,6 +171,7 @@ type composeContext struct {
 	MediaDir     string
 	DockerSocket string
 	AppKey       string // escaped for the double quotes it goes in
+	AllowedHosts string // so is this
 }
 
 // Registry holds all installable apps.
@@ -325,6 +330,8 @@ var Registry = map[string]App{
 		DefaultPort:   "3010",
 		ContainerPort: "3000",
 		DataPath:      "/app/config",
+		// Without the list no address a person can type is answered (#497).
+		AllowedHosts: true,
 		ComposeFile: `services:
   homepage:
     image: ghcr.io/gethomepage/homepage:latest
@@ -337,6 +344,7 @@ var Registry = map[string]App{
     environment:
       - PUID={{.UID}}
       - PGID={{.GID}}
+      - "HOMEPAGE_ALLOWED_HOSTS={{.AllowedHosts}}"
 `,
 	},
 	"stirling-pdf": {
@@ -572,26 +580,18 @@ func PreCheck(app App, port string) []string {
 		return issues
 	}
 
-	// Check port availability
-	if processInfo := checkPortInUse(port); processInfo != "" {
-		issues = append(issues, fmt.Sprintf("port %s is already in use by %s.\n"+
-			"    Use --port <number> to pick a different port", port, processInfo))
-	} else {
-		// Also check Docker containers (colima/podman may not show in lsof)
-		dockerOut, _ := dockerCmd("ps", "--format", "{{.Names}} {{.Ports}}")
-		if strings.Contains(dockerOut, ":"+port+"->") {
-			// Extract container name
-			for _, line := range strings.Split(dockerOut, "\n") {
-				if strings.Contains(line, ":"+port+"->") {
-					parts := strings.Fields(line)
-					if len(parts) > 0 {
-						issues = append(issues, fmt.Sprintf("port %s is already in use by container %q.\n"+
-							"    Use --port <number> to pick a different port", port, parts[0]))
-					}
-					break
-				}
-			}
+	// Check port availability. Docker is asked as well: it knows the container
+	// behind a port where the system names docker-proxy or nobody, and with
+	// colima or podman the port may not show up on this side at all.
+	process := checkPortInUse(port)
+	container := publishedBy(port)
+	if process != "" || container != "" {
+		by := process
+		if container != "" {
+			by = fmt.Sprintf("container %q", container)
 		}
+		issues = append(issues, fmt.Sprintf("port %s is already in use by %s.\n"+
+			"    Use --port <number> to pick a different port", port, by))
 	}
 
 	// DNS apps: check port 53 and mutual conflict
@@ -655,6 +655,10 @@ func PostInstallMessage(appName, port string) string {
 		return fmt.Sprintf("Complete initial setup at http://localhost:%s, then set your DNS.", port)
 	case "portainer":
 		return "Access via HTTPS at https://localhost:9443 (self-signed cert)."
+	case "homepage":
+		return fmt.Sprintf("Homepage answers only at the names and addresses in %s in its docker-compose.yml, and with HTTP 400 at any other. "+
+			"To add one, such as a new address or the domain of a reverse proxy, edit that line and run: docker compose -f %s up -d",
+			allowedHostsVar, util.ShellQuote(filepath.Join(GetInstalledPath(appName), "docker-compose.yml")))
 	case "nginx-proxy-manager":
 		return "Default login: admin@example.com / changeme. Change immediately!"
 	default:
@@ -670,7 +674,27 @@ func IsSpecialWarning(appName string) string {
 	return ""
 }
 
-// portInUseBy checks if a port is in use (cross-platform).
+// publishedBy names the running container that publishes a host port, on
+// whatever address, or "" when Docker knows none.
+func publishedBy(port string) string {
+	out, err := dockerStdout("ps", "--format", "{{.Names}}\t{{.Ports}}")
+	if err != nil {
+		return ""
+	}
+	var running []docker.Container
+	for _, line := range strings.Split(out, "\n") {
+		name, ports, _ := strings.Cut(line, "\t")
+		running = append(running, docker.Container{Name: name, Ports: ports})
+	}
+	c, _ := docker.ContainerFor(running, port, "tcp")
+	return c.Name
+}
+
+// unknownProcess is what portInUseBy answers for a port that is taken by
+// something it cannot name, as an ordinary user cannot on Linux.
+const unknownProcess = "another process"
+
+// portInUseBy names what listens on a port, and is "" when nothing does.
 func portInUseBy(port string) string {
 	// Validate port is purely numeric to prevent shell injection.
 	for _, c := range port {
@@ -687,7 +711,7 @@ func portInUseBy(port string) string {
 		if len(fields) >= 2 {
 			return fmt.Sprintf("%s (PID %s)", fields[0], fields[1])
 		}
-		return "unknown process"
+		return unknownProcess
 	}
 
 	// Try ss (Linux)
@@ -749,6 +773,15 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		return carried, fmt.Errorf("invalid compose template: %w", err)
 	}
 
+	composeFile := filepath.Join(appDir, "docker-compose.yml")
+	if app.AllowedHosts {
+		hosts, err := allowedHosts(app, composeFile, port)
+		if err != nil {
+			return carried, err
+		}
+		ctx.AllowedHosts = inDoubleQuotes(hosts)
+	}
+
 	if opts.DryRun {
 		if app.AppKey {
 			// Neither the key that is there nor one that will not be used.
@@ -758,7 +791,7 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 		if err := tmpl.Execute(os.Stdout, ctx); err != nil {
 			return carried, fmt.Errorf("failed to render compose file to stdout: %w", err)
 		}
-		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", filepath.Join(appDir, "docker-compose.yml"))
+		fmt.Printf("\n✨ [Dry Run] Would run: docker compose -f %s up -d\n", composeFile)
 		return carried, nil
 	}
 
@@ -768,7 +801,6 @@ func Install(app App, opts InstallOptions) (Carryover, error) {
 	}
 	defer lock.Release()
 
-	composeFile := filepath.Join(appDir, "docker-compose.yml")
 	if app.AppKey {
 		key, err := appKey(app, composeFile)
 		if err != nil {
@@ -1453,12 +1485,12 @@ func ssHolderName(out string) string {
 	const marker = `users:(("`
 	i := strings.Index(out, marker)
 	if i < 0 {
-		return "another process"
+		return unknownProcess
 	}
 	rest := out[i+len(marker):]
 	j := strings.Index(rest, `"`)
 	if j <= 0 {
-		return "another process"
+		return unknownProcess
 	}
 	return rest[:j]
 }

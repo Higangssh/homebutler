@@ -251,14 +251,22 @@ type stillCopy struct {
 // beforePausing gets what the copy needs, which would otherwise be done while the
 // apps wait, or fail after they have.
 func (j *job) beforePausing(order []*mountCopy) error {
+	if err := j.readThroughDocker(order); err != nil {
+		return err
+	}
 	if !slices.ContainsFunc(order, func(mc *mountCopy) bool { return mc.mount.Type == "volume" }) {
 		return nil
 	}
+	return j.pullHelper()
+}
+
+// pullHelper gets the image that helper containers run, unless it is there.
+func (j *job) pullHelper() error {
 	if _, err := execDocker(j.ctx, nil, "image", "inspect", "--format", "{{.Id}}", helperImage); err == nil {
 		return nil
 	}
 	if _, err := execDocker(j.ctx, nil, "pull", helperImage); err != nil {
-		return fmt.Errorf("volumes are copied through the image %s, which could not be pulled: %w", helperImage, err)
+		return fmt.Errorf("volumes, and folders this user cannot read, are copied through the image %s, which could not be pulled: %w", helperImage, err)
 	}
 	return nil
 }
@@ -319,6 +327,14 @@ func dataPlace(m Mount) (place, bool) {
 	return place{}, false
 }
 
+// dataPlace is that for a mount this user may not even look at, too.
+func (mc *mountCopy) dataPlace() (place, bool) {
+	if t := mc.through; t != nil && (t.isDir() || t.isFile()) {
+		return place{paths: []string{hostPath(mc.mount.Source)}}, true
+	}
+	return dataPlace(mc.mount)
+}
+
 // systemFile is a path that containers get to see the host's settings and not
 // to keep anything in. Many mount /etc/localtime without :ro, and that must not
 // make every one of them a writer to the same data.
@@ -346,7 +362,7 @@ func (c *stillCopy) group(order []*mountCopy) (groups []*group, quiet []*mountCo
 		for _, u := range mc.users {
 			project[u.Container] = u.project
 		}
-		if p, ok := dataPlace(mc.mount); ok {
+		if p, ok := mc.dataPlace(); ok {
 			data, places = append(data, mc), append(places, p)
 		} else {
 			quiet = append(quiet, mc)
