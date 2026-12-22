@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,9 @@ type dataUser struct {
 	Started time.Time `json:"started,omitzero"`
 
 	status     string
+	run        time.Time // when its last run began, whatever state it is in
+	joins      []string  // containers whose network, pid or ipc namespace it is in
+	via        string    // set when it is stopped for the one of those named here
 	autoRemove bool
 	swarm      bool
 	helper     string // the job it is a helper of, for a homebutler container
@@ -52,7 +56,10 @@ type containerState struct {
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
 	HostConfig struct {
-		AutoRemove bool `json:"AutoRemove"`
+		AutoRemove  bool   `json:"AutoRemove"`
+		NetworkMode string `json:"NetworkMode"`
+		PidMode     string `json:"PidMode"`
+		IpcMode     string `json:"IpcMode"`
 	} `json:"HostConfig"`
 	Mounts []struct {
 		Type   string `json:"Type"`
@@ -86,10 +93,16 @@ func (j *job) inspectContainers(ids []string) ([]dataUser, error) {
 			swarm:      s.Config.Labels["com.docker.swarm.service.name"] != "",
 			helper:     s.Config.Labels[helperLabel],
 		}
+		u.run, _ = time.Parse(time.RFC3339Nano, s.State.StartedAt)
 		// As docker.Stop records it: only a run that is going has a start
 		// the watcher may excuse the end of.
 		if u.status == "running" {
-			u.Started, _ = time.Parse(time.RFC3339Nano, s.State.StartedAt)
+			u.Started = u.run
+		}
+		for _, mode := range []string{s.HostConfig.NetworkMode, s.HostConfig.PidMode, s.HostConfig.IpcMode} {
+			if other, ok := strings.CutPrefix(mode, "container:"); ok {
+				u.joins = append(u.joins, other)
+			}
 		}
 		for _, m := range s.Mounts {
 			um := userMount{writable: m.RW}
@@ -188,11 +201,17 @@ func (m userMount) uses(target place) bool {
 	return false
 }
 
-// usersOf returns the containers among ids that use any of the targets.
-func (j *job) usersOf(ids []string, targets []place) ([]dataUser, error) {
-	all, err := j.inspectContainers(ids)
+// usersOf returns the containers among ids that use any of the targets, and
+// all of them.
+func (j *job) usersOf(ids []string, targets []place) (users, all []dataUser, err error) {
+	all, err = j.inspectContainers(ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if self := selfContainer(); self != "" {
+		// homebutler in a container has the data mounted because it is the
+		// one restoring it.
+		all = slices.DeleteFunc(all, func(u dataUser) bool { return strings.HasPrefix(u.ID, self) })
 	}
 	targets = append([]place(nil), targets...)
 	var places []*place
@@ -206,21 +225,20 @@ func (j *job) usersOf(ids []string, targets []place) ([]dataUser, error) {
 		}
 	}
 	if err := j.addVolumePaths(places); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	self := selfContainer()
-	var users []dataUser
 	for _, u := range all {
-		if self != "" && strings.HasPrefix(u.ID, self) {
-			// homebutler in a container has the data mounted because it is
-			// the one restoring it.
-			continue
-		}
 		if u.usesAny(targets) {
 			users = append(users, u)
 		}
 	}
-	return users, nil
+	return users, all, nil
+}
+
+// up is a container docker keeps running, including one it is about to start
+// again.
+func (u dataUser) up() bool {
+	return u.status == "running" || u.status == "paused" || u.status == "restarting"
 }
 
 func (u dataUser) usesAny(targets []place) bool {
@@ -236,13 +254,72 @@ func (u dataUser) usesAny(targets []place) bool {
 
 // runningUsers returns every container that is up and uses a target, whoever
 // started it: a second service or a database tool can have the same data
-// mounted without the archive knowing.
+// mounted without the archive knowing. The containers attached to those come
+// with them.
 func (j *job) runningUsers(targets []place) ([]dataUser, error) {
 	out, err := j.docker("ps", "-q", "--no-trunc")
 	if err != nil {
 		return nil, err
 	}
-	return j.usersOf(strings.Fields(out), targets)
+	users, all, err := j.usersOf(strings.Fields(out), targets)
+	return withAttached(users, all), err
+}
+
+// withAttached adds the containers among all that run in the network, pid or
+// ipc namespace of one of users. Such a namespace goes with the run that made
+// it: a client behind a VPN container stays up without a network when the VPN
+// container alone is stopped and started, and nothing says so.
+func withAttached(users, all []dataUser) []dataUser {
+	have := map[string]bool{}
+	for _, u := range users {
+		have[u.ID] = true
+	}
+	for i := 0; i < len(users); i++ { // users grows: one can be attached to an attached one
+		for _, u := range all {
+			if !have[u.ID] && u.attachedTo(users[i]) {
+				have[u.ID] = true
+				u.via = users[i].Name
+				users = append(users, u)
+			}
+		}
+	}
+	return users
+}
+
+func (u dataUser) attachedTo(other dataUser) bool {
+	for _, to := range u.joins {
+		if to == other.ID || to == other.Name || (len(to) >= 12 && strings.HasPrefix(other.ID, to)) {
+			return true
+		}
+	}
+	return false
+}
+
+// startOrder sorts containers by when they were first started, which is the
+// order Compose brought them up in, and puts one that is attached to another
+// after it: docker refuses to start it before.
+func startOrder(users []dataUser) []dataUser {
+	users = append([]dataUser(nil), users...)
+	sort.SliceStable(users, func(a, b int) bool { return users[a].Started.Before(users[b].Started) })
+	var out []dataUser
+	placed := map[string]bool{}
+	var add func(u dataUser)
+	add = func(u dataUser) {
+		if placed[u.ID] {
+			return
+		}
+		placed[u.ID] = true
+		for _, other := range users {
+			if u.attachedTo(other) {
+				add(other)
+			}
+		}
+		out = append(out, u)
+	}
+	for _, u := range users {
+		add(u)
+	}
+	return out
 }
 
 // selfContainer is the ID, or its start, of the container this process runs
@@ -262,24 +339,34 @@ func selfContainer() string {
 	return ""
 }
 
+// why is what makes this container one to stop.
+func (u dataUser) why() string {
+	if u.via != "" {
+		return "is attached to container " + u.via + ", which uses the data,"
+	}
+	return "uses the data"
+}
+
 // canStop says why a container cannot be stopped and started again, or "".
 func (u dataUser) canStop() string {
 	switch {
 	case u.helper != "":
 		return fmt.Sprintf("another homebutler %s is using the same data (container %s); wait for it to finish", u.helper, u.Name)
 	case u.status == "paused":
-		return fmt.Sprintf("container %s uses the data and is paused; run docker unpause %s, or docker stop %s, first", u.Name, u.Name, u.Name)
+		return fmt.Sprintf("container %s %s and is paused; run docker unpause %s, or docker stop %s, first", u.Name, u.why(), u.Name, u.Name)
 	case u.autoRemove:
-		return fmt.Sprintf("container %s uses the data and was started with --rm, so stopping it deletes it; stop it yourself first", u.Name)
+		return fmt.Sprintf("container %s %s and was started with --rm, so stopping it deletes it; stop it yourself first", u.Name, u.why())
 	case u.swarm:
-		return fmt.Sprintf("container %s uses the data and belongs to a swarm service, which would start another in its place; scale the service to 0 first", u.Name)
+		return fmt.Sprintf("container %s %s and belongs to a swarm service, which would start another in its place; scale the service to 0 first", u.Name, u.why())
 	}
 	return ""
 }
 
 // stopUser stops one container and tells the watcher, so that the stop is not
-// recorded as a crash.
+// recorded as a crash and no self-heal rule starts the container before this
+// job does.
 func (j *job) stopUser(u dataUser) error {
+	deliberate.Hold(u.Name, j.what, u.run)
 	done := deliberate.Begin("stop", u.Name, u.Started)
 	_, err := j.docker("stop", u.ID)
 	done(err == nil)
@@ -288,6 +375,7 @@ func (j *job) stopUser(u dataUser) error {
 
 // startUser starts a container this job stopped.
 func (j *job) startUser(u dataUser) error {
+	defer deliberate.Release(u.Name)
 	// Recorded as the second half of a restart: `watch check` looks at the
 	// container now and then, and sees one run replaced by another, which it
 	// asks about as a restart.

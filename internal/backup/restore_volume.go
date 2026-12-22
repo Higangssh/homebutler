@@ -25,6 +25,7 @@ type volumeTarget struct {
 	claimList
 	volume  string
 	payload string
+	noKeep  bool
 
 	hasRoot     bool
 	existed     bool
@@ -43,7 +44,7 @@ func (v *volumeTarget) mount() string { return v.volume + ":/target" }
 func (v *volumeTarget) prepare(j *job) error {
 	v.dir = stagePrefix + j.id
 	var err error
-	if v.hasRoot, err = checkPayload(j.ctx, v.payload); err != nil {
+	if v.hasRoot, err = checkPayload(j.ctx, v.payload, v.leaveOut); err != nil {
 		return err
 	}
 	out, err := j.docker("volume", "ls", "-q", "--filter", "name="+v.volume)
@@ -93,7 +94,7 @@ func (v *volumeTarget) findEarlier(j *job) error {
 // leaves the top of the tree, by name or through a symlink planted before it.
 // The staging folder is inside the live volume, and "../db" from there is the
 // app's own data.
-func checkPayload(ctx context.Context, file string) (hasRoot bool, err error) {
+func checkPayload(ctx context.Context, file string, leaveOut func(top string) bool) (hasRoot bool, err error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return false, err
@@ -131,6 +132,12 @@ func checkPayload(ctx context.Context, file string) (hasRoot bool, err error) {
 		if err != nil {
 			return false, err
 		}
+		// Only noted. What is left out is up to tar and the pattern
+		// stageScript gives it, so every member is held to the rules below.
+		if rest, ok := strings.CutPrefix(hdr.Name, "./"); ok {
+			top, _, _ := strings.Cut(rest, "/")
+			leaveOut(top)
+		}
 		if links[name] {
 			// Whether tar replaces the link or writes through it is up to
 			// the tar. A backup never holds one name twice.
@@ -156,6 +163,7 @@ func checkPayload(ctx context.Context, file string) (hasRoot bool, err error) {
 // stageScript unpacks stdin into $1/new in the volume. Staging a killed run
 // left is removed first, unless a swap had begun from it: that one may hold
 // old data, and waits for keepScript, when no container is using the volume.
+// What the archive has of earlier restores is not unpacked; see leaveOut.
 const stageScript = `set -e
 cd /target
 for d in ` + stagePrefix + `*; do
@@ -163,7 +171,10 @@ for d in ` + stagePrefix + `*; do
 done
 mkdir -m 700 "$1"
 mkdir "$1/new"
-tar xzf - --numeric-owner -C "$1/new"
+into=$1/new
+set --
+for p in ` + stagePrefix + ` ` + insidePrefix + `; do set -- "$@" --exclude "./$p*"; done
+tar xzf - --numeric-owner "$@" -C "$into"
 sync -f . 2>/dev/null || sync
 `
 
@@ -185,8 +196,8 @@ func (v *volumeTarget) stage(j *job) error {
 	return err
 }
 
-// keepScript copies the volume, without the staging in it, to /kept. Before
-// that it deals with a swap that was cut off by the daemon or the machine
+// keepScript copies the volume, without the staging in it, to /kept, or
+// nowhere when it is given no name for the note there. Before that it deals with a swap that was cut off by the daemon or the machine
 // going down: during its first half the old entries are partly in old/, and
 // belong back; after it, old/ is a second copy of what an earlier kept volume
 // holds, and the volume is taken as it is.
@@ -203,6 +214,7 @@ for d in ` + stagePrefix + `*; do
   fi
   rm -rf -- "$d"
 done
+if [ -z "$2" ]; then exit 0; fi
 if [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name "$1" | head -n 1)" ]; then echo empty; exit 0; fi
 echo "homebutler was copying old data here when it was stopped. The copy is not complete, and the volume it came from was not changed. This volume can be removed." > "/kept/$2"
 tar cf - --exclude "./$1" . | tar xf - --numeric-owner -C /kept
@@ -215,6 +227,12 @@ wait $!
 func (v *volumeTarget) keep(j *job) error {
 	if !v.existed {
 		return nil
+	}
+	if v.noKeep {
+		// Only what a killed run left is put right. The swap itself keeps the
+		// old data in the volume until finish.
+		_, err := j.helper(helperRun{mounts: []string{v.mount()}, script: keepScript, args: []string{v.dir, ""}})
+		return err
 	}
 	name := v.volume
 	if len(name) > 200 {
@@ -231,7 +249,15 @@ func (v *volumeTarget) keep(j *job) error {
 		args:   []string{v.dir, keptUnfinished},
 	})
 	if err != nil {
-		return fmt.Errorf("copy the old data to volume %s: %w", name, err)
+		err = fmt.Errorf("copy the old data to volume %s: %w", name, err)
+		if strings.Contains(strings.ToLower(err.Error()), "no space left") {
+			disk := "Docker's own disk"
+			if root, rerr := j.docker("info", "--format", "{{.DockerRootDir}}"); rerr == nil && root != "" {
+				disk += " (" + root + ")"
+			}
+			err = fmt.Errorf("%w. The copy goes to %s, wherever %s itself is. Free some space there, or run homebutler restore with --no-keep to delete the old data instead of keeping it", err, disk, v.volume)
+		}
+		return err
 	}
 	if out == "empty" {
 		v.dropKept(j)
@@ -286,6 +312,13 @@ if [ -e "$W/swapping" ]; then
   moveall /target "$W/new" || exit 1
   rm "$W/swapping"
 fi
+# An app that was started meanwhile may have made files anew under old names.
+cd "$W/old" || exit 1
+for e in * .[!.]* ..?*; do
+  if { [ -e "$e" ] || [ -L "$e" ]; } && { [ -e "/target/$e" ] || [ -L "/target/$e" ]; }; then
+    mkdir -p "$W/anew" && mv -- "/target/$e" "$W/anew/" || exit 1
+  fi
+done
 skip=
 moveall "$W/old" /target || exit 1
 meta "$W/was" || exit 1

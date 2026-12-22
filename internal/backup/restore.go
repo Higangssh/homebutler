@@ -106,6 +106,9 @@ type RestoreOptions struct {
 	// AllowBind lists host paths the operator has explicitly permitted as
 	// bind-mount targets. A target under one of them is restored too.
 	AllowBind []string
+	// NoKeep deletes the replaced data once every mount is in place, instead
+	// of keeping it. A volume then needs no room on Docker's own disk.
+	NoKeep bool
 	// AppData lists the data folders of apps homebutler installed on this
 	// machine, from install.DataMounts and never from the archive. Each one
 	// permits itself and nothing under or beside it.

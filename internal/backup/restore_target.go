@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -49,6 +50,21 @@ type claim struct{ service, typ, target string }
 type claimList struct {
 	restored []claim
 	refused  []RefusedMount
+	leftOut  []string
+}
+
+// leaveOut keeps what an earlier restore had put at the top of a mount, its
+// old data or its staging, from being restored as if it were the app's. A
+// backup taken while it was there holds it, and restoring that one failed for
+// as long as the original was still in the folder.
+func (c *claimList) leaveOut(top string) bool {
+	if !strings.HasPrefix(top, insidePrefix) && !strings.HasPrefix(top, stagePrefix) {
+		return false
+	}
+	if !slices.Contains(c.leftOut, top) {
+		c.leftOut = append(c.leftOut, top)
+	}
+	return true
 }
 
 func (c *claimList) claims() *claimList { return c }
@@ -87,6 +103,7 @@ type bindTarget struct {
 	claimList
 	path    string // resolved; no part of it is a symlink
 	payload string
+	noKeep  bool
 	nested  []nestedPayload
 	asRoot  func(op string, cause error) error
 
@@ -306,6 +323,7 @@ func (b *bindTarget) unpack(j *job, payload, dest, live string) error {
 	}
 	hasRoot, err := extractTree(j.ctx, payload, dest, extractOptions{
 		asOriginal: true,
+		leaveOut:   b.leaveOut,
 		lostOwner: func(uid int) {
 			// Root's files are left out for the reason foreignOwner does.
 			if uid != 0 {
@@ -514,6 +532,18 @@ func (b *bindTarget) undo(*job) error {
 }
 
 func (b *bindTarget) finish(*job) error {
+	if b.noKeep && b.keptPath != "" {
+		if err := removeTree(b.keptPath); err != nil {
+			return err // still listed as kept
+		}
+		b.keptPath = ""
+		if !b.inPlace {
+			// What earlier restores kept inside the old folder went with it.
+			b.earlierKept = slices.DeleteFunc(b.earlierKept, func(p string) bool {
+				return strings.HasPrefix(p, b.path+string(filepath.Separator))
+			})
+		}
+	}
 	if !b.inPlace {
 		return nil
 	}
@@ -594,10 +624,14 @@ func moveEntries(from, to string, skip func(name string) bool) error {
 	return nil
 }
 
+// renameEntry is os.Rename. A test replaces it to stop between two of them, as a
+// kill does.
+var renameEntry = os.Rename
+
 // moveEntry renames across folders. Moving a folder to another parent writes to
 // the folder itself, so one its owner has made read-only is opened for that.
 func moveEntry(src, dst string) error {
-	err := os.Rename(src, dst)
+	err := renameEntry(src, dst)
 	if err == nil || !os.IsPermission(err) {
 		return err
 	}

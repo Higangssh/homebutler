@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -230,6 +231,24 @@ func TestVolumeSwapScripts(t *testing.T) {
 			t.Errorf("after undoing it: %s", got)
 		}
 	})
+	t.Run("undo after an app started in the middle", func(t *testing.T) {
+		target, run := setup(t)
+		w := filepath.Join(target, ".homebutler-restore-1")
+		tree(t, filepath.Join(w, "old"), nil)
+		if err := os.WriteFile(filepath.Join(w, "was"), []byte(strconv.Itoa(os.Getuid())+":"+strconv.Itoa(os.Getgid())+" 755\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(target, "dir"), filepath.Join(w, "old", "dir")); err != nil {
+			t.Fatal(err)
+		}
+		tree(t, target, map[string]string{"dir/empty-start": "anew"})
+		if err := run(undoScript); err != nil {
+			t.Fatal(err)
+		}
+		if got := visible(t, target); got != before {
+			t.Errorf("after undoing it: %s", got)
+		}
+	})
 	t.Run("undo of nothing", func(t *testing.T) {
 		target, run := setup(t)
 		if err := run(undoScript); err != nil {
@@ -237,6 +256,114 @@ func TestVolumeSwapScripts(t *testing.T) {
 		}
 		if got := visible(t, target); got != before {
 			t.Errorf("changed to %s", got)
+		}
+	})
+}
+
+// The scripts that fill a volume's staging and copy its old data, run on
+// folders.
+func TestVolumeStageAndKeepScripts(t *testing.T) {
+	// They ask for pipefail, which the sh of the helper image has and the one
+	// of Debian and Ubuntu may not.
+	shell := "sh"
+	if bash, err := exec.LookPath("bash"); err == nil {
+		shell = bash
+	}
+	const own = stagePrefix + "1"
+	run := func(t *testing.T, script, dir string, stdin io.Reader, args ...string) (string, error) {
+		t.Helper()
+		// The watchdog kills process 1, which here is not the container's.
+		script = strings.TrimPrefix(script, helperWatchdog)
+		script = strings.NewReplacer("/target", dir+"/target", "/kept", dir+"/kept").Replace(script)
+		cmd := exec.Command(shell, append([]string{"-c", script, "sh"}, args...)...)
+		cmd.Stdin = stdin
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+
+	t.Run("stage", func(t *testing.T) {
+		dir := t.TempDir()
+		deeper := "sub/" + insidePrefix + "x" // not one of homebutler's: those are at the top
+		if runtime.GOOS == "darwin" {
+			deeper = "sub/x" // bsdtar takes the pattern to match at any depth
+		}
+		archived := tree(t, filepath.Join(dir, "archived"), map[string]string{
+			"db": "old", ".conf": "old", deeper: "the app's",
+			insidePrefix + "20260101-000000/db": "older", stagePrefix + "9/new/db": "staging",
+		})
+		payload := filepath.Join(dir, "p.tar.gz")
+		if out, err := exec.Command("tar", "czf", payload, "-C", archived, ".").CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		target := tree(t, filepath.Join(dir, "target"), map[string]string{
+			"db": "new", stagePrefix + "7/new/db": "unused", stagePrefix + "8/old/db": "moved aside",
+		})
+		f, err := os.Open(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if out, err := run(t, stageScript, dir, f, own); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		wantContents(t, filepath.Join(target, own, "new"), ".conf=old db=old "+deeper+"=the app's")
+		if _, err := os.Stat(filepath.Join(target, stagePrefix+"7")); !os.IsNotExist(err) {
+			t.Error("staging that was never used is still there")
+		}
+		wantContents(t, filepath.Join(target, stagePrefix+"8"), "old/db=moved aside")
+
+		// Cut short, it must not pass for a whole one.
+		if out, err := run(t, stageScript, dir, strings.NewReader("\x1f\x8b"), stagePrefix+"2"); err == nil {
+			t.Errorf("a payload cut short was staged: %s", out)
+		}
+	})
+
+	keepSite := func(t *testing.T, files map[string]string) (dir string) {
+		dir = t.TempDir()
+		tree(t, filepath.Join(dir, "target"), files)
+		tree(t, filepath.Join(dir, "kept"), nil)
+		return dir
+	}
+	t.Run("keep", func(t *testing.T) {
+		dir := keepSite(t, map[string]string{
+			"db": "new", ".hidden": "new", own + "/new/db": "old",
+			// A swap that was cut off in its first half, and one after it.
+			stagePrefix + "7/old/dir/f": "new", stagePrefix + "7/old/db": "a copy the app has made anew",
+			stagePrefix + "8/old/db": "kept elsewhere", stagePrefix + "8/swapping": "",
+		})
+		if out, err := run(t, keepScript, dir, nil, own, keptUnfinished); err != nil || out != "" {
+			t.Fatalf("%v: %s", err, out)
+		}
+		wantContents(t, filepath.Join(dir, "kept"), ".hidden=new db=new dir/f=new")
+		wantContents(t, filepath.Join(dir, "target"), ".hidden=new "+own+"/new/db=old db=new dir/f=new")
+	})
+	t.Run("keep of an empty volume", func(t *testing.T) {
+		dir := keepSite(t, map[string]string{own + "/new/db": "old"})
+		if out, err := run(t, keepScript, dir, nil, own, keptUnfinished); err != nil || out != "empty" {
+			t.Errorf("%v: %q, want empty", err, out)
+		}
+	})
+	t.Run("without keeping", func(t *testing.T) {
+		dir := keepSite(t, map[string]string{"db": "new", own + "/new/db": "old", stagePrefix + "7/old/dir/f": "new"})
+		if out, err := run(t, keepScript, dir, nil, own, ""); err != nil || out != "" {
+			t.Fatalf("%v: %s", err, out)
+		}
+		wantContents(t, filepath.Join(dir, "kept"), "")
+		wantContents(t, filepath.Join(dir, "target"), own+"/new/db=old db=new dir/f=new")
+	})
+	t.Run("a copy that fails", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("needs a user that permissions apply to")
+		}
+		dir := keepSite(t, map[string]string{"db": "new", "sub/f": "new"})
+		if err := os.Chmod(filepath.Join(dir, "target", "sub", "f"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(t, keepScript, dir, nil, own, keptUnfinished); err == nil {
+			t.Errorf("half a copy passed for a whole one: %s", out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "kept", keptUnfinished)); err != nil {
+			t.Error("half a copy is not marked as one")
 		}
 	})
 }

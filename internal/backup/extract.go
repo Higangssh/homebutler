@@ -46,6 +46,9 @@ type extractOptions struct {
 	// dirMade is called for each directory the archive names, as it is made
 	// and before anything is put in it.
 	dirMade func(rel, path string)
+	// leaveOut is asked about each name at the top of the archive. What it
+	// answers true for is not unpacked, nor anything in it.
+	leaveOut func(top string) bool
 	// lostOwner is called with an owner the archive records and this user
 	// cannot give back, which only root can.
 	lostOwner func(uid int)
@@ -128,6 +131,13 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 				dirs = append(dirs, deferredDir{target, modeOf(hdr), hdr.ModTime, hdr.Uid, hdr.Gid})
 			}
 			continue
+		}
+
+		if opts.leaveOut != nil {
+			top, _, _ := strings.Cut(strings.TrimPrefix(target, destReal+string(filepath.Separator)), string(filepath.Separator))
+			if opts.leaveOut(top) {
+				continue
+			}
 		}
 
 		switch hdr.Typeflag {

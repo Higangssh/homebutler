@@ -40,7 +40,12 @@ type fakeContainer struct {
 	started          string
 	mounts           []map[string]any
 	autoRemove       bool
+	network          string
 	labels           map[string]string
+}
+
+func volumeOf(name string) map[string]any {
+	return map[string]any{"Type": "volume", "Name": name, "RW": true}
 }
 
 func bindOf(source string, rw bool) map[string]any {
@@ -52,8 +57,10 @@ type fakeDocker struct {
 	t          *testing.T
 	mu         sync.Mutex
 	containers []*fakeContainer
+	volumes    []string
 	leftovers  string // what `ps -a --filter label=` lists
 	calls      []string
+	runs       int
 	// on is asked first, by the command's first words; it may return an error.
 	on map[string]func(args []string) error
 }
@@ -93,7 +100,7 @@ func (f *fakeDocker) exec(_ context.Context, _ io.Reader, args ...string) (strin
 		}
 		var ids []string
 		for _, c := range f.containers {
-			if c.status == "running" || c.status == "paused" || c.status == "restarting" {
+			if args[1] == "--all" || c.status == "running" || c.status == "paused" || c.status == "restarting" {
 				ids = append(ids, c.id)
 			}
 		}
@@ -106,7 +113,7 @@ func (f *fakeDocker) exec(_ context.Context, _ io.Reader, args ...string) (strin
 					"Id": c.id, "Name": "/" + c.name, "Mounts": c.mounts,
 					"State":      map[string]any{"Status": c.status, "StartedAt": c.started},
 					"Config":     map[string]any{"Labels": c.labels},
-					"HostConfig": map[string]any{"AutoRemove": c.autoRemove},
+					"HostConfig": map[string]any{"AutoRemove": c.autoRemove, "NetworkMode": c.network},
 				})
 			}
 		}
@@ -115,12 +122,37 @@ func (f *fakeDocker) exec(_ context.Context, _ io.Reader, args ...string) (strin
 	case "stop":
 		f.find(args[1]).status = "exited"
 	case "start":
-		f.find(args[1]).status = "running"
-	case "rm":
+		if c := f.find(args[1]); c.status != "running" {
+			f.start(c)
+		}
+	case "rm", "run":
+	case "info":
+		return "/var/lib/docker", nil
+	case "volume":
+		switch args[1] {
+		case "ls":
+			if name, ok := strings.CutPrefix(args[len(args)-1], "name="); ok && slices.Contains(f.volumes, name) {
+				return name, nil
+			}
+		case "create":
+			f.volumes = append(f.volumes, args[len(args)-1])
+		case "rm":
+			f.volumes = slices.DeleteFunc(f.volumes, func(v string) bool { return v == args[2] })
+		case "inspect":
+			return "[]", nil
+		}
 	default:
 		f.t.Errorf("unexpected docker %s", strings.Join(args, " "))
 	}
 	return "", nil
+}
+
+// start is a container starting, whoever asked for it. Every run begins at
+// another time, which is how one is told from the next.
+func (f *fakeDocker) start(c *fakeContainer) {
+	f.runs++
+	c.status = "running"
+	c.started = time.Date(2027, 1, 1, 0, 0, f.runs, 0, time.UTC).Format(time.RFC3339Nano)
 }
 
 func (f *fakeDocker) called(prefix string) []string {
@@ -788,7 +820,7 @@ func TestCheckPayloadRefusesWhatLeavesTheVolume(t *testing.T) {
 	}
 	check := func(name string, wantErr bool, members ...tarMember) {
 		t.Helper()
-		if _, err := checkPayload(context.Background(), file(members...)); (err != nil) != wantErr {
+		if _, err := checkPayload(context.Background(), file(members...), func(string) bool { return false }); (err != nil) != wantErr {
 			t.Errorf("%s: err = %v, want an error: %v", name, err, wantErr)
 		}
 	}
@@ -811,7 +843,7 @@ func TestCheckPayloadRefusesWhatLeavesTheVolume(t *testing.T) {
 	if err := os.WriteFile(p, data[:len(data)-9], 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := checkPayload(context.Background(), p); err == nil {
+	if _, err := checkPayload(context.Background(), p, func(string) bool { return false }); err == nil {
 		t.Error("a payload cut short was accepted")
 	}
 }
