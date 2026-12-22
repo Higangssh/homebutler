@@ -265,7 +265,7 @@ App names are exact. Use a name from the list, such as `pi-hole`.
 error: an update (pid 3181, since 2026-12-22T12:32:41Z) is already running on vaultwarden; wait for it to finish, then try again
 ```
 
-Another homebutler command works on the same app. The message names it, with its process ID and when it started. Wait until it has ended. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
+Another homebutler command works on the same app. The message names it, with its process ID and when it started. Wait until it has ended. A backup or restore that runs as another user than the one who installed the app gets no such message, so don't run one during an update. See [One job at a time](/backups/backup-and-restore#one-job-at-a-time).
 
 ### `an update of ... was cut off`
 

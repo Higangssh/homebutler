@@ -357,6 +357,8 @@ error: an update (pid 3181, since 2026-12-22T12:32:41Z) is already running on va
 
 After an update that was cut off, all of these but `purge` are refused until `homebutler update <app>` has [finished or undone it](/apps/install-apps#if-an-update-was-cut-off).
 
+The app's lock and the note of a cut-off update are in `~/.homebutler/apps/`, so this holds between commands that run as the same user. A backup or restore that runs as another user, such as from root's crontab or, on Linux, with `sudo`, doesn't know the app as an installed one. It is refused neither during an update nor after one that was cut off, so don't start one then.
+
 Each docker or tar command these jobs run is stopped after 2 hours, so a docker daemon that stops answering can't hold the lock forever.
 
 ## Limits of a backup

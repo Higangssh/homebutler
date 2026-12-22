@@ -1306,8 +1306,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                error: a backup (pid 4312, since 2026-12-22T03:00:01Z) is already running in this backup folder; wait for it to finish, then try again
+              examples:
+                started-here:
+                  summary: the running job was started over HTTP
+                  value:
+                    error: a backup is already running on this machine; wait for it to finish, then try again
+                started-elsewhere:
+                  summary: the running job was started from the CLI, cron or an agent
+                  value:
+                    error: a backup (pid 25605, since 2026-12-22T14:55:19Z) is already running in this backup folder; wait for it to finish, then try again
         '500':
           description: The backup failed, for example because no compose project has the service, another homebutler command is working on an installed app it covers, or an update of one was cut off.
           content:
@@ -1389,8 +1396,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                error: a backup (pid 4312, since 2026-12-22T03:00:01Z) is already running in this backup folder; wait for it to finish, then try again
+              examples:
+                started-here:
+                  summary: the running job was started over HTTP
+                  value:
+                    error: a backup is already running on this machine; wait for it to finish, then try again
+                started-elsewhere:
+                  summary: the running job was started from the CLI, cron or an agent
+                  value:
+                    error: a backup (pid 25605, since 2026-12-22T14:55:19Z) is already running in this backup folder; wait for it to finish, then try again
         '500':
           description: The drill could not start, for example because the app has no health check.
           content:
@@ -1468,8 +1482,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                error: a backup (pid 4312, since 2026-12-22T03:00:01Z) is already running in this backup folder; wait for it to finish, then try again
+              examples:
+                started-here:
+                  summary: the running job was started over HTTP
+                  value:
+                    error: a backup is already running on this machine; wait for it to finish, then try again
+                started-elsewhere:
+                  summary: the running job was started from the CLI, cron or an agent
+                  value:
+                    error: a backup (pid 25605, since 2026-12-22T14:55:19Z) is already running in this backup folder; wait for it to finish, then try again
         '500':
           description: The restore failed, for example because the archive does not exist, another homebutler command is working on an installed app it covers, or an update of one was cut off.
           content:
