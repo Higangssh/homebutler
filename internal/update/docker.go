@@ -245,11 +245,11 @@ func (e *engine) files(ctx context.Context, op string, id string, units []string
 	}
 	defer r.Close()
 	defer w.Close()
-	name := e.helperName()
+	name, folder := e.helperMount(op)
 	out, err := runDocker(ctx, long, r, e.lock.File(), "run", "--rm", "-i", "--name", name,
 		"--label", "homebutler.helper=update", "--pull", "never", "--no-healthcheck", "--network", "none",
 		"--user", "0:0", "--userns", "host", "--security-opt", "label=disable", "--read-only",
-		"-v", exe+":/homebutler:ro", "-v", e.dir+":"+asRootDir,
+		"-v", exe+":/homebutler:ro", "-v", folder,
 		"--entrypoint", "/homebutler", image, asRootArg, string(arg))
 	if err != nil {
 		if ctx.Err() != nil {
@@ -265,6 +265,16 @@ func (e *engine) files(ctx context.Context, op string, id string, units []string
 		return 0, errors.New("the helper container did not answer")
 	}
 	return size, nil
+}
+
+// helperMount is the helper container's name and how it has the app's folder. A
+// dry run measures too, perhaps beside an update.
+func (e *engine) helperMount(op string) (name, folder string) {
+	name, folder = e.helperName(), e.dir+":"+asRootDir
+	if op == opMeasure {
+		return fmt.Sprintf("%s-measure-%d", name, os.Getpid()), folder + ":ro"
+	}
+	return name, folder
 }
 
 // helperImage is an image of the app that is on this machine. Which one does not

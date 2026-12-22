@@ -240,3 +240,16 @@ func TestTheUpdatesFolderIsNotALink(t *testing.T) {
 		t.Errorf("a file elsewhere was written to: %d bytes", len(data))
 	}
 }
+
+// Without root on Linux the files are seen to in a container. A dry run does so
+// too, and may be running beside an update.
+func TestMeasuringCannotWrite(t *testing.T) {
+	e := &engine{app: "gitea", dir: "/apps/gitea"}
+	name, folder := e.helperMount(opMeasure)
+	if !strings.HasSuffix(folder, ":ro") || name == e.helperName() {
+		t.Errorf("measures in %s with %s", name, folder)
+	}
+	if name, folder = e.helperMount(opCopy); folder != "/apps/gitea:/app" || name != e.helperName() {
+		t.Errorf("copies in %s with %s", name, folder)
+	}
+}
