@@ -1,4 +1,4 @@
-package service
+package util
 
 import (
 	"time"
@@ -6,9 +6,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// processStart is when pid started, from the kernel's process table, to the
+// ProcessStart is when pid started, from the kernel's process table, to the
 // microsecond. Zero when it cannot be read.
-func processStart(pid int) time.Time {
+func ProcessStart(pid int) time.Time {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil || kp.Proc.P_starttime.Sec <= 0 {
 		return time.Time{}

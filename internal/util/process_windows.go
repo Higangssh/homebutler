@@ -8,7 +8,8 @@ import (
 	"syscall"
 )
 
-func ownProcessGroup(cmd *exec.Cmd) {
+// OwnProcessGroup keeps a command out of reach of a Ctrl-C meant for this process.
+func OwnProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 }
 

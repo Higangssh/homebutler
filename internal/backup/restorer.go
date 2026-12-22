@@ -249,9 +249,9 @@ func (r *restorer) replace() error {
 }
 
 // whoStartsIt ends an error about a container that came up during a restore. The
-// rule is named because homebutler's own wait for a restore only when they run
-// as the same user, and a restore that needs sudo does not.
-const whoStartsIt = "find what starts it, and keep that from doing so during the restore. A usual cause is a homebutler alert rule with action: restart that runs as another user than this restore"
+// rule is named because those of homebutler 1.16.0 and earlier wait for a restore
+// only when they run as the same user, and a restore that needs sudo does not.
+const whoStartsIt = "find what starts it, and keep that from doing so during the restore. A usual cause is an alert rule with action: restart in a homebutler of 1.16.0 or earlier that runs as another user than this restore"
 
 // reachDocker clears away what a killed run left and reports whether the
 // containers on this machine can be seen. With no Docker here, or none
@@ -363,6 +363,7 @@ func (r *restorer) stopUsers() error {
 	if err := r.takeOver(); err != nil {
 		return err
 	}
+	r.tell(users)
 	for _, u := range users {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -657,6 +658,7 @@ func (e *followedError) Is(target error) bool { return errors.Is(e.cause, target
 // startAgain starts what was stopped, in the order it was first started, and
 // returns a sentence for each container that did not start.
 func (r *restorer) startAgain() []string {
+	defer r.untell()
 	r.stopped = startOrder(r.stopped)
 	var failed []string
 	started := map[string]bool{}

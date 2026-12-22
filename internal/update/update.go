@@ -166,7 +166,23 @@ type engine struct {
 	worksSince  time.Time // when the last check that passed first saw it work
 	recovering  bool
 	begun       bool
+	told        func() // ends what tell began
 	res         Result
+}
+
+// tellAll is deliberate.Tell. A variable for tests.
+var tellAll = deliberate.Tell
+
+// tell lets the watchers of every user know, until the end of the run, that the
+// app is being updated. Without it only those of this user do.
+func (e *engine) tell(ctx context.Context) {
+	names := make([]string, 0, len(e.rec.Services))
+	for _, s := range e.rec.Services {
+		names = append(names, s.Container)
+	}
+	if over, err := tellAll(ctx, "update", names); err == nil {
+		e.told = over
+	}
 }
 
 // Run updates one app. It always returns with the app in the state it names, on
@@ -183,6 +199,11 @@ func Run(ctx context.Context, app string, opts Options) Result {
 		ctx, letGo = untilSignal(ctx)
 		defer letGo()
 	}
+	defer func() {
+		if e.told != nil {
+			e.told()
+		}
+	}()
 	e.run(ctx)
 	e.describe()
 	return e.res
@@ -296,7 +317,8 @@ func (e *engine) prepare(ctx context.Context) (changed bool, err error) {
 		return false, nil
 	}
 
-	// A pull can take long enough for both to have changed.
+	e.tell(ctx)
+	// Both can have changed while the image was pulled.
 	if err := e.room(e.rec.SnapshotBytes); err != nil {
 		return false, err
 	}
@@ -612,6 +634,9 @@ func (e *engine) recover(ctx context.Context) {
 		c := of(all, s)
 		up = up && c != nil && c.running()
 	}
+	if was.state() != Prepared {
+		e.tell(bg)
+	}
 
 	switch was.state() {
 	case Prepared:
@@ -887,7 +912,7 @@ func (e *engine) path(name string) string {
 	return filepath.Join(e.dir, ".update", e.rec.ID, name)
 }
 
-func (e *engine) helperName() string { return "homebutler-update-" + e.app }
+func (e *engine) helperName() string { return install.UpdateHelper(e.app) }
 
 // pending reports whether some of the snapshot is still to be put in place, which
 // only means something once the update has got as far as the new version.
