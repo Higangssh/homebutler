@@ -253,17 +253,18 @@ func TestOnePressApprovesAWrite(t *testing.T) {
 	q.RunsOn, q.RanAt, q.Demo = "pi (192.168.0.4)", r.clock.Now().Add(-2*time.Minute), true
 	res := ask(t, t.Context(), r.asker(), q)
 	m, nonce := r.question(1)
-	want := `An agent asks to run docker_restart
+	want := `🤖 An agent asks to run docker_restart
+
   name = "plex"
 Restart a Docker container by name.
 
-Runs on: pi (192.168.0.4), asked from macmini
-Risk: write
-Asked by: "claude-ai 0.1.0", a name homebutler cannot check
-The same call ran at 13:58 UTC.
-Demo: nothing real will change.
+🖥 Runs on: pi (192.168.0.4), asked from macmini
+🟡 Risk: write
+👤 Asked by: "claude-ai 0.1.0" (not verified)
+🔁 The same call ran at 13:58 UTC.
+🧪 Demo: nothing real will change.
 
-Answer within 5 minutes, by 14:05 UTC. After that the buttons do nothing.`
+⏳ Answer within 5 minutes, by 14:05 UTC.`
 	if m.Text != want || m.ChatID != alice {
 		t.Errorf("sent to %d:\n%s", m.ChatID, m.Text)
 	}
@@ -290,7 +291,7 @@ Answer within 5 minutes, by 14:05 UTC. After that the buttons do nothing.`
 	ap.Finished("what docker said", nil)
 	r.over("It ran.")
 	ap.Finished("", errors.New("docker said something"))
-	r.over("It failed. The agent was told why.")
+	r.over("Approved 14:00 UTC. ⚠️ It failed. The agent was told why.")
 
 	// The random value is in the buttons and nowhere else.
 	if audit := mustRead(t, r.audit); strings.Contains(audit+r.log.String()+m.Text, nonce) {
@@ -343,7 +344,8 @@ func TestOnlyTheApproversPressOnThisQuestionCounts(t *testing.T) {
 	r.read(last)
 	second := r.lastEdit()
 	if n := len(r.tg.editedMessages()); n != 1 || !strings.Contains(second.Text, "press Confirm to run it") || !strings.Contains(second.Text, "Answer within") ||
-		second.Markup.InlineKeyboard[0][0].Text != "Decline" || second.Markup.InlineKeyboard[0][1].CallbackData != "confirm:"+nonce {
+		!strings.Contains(second.Text, "🔴 Risk: destructive") ||
+		second.Markup.InlineKeyboard[0][0].Text != "Decline" || second.Markup.InlineKeyboard[0][1].Text != "Confirm" || second.Markup.InlineKeyboard[0][1].CallbackData != "confirm:"+nonce {
 		t.Fatalf("%d edits, the last %+v %+v", n, second, second.Markup)
 	}
 	// The others count no more at the second step than at the first.
@@ -767,7 +769,7 @@ func questionMayHaveBeenSent(t *testing.T, answer func(w http.ResponseWriter)) {
 	res.not(AskUnavailable, "it is not known whether the question reached the owner")
 	sent := r.tg.sentMessages()
 	if len(sent) != 2 || sent[1].Markup != nil ||
-		sent[1].Text != "An agent asked to run docker_restart. If the question is above, its buttons do nothing. Nothing was run." {
+		sent[1].Text != "⚠️ An agent asked to run docker_restart. If the question is above, its buttons do nothing. Nothing was run." {
 		t.Fatalf("%+v", sent)
 	}
 	if st := r.state(); st.Unapproved != 1 || r.decisions() != "proposed refused" {
@@ -1137,7 +1139,7 @@ func TestTheLongestQuestionIsShownWhole(t *testing.T) {
 	if !strings.Contains(m.Text, q.Call.Args["app"].(string)) || strings.Contains(m.Text, truncatedNote) {
 		t.Errorf("cut: %s", m.Text)
 	}
-	if n := strings.Count(m.Text, "\n"); n != 10 {
+	if n := strings.Count(m.Text, "\n"); n != 11 {
 		t.Errorf("%d lines:\n%s", n+1, m.Text)
 	}
 	r.press(m, "approve:"+nonce)
@@ -1381,12 +1383,12 @@ func TestAnApprovalThatDidNotRunIsNotCalledRun(t *testing.T) {
 		t.Fatal("started late")
 	}
 	ap.Finished("", nil)
-	r.over("Approved 14:00 UTC. It could not start within 1 minute, so nothing was run.")
+	r.over("Approved 14:00 UTC. ⚠️ It could not start within 1 minute, so nothing was run.")
 
 	r = newAskRig(t)
 	ap = approve(r)
 	ap.Finished("", nil)
-	r.over("Approved 14:00 UTC. It was not started, so nothing was run.")
+	r.over("Approved 14:00 UTC. ⚠️ It was not started, so nothing was run.")
 	if call, err := ap.Start(); err == nil || call.Tool != "" {
 		t.Errorf("started after the phone said that it was not: %+v", call)
 	}

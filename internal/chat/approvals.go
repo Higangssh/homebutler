@@ -91,10 +91,10 @@ func stageOneKeyboard(id string) *tgKeyboard {
 // one sends. A double tap on Approve lands on Decline the second time, and
 // even where it does not, a second "approve" is not a "confirm" and is
 // refused: the second confirmation has to be a second decision.
-func stageTwoKeyboard(id, tool string) *tgKeyboard {
+func stageTwoKeyboard(id string) *tgKeyboard {
 	return &tgKeyboard{InlineKeyboard: [][]tgButton{{
 		{Text: "Decline", CallbackData: callbackData(actionDecline, id)},
-		{Text: "Confirm " + tool, CallbackData: callbackData(actionConfirm, id)},
+		{Text: "Confirm", CallbackData: callbackData(actionConfirm, id)},
 	}}}
 }
 
@@ -438,7 +438,7 @@ func (b *Bot) firstConfirmation(ctx context.Context, q *tgCallbackQuery, p *appr
 		return
 	}
 	if err := b.edit(ctx, p, b.proposalText(p)+"\n\n⚠️ "+bold("Approved once.")+esc(" This is destructive: press Confirm to run it."),
-		stageTwoKeyboard(p.id, p.call.Tool)); err != nil {
+		stageTwoKeyboard(p.id)); err != nil {
 		b.answer(ctx, q.ID, "Could not show the confirmation, so nothing changed. Press Approve again.")
 		entry.Decision, entry.Error = DecisionRefused, "the confirmation could not be shown"
 		_ = b.record(entry)
