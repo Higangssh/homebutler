@@ -19,23 +19,26 @@ import (
 
 // actionCalls is a request for every route that changes something which gets
 // as far as trying: the path's own value, and the body.
-var actionCalls = map[string]struct{ path, body string }{
-	"docker_restart":         {"web", `{}`},
-	"docker_stop":            {"web", `{"confirm":true}`},
-	"wake":                   {"nas", `{}`},
-	"watch_check":            {"", `{}`},
-	"watch_add":              {"", `{"container":"web"}`},
-	"watch_remove":           {"web", `{}`},
-	"notify_test":            {"", `{}`},
-	"backup_create":          {"", `{"service":"web"}`},
-	"backup_drill":           {"", `{"app":"uptime-kuma"}`},
-	"backup_restore":         {"", `{"archive":"/nonexistent/b.tar.gz","confirm_name":"/nonexistent/b.tar.gz"}`},
-	"install_app":            {"uptime-kuma", `{}`},
-	"install_uninstall":      {"uptime-kuma", `{}`},
-	"install_purge":          {"uptime-kuma", `{"confirm_name":"uptime-kuma"}`},
-	"proxmox_guest_start":    {"100", `{"node":"pve1","type":"qemu"}`},
-	"proxmox_guest_reboot":   {"100", `{"node":"pve1","type":"qemu"}`},
-	"proxmox_guest_shutdown": {"100", `{"node":"pve1","type":"qemu","confirm":true}`},
+var actionCalls = map[string]struct {
+	path, body string
+	want       ledger.Result
+}{
+	"docker_restart":         {"web", `{}`, ledger.ResultOK},
+	"docker_stop":            {"web", `{"confirm":true}`, ledger.ResultOK},
+	"wake":                   {"nas", `{}`, ledger.ResultOK},
+	"watch_check":            {"", `{}`, ""},
+	"watch_add":              {"", `{"container":"web"}`, ledger.ResultOK},
+	"watch_remove":           {"web", `{}`, ledger.ResultOK},
+	"notify_test":            {"", `{}`, ledger.ResultOK},
+	"backup_create":          {"", `{"service":"web"}`, ledger.ResultFailed},
+	"backup_drill":           {"", `{"app":"uptime-kuma"}`, ledger.ResultFailed},
+	"backup_restore":         {"", `{"archive":"/nonexistent/b.tar.gz","confirm_name":"/nonexistent/b.tar.gz"}`, ledger.ResultFailed},
+	"install_app":            {"uptime-kuma", `{}`, ledger.ResultOK},
+	"install_uninstall":      {"uptime-kuma", `{}`, ledger.ResultOK},
+	"install_purge":          {"uptime-kuma", `{"confirm_name":"uptime-kuma"}`, ledger.ResultOK},
+	"proxmox_guest_start":    {"100", `{"node":"pve1","type":"qemu"}`, ledger.ResultOK},
+	"proxmox_guest_reboot":   {"100", `{"node":"pve1","type":"qemu"}`, ledger.ResultOK},
+	"proxmox_guest_shutdown": {"100", `{"node":"pve1","type":"qemu","confirm":true}`, ledger.ResultOK},
 }
 
 // harmlessConfig is a machine where nothing a route does reaches anything
@@ -48,6 +51,14 @@ func harmlessConfig(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
+	watched := filepath.Join(home, ".homebutler", "watch")
+	if err := os.MkdirAll(watched, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(watched, "targets.json"),
+		[]byte(`[{"container":"web","kind":"docker","added_at":"2026-01-01T00:00:00Z"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(home, "ledger")
 	old := ledger.Dir
 	ledger.Dir = func() (string, error) { return dir, nil }
@@ -126,8 +137,11 @@ func TestEveryWriteRouteLeavesOneRecord(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("%d records, want 1 (answered %d %s)", len(got), w.Code, w.Body)
 			}
-			if a := got[0]; a.Tool != name || a.Via != ledger.ViaDashboard || a.Result == ledger.ResultUnfinished {
-				t.Errorf("%+v", a)
+			if a := got[0]; a.Tool != name || a.Via != ledger.ViaDashboard || a.Result != call.want {
+				t.Errorf("want %s, got %+v", call.want, a)
+			}
+			if name != "backup_drill" && (w.Code == http.StatusOK) != (call.want == ledger.ResultOK) {
+				t.Errorf("answered %d and is expected to be recorded as %s: %s", w.Code, call.want, w.Body)
 			}
 			if call.path != "" && !strings.HasSuffix(got[0].Target, call.path) {
 				t.Errorf("target %q does not name %s", got[0].Target, call.path)
@@ -154,6 +168,32 @@ func TestARefusedOrDemoRequestLeavesNoRecord(t *testing.T) {
 			if w := send(s, c, call.path, `{"archive":"x"}`); w.Code != http.StatusBadRequest {
 				t.Errorf("%s without its confirmation answered %d", c.Tool.Name, w.Code)
 			}
+		}
+	}
+	if got := recordedActions(t); len(got) != 0 {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
+// Neither is one whose arguments are refused, as they are over MCP.
+func TestARefusedArgumentLeavesNoRecord(t *testing.T) {
+	cfg := harmlessConfig(t)
+	cfg.Wake = append(cfg.Wake, config.WakeTarget{Name: "typo", MAC: "SEKRET"})
+	s := New(cfg, "127.0.0.1", 8080)
+	s.SetToken("secret")
+	for _, c := range []struct{ tool, path, body, says string }{
+		{"docker_restart", "web;SEKRET", `{}`, "invalid container name"},
+		{"docker_stop", "web;SEKRET", `{"confirm":true}`, "invalid container name"},
+		{"wake", "typo", `{}`, "invalid MAC address"},
+		{"backup_drill", "", `{"app":"SEKRET"}`, "no health check defined"},
+		{"install_app", "uptime-kuma", `{"port":"SEKRET"}`, "invalid port"},
+		{"install_uninstall", "a..SEKRET", `{}`, "invalid app name"},
+		{"install_purge", "a..SEKRET", `{"confirm_name":"a..SEKRET"}`, "invalid app name"},
+		{"proxmox_guest_start", "100", `{"node":"pve1","type":"SEKRET"}`, "type must be qemu or lxc"},
+	} {
+		route, _ := capability.For(c.tool)
+		if w := send(s, route, c.path, c.body); !strings.Contains(w.Body.String(), c.says) {
+			t.Errorf("%s was not refused with %q: %d %s", c.tool, c.says, w.Code, w.Body)
 		}
 	}
 	if got := recordedActions(t); len(got) != 0 {

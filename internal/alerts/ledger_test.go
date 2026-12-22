@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Higangssh/homebutler/internal/filelock"
 	"github.com/Higangssh/homebutler/internal/ledger"
 )
 
@@ -82,5 +83,26 @@ func TestARulesCommandIsNeverWritten(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(dir, "actions.jsonl"))
 	if err != nil || strings.Contains(string(raw), "sekret") {
 		t.Errorf("%v\n%s", err, raw)
+	}
+}
+
+// The time a rule gives its command is the command's. While another process
+// held the ledger's lock, a rule with a short timeout spent it all waiting and
+// its command never ran.
+func TestALedgerThatIsHeldDoesNotUseUpTheCommandsTimeout(t *testing.T) {
+	ruleLedger(t)
+	dir, _ := ledger.Dir()
+	held, err := os.OpenFile(filepath.Join(dir, "actions.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	if err := filelock.Try(held); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	res := ExecuteAction(Rule{Name: "hook", Action: "exec", Exec: "touch " + ran, Timeout: "1s"}, nil)
+	if _, err := os.Stat(ran); err != nil || !res.Success {
+		t.Errorf("the command did not run: %+v (%v)", res, err)
 	}
 }

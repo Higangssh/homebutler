@@ -290,9 +290,7 @@ while 'homebutler watch start' is running.`,
 				return nil
 			}
 
-			done := beginAction("watch_check", nil)
 			result, err := watch.CheckTargets(dir, resolveIncidentCap(dir))
-			done(err == nil)
 			if err != nil {
 				return err
 			}

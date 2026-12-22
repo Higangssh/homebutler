@@ -201,12 +201,15 @@ func executeExec(rule Rule) PlaybookResult {
 
 	log.Printf("[exec] rule=%q running: %s (timeout=%s)", rule.Name, rule.Exec, rule.ExecTimeout())
 
+	// Before the clock starts: recording can wait a moment for another process,
+	// and that is not the command's time.
+	done := beginRule(rule, ledger.ToolExec, nil)
+
 	timeout := rule.ExecTimeout()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", rule.Exec)
-	done := beginRule(rule, ledger.ToolExec, nil)
 	out, err := cmd.CombinedOutput()
 	done(err == nil && ctx.Err() == nil)
 	output := strings.TrimSpace(string(out))

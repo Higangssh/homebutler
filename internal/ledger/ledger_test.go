@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -186,7 +188,7 @@ func TestTheLedgerIsPrivate(t *testing.T) {
 		t.Skip("no permission bits")
 	}
 	dir, _ := tempLedger(t)
-	Begin(Origin{Via: ViaCLI}, "watch_check", nil).End(true)
+	Begin(Origin{Via: ViaCLI}, "notify_test", nil).End(true)
 	for path, want := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, fileName): 0o600, filepath.Join(dir, lockName): 0o600} {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -241,7 +243,7 @@ func TestALedgerThatIsALinkIsRefused(t *testing.T) {
 	if err := os.Symlink(victim, filepath.Join(dir, fileName)); err != nil {
 		t.Fatal(err)
 	}
-	Begin(Origin{Via: ViaCLI}, "watch_check", nil).End(true)
+	Begin(Origin{Via: ViaCLI}, "notify_test", nil).End(true)
 	if b, _ := os.ReadFile(victim); string(b) != "mine\n" {
 		t.Errorf("wrote through the link: %q", b)
 	}
@@ -263,7 +265,7 @@ func TestNoLedgerYetIsAnEmptyList(t *testing.T) {
 
 func TestALineThatCannotBeReadIsCounted(t *testing.T) {
 	dir, _ := tempLedger(t)
-	Begin(Origin{Via: ViaCLI}, "watch_check", nil).End(true)
+	Begin(Origin{Via: ViaCLI}, "notify_test", nil).End(true)
 	f, err := os.OpenFile(filepath.Join(dir, fileName), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -373,11 +375,118 @@ func TestAHeldLockDoesNotHoldUpAnActionForLong(t *testing.T) {
 	}
 	defer release()
 	start := time.Now()
-	Begin(Origin{Via: ViaCLI}, "watch_check", nil).End(true)
+	Begin(Origin{Via: ViaCLI}, "notify_test", nil).End(true)
 	if took := time.Since(start); took > lockWait+5*time.Second {
 		t.Errorf("took %s", took)
 	}
 	if len(*warnings) != 1 {
 		t.Errorf("warnings %q", *warnings)
+	}
+}
+
+// A power cut can leave half a line, or a tail of zero bytes. The next action
+// was appended to it, which made one unreadable line of the two and dropped an
+// action that had reported nothing wrong.
+func TestATornLastLineDoesNotTakeTheNextActionWithIt(t *testing.T) {
+	for name, tail := range map[string]string{"half a line": `{"id":"aaaa","event":"beg`, "zero bytes": "\x00\x00\x00"} {
+		t.Run(name, func(t *testing.T) {
+			dir, warnings := tempLedger(t)
+			Begin(Origin{Via: ViaCLI}, "docker_stop", map[string]any{"name": "before"}).End(true)
+			f, err := os.OpenFile(filepath.Join(dir, fileName), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.WriteString(tail)
+			_ = f.Close()
+			Begin(Origin{Via: ViaCLI}, "docker_restart", map[string]any{"name": "after"}).End(true)
+			h := read(t)
+			if h.Total != 2 || h.Actions[0].Target != "after" || h.Actions[0].Result != ResultOK || h.UnreadableLines != 1 {
+				t.Errorf("%+v", h)
+			}
+			if len(*warnings) != 0 {
+				t.Errorf("warnings %q", *warnings)
+			}
+		})
+	}
+}
+
+// Being locked out by a file that belongs to somebody else, as after one run
+// with sudo that kept this HOME, says whose it is and what puts it right.
+func TestALedgerThisUserCannotOpenSaysHowToFixIt(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs permission bits that apply")
+	}
+	dir, warnings := tempLedger(t)
+	Begin(Origin{Via: ViaCLI}, "notify_test", nil).End(true)
+	path := filepath.Join(dir, fileName)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	Begin(Origin{Via: ViaCLI}, "notify_test", nil)
+	_, err := Read(0)
+	if err == nil || len(*warnings) != 1 {
+		t.Fatalf("error %v, warnings %q", err, *warnings)
+	}
+	me, _ := user.Current()
+	for _, s := range []string{(*warnings)[0], err.Error()} {
+		for _, want := range []string{path, "belongs to " + me.Username, "run: chmod"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("no %q in %q", want, s)
+			}
+		}
+	}
+}
+
+// Only another process having the lock is worth waiting for. A home on a
+// filesystem that has no locks delayed every action by two seconds and blamed
+// a process that did not exist.
+func TestAFileThatCannotBeLockedIsNotWaitedFor(t *testing.T) {
+	_, warnings := tempLedger(t)
+	old := tryLock
+	t.Cleanup(func() { tryLock = old })
+	tries := 0
+	tryLock = func(*os.File) error { tries++; return syscall.ENOLCK }
+	Begin(Origin{Via: ViaCLI}, "notify_test", nil).End(true)
+	if tries != 1 {
+		t.Errorf("tried %d times", tries)
+	}
+	if len(*warnings) != 1 || !strings.Contains((*warnings)[0], "cannot be locked") || strings.Contains((*warnings)[0], "another process") {
+		t.Errorf("warnings %q", *warnings)
+	}
+}
+
+// Reading a long ledger must not keep an action waiting to be recorded, and
+// what is written or rotated meanwhile does not change what is read.
+func TestReadingDoesNotHoldTheLock(t *testing.T) {
+	dir, warnings := tempLedger(t)
+	Begin(Origin{Via: ViaCLI}, "docker_stop", map[string]any{"name": "first"}).End(true)
+	files, err := openFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAll(files)
+
+	release, err := lock(dir, os.O_RDWR)
+	if err != nil {
+		t.Fatalf("the lock is still held: %v", err)
+	}
+	release()
+	Begin(Origin{Via: ViaCLI}, "docker_stop", map[string]any{"name": "written since"}).End(true)
+	old := maxBytes
+	t.Cleanup(func() { maxBytes = old })
+	maxBytes = 1
+	Begin(Origin{Via: ViaCLI}, "docker_stop", map[string]any{"name": "second"}).End(true)
+	if len(*warnings) != 0 {
+		t.Errorf("warnings %q", *warnings)
+	}
+
+	var seen []string
+	for _, f := range files {
+		if bad, err := readLines(f, func(e event) { seen = append(seen, e.Event+" "+e.Target) }); bad != 0 || err != nil {
+			t.Errorf("%d unreadable, %v", bad, err)
+		}
+	}
+	if want := []string{"begin first", "end "}; !slices.Equal(seen, want) {
+		t.Errorf("read %q, want %q", seen, want)
 	}
 }

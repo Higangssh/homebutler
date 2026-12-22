@@ -13,6 +13,8 @@ import (
 // blocks reads of the range it covers.
 const lockOffsetHigh = 1
 
+var errHeld = windows.ERROR_LOCK_VIOLATION
+
 // Try takes an exclusive lock on one byte without waiting. A lock belongs to
 // the handle, so two opens in one process conflict as two processes do.
 func Try(f *os.File) error {

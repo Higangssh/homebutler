@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
+	"strconv"
 	"text/tabwriter"
 
 	"github.com/Higangssh/homebutler/internal/ledger"
@@ -27,8 +27,26 @@ var recordedCommands = map[string]bool{
 // beginAction records an action asked for on the command line. It is called
 // right before what changes something, so a command refused for a missing
 // --confirm or a wrong argument leaves no record.
-func beginAction(tool string, args map[string]any) func(ok bool) {
-	return ledger.Begin(ledger.CLIOrigin(), tool, args).End
+func beginAction(tool string, args map[string]any, containers ...string) func(ok bool) {
+	return ledger.Begin(ledger.CLIOrigin(), tool, args, containers...).End
+}
+
+// shownTarget is a target as the list prints it. It is whatever a caller sent,
+// so one with a space in it, or anything else that could be read as the end of
+// its column, is quoted: "plex  ok  dashboard" would otherwise line up with
+// the result and origin after it.
+func shownTarget(target string) string {
+	if target == "" {
+		return "-"
+	}
+	plain := target != "-"
+	for _, r := range target {
+		plain = plain && r > ' ' && r < 0x7f && r != '"'
+	}
+	if plain {
+		return target
+	}
+	return strconv.Quote(target)
 }
 
 func newActionsCmd() *cobra.Command {
@@ -43,14 +61,17 @@ on which target, how it ended, and whether it was asked for over MCP, in the
 chat, in the dashboard, on the command line or by an alert rule.
 
 The name of an MCP client is what that client called itself; nothing verifies
-it. "unfinished" is an action with no end recorded: it is still running, or its
-process was killed.
+it. "unfinished" is an action with no end recorded: it is still running, its
+process was killed, or its end could not be written.
 
-A change that is not listed was not made through homebutler. That does not say
-who made it: an agent with a shell can run docker itself.
+A change that is not listed proves nothing about who made it. An agent with a
+shell can run docker itself, and homebutler may have made it without an entry
+here: each user has a list of their own, so a watch service running as root
+keeps another one; the oldest entries are dropped; and an action whose record
+cannot be written still runs. Saving a report snapshot, watch check, deploy,
+upgrade and saved settings are never listed.
 
-Saving a report snapshot is not listed. The record is in
-~/.homebutler/actions/, for the user homebutler runs as.`,
+The record is in ~/.homebutler/actions/, for the user homebutler runs as.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := loadConfig(); err != nil {
 				return err
@@ -80,12 +101,8 @@ func printActions(w io.Writer, h ledger.History) error {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "TIME\tACTION\tTARGET\tRESULT\tVIA")
 		for _, a := range h.Actions {
-			target := a.Target
-			if target == "" {
-				target = "-"
-			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-				a.StartedAt.Local().Format("2006-01-02 15:04:05"), a.Tool, target, a.Result, a.Who())
+				a.StartedAt.Local().Format("2006-01-02 15:04:05"), a.Tool, shownTarget(a.Target), a.Result, a.Who())
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -115,7 +132,10 @@ func summarizeActions(data []byte) (string, error) {
 		return "no actions recorded", nil
 	}
 	last := h.Actions[0]
-	what := strings.TrimSpace(last.Tool + " " + last.Target)
+	what := last.Tool
+	if last.Target != "" {
+		what += " " + shownTarget(last.Target)
+	}
 	return fmt.Sprintf("%s | last %s, %s, via %s at %s", count(*h.Total, "action"), what, last.Result, last.Who(),
 		last.StartedAt.Local().Format("2006-01-02 15:04:05")), nil
 }

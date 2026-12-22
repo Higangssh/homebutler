@@ -154,14 +154,14 @@ A matching name isn't enough. The action has to have succeeded between the two s
 
 | Change | Action | Also required |
 | --- | --- | --- |
-| `state`, to running | `docker_restart` of that container | Docker says the container started while the restart ran. |
+| `state`, to running | `docker_restart` of that container | Docker says the container started while the restart ran, and wasn't running when it began. |
 | `state`, to exited | `docker_stop` of that container | Docker says it finished while the stop ran. |
 | `new`, `replaced` | `install_app` of the app the container belongs to | Docker says it was created while the install ran. |
-| `gone` | `install_uninstall` or `install_purge` of that app | It is the only install, uninstall or purge of the app in between, since the container is no longer there to ask. |
+| `gone` | `install_uninstall` or `install_purge` of that app | The action found this very container there when it began. |
 
-Docker's times get half a second of allowance after the command returns. When two actions on the same container overlap and either could have done it, the line names neither.
+So a container that a person started, and homebutler restarted later, has no origin: the person is who brought it back. When two actions on the same container overlap and either could have done it, the line names neither.
 
-**A change without an origin isn't a change a person made.** It is one that no recorded action is known to have made. An agent with a shell can run `docker` itself, and that leaves no record. A restart of a container that was running at both snapshots isn't a change to `report` at all, so look for it in `homebutler actions`.
+**A change without an origin isn't a change a person made.** It is one that no recorded action is known to have made. An agent with a shell can run `docker` itself, and that leaves no record. Homebutler's own record can be missing too, for [the reasons listed there](/cli/actions#how-to-read-it). A restart of a container that was running at both snapshots isn't a change to `report` at all, so look for it in `homebutler actions`.
 
 ## Needs Attention
 

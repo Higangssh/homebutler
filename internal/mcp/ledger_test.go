@@ -26,7 +26,6 @@ var actionArgs = map[string]map[string]any{
 	"docker_restart":         {"name": "web"},
 	"docker_stop":            {"name": "web"},
 	"wake":                   {"target": "aa:bb:cc:dd:ee:ff", "broadcast": "127.0.0.1"},
-	"watch_check":            {},
 	"watch_add":              {"container": "web"},
 	"watch_remove":           {"container": "web"},
 	"notify_test":            {},
@@ -148,11 +147,17 @@ func TestARefusedCallIsNotAnAction(t *testing.T) {
 		"install_app":            {"app": "no-such-app"},  // not in the catalogue
 		"backup_restore":         {},                      // no archive
 		"report":                 {},                      // exempt
+		"watch_check":            {},                      // exempt
+		"wake":                   {"target": "SEKRET"},    // neither configured nor a MAC
+		"backup_drill":           {"app": "SEKRET"},       // not one that can be drilled
+		"install_uninstall":      {"app": "../SEKRET"},    // not an app name
+		"install_purge":          {"app": "../SEKRET"},    // not an app name
 		"docker_list":            {},                      // a read
 	}
 	for name, args := range refused {
 		_, _ = s.executeTool(name, args)
 	}
+	_, _ = s.executeTool("install_app", map[string]any{"app": "uptime-kuma", "port": "SEKRET"})
 	preCheckApp = func(install.App, string) []string { return []string{"port 3001 is in use"} }
 	installApp = func(install.App, install.InstallOptions) (install.Carryover, error) {
 		t.Error("installed past a failed pre-check")

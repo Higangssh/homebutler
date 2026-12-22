@@ -25,7 +25,8 @@ const (
 	ResultOK     Result = "ok"
 	ResultFailed Result = "failed"
 	// ResultUnfinished is an action with no end written: it is still running,
-	// or its process was killed. Neither is known to have failed.
+	// its process was killed, or its end could not be written. It is not known
+	// to have failed.
 	ResultUnfinished Result = "unfinished"
 )
 
@@ -49,6 +50,10 @@ type Record struct {
 	// Remote is that another homebutler sent this action here with --server.
 	Remote bool   `json:"remote,omitempty"`
 	Result Result `json:"result"`
+	// Containers are the short IDs of the containers there when an action that
+	// removes them began. It is for report, which has nothing left to ask
+	// docker about once they are gone, and is not part of the answer.
+	Containers []string `json:"-"`
 }
 
 // History is what `homebutler actions --json` and actions_history answer with.
@@ -72,23 +77,23 @@ func Read(limit int) (History, error) {
 	if err != nil {
 		return History{}, err
 	}
-	// Held so a rotation cannot happen between the two files. Opened without
-	// creating it: reading writes nothing. Without the lock, in a directory
-	// this user cannot lock in, the read goes ahead.
-	if release, err := lock(dir, os.O_RDWR); err == nil {
-		defer release()
+	files, err := openFiles(dir)
+	if err != nil {
+		return History{}, fmt.Errorf("read the action ledger: %w", explain(dir, err))
 	}
+	defer closeAll(files)
 	h := History{Actions: []Record{}}
 	at := map[string]int{}
-	for _, name := range []string{fileName + ".1", fileName} {
-		bad, err := readFile(filepath.Join(dir, name), func(e event) {
+	for _, f := range files {
+		bad, err := readLines(f, func(e event) {
 			switch e.Event {
 			case eventBegin:
 				at[e.ID] = len(h.Actions)
 				h.Actions = append(h.Actions, Record{
 					ID: e.ID, StartedAt: e.Time, Tool: e.Tool, Target: e.Target, Args: e.Args,
 					Via: e.Via, ClaimedClient: e.ClaimedClient, Rule: e.Rule, Remote: e.Remote,
-					Result: ResultUnfinished,
+					Containers: e.Containers,
+					Result:     ResultUnfinished,
 				})
 			case eventEnd:
 				// An end whose beginning has been rotated away says nothing on
@@ -113,20 +118,51 @@ func Read(limit int) (History, error) {
 	return h, nil
 }
 
-func readFile(path string, each func(event)) (bad int, err error) {
-	f, err := appendfile.OpenNoFollow(path, os.O_RDONLY, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
+// openFiles opens what there is of the ledger, oldest first, each to be read
+// as far as it is written now.
+//
+// The lock is held only for this: it is so that no rotation falls between the
+// two opens. Reading ten thousand lines under it would keep an action waiting
+// to be recorded, and a file already open is not affected by being renamed.
+func openFiles(dir string) (files []*io.SectionReader, err error) {
+	// Opened without creating it: reading writes nothing. Without the lock,
+	// in a directory this user cannot lock in, the read goes ahead.
+	if release, err := lock(dir, os.O_RDWR); err == nil {
+		defer release()
 	}
-	if err != nil {
-		return 0, err
+	for _, name := range []string{fileName + ".1", fileName} {
+		path := filepath.Join(dir, name)
+		f, err := appendfile.OpenNoFollow(path, os.O_RDONLY, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			closeAll(files)
+			return nil, err
+		}
+		info, err := f.Stat()
+		if err == nil && !info.Mode().IsRegular() {
+			err = fmt.Errorf("%s is not a regular file", path)
+		}
+		if err != nil {
+			_ = f.Close()
+			closeAll(files)
+			return nil, err
+		}
+		files = append(files, io.NewSectionReader(f, 0, info.Size()))
 	}
-	defer func() { _ = f.Close() }()
-	if info, err := f.Stat(); err != nil {
-		return 0, err
-	} else if !info.Mode().IsRegular() {
-		return 0, fmt.Errorf("%s is not a regular file", path)
+	return files, nil
+}
+
+func closeAll(files []*io.SectionReader) {
+	for _, s := range files {
+		if r, _, _ := s.Outer(); r != nil {
+			_ = r.(io.Closer).Close()
+		}
 	}
+}
+
+func readLines(f io.Reader, each func(event)) (bad int, err error) {
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadBytes('\n')

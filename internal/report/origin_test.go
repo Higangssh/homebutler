@@ -24,6 +24,13 @@ func acted(id, tool, target string, from, to float64) ledger.Record {
 	return ledger.Record{ID: id, Tool: tool, Target: target, StartedAt: at(from), EndedAt: &end, Via: ledger.ViaMCP, ClaimedClient: "agent 1", Result: ledger.ResultOK}
 }
 
+// removing is an uninstall that found these containers when it began.
+func removing(id string, from, to float64, containers ...string) ledger.Record {
+	a := acted(id, "install_uninstall", "uptime-kuma", from, to)
+	a.Containers = containers
+	return a
+}
+
 func altered(a ledger.Record, change func(*ledger.Record)) ledger.Record {
 	change(&a)
 	return a
@@ -55,16 +62,24 @@ func TestAChangeIsAttributedOnlyWhenTheActionReallyMadeIt(t *testing.T) {
 		actions   []ledger.Record
 		want      string
 	}{
-		"a restart that started it":            {stopped, running, started(11), []ledger.Record{restart}, "r"},
-		"a restart given its ID":               {stopped, running, started(11), []ledger.Record{acted("r", "docker_restart", webID+"ff00", 10, 12)}, "r"},
-		"a stop that stopped it":               {running, stopped, finished(11), []ledger.Record{acted("s", "docker_stop", "web", 10, 12)}, "s"},
-		"stamped just after the command ended": {stopped, running, started(12.3), []ledger.Record{restart}, "r"},
-		"an install that made it":              {nil, list(kuma("aaaaaaaaaaaa")), created(11), []ledger.Record{acted("i", "install_app", "uptime-kuma", 10, 30)}, "i"},
-		"an install that replaced it":          {list(kuma("aaaaaaaaaaaa")), list(kuma("bbbbbbbbbbbb")), created(11), []ledger.Record{acted("i", "install_app", "uptime-kuma", 10, 30)}, "i"},
-		"an uninstall that removed it":         {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{acted("u", "install_uninstall", "uptime-kuma", 10, 12)}, "u"},
+		"a restart that started it":      {stopped, running, started(11), []ledger.Record{restart}, "r"},
+		"a restart given its ID":         {stopped, running, started(11), []ledger.Record{acted("r", "docker_restart", webID+"ff00", 10, 12)}, "r"},
+		"a stop that stopped it":         {running, stopped, finished(11), []ledger.Record{acted("s", "docker_stop", "web", 10, 12)}, "s"},
+		"a restart of one never started": {list(web("created")), running, started(11), []ledger.Record{restart}, "r"},
+		"one that had ended long before": {stopped, running, docker.RunTimes{Finished: at(-50), Started: at(11)}, []ledger.Record{restart}, "r"},
+		"an install that made it":        {nil, list(kuma("aaaaaaaaaaaa")), created(11), []ledger.Record{acted("i", "install_app", "uptime-kuma", 10, 30)}, "i"},
+		"an install that replaced it":    {list(kuma("aaaaaaaaaaaa")), list(kuma("bbbbbbbbbbbb")), created(11), []ledger.Record{acted("i", "install_app", "uptime-kuma", 10, 30)}, "i"},
+		"an uninstall that removed it":   {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{removing("u", 10, 12, "aaaaaaaaaaaa")}, "u"},
+		"an uninstall that failed, then one that worked": {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{
+			removing("u2", 20, 22, "aaaaaaaaaaaa"),
+			altered(removing("u", 10, 12, "aaaaaaaaaaaa"), func(a *ledger.Record) { a.Result = ledger.ResultFailed }),
+		}, "u2"},
 		"of two restarts, the one that covers": {stopped, running, started(41), []ledger.Record{acted("later", "docker_restart", "web", 40, 42), restart}, "later"},
 
 		"started again by something else later": {stopped, running, started(60), []ledger.Record{restart}, ""},
+		"started just after the command ended":  {stopped, running, started(12.03), []ledger.Record{restart}, ""},
+		"stopped just after the command ended":  {running, stopped, finished(12.03), []ledger.Record{acted("s", "docker_stop", "web", 10, 12)}, ""},
+		"already running when restarted":        {stopped, running, docker.RunTimes{Finished: at(10.5), Started: at(11)}, []ledger.Record{restart}, ""},
 		"started before the action":             {stopped, running, started(9.9), []ledger.Record{restart}, ""},
 		"docker does not say when":              {stopped, running, docker.RunTimes{}, []ledger.Record{restart}, ""},
 		"another container":                     {stopped, running, started(11), []ledger.Record{acted("r", "docker_restart", "web2", 10, 12)}, ""},
@@ -80,8 +95,10 @@ func TestAChangeIsAttributedOnlyWhenTheActionReallyMadeIt(t *testing.T) {
 		"one at once that never ended": {stopped, running, started(11), []ledger.Record{restart, altered(acted("r2", "docker_restart", "web", 5, 6), func(a *ledger.Record) {
 			a.Result, a.EndedAt = ledger.ResultUnfinished, nil
 		})}, ""},
-		"removed and installed in between": {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{
-			acted("i", "install_app", "uptime-kuma", 20, 30), acted("u", "install_uninstall", "uptime-kuma", 10, 12)}, ""},
+		"already gone when the purge ran":   {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{removing("u", 10, 12)}, ""},
+		"the purge found another container": {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{removing("u", 10, 12, "bbbbbbbbbbbb")}, ""},
+		"two uninstalls at once": {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{
+			removing("u2", 11, 13, "aaaaaaaaaaaa"), removing("u", 10, 12, "aaaaaaaaaaaa")}, ""},
 		"gone after an install":   {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{acted("i", "install_app", "uptime-kuma", 10, 12)}, ""},
 		"gone after only a stop":  {list(web("running")), nil, docker.RunTimes{}, []ledger.Record{acted("s", "docker_stop", "web", 10, 12)}, ""},
 		"recreated after restart": {list(web("running")), list(docker.Container{ID: "bbbbbbbbbbbb", Name: "web", Image: "nginx:1", State: "running"}), created(11), []ledger.Record{restart}, ""},

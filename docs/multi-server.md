@@ -120,7 +120,9 @@ An action sent with `--server`, or with a tool's `server` argument, is recorded
 on the server that ran it and not here, with the origin it had here:
 `homebutler actions --server rpi` shows it as `mcp, sent from another server`.
 A server on a release from before the record runs the action and records
-nothing.
+nothing. The other way round, an action sent from such a release is recorded on
+the server as plain `cli`, even when an MCP client asked for it: the release
+that sent it did not say.
 
 ## Upgrade
 

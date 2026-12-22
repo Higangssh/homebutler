@@ -189,7 +189,9 @@ A container change that an action in `homebutler actions` made carries it, as
 `--json`. The name matching is not enough: the action has to have succeeded
 between the two snapshots, be one that causes that kind of change, and have been
 running at the time docker says the container started, stopped or was created.
-When two could have done it, neither is named.
+A restart also has to have found it not running, or something else had already
+brought it back, and an uninstall or purge has to have found that very
+container there. When two could have done it, neither is named.
 
 No origin means no recorded action is known to have made the change. It does
 not mean a person did.

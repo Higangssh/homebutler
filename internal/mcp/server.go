@@ -236,8 +236,8 @@ func (s *Server) SetOrigin(o ledger.Origin) { s.origin = o }
 
 // begin records an action in the ledger. It is called right before what
 // changes something, after everything that could still refuse the call.
-func (s *Server) begin(tool string, args map[string]any) func(ok bool) {
-	return ledger.Begin(s.origin, tool, args).End
+func (s *Server) begin(tool string, args map[string]any, containers ...string) func(ok bool) {
+	return ledger.Begin(s.origin, tool, args, containers...).End
 }
 
 // riskRank orders the classes so a ceiling can be compared against them. It is
@@ -695,6 +695,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if v := stringArg(args, "broadcast"); v != "" {
 			broadcast = v
 		}
+		if err := wake.CheckMAC(target); err != nil {
+			return nil, err
+		}
 		return recordedAs(s.begin(name, args), func() (any, error) { return wake.Send(target, broadcast) })
 	case "open_ports":
 		return ports.List()
@@ -743,7 +746,7 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return recordedAs(s.begin(name, args), func() (any, error) { return watch.CheckTargets(dir, s.resolveIncidentCap(dir)) })
+		return watch.CheckTargets(dir, s.resolveIncidentCap(dir))
 	case "processes":
 		return system.ListProcesses(intArg(args, "limit", 10), stringArg(args, "sort_by"))
 	case "config_validate":
@@ -889,6 +892,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("missing required parameter: app (or set all=true)")
 		}
+		if err := backup.CheckDrillable(appName); err != nil {
+			return nil, err
+		}
 		done := s.begin(name, args)
 		drilled, err := backup.RunDrill(appName, opts)
 		done(err == nil && drilled.Passed)
@@ -939,6 +945,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 			// to get nothing on this branch.
 			return InstallResult{Status: install.OutcomeFailed, App: appName, Issues: issues}, nil
 		}
+		if err := install.ValidatePort(port); err != nil {
+			return nil, err
+		}
 		done := s.begin(name, args)
 		carried, err := installApp(app, opts)
 		done(err == nil)
@@ -965,8 +974,11 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 
 	case "install_uninstall":
 		appName := stringArg(args, "app")
+		if err := install.ValidateAppName(appName); err != nil {
+			return nil, err
+		}
 		appDir := install.GetInstalledPath(appName)
-		done := s.begin(name, args)
+		done := s.begin(name, args, install.ContainerIDs(appName)...)
 		carried, err := uninstallApp(appName)
 		done(err == nil)
 		if err != nil {
@@ -980,7 +992,10 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 
 	case "install_purge":
 		appName := stringArg(args, "app")
-		done := s.begin(name, args)
+		if err := install.ValidateAppName(appName); err != nil {
+			return nil, err
+		}
+		done := s.begin(name, args, install.ContainerIDs(appName)...)
 		result, err := purgeApp(appName)
 		done(err == nil)
 		if err != nil {

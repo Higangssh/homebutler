@@ -147,6 +147,9 @@ Use --archive to drill a specific archive, or --all to verify every supported ap
 				return drillAllVerdict(report)
 			}
 
+			if err := backup.CheckDrillable(args[0]); err != nil {
+				return err
+			}
 			done := beginAction("backup_drill", map[string]any{"app": args[0], "archive": archive})
 			result, err := backup.RunDrill(args[0], opts)
 			done(err == nil && result.Passed)

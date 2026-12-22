@@ -36,7 +36,6 @@ var tools = map[string]spec{
 
 	"watch_add":    {args: []string{"container", "kind", "unit"}, target: []string{"container"}},
 	"watch_remove": {args: []string{"container"}, target: []string{"container"}},
-	"watch_check":  {},
 	"notify_test":  {},
 
 	// exclude is a list of host paths, which says more about the machine than
@@ -61,7 +60,8 @@ var tools = map[string]spec{
 // exempt is every write or destructive capability that is not recorded, with
 // the reason.
 var exempt = map[string]string{
-	"report": "it saves homebutler's own snapshot and changes nothing it reports on. Run from cron, as it is meant to be, it would be most of the ledger, and the snapshot is already a dated file of its own",
+	"watch_check": "it looks for restarts and changes nothing it looks at. Run every minute from cron, as the docs suggest, it would push the actions out of a file that keeps about ten thousand",
+	"report":      "it saves homebutler's own snapshot and changes nothing it reports on. Run from cron, as it is meant to be, it would be most of the ledger, and the snapshot is already a dated file of its own",
 }
 
 // Records says whether a tool leaves a record.

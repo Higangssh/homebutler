@@ -10,8 +10,9 @@
 // The record is made where the request arrived, not in the docker or backup
 // packages, because only the surface knows who asked. Each surface calls Begin
 // immediately before the call that changes something, after every check that
-// can still refuse it, so a call above --max-risk or without its confirmation
-// leaves nothing: it was not an action.
+// can still refuse it, so a call above --max-risk, without its confirmation or
+// with an argument homebutler does not accept leaves nothing: it was not an
+// action. One that names something that is not there is an action that failed.
 //
 // Arguments are copied from a list of names known to be safe, per tool, in
 // tools.go. An error's text is never written: docker's output and an SSH
@@ -22,7 +23,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,6 +50,8 @@ const (
 	// characters.
 	maxValue  = 200
 	maxClient = 80
+	// shortID is how much of a container's ID is kept, as docker ps shows it.
+	shortID = 12
 )
 
 // maxBytes is where the file is rotated to actions.jsonl.1, about ten
@@ -68,6 +73,9 @@ var Warn = func(msg string) { fmt.Fprintln(os.Stderr, "warning: "+msg) }
 
 var now = time.Now
 
+// tryLock is filelock.Try. A test answers for a file that cannot be locked.
+var tryLock = filelock.Try
+
 // event is one line of the file.
 type event struct {
 	ID    string    `json:"id"`
@@ -82,6 +90,9 @@ type event struct {
 	ClaimedClient string            `json:"claimed_client,omitempty"`
 	Rule          string            `json:"rule,omitempty"`
 	Remote        bool              `json:"remote,omitempty"`
+	// Containers are the short IDs of the ones there when an action that
+	// removes them began.
+	Containers []string `json:"containers,omitempty"`
 
 	// On an end.
 	Result Result `json:"result,omitempty"`
@@ -95,23 +106,33 @@ const (
 // Action is one action being performed.
 type Action struct{ id string }
 
+// maxContainers is more than one app has.
+const maxContainers = 32
+
 // Begin records that tool is about to run for origin. args are the call's own;
-// only the ones tools.go lists are written.
+// only the ones tools.go lists are written. containers are the IDs of the
+// containers there now, for an action that removes them: afterwards there is
+// nothing to ask, and report has to know that they were there to remove.
 //
 // A record that cannot be made is a warning and never a reason not to act: a
 // full disk is when somebody most needs a restart to work. The chat keeps a
 // stricter rule for its own audit log, which is a different file.
-func Begin(origin Origin, tool string, args map[string]any) *Action {
+func Begin(origin Origin, tool string, args map[string]any, containers ...string) *Action {
 	if _, skipped := exempt[tool]; skipped {
 		return &Action{}
 	}
 	origin = origin.clean()
 	target, kept := recorded(tool, args)
+	var ids []string
+	for _, id := range containers[:min(len(containers), maxContainers)] {
+		ids = append(ids, id[:min(len(id), shortID)])
+	}
 	id := newID()
 	err := write(event{
 		ID: id, Event: eventBegin, Time: now().UTC(),
 		Tool: tool, Target: target, Args: kept,
 		Via: origin.Via, ClaimedClient: origin.Client, Rule: origin.Rule, Remote: origin.Remote,
+		Containers: ids,
 	})
 	if err != nil {
 		Warn(fmt.Sprintf("%s runs without a record in the action ledger: %v", tool, err))
@@ -154,17 +175,34 @@ func write(e event) error {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return explain(dir, err)
 	}
 	release, err := lock(dir, os.O_RDWR|os.O_CREATE)
 	if err != nil {
-		return err
+		return explain(dir, err)
 	}
 	defer release()
 	f := appendfile.File{Path: filepath.Join(dir, fileName), Name: "action ledger", MaxBytes: maxBytes}
-	return f.Append(append(line, '\n'), false)
+	return explain(dir, f.Append(append(line, '\n'), false))
 }
 
+// explain adds whose the ledger is, and the command that puts it right, to an
+// error about permission. One run with sudo that keeps this HOME is enough to
+// leave a directory or a file here that this user cannot open, and every
+// action after it would go unrecorded with nothing said about why.
+func explain(dir string, err error) error {
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	if hint := remedy(dir); hint != "" {
+		return fmt.Errorf("%w; %s", err, hint)
+	}
+	return err
+}
+
+// lock waits for another process that is writing. It does not wait on a file
+// that cannot be locked at all: no process holds that one, and every action
+// would be delayed for nothing.
 func lock(dir string, flag int) (release func(), err error) {
 	f, err := appendfile.OpenNoFollow(filepath.Join(dir, lockName), flag, 0o600)
 	if err != nil {
@@ -172,11 +210,15 @@ func lock(dir string, flag int) (release func(), err error) {
 	}
 	deadline := time.Now().Add(lockWait)
 	for {
-		if err = filelock.Try(f); err == nil {
+		if err = tryLock(f); err == nil {
 			return func() {
 				filelock.Unlock(f)
 				_ = f.Close()
 			}, nil
+		}
+		if !filelock.Held(err) {
+			_ = f.Close()
+			return nil, fmt.Errorf("%s cannot be locked: %w", f.Name(), err)
 		}
 		if time.Now().After(deadline) {
 			_ = f.Close()

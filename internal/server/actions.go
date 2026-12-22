@@ -26,11 +26,24 @@ import (
 // handler calls it right before what changes something: the token and the
 // confirmation were checked where the route is registered, so a request
 // refused there leaves no record.
-func begin(tool string, args map[string]any) func(ok bool) {
-	return ledger.Begin(ledger.Origin{Via: ledger.ViaDashboard}, tool, args).End
+func begin(tool string, args map[string]any, containers ...string) func(ok bool) {
+	return ledger.Begin(ledger.Origin{Via: ledger.ViaDashboard}, tool, args, containers...).End
+}
+
+// refused answers for an argument the call would not accept, with what the
+// call itself answers. It is asked before begin, so that what was refused is
+// not recorded as an action that failed.
+func refused(w http.ResponseWriter, err error) bool {
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
+	return err != nil
 }
 
 func (s *Server) handleDockerRestart(w http.ResponseWriter, r *http.Request) {
+	if refused(w, docker.CheckName(r.PathValue("name"))) {
+		return
+	}
 	done := begin("docker_restart", map[string]any{"name": r.PathValue("name")})
 	result, err := docker.Restart(r.PathValue("name"))
 	done(err == nil)
@@ -42,6 +55,9 @@ func (s *Server) handleDockerRestart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDockerStop(w http.ResponseWriter, r *http.Request) {
+	if refused(w, docker.CheckName(r.PathValue("name"))) {
+		return
+	}
 	done := begin("docker_stop", map[string]any{"name": r.PathValue("name")})
 	result, err := docker.Stop(r.PathValue("name"))
 	done(err == nil)
@@ -79,6 +95,9 @@ func (s *Server) handleBackupDrill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, report)
+		return
+	}
+	if refused(w, backup.CheckDrillable(app)) {
 		return
 	}
 	done := begin("backup_drill", map[string]any{"app": app, "archive": opts.Archive})
@@ -136,6 +155,9 @@ func (s *Server) handleInstallApp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, installResponse{Status: install.OutcomeFailed, App: app.Name, Port: port, Issues: issues})
 		return
 	}
+	if refused(w, install.ValidatePort(port)) {
+		return
+	}
 	done := begin("install_app", map[string]any{"app": name, "port": port})
 	carried, err := installApp(app, install.InstallOptions{Port: port})
 	done(err == nil)
@@ -153,8 +175,11 @@ func (s *Server) handleInstallApp(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleInstallUninstall(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
+	if refused(w, install.ValidateAppName(name)) {
+		return
+	}
 	appDir := install.GetInstalledPath(name)
-	done := begin("install_uninstall", map[string]any{"app": name})
+	done := begin("install_uninstall", map[string]any{"app": name}, install.ContainerIDs(name)...)
 	carried, err := uninstallApp(name)
 	done(err == nil)
 	if err != nil {
@@ -170,7 +195,10 @@ func (s *Server) handleInstallUninstall(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleInstallPurge(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
-	done := begin("install_purge", map[string]any{"app": name})
+	if refused(w, install.ValidateAppName(name)) {
+		return
+	}
+	done := begin("install_purge", map[string]any{"app": name}, install.ContainerIDs(name)...)
 	result, err := purgeApp(name)
 	done(err == nil)
 	if err != nil {
@@ -269,9 +297,7 @@ func (s *Server) handleWatchCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	done := begin("watch_check", nil)
 	result, err := watch.CheckTargets(dir, s.config().Watch.Retention.MaxIncidents)
-	done(err == nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -310,6 +336,9 @@ func (s *Server) proxmoxGuestAction(action proxmox.GuestAction) http.HandlerFunc
 		node, guestType := bodyString(r, "node"), bodyString(r, "type")
 		if node == "" || guestType == "" {
 			writeError(w, http.StatusBadRequest, "node and type are required: a guest is addressed explicitly, never guessed")
+			return
+		}
+		if refused(w, proxmox.ValidateGuestAction(node, guestType, vmid, action)) {
 			return
 		}
 		done := begin("proxmox_guest_"+string(action), map[string]any{"endpoint": endpoint.Name, "node": node, "type": guestType, "vmid": vmid})

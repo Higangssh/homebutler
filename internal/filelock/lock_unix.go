@@ -7,6 +7,9 @@ import (
 	"syscall"
 )
 
+// errHeld is EAGAIN on every system flock is used on here.
+var errHeld = syscall.EWOULDBLOCK
+
 // Try takes an exclusive flock without waiting. flock belongs to the open
 // file, so two opens in one process conflict as two processes do.
 func Try(f *os.File) error {

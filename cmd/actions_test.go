@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/mcp"
+	"github.com/Higangssh/homebutler/internal/testhome"
 )
 
 // TestHelperCommand runs homebutler with the arguments after "--", in a home
@@ -24,7 +27,6 @@ func TestHelperCommand(t *testing.T) {
 	if os.Getenv("HOMEBUTLER_TEST_COMMAND") == "" {
 		t.Skip("a helper process")
 	}
-	ledger.Dir = func() (string, error) { return filepath.Join(os.Getenv("HOME"), "ledger"), nil }
 	for i, a := range os.Args {
 		if a == "--" {
 			os.Args = append([]string{"homebutler"}, os.Args[i+1:]...)
@@ -44,7 +46,7 @@ func TestHelperCommand(t *testing.T) {
 func runHomebutler(t *testing.T, configFile string, env []string, args ...string) ([]ledger.Record, string, error) {
 	t.Helper()
 	home, bin := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho Docker\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n[ \"$1\" != --version ] || echo Docker\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(home, ".homebutler", "watch", "targets.json"),
@@ -54,13 +56,13 @@ func runHomebutler(t *testing.T, configFile string, env []string, args ...string
 		writeFile(t, configFile, "")
 	}
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestHelperCommand$", "--"}, args...)...)
-	cmd.Env = append([]string{"HOMEBUTLER_TEST_COMMAND=1", "HOME=" + home, "PATH=" + bin, "HOMEBUTLER_CONFIG=" + configFile,
+	cmd.Env = append([]string{testhome.Marker, "HOMEBUTLER_TEST_COMMAND=1", "HOME=" + home, "PATH=" + bin, "HOMEBUTLER_CONFIG=" + configFile,
 		"DOCKER_HOST=unix:///nonexistent/docker.sock"}, env...)
 	out, err := cmd.CombinedOutput()
 
 	old := ledger.Dir
 	defer func() { ledger.Dir = old }()
-	ledger.Dir = func() (string, error) { return filepath.Join(home, "ledger"), nil }
+	ledger.Dir = func() (string, error) { return filepath.Join(home, ".homebutler", "actions"), nil }
 	h, readErr := ledger.Read(0)
 	if readErr != nil {
 		t.Fatal(readErr)
@@ -87,23 +89,23 @@ func TestEveryWriteCommandLeavesOneRecord(t *testing.T) {
 	commands := map[string]struct {
 		config string
 		args   []string
+		want   ledger.Result
 	}{
-		"docker_restart":         {"", []string{"docker", "restart", "web"}},
-		"docker_stop":            {"", []string{"docker", "stop", "web"}},
-		"wake":                   {"", []string{"wake", "aa:bb:cc:dd:ee:ff", "127.0.0.1"}},
-		"watch_check":            {"", []string{"watch", "check"}},
-		"watch_add":              {"", []string{"watch", "add", "--kind", "systemd", "nginx"}},
-		"watch_remove":           {"", []string{"watch", "remove", "web"}},
-		"notify_test":            {notifyConfig, []string{"notify", "test"}},
-		"backup_create":          {"", []string{"backup", "--service", "web"}},
-		"backup_drill":           {"", []string{"backup", "drill", "uptime-kuma"}},
-		"backup_restore":         {"", []string{"restore", "/nonexistent/b.tar.gz"}},
-		"install_app":            {"", []string{"install", "uptime-kuma"}},
-		"install_uninstall":      {"", []string{"install", "uninstall", "uptime-kuma"}},
-		"install_purge":          {"", []string{"install", "purge", "uptime-kuma"}},
-		"proxmox_guest_start":    {proxmoxConfig, guest("start")},
-		"proxmox_guest_reboot":   {proxmoxConfig, guest("reboot")},
-		"proxmox_guest_shutdown": {proxmoxConfig, guest("shutdown")},
+		"docker_restart":         {"", []string{"docker", "restart", "web"}, ledger.ResultOK},
+		"docker_stop":            {"", []string{"docker", "stop", "web"}, ledger.ResultOK},
+		"wake":                   {"", []string{"wake", "aa:bb:cc:dd:ee:ff", "127.0.0.1"}, ledger.ResultOK},
+		"watch_add":              {"", []string{"watch", "add", "--kind", "systemd", "nginx"}, ledger.ResultOK},
+		"watch_remove":           {"", []string{"watch", "remove", "web"}, ledger.ResultOK},
+		"notify_test":            {notifyConfig, []string{"notify", "test"}, ledger.ResultOK},
+		"backup_create":          {"", []string{"backup", "--service", "web"}, ledger.ResultFailed},
+		"backup_drill":           {"", []string{"backup", "drill", "uptime-kuma"}, ledger.ResultFailed},
+		"backup_restore":         {"", []string{"restore", "/nonexistent/b.tar.gz"}, ledger.ResultFailed},
+		"install_app":            {"", []string{"install", "uptime-kuma"}, ledger.ResultOK},
+		"install_uninstall":      {"", []string{"install", "uninstall", "uptime-kuma"}, ledger.ResultFailed},
+		"install_purge":          {"", []string{"install", "purge", "uptime-kuma"}, ledger.ResultFailed},
+		"proxmox_guest_start":    {proxmoxConfig, guest("start"), ledger.ResultOK},
+		"proxmox_guest_reboot":   {proxmoxConfig, guest("reboot"), ledger.ResultOK},
+		"proxmox_guest_shutdown": {proxmoxConfig, guest("shutdown"), ledger.ResultOK},
 	}
 	for _, c := range capability.Registry {
 		name := c.Tool.Name
@@ -115,28 +117,58 @@ func TestEveryWriteCommandLeavesOneRecord(t *testing.T) {
 			if !ok {
 				t.Fatal("add the command that does this to commands")
 			}
-			got, out, _ := runHomebutler(t, command.config, nil, command.args...)
+			got, out, err := runHomebutler(t, command.config, nil, command.args...)
 			if len(got) != 1 {
 				t.Fatalf("%d records, want 1\n%s", len(got), out)
 			}
-			if a := got[0]; a.Tool != name || a.Via != ledger.ViaCLI || a.Remote || a.Result == ledger.ResultUnfinished {
-				t.Errorf("%+v\n%s", a, out)
+			if a := got[0]; a.Tool != name || a.Via != ledger.ViaCLI || a.Remote || a.Result != command.want {
+				t.Errorf("want %s, got %+v\n%s", command.want, a, out)
+			}
+			// What the command told the shell and what it recorded are one
+			// answer.
+			if (err == nil) != (command.want == ledger.ResultOK) {
+				t.Errorf("the command returned %v and is expected to be recorded as %s\n%s", err, command.want, out)
 			}
 		})
 	}
 }
 
 func TestWhatDidNotRunLeavesNoRecord(t *testing.T) {
-	for _, args := range [][]string{
-		{"install", "uptime-kuma", "--dry-run"},
-		{"proxmox", "guest", "shutdown", "--endpoint", "pve", "--node", "pve1", "--type", "qemu", "--vmid", "100"},
-		{"docker", "restart"},
-		{"docker", "list"},
-		{"report"},
-		{"actions"},
+	// Answers any call, so the one thing that stops the guest action is the
+	// confirmation it does not carry.
+	pve := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":"UPID:pve1:1:2:3:qmstart:100:power@pve:"}`))
+	}))
+	defer pve.Close()
+	guest := []string{"proxmox", "guest", "shutdown", "--endpoint", "pve", "--node", "pve1", "--type", "qemu"}
+	withGuest := func(args ...string) []string { return append(append([]string{}, guest...), args...) }
+
+	for _, c := range []struct {
+		args []string
+		says string // why it did not run, or "" when it is not an action
+	}{
+		{[]string{"install", "uptime-kuma", "--dry-run"}, ""},
+		{withGuest("--vmid", "100"), "confirmation required"},
+		{withGuest("--vmid", "0", "--confirm"), "VMID"},
+		{[]string{"docker", "restart"}, "accepts 1 arg"},
+		{[]string{"docker", "restart", "web;token=SEKRET"}, "invalid container name"},
+		{[]string{"docker", "stop", "web;token=SEKRET"}, "invalid container name"},
+		{[]string{"wake", "SEKRET not a mac"}, "invalid MAC address"},
+		{[]string{"install", "uninstall", "../SEKRET"}, "invalid app name"},
+		{[]string{"install", "purge", "../SEKRET"}, "invalid app name"},
+		{[]string{"backup", "drill", "SEKRET"}, "no health check defined"},
+		{[]string{"watch", "add", "--kind", "docker", "web;SEKRET"}, "invalid name"},
+		{[]string{"watch", "check"}, ""},
+		{[]string{"docker", "list"}, ""},
+		{[]string{"report"}, ""},
+		{[]string{"actions"}, ""},
 	} {
-		if got, out, _ := runHomebutler(t, "", nil, args...); len(got) != 0 {
-			t.Errorf("%v recorded %+v\n%s", args, got, out)
+		got, out, _ := runHomebutler(t, writeProxmoxActionTestConfig(t, pve.URL), nil, c.args...)
+		if len(got) != 0 {
+			t.Errorf("%v recorded %+v\n%s", c.args, got, out)
+		}
+		if !strings.Contains(out, c.says) {
+			t.Errorf("%v was not refused with %q, so this proves nothing about it:\n%s", c.args, c.says, out)
 		}
 	}
 }
@@ -147,6 +179,35 @@ func TestACommandSentFromAnotherServerKeepsItsOrigin(t *testing.T) {
 	got, out, _ := runHomebutler(t, "", []string{env}, "docker", "restart", "web")
 	if len(got) != 1 || got[0].Via != ledger.ViaMCP || got[0].ClaimedClient != "some-agent 1" || !got[0].Remote {
 		t.Errorf("%+v\n%s", got, out)
+	}
+}
+
+// What an uninstall or purge finds there is recorded before it goes, because
+// report has nothing to ask afterwards, and is not in the answer.
+func TestAnUninstallRecordsTheContainersItFound(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, verb := range []string{"uninstall", "purge"} {
+		home, bin := t.TempDir(), t.TempDir()
+		writeFile(t, filepath.Join(home, ".homebutler", "apps", "uptime-kuma", "docker-compose.yml"), "services: {}\n")
+		if err := os.WriteFile(filepath.Join(bin, "docker"),
+			[]byte("#!/bin/sh\ncase \"$*\" in *' ps '*) echo "+id+"; echo 'a warning' >&2;; esac\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperCommand$", "--", "install", verb, "uptime-kuma")
+		cmd.Env = []string{testhome.Marker, "HOMEBUTLER_TEST_COMMAND=1", "HOME=" + home, "PATH=" + bin, "DOCKER_HOST=unix:///nonexistent/docker.sock"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		old := ledger.Dir
+		ledger.Dir = func() (string, error) { return filepath.Join(home, ".homebutler", "actions"), nil }
+		h, err := ledger.Read(0)
+		ledger.Dir = old
+		if err != nil || h.Total != 1 || !slices.Equal(h.Actions[0].Containers, []string{id[:12]}) {
+			t.Errorf("%s: %+v %v", verb, h, err)
+		}
+		if b, _ := json.Marshal(h); strings.Contains(string(b), id[:12]) {
+			t.Errorf("%s: the IDs are in the answer: %s", verb, b)
+		}
 	}
 }
 
@@ -219,6 +280,28 @@ func TestTheChatIsNotRecordedAsAnMCPClient(t *testing.T) {
 	h, err := ledger.Read(0)
 	if err != nil || h.Total != 1 || h.Actions[0].Via != ledger.ViaChat {
 		t.Errorf("%+v %v", h, err)
+	}
+}
+
+// A target is whatever a caller sent. One with spaces in it lined up with the
+// columns after it and read as a result and an origin of its own.
+func TestATargetCannotPassForOtherColumns(t *testing.T) {
+	for _, target := range []string{"plex  ok  dashboard", "-", `"web"`, "web\u3164ok"} {
+		h := ledger.History{Total: 1, Actions: []ledger.Record{{Tool: "install_uninstall", Target: target, Via: ledger.ViaMCP, Result: ledger.ResultFailed}}}
+		var out bytes.Buffer
+		if err := printActions(&out, h); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(h)
+		summary, err := summarizeActions(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{out.String(), summary} {
+			if !strings.Contains(s, strconv.Quote(target)) {
+				t.Errorf("%q is not quoted in\n%s", target, s)
+			}
+		}
 	}
 }
 

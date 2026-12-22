@@ -29,10 +29,19 @@ func Statuses() []Status {
 	return []Status{StatusSent}
 }
 
+// CheckMAC is the refusal Send answers with, for a caller that has to know
+// before it sends.
+func CheckMAC(mac string) error {
+	if !macRegex.MatchString(mac) {
+		return fmt.Errorf("invalid MAC address: %s (expected format: AA:BB:CC:DD:EE:FF)", mac)
+	}
+	return nil
+}
+
 // Send transmits a Wake-on-LAN magic packet to the given MAC address.
 func Send(mac string, broadcast string) (*WakeResult, error) {
-	if !macRegex.MatchString(mac) {
-		return nil, fmt.Errorf("invalid MAC address: %s (expected format: AA:BB:CC:DD:EE:FF)", mac)
+	if err := CheckMAC(mac); err != nil {
+		return nil, err
 	}
 
 	macBytes, err := parseMac(mac)

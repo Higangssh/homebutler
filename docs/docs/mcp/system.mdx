@@ -413,7 +413,7 @@ Without a running watcher, the response is an empty array:
 
 <Badge tone="success">read</Badge>
 
-Returns what homebutler itself did on this machine, newest first: over MCP, in the chat, in the dashboard, on the command line or by an alert rule. A change with no entry wasn't made through homebutler, which doesn't say who made it. See [actions](/cli/actions) for what is recorded and what isn't.
+Returns what homebutler itself did on this machine, newest first: over MCP, in the chat, in the dashboard, on the command line or by an alert rule. A change with no entry proves nothing about who made it: another user's homebutler keeps its own list, old entries are dropped, and an action whose record couldn't be written is missing. See [actions](/cli/actions#how-to-read-it) for what is recorded and what isn't.
 
 #### Arguments
 
@@ -437,7 +437,7 @@ Returns what homebutler itself did on this machine, newest first: over MCP, in t
 | `actions.claimed_client` | string, optional | What the MCP client called itself. Nothing verifies it. |
 | `actions.rule` | string, optional | The alert rule that fired. |
 | `actions.remote` | boolean, optional | `true` when another homebutler sent the action here with `--server`. |
-| `actions.result` | string | `ok`, `failed` or `unfinished`. `unfinished` means no end was recorded: it is still running, or its process was killed. |
+| `actions.result` | string | `ok`, `failed` or `unfinished`. `unfinished` means no end was recorded: it is still running, its process was killed, or its end couldn't be written. |
 | `total` | integer | How many are recorded, before `limit`. |
 | `unreadable_lines` | integer, optional | Lines of the record that couldn't be read. Each may have been an action missing from the list. |
 

@@ -872,7 +872,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Absent: AbsentNoViewYet},
 		Tool: Definition{
 			Name:        "actions_history",
-			Description: "List what homebutler itself did on this machine, newest first: the tool, its target, whether it was asked for over MCP, in the chat, in the dashboard, on the command line or by an alert rule, and how it ended. claimed_client is what an MCP client called itself, which nothing verifies. unfinished means no end was recorded, so the action is still running or its process was killed. A change with no entry here was not made through homebutler, and says nothing about who made it; saving a report snapshot is not listed",
+			Description: "List what homebutler itself did on this machine, newest first: the tool, its target, whether it was asked for over MCP, in the chat, in the dashboard, on the command line or by an alert rule, and how it ended. claimed_client is what an MCP client called itself, which nothing verifies. unfinished means no end was recorded: the action is still running, its process was killed, or its end could not be written. A change with no entry here proves nothing about who made it, and homebutler may still have: each user has a list of their own, so a watch service running as root keeps another one, the oldest entries are dropped, an action whose record could not be written is missing, and report snapshots, watch checks, deploy, upgrade and saved settings are never listed",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{

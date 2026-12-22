@@ -1,6 +1,7 @@
 package report
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -36,11 +37,6 @@ var (
 	runTimes = docker.ContainerRunTimes
 )
 
-// endSkew allows for docker's record of what a command did being stamped a
-// moment after the command returned. Nothing is allowed before the start: what
-// happened before an action was not done by it.
-const endSkew = 500 * time.Millisecond
-
 // addOrigins says which of a report's changes homebutler made itself. until is
 // when this run began reading the machine.
 //
@@ -48,22 +44,28 @@ const endSkew = 500 * time.Millisecond
 // compares against and ended before this run. It is a change's origin only when
 // more than its name says so:
 //
-//   - state, to running: a docker_restart of that container, and the run going
-//     now started while the restart ran.
+//   - state, to running: a docker_restart of that container, the run going now
+//     started while the restart ran, and the run before it had ended by then. A
+//     run that ended during the restart was going when it arrived, so something
+//     else had already brought the container back.
 //   - state, to exited: a docker_stop of it, and the run ended while the stop
 //     ran.
 //   - new or replaced: an install_app of the app whose container it is, and the
 //     container was created while the install ran.
-//   - gone: an install_uninstall or install_purge of that app, when it is the
-//     only action on the app in the window. The container is not there to ask,
-//     so two actions that could both have removed it are left as neither.
+//   - gone: an install_uninstall or install_purge that found this very
+//     container there when it began, by ID. Either succeeds on an app whose
+//     container somebody else has already removed, and then finds none.
 //
 // The times are docker's own, which is what tells a container an agent
-// restarted from one that crashed an hour after and came back by itself. When
-// two actions ran at once and both cover the time, neither is named, and one
-// that failed or never ended counts there: it may still have done it. A change
-// that matches nothing is left without an origin, which says nothing about who
-// made it.
+// restarted from one that crashed an hour after and came back by itself. They
+// are held to the action's own beginning and end with no allowance: docker
+// stamps a start, a stop and a create before its command returns, by 29 ms or
+// more in the 37 measured, so a stamp after the end is somebody else's.
+//
+// When two actions ran at once and either could have done it, neither is
+// named, and one that failed or never ended counts there: it may still have
+// done it. A change that matches nothing is left without an origin, which says
+// nothing about who made it.
 func addOrigins(r *Report, prev, snap *Snapshot, until time.Time) {
 	if prev == nil || len(r.changes) != len(r.NotableChanges) {
 		return
@@ -94,14 +96,14 @@ func addOrigins(r *Report, prev, snap *Snapshot, until time.Time) {
 		return
 	}
 
-	containers := indexContainers(snap.Containers)
+	before, containers := indexContainers(prev.Containers), indexContainers(snap.Containers)
 	candidates := make([][]ledger.Record, len(r.changes))
 	var ask []string
 	for i, c := range r.changes {
 		if c.noun != nounContainers {
 			continue
 		}
-		candidates[i] = candidatesFor(c, containers[c.Subject], acted)
+		candidates[i] = candidatesFor(c, before[c.Subject], containers[c.Subject], acted)
 		if len(candidates[i]) > 0 && c.Kind != kindGone {
 			ask = append(ask, containers[c.Subject].ID)
 		}
@@ -116,14 +118,15 @@ func addOrigins(r *Report, prev, snap *Snapshot, until time.Time) {
 		case len(candidates[i]) == 0:
 			continue
 		case c.Kind == kindGone:
-			if len(candidates[i]) == 1 {
-				made = &candidates[i][0]
-			}
+			made = lastAlone(candidates[i])
 		default:
-			made = covering(candidates[i], happenedAt(c, containers[c.Subject], times))
+			t := times[shortID(containers[c.Subject].ID)]
+			made = covering(candidates[i], happenedAt(c, containers[c.Subject], t))
+			if made != nil && made.Tool == "docker_restart" && t.Finished.After(made.StartedAt) {
+				made = nil
+			}
 		}
-		if made == nil || made.Tool == "install_app" && c.Kind == kindGone ||
-			made.Result != ledger.ResultOK || made.EndedAt == nil || made.EndedAt.After(until) {
+		if made == nil || made.Result != ledger.ResultOK || made.EndedAt == nil || made.EndedAt.After(until) {
 			continue
 		}
 		o := &Origin{
@@ -135,9 +138,8 @@ func addOrigins(r *Report, prev, snap *Snapshot, until time.Time) {
 }
 
 // candidatesFor is the actions that act on what changed and cause changes of
-// its kind. For a container that is gone it is every action on its app, since
-// how many there were is what decides.
-func candidatesFor(c Change, now docker.Container, acted []ledger.Record) []ledger.Record {
+// its kind.
+func candidatesFor(c Change, before, now docker.Container, acted []ledger.Record) []ledger.Record {
 	var out []ledger.Record
 	for _, a := range acted {
 		match := false
@@ -148,10 +150,7 @@ func candidatesFor(c Change, now docker.Container, acted []ledger.Record) []ledg
 		case kindNew, kindReplaced:
 			match = a.Tool == "install_app" && appContainer(a.Target) == c.Subject
 		case kindGone:
-			switch a.Tool {
-			case "install_app", "install_uninstall", "install_purge":
-				match = appContainer(a.Target) == c.Subject
-			}
+			match = before.ID != "" && slices.Contains(a.Containers, shortID(before.ID))
 		}
 		if match {
 			out = append(out, a)
@@ -176,8 +175,7 @@ func appContainer(app string) string {
 
 // happenedAt is when docker says the change took place, or zero when it did
 // not say.
-func happenedAt(c Change, now docker.Container, times map[string]docker.RunTimes) time.Time {
-	t := times[shortID(now.ID)]
+func happenedAt(c Change, now docker.Container, t docker.RunTimes) time.Time {
 	switch {
 	case c.Kind != kindState:
 		return t.Created
@@ -189,26 +187,33 @@ func happenedAt(c Change, now docker.Container, times map[string]docker.RunTimes
 }
 
 // covering is the one action that was running at a time; one that never ended
-// may have been running at any time since. The allowance after
-// an action's end is used only when none was, so an action that began within
-// it of the last one's end is not taken for two.
+// may have been running at any time since.
 func covering(actions []ledger.Record, at time.Time) *ledger.Record {
 	if at.IsZero() {
 		return nil
 	}
-	for _, skew := range []time.Duration{0, endSkew} {
-		var found []*ledger.Record
-		for i, a := range actions {
-			if !at.Before(a.StartedAt) && (a.EndedAt == nil || !at.After(a.EndedAt.Add(skew))) {
-				found = append(found, &actions[i])
-			}
+	var found *ledger.Record
+	for i, a := range actions {
+		if at.Before(a.StartedAt) || a.EndedAt != nil && at.After(*a.EndedAt) {
+			continue
 		}
-		if len(found) > 0 {
-			if len(found) == 1 {
-				return found[0]
-			}
+		if found != nil {
+			return nil
+		}
+		found = &actions[i]
+	}
+	return found
+}
+
+// lastAlone is the action that removed a container, of those that found it
+// there: the last to begin, since it was still there then, unless another was
+// running at the same time. actions are newest first, as the ledger reads.
+func lastAlone(actions []ledger.Record) *ledger.Record {
+	last := &actions[0]
+	for _, a := range actions[1:] {
+		if a.EndedAt == nil || a.EndedAt.After(last.StartedAt) {
 			return nil
 		}
 	}
-	return nil
+	return last
 }

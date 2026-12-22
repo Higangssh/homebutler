@@ -760,6 +760,9 @@ func (s *Server) handleWakeSend(w http.ResponseWriter, r *http.Request) {
 		broadcast = "255.255.255.255"
 	}
 
+	if refused(w, wake.CheckMAC(target.MAC)) {
+		return
+	}
 	done := begin("wake", map[string]any{"target": name, "broadcast": broadcast})
 	result, err := wake.Send(target.MAC, broadcast)
 	done(err == nil)

@@ -328,8 +328,8 @@ func runningFrom(out string) time.Time {
 }
 
 func Restart(name string) (*ActionResult, error) {
-	if !ValidName(name) {
-		return nil, fmt.Errorf("invalid container name: %s", name)
+	if err := CheckName(name); err != nil {
+		return nil, err
 	}
 	// Recorded so the watcher does not report this restart as a crash.
 	done := deliberate.Begin("restart", name, runningSince(name))
@@ -342,8 +342,8 @@ func Restart(name string) (*ActionResult, error) {
 }
 
 func Stop(name string) (*ActionResult, error) {
-	if !ValidName(name) {
-		return nil, fmt.Errorf("invalid container name: %s", name)
+	if err := CheckName(name); err != nil {
+		return nil, err
 	}
 	done := deliberate.Begin("stop", name, runningSince(name))
 	out, err := util.DockerCmd("stop", name)
@@ -362,8 +362,8 @@ type LogsResult struct {
 }
 
 func Logs(name string, lines string) (*LogsResult, error) {
-	if !ValidName(name) {
-		return nil, fmt.Errorf("invalid container name: %s", name)
+	if err := CheckName(name); err != nil {
+		return nil, err
 	}
 	if !ValidLines(lines) {
 		return nil, fmt.Errorf("invalid line count: %s (must be a positive integer)", lines)
@@ -445,8 +445,8 @@ func CommandName(cmdline string) string {
 }
 
 func Top(name string) (*TopResult, error) {
-	if !ValidName(name) {
-		return nil, fmt.Errorf("invalid container name: %s", name)
+	if err := CheckName(name); err != nil {
+		return nil, err
 	}
 	if out, err := util.DockerCmd("top", name, "-o", topColumns); err == nil {
 		if processes, skipped, ok := parseDockerTopComm(out); ok {
@@ -590,8 +590,8 @@ type Network struct {
 }
 
 func Inspect(name string) (*InspectResult, error) {
-	if !ValidName(name) {
-		return nil, fmt.Errorf("invalid container name: %s", name)
+	if err := CheckName(name); err != nil {
+		return nil, err
 	}
 	out, err := util.DockerCmd("inspect", name)
 	if err != nil {
@@ -855,6 +855,15 @@ func ValidName(name string) bool {
 		}
 	}
 	return len(name) > 0 && name[0] != '-' && len(name) <= 128
+}
+
+// CheckName is ValidName as the error Restart, Stop and the rest answer with,
+// for a caller that has to know before it calls them.
+func CheckName(name string) error {
+	if !ValidName(name) {
+		return fmt.Errorf("invalid container name: %s", name)
+	}
+	return nil
 }
 
 // ValidLines reports whether lines is a tail count docker logs accepts: digits
