@@ -107,9 +107,10 @@ func (f *fakeDocker) index(prefix string) int {
 func withScriptedDocker(t *testing.T, f *fakeDocker) (string, string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	orig := dockerCmd
-	dockerCmd = f.run
-	t.Cleanup(func() { dockerCmd = orig })
+	orig, origStdout, origWait := dockerCmd, dockerStdout, waitUp
+	dockerCmd, dockerStdout = f.run, f.run
+	waitUp = func(App) error { return nil }
+	t.Cleanup(func() { dockerCmd, dockerStdout, waitUp = orig, origStdout, origWait })
 	appDir := AppDir("filebrowser")
 	return appDir, "compose -f " + filepath.Join(appDir, "docker-compose.yml")
 }

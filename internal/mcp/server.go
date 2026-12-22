@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -951,6 +952,14 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		done := s.begin(name, args)
 		carried, err := installApp(app, opts)
 		done(err == nil)
+		var notUp *install.NotUpError
+		if errors.As(err, &notUp) {
+			return InstallResult{
+				Status: install.OutcomeFailed, App: app.Name, Issues: []string{notUp.Issue()},
+				Port: port, Path: install.AppDir(app.Name), State: notUp.State,
+				Warning: carried.InstallWarning(app.Name),
+			}, nil
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/install"
+	"github.com/Higangssh/homebutler/internal/ledger"
 )
 
 // An earlier filebrowser install whose container is gone left its database in
@@ -48,6 +49,27 @@ func TestInstallAndUninstallSayWhenAnEarlierInstallsStateIsStranded(t *testing.T
 		if w, ok := toolAnswer(t, s, tool)["warning"]; ok {
 			t.Errorf("%s answered with warning = %#v when nothing was stranded", tool, w)
 		}
+	}
+}
+
+// An app that was started and did not stay up is an answer with a reason, like
+// a pre-check that refused, and says where the app was left. The action ledger
+// has it as failed.
+func TestInstallAppSaysWhenTheAppDidNotStayUp(t *testing.T) {
+	s := harmless(t)
+	installApp = func(install.App, install.InstallOptions) (install.Carryover, error) {
+		return install.Carryover{}, &install.NotUpError{App: "filebrowser", Container: "filebrowser", State: "restarting", Restarts: 3}
+	}
+	got := toolAnswer(t, s, "install_app")
+	issues, _ := got["issues"].([]any)
+	if got["status"] != "failed" || got["state"] != "restarting" || got["path"] != install.AppDir("filebrowser") || len(issues) != 1 {
+		t.Fatalf("%#v", got)
+	}
+	if text, _ := issues[0].(string); !strings.Contains(text, "did not stay up") || !strings.Contains(text, "homebutler docker logs filebrowser") {
+		t.Errorf("issue %q", text)
+	}
+	if recorded := recordedActions(t); len(recorded) != 1 || recorded[0].Result != ledger.ResultFailed {
+		t.Errorf("recorded %+v", recorded)
 	}
 }
 

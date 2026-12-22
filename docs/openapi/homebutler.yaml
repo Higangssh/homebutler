@@ -1615,7 +1615,7 @@ paths:
         - Install
       operationId: installApp
       summary: Install app
-      description: 'Writes the app''s compose file under `~/.homebutler/apps/<app>` and starts it. Protection: token. A failed pre-flight check, such as a port that is taken, returns `200` with `status` set to `failed` and the reasons in `issues`, so you can change the port and ask again.'
+      description: 'Writes the app''s compose file under `~/.homebutler/apps/<app>` and starts it. Protection: token. A failed pre-flight check, such as a port that is taken, returns `200` with `status` set to `failed` and the reasons in `issues`, so you can change the port and ask again. An app that was started and then exited or kept restarting also answers `failed`, with `path` and `state` present, and is left in place.'
       x-protection: token
       security:
         - bearerAuth: []
@@ -1631,7 +1631,7 @@ paths:
               port: '18620'
       responses:
         '200':
-          description: '`status` is `installed`, or `failed` with `issues`.'
+          description: '`status` is `installed`, or `failed` with `issues`. The answer comes a few seconds after the app started, once it is known whether it stays up.'
           content:
             application/json:
               schema:
@@ -1658,6 +1658,19 @@ paths:
                         it-tools is already running.
                             Run: homebutler install uninstall it-tools
                     port: '18620'
+                did-not-stay-up:
+                  summary: did not stay up
+                  value:
+                    status: failed
+                    app: it-tools
+                    issues:
+                      - |-
+                        it-tools was started and did not stay up: restarting, 4 restarts, last exit code 3.
+                            It was left in place. See why: homebutler docker logs it-tools
+                            To remove it: homebutler install uninstall it-tools
+                    port: '18620'
+                    path: /home/you/.homebutler/apps/it-tools
+                    state: restarting
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -4380,13 +4393,13 @@ components:
           type: array
           items:
             type: string
-          description: Why a pre-flight check failed. Present when `status` is `failed`.
+          description: Why a pre-flight check failed, or how an app that was started did not stay up. Present when `status` is `failed`.
         port:
           type: string
           description: The host port.
         path:
           type: string
-          description: The folder with the app's compose file and data.
+          description: The folder with the app's compose file and data. Present with `failed` only when the app was started and left in place.
         state:
           type: string
           description: The app's state after the install, in the form `InstallStatus.state` describes.

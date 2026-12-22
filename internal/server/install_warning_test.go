@@ -44,6 +44,26 @@ func TestInstallRoutesSayWhenAnEarlierInstallsStateIsStranded(t *testing.T) {
 	}
 }
 
+// An app that was started and did not stay up is "failed" with a reason, like
+// a pre-check that refused, and says where the app was left.
+func TestInstallRouteSaysWhenTheAppDidNotStayUp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	origInstall, origPre := installApp, preCheckApp
+	t.Cleanup(func() { installApp, preCheckApp = origInstall, origPre })
+	preCheckApp = func(install.App, string) []string { return nil }
+	installApp = func(install.App, install.InstallOptions) (install.Carryover, error) {
+		return install.Carryover{}, &install.NotUpError{App: "filebrowser", Container: "filebrowser", State: "restarting", Restarts: 3}
+	}
+	got := routeAnswer(t, "install", (&Server{}).handleInstallApp)
+	issues, _ := got["issues"].([]any)
+	if got["status"] != "failed" || got["state"] != "restarting" || got["path"] != install.AppDir("filebrowser") || len(issues) != 1 {
+		t.Fatalf("%#v", got)
+	}
+	if s, _ := issues[0].(string); !strings.Contains(s, "did not stay up") || !strings.Contains(s, "homebutler docker logs filebrowser") {
+		t.Errorf("issue %q", s)
+	}
+}
+
 func routeAnswer(t *testing.T, action string, handler http.HandlerFunc) map[string]any {
 	t.Helper()
 	path := "/api/install/filebrowser"

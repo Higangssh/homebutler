@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### ⚠️ Behavior changes
 
 - **homebutler now writes a record of what it does to `~/.homebutler/actions/`.** Every restart, stop, backup, drill, restore, install, change to the watch list, wake, test notification and Proxmox guest action leaves two lines, one before it runs and one when it returns, whether it was asked for over MCP, in the chat, in the dashboard, on the command line or by an alert rule. Only the user homebutler runs as can read the files, which are kept to about 10 MB. A record that cannot be written is a warning on stderr, and the action runs. The chat keeps its own audit log, and its rule that nothing above `read` runs when that log cannot be written
+- **`install` waits until the app has run for five seconds without a restart, and fails when that does not happen.** It used to look once, right after `compose up`, and exit 0 whatever it saw. An app that exits, keeps restarting or cannot be checked now ends the command with status 1, its last log lines and what happened, and the action is recorded as `failed`. The app is left in place, as before. `install_app` and `POST /api/install/{app}` answer `failed`, with the reason in `issues`, where they said `installed`; `path` is present when the app was started, and absent when a pre-check refused (#484)
 
 ### ✨ Features
 
@@ -26,6 +27,8 @@ A change that is not in the list proves nothing about who made it. Each user has
 
 ### 🐛 Fixes
 
+- `install` said `Installation complete!` for an app that died a second later (#484)
+- Gitea installed by root did not start: it was given `USER_UID=0`, and it refuses to run as root. It now gets 1000, the user its image names, or the owner of the data already in its folder. An app that is installed keeps its compose file until it is installed again; `homebutler install uninstall gitea` and `homebutler install gitea` bring back one that is crash-looping (#484)
 - After a power cut left the last line of the chat's audit log half written, the next entry was appended to it and neither could be read. The next entry now starts on a line of its own
 
 ## [1.14.1](https://github.com/Higangssh/homebutler/compare/v1.14.0...v1.14.1) - 2026-12-21

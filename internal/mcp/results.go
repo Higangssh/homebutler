@@ -36,11 +36,14 @@ type ConfigValidateResult struct {
 type InstallResult struct {
 	Status install.Outcome `json:"status"`
 	App    string          `json:"app"`
-	// Issues is why a refusal was a refusal. Present only on failed.
+	// Issues is why a refusal was a refusal, or how an app that was started
+	// did not stay up. Present only on failed.
 	Issues []string `json:"issues,omitempty"`
 	Port   string   `json:"port,omitempty"`
-	Path   string   `json:"path,omitempty"`
-	State  string   `json:"state,omitempty"`
+	// Path is where the app is. On failed it is what tells an app that was
+	// started and left in place from one a pre-check refused.
+	Path  string `json:"path,omitempty"`
+	State string `json:"state,omitempty"`
 	// DataPreserved distinguishes uninstall from purge, and is absent for the
 	// outcomes where the question does not arise.
 	DataPreserved *bool `json:"data_preserved,omitempty"`

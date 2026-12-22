@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -217,6 +218,10 @@ func runInstallApp(appName string, cmd *cobra.Command) error {
 	for _, line := range carried.Lines(app.Name, carried.InstallWarning(app.Name)) {
 		fmt.Fprintln(os.Stderr, line)
 	}
+	var notUp *install.NotUpError
+	if errors.As(err, &notUp) {
+		fmt.Fprint(os.Stderr, notUpSummary(notUp, appDir, notUp.Logs()))
+	}
 	if err != nil {
 		return err
 	}
@@ -225,33 +230,46 @@ func runInstallApp(appName string, cmd *cobra.Command) error {
 		return nil
 	}
 
-	// Verify
-	status, err := install.Status(app.Name)
-	if err != nil {
-		return fmt.Errorf("installed but failed to verify: %w", err)
+	fmt.Fprintln(os.Stderr, "✅ Installation complete!")
+	fmt.Fprintf(os.Stderr, "🌐 Access: http://localhost:%s\n", port)
+	fmt.Fprintf(os.Stderr, "📁 Config: %s/docker-compose.yml\n", appDir)
+	if msg := install.PostInstallMessage(app.Name, port); msg != "" {
+		fmt.Fprintf(os.Stderr, "📋 %s\n", msg)
 	}
-
-	if status == "running" {
-		fmt.Fprintln(os.Stderr, "✅ Installation complete!")
-		fmt.Fprintf(os.Stderr, "🌐 Access: http://localhost:%s\n", port)
-		fmt.Fprintf(os.Stderr, "📁 Config: %s/docker-compose.yml\n", appDir)
-		if msg := install.PostInstallMessage(app.Name, port); msg != "" {
-			fmt.Fprintf(os.Stderr, "📋 %s\n", msg)
-		}
-		if (app.Name == "jellyfin" || app.Name == "plex") && mediaFlag == "" {
-			fmt.Fprintln(os.Stderr, "\n📂 Media: No media directory mounted.")
-			fmt.Fprintln(os.Stderr, "   To add media, reinstall with --media flag:")
-			fmt.Fprintf(os.Stderr, "   homebutler install %s --media /path/to/movies\n", app.Name)
-		}
-		fmt.Fprintf(os.Stderr, "\n💡 Useful commands:\n")
-		fmt.Fprintf(os.Stderr, "  homebutler install status %s\n", app.Name)
-		fmt.Fprintf(os.Stderr, "  homebutler docker logs %s\n", app.ContainerName())
-		fmt.Fprintf(os.Stderr, "  homebutler install uninstall %s\n", app.Name)
-	} else {
-		fmt.Fprintf(os.Stderr, "⚠️  Status: %s (check logs with: homebutler docker logs %s)\n", status, app.ContainerName())
+	if (app.Name == "jellyfin" || app.Name == "plex") && mediaFlag == "" {
+		fmt.Fprintln(os.Stderr, "\n📂 Media: No media directory mounted.")
+		fmt.Fprintln(os.Stderr, "   To add media, reinstall with --media flag:")
+		fmt.Fprintf(os.Stderr, "   homebutler install %s --media /path/to/movies\n", app.Name)
 	}
+	fmt.Fprintf(os.Stderr, "\n💡 Useful commands:\n")
+	fmt.Fprintf(os.Stderr, "  homebutler install status %s\n", app.Name)
+	fmt.Fprintf(os.Stderr, "  homebutler docker logs %s\n", app.ContainerName())
+	fmt.Fprintf(os.Stderr, "  homebutler install uninstall %s\n", app.Name)
 
 	return nil
+}
+
+// notUpSummary is what the CLI says about an app that did not stay up, before
+// the error itself.
+func notUpSummary(e *install.NotUpError, appDir string, logs []string) string {
+	var b strings.Builder
+	if e.Err != nil {
+		b.WriteString("⚠️  Started, but homebutler could not see whether it stayed up. It was left in place.\n")
+	} else {
+		b.WriteString("⚠️  Started, but it did not stay up. It was left in place.\n")
+	}
+	if len(logs) > 0 {
+		fmt.Fprintf(&b, "📋 Last log lines of %s:\n", e.Container)
+		for _, line := range logs {
+			fmt.Fprintf(&b, "   %s\n", line)
+		}
+	}
+	b.WriteString("\n💡 Useful commands:\n")
+	fmt.Fprintf(&b, "  homebutler docker logs %s\n", e.Container)
+	fmt.Fprintf(&b, "  homebutler install status %s\n", e.App)
+	fmt.Fprintf(&b, "  homebutler install uninstall %s\n", e.App)
+	fmt.Fprintf(&b, "📁 Config: %s/docker-compose.yml\n", appDir)
+	return b.String()
 }
 
 // purgeSummary is what the CLI says after a purge. "Completely removed" is

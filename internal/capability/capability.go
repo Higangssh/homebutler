@@ -976,7 +976,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Method: "POST", Path: "/api/install/{app}", Protection: ProtectionToken, Target: "install_list"},
 		Tool: Definition{
 			Name:        "install_app",
-			Description: "Install a self-hosted app via docker compose. Pre-checks docker, ports, and duplicates automatically, and a refusal comes back as a result with the reasons rather than as an error. warning is present when an earlier install of the app left state in Docker volumes this install could not carry over",
+			Description: "Install a self-hosted app via docker compose. Pre-checks docker, ports, and duplicates automatically, and a refusal comes back as a result with the reasons rather than as an error. Then it waits a few seconds to see that the app stays up: one that exits or keeps restarting is status failed too, with path and state present, and is left in place. warning is present when an earlier install of the app left state in Docker volumes this install could not carry over",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{
