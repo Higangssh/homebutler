@@ -171,6 +171,13 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 
 		switch hdr.Typeflag {
 		case tar.TypeDir:
+			// Like any other member it replaces what an earlier one put there. A
+			// symlink to a folder would pass for the folder.
+			if info, err := os.Lstat(target); err == nil && !info.IsDir() {
+				if err := os.Remove(target); err != nil {
+					return false, fmt.Errorf("replace %s: %w", target, err)
+				}
+			}
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return false, fmt.Errorf("create directory %s: %w", target, err)
 			}
@@ -287,6 +294,18 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 
 	// Deepest first, so a directory made read-only cannot block the one inside it.
 	for i := len(dirs) - 1; i >= 0; i-- {
+		// A later member can have taken the place of the folder, or of one around
+		// it. Set through a symlink, the mode would go to a file or folder outside.
+		rel, err := filepath.Rel(destReal, dirs[i].path)
+		if err != nil {
+			return false, err
+		}
+		if _, err := memberTarget(rel, destReal); err != nil {
+			return false, fmt.Errorf("archive %s: %w", archivePath, err)
+		}
+		if info, err := os.Lstat(dirs[i].path); err != nil || !info.IsDir() {
+			continue
+		}
 		group(dirs[i].path, dirs[i].gid) // before the mode: setgid needs the group
 		if err := chmodFolder(dirs[i].path, dirs[i].mode); err != nil {
 			return false, fmt.Errorf("set mode on %s: %w", dirs[i].path, err)

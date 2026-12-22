@@ -55,6 +55,7 @@ Before upgrading, look at what your scheduled backup covers: every app that writ
 - `restore` and `backup drill` refused an archive with a named pipe in it, after a backup that said it was complete. They now make the pipe again, with its owner and mode, from archives made by earlier versions too. On a disk that cannot hold one, such as FAT, `restore` leaves the pipe out and a warning names it (#509)
 - `backup` warns when a mount has a device in it. `restore` refuses an archive with one in a bind mount, and `backup drill` one in a volume too, as before, and that came out only when the data was needed. It also warns when it cannot read its own copy of a mount back (#509)
 - `restore` puts back a folder from an archive packed by hand with sparse files in GNU tar's own format, which it refused. A volume from an archive with sparse files in the newer format came back with those files damaged, under "Restore complete"; it is now refused before anything changes, and the message says how to pack it (#509)
+- `restore` could change the mode and the time of a file or folder outside the one it restores, of any on the machine with `sudo`. It took an archive made for that, which names a folder and a symlink in the same place; `backup` never makes one. Upgrade before you restore an archive from somebody else
 - `alerts --help` said that `--watch` looks at resources only, and to load rules with `--config`. It reports containers too, and the flag is `--alerts-config`
 - The Alerts card in the dashboard named a Config tab, which is called Settings
 

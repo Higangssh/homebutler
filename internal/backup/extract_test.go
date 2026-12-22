@@ -3,10 +3,13 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // tarMember is one entry to place in a test archive, built with archive/tar so
@@ -249,6 +252,84 @@ func TestExtractTarGz_AppliesDirectoryModesAfterWriting(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o500 {
 		t.Errorf("directory mode = %v, want 0500", info.Mode().Perm())
+	}
+}
+
+// The modes and times of folders are set last, by path. An archive that puts a
+// symlink where it had named a folder, or names a folder where it had put a
+// symlink, must not have them set on what the link points to.
+func TestExtractTarGz_SetsNoModeOutsideThroughASymlinkInPlaceOfAFolder(t *testing.T) {
+	then := time.Date(2021, 2, 3, 4, 5, 6, 0, time.UTC)
+	for _, name := range []string{"folder", "file"} {
+		for _, linkFirst := range []bool{false, true} {
+			outside := filepath.Join(t.TempDir(), name)
+			mode := os.FileMode(0o700)
+			if name == "file" {
+				mode = 0o600
+				if err := os.WriteFile(outside, []byte("secret"), mode); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Mkdir(outside, mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(outside, then, then); err != nil {
+				t.Fatal(err)
+			}
+			members := []tarMember{
+				{name: "./x/", typeflag: tar.TypeDir, mode: 0o777},
+				{name: "./x", typeflag: tar.TypeSymlink, linkname: outside},
+			}
+			if linkFirst {
+				members[0], members[1] = members[1], members[0]
+			}
+			archive, dest := filepath.Join(t.TempDir(), "a.tar.gz"), t.TempDir()
+			writeTarGz(t, archive, members)
+			if err := extractTarGz(archive, dest); err != nil {
+				t.Errorf("a %s, link first %v: %v", name, linkFirst, err)
+			}
+			info, err := os.Stat(outside)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != mode || !info.ModTime().Equal(then) {
+				t.Errorf("a %s outside, link first %v: it is %v of %v now", name, linkFirst, info.Mode(), info.ModTime())
+			}
+			// As with every other member, the later one is what is there.
+			got, err := os.Lstat(filepath.Join(dest, "x"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.IsDir() != linkFirst {
+				t.Errorf("a %s, link first %v: x is %v", name, linkFirst, got.Mode())
+			}
+			if linkFirst && got.Mode().Perm() != 0o777 {
+				t.Errorf("the folder has mode %v", got.Mode())
+			}
+		}
+	}
+}
+
+// A pipe that is left out leaves nothing in the place of a folder, and then the one
+// around it can be replaced too, by a symlink to where there is one of that name.
+func TestAPipeThatIsLeftOutOpensNoWayOutside(t *testing.T) {
+	saved := makePipe
+	t.Cleanup(func() { makePipe = saved })
+	makePipe = func(string) error { return syscall.EPERM }
+	outside := t.TempDir()
+	if err := os.Mkdir(filepath.Join(outside, "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "a.tar.gz")
+	writeTarGz(t, archive, []tarMember{
+		{name: "./a/b/", typeflag: tar.TypeDir, mode: 0o777},
+		{name: "./a/b", typeflag: tar.TypeFifo},
+		{name: "./a", typeflag: tar.TypeSymlink, linkname: outside},
+	})
+	if _, err := extractTree(context.Background(), archive, t.TempDir(), extractOptions{noPipe: func(string) {}}); err == nil || !strings.Contains(err.Error(), "outside the destination") {
+		t.Errorf("it is taken: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(outside, "b")); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("the folder outside is %v now: %v", info, err)
 	}
 }
 
