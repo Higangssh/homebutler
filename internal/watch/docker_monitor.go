@@ -289,6 +289,10 @@ func (dm *DockerMonitor) watchOnce(ctx context.Context, targets []Target, incide
 			return ctx.Err()
 		case ev, ok := <-eventCh:
 			if !ok {
+				// Cancelling ends the stream too, and select picks either.
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				return fmt.Errorf("docker events stream ended")
 			}
 			name := ev.containerName()
