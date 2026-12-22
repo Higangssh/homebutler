@@ -174,3 +174,20 @@ func TestASwapCutShortIsFinished(t *testing.T) {
 		}
 	}
 }
+
+func TestAModeIsNotSetThroughALink(t *testing.T) {
+	file, link := filepath.Join(t.TempDir(), "f"), filepath.Join(t.TempDir(), "link")
+	if err := errors.Join(os.WriteFile(file, nil, 0o600), os.Symlink(file, link)); err != nil {
+		t.Fatal(err)
+	}
+	_ = chmod(link, 0o666)
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", info.Mode(), err)
+	}
+	if err := chmod(file, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, %v", info.Mode(), err)
+	}
+}

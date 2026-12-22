@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/install"
@@ -90,8 +92,65 @@ func (e *engine) notePath() string {
 	return filepath.Join(e.dir, ".update", install.UpdateNoteName)
 }
 
+// What may be in a note. The app's folder can belong to another user than the one
+// who runs the update, root for one, and what the note names is moved, removed
+// and given to docker.
+var (
+	idForm    = regexp.MustCompile(`^\d{8}-\d{6}\.\d{3}$`)
+	nameForm  = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_.-]*$`)
+	refForm   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_.:/-]*$`)
+	imageForm = regexp.MustCompile(`^([0-9a-z]+:)?[0-9a-f]+$`)
+)
+
+func (r record) wellFormed() bool {
+	states := []State{Prepared, Stopping, Snapshotting, Switching, Checking, RollingBack}
+	for _, s := range Statuses() {
+		states = append(states, State(s))
+	}
+	if !slices.Contains(states, r.state()) || !idForm.MatchString(r.ID) {
+		return false
+	}
+	for _, u := range r.Units {
+		if u == "" || u[0] == '.' || u != filepath.Base(u) {
+			return false
+		}
+	}
+	for _, s := range r.Services {
+		if !refForm.MatchString(s.Image) || !nameForm.MatchString(s.Name) || !nameForm.MatchString(s.Container) || !imageForm.MatchString(s.OldImage) {
+			return false
+		}
+		for _, image := range []string{s.OldDigest, s.NewImage, s.NewDigest, s.Tagged} {
+			if image != "" && !imageForm.MatchString(image) {
+				return false
+			}
+		}
+		for _, v := range []string{s.OldVersion, s.NewVersion} {
+			if v != "" && !versionLabel.MatchString(v) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// plainFolder refuses what is there and is no folder of its own, such as a link
+// to another one.
+func plainFolder(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s is not a folder", path)
+	}
+	return err
+}
+
 func (e *engine) readRecord() (record, error) {
 	var r record
+	if err := plainFolder(filepath.Dir(e.notePath())); err != nil {
+		return r, advise(err, "Move it away, then run %s", e.again())
+	}
 	data, err := os.ReadFile(e.notePath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return r, nil
@@ -99,8 +158,13 @@ func (e *engine) readRecord() (record, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &r)
 	}
-	if err == nil && (r.ID == "" || r.ID != filepath.Base(r.ID) || r.State == "") {
+	if err == nil && !r.wellFormed() {
 		err = errors.New("it is not a note an update wrote")
+	}
+	if err == nil {
+		r.Reason = printable(r.Reason)
+		j := fileJob{Dir: e.dir, ID: r.ID}
+		err = errors.Join(plainFolder(j.path()), plainFolder(j.path(copyingDir)), plainFolder(j.path(snapshotDir)), plainFolder(j.path(failedDir)))
 	}
 	if err != nil {
 		return r, advise(fmt.Errorf("%s, which says how the last update went, cannot be read: %w", e.notePath(), err),
@@ -139,12 +203,7 @@ func (e *engine) writeNote() error {
 	}
 	tmp := e.notePath() + ".tmp"
 	defer os.Remove(tmp)
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(data, '\n'))
-	if err = errors.Join(err, toDisk(f), f.Close(), giveTo(tmp, e.dir)); err != nil {
+	if err := e.writeNew(tmp, append(data, '\n')); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, e.notePath()); err != nil {
@@ -158,16 +217,25 @@ func (e *engine) writeNote() error {
 func (e *engine) reserve() string { return filepath.Join(e.dir, ".update", "reserve") }
 
 func (e *engine) writeReserve() error {
-	if err := os.WriteFile(e.reserve(), bytes.Repeat([]byte("x"), 1<<20), 0o600); err != nil {
+	return e.writeNew(e.reserve(), bytes.Repeat([]byte("x"), 1<<20))
+}
+
+// writeNew writes a file of the update's own. What has its name goes first, so a
+// link that was put there is not written through.
+func (e *engine) writeNew(path string, data []byte) error {
+	_ = os.Remove(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
 	}
-	return giveTo(e.reserve(), e.dir)
+	_, err = f.Write(data)
+	return errors.Join(err, toDisk(f), f.Close(), giveTo(path, e.dir))
 }
 
 func (e *engine) mkdir(path string) error {
 	err := os.Mkdir(path, 0o700)
 	if errors.Is(err, fs.ErrExist) {
-		return nil
+		return plainFolder(path)
 	}
 	if err != nil {
 		return err

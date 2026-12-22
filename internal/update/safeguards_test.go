@@ -2,6 +2,9 @@ package update
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,5 +159,84 @@ func TestAnInterruptedUpdateDoesNotStartTheNewVersion(t *testing.T) {
 	}
 	if slices.ContainsFunc(w.log, func(l string) bool { return strings.HasPrefix(l, "compose up") }) {
 		t.Errorf("it was started:\n%s", strings.Join(w.log, "\n"))
+	}
+}
+
+// A note is a file in the app's folder, and its words are paths and images.
+func TestANoteThatNamesOtherThingsIsNotActedOn(t *testing.T) {
+	const id = "20260101-000000.000"
+	service := `{"name":"vaultwarden","image":"vaultwarden/server:latest","container":"vaultwarden","old_image":"sha256:01d"}`
+	note := func(state, id, units, services string) string {
+		return fmt.Sprintf(`{"state":%q,"finished":false,"id":%q,"switched":true,"units":[%s],"services":[%s]}`, state, id, units, services)
+	}
+	for name, text := range map[string]string{
+		"a folder outside":   note("rolling_back", id, `"../../victim"`, service),
+		"the folder above":   note("rolling_back", id, `".."`, service),
+		"homebutler's own":   note("rolling_back", id, `".update"`, service),
+		"the app as an id":   note("snapshotting", "..", `"data"`, service),
+		"an unknown state":   note("sideways", id, `"data"`, service),
+		"an option as image": note("prepared", id, `"data"`, strings.Replace(service, "sha256:01d", "--help", 1)),
+		"an option as name":  note("prepared", id, `"data"`, strings.Replace(service, `"image":"`, `"image":"-`, 1)),
+		"a path as service":  note("prepared", id, `"data"`, strings.Replace(service, `"name":"`, `"name":"../`, 1)),
+	} {
+		w := newWorld(t, "")
+		victim := filepath.Join(w.dir, "..", "..", "victim")
+		w.write("../../victim/precious", "mine")
+		w.write("snapshot/precious", "mine") // what .update/../snapshot is
+		w.write(".update/"+id+"/snapshot/data/db", "planted")
+		w.write(".update/victim/precious", "planted")
+		w.write(".update/state.json", text)
+		res := w.update(Options{})
+		if res.Status != Refused || !strings.Contains(res.Next, "move that file away") {
+			t.Errorf("%s: %+v", name, res)
+		}
+		for _, p := range []string{filepath.Join(victim, "precious"), filepath.Join(w.dir, "snapshot", "precious")} {
+			if data, _ := os.ReadFile(p); string(data) != "mine" {
+				t.Errorf("%s: %s holds %q", name, p, data)
+			}
+		}
+		if len(w.boxes) != 1 || !w.boxes[0].running() || len(w.log) > 0 {
+			t.Errorf("%s: docker was asked for something: %v", name, w.log)
+		}
+	}
+	w := newWorld(t, "")
+	w.write(".update/state.json", note("prepared", id, `"data"`, service))
+	if res := w.update(Options{}); res.Status != NotUpdated {
+		t.Errorf("the note these are made from: %+v", res)
+	}
+}
+
+func TestTheUpdatesFolderIsNotALink(t *testing.T) {
+	const id = "20260101-000000.000"
+	for _, at := range []string{".update", ".update/" + id, ".update/" + id + "/snapshot"} {
+		w := newWorld(t, "")
+		elsewhere := t.TempDir()
+		precious := filepath.Join(elsewhere, "old", "snapshot", "f")
+		note := `{"state":"rolling_back","switched":true,"id":"` + id + `","units":["data"],"services":[{"name":"vaultwarden","image":"a/b","container":"vaultwarden","old_image":"01d"}]}`
+		if at != ".update" {
+			w.write(".update/state.json", note)
+		}
+		if err := errors.Join(os.MkdirAll(filepath.Dir(precious), 0o755), os.WriteFile(precious, nil, 0o644),
+			os.MkdirAll(filepath.Dir(filepath.Join(w.dir, at)), 0o755), os.Symlink(elsewhere, filepath.Join(w.dir, at))); err != nil {
+			t.Fatal(err)
+		}
+		if res := w.update(Options{}); res.Status != Refused || res.Next == "" {
+			t.Errorf("%s: %+v", at, res)
+		}
+		if left, _ := os.ReadDir(elsewhere); len(left) != 1 || !exists(precious) {
+			t.Errorf("%s: the folder it leads to was changed: %v", at, left)
+		}
+	}
+	// Nor is a file of the update's own written through one.
+	w := newWorld(t, "exits")
+	victim := filepath.Join(t.TempDir(), "f")
+	w.write(".update/x", "")
+	if err := errors.Join(os.WriteFile(victim, []byte("mine"), 0o644), os.Symlink(victim, filepath.Join(w.dir, ".update", "reserve")),
+		os.Symlink(victim, filepath.Join(w.dir, ".update", "state.json.tmp"))); err != nil {
+		t.Fatal(err)
+	}
+	w.settled(t, w.update(Options{}))
+	if data, _ := os.ReadFile(victim); string(data) != "mine" {
+		t.Errorf("a file elsewhere was written to: %d bytes", len(data))
 	}
 }

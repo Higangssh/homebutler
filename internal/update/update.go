@@ -1002,11 +1002,9 @@ func (e *engine) keepLog(ctx context.Context, all []container) {
 	if b.Len() == 0 {
 		return
 	}
-	if os.WriteFile(e.path(logName), []byte(b.String()), 0o600) != nil {
+	if e.writeNew(e.path(logName), []byte(b.String())) != nil {
 		_ = os.Remove(e.path(logName)) // a full disk leaves an empty one
-		return
 	}
-	_ = giveTo(e.path(logName), e.dir)
 }
 
 func (e *engine) oldImageOf(c container) string {

@@ -207,7 +207,7 @@ func copyMeta(from, to string, info fs.FileInfo) error {
 		if err := copyXattrs(from, to); err != nil {
 			return fmt.Errorf("copy the extended attributes of %s: %w", from, err)
 		}
-		if err := unix.Chmod(to, uint32(st.Mode)&0o7777); err != nil {
+		if err := chmod(to, uint32(st.Mode)&0o7777); err != nil {
 			return &fs.PathError{Op: "chmod", Path: to, Err: err}
 		}
 	}
@@ -216,6 +216,20 @@ func copyMeta(from, to string, info fs.FileInfo) error {
 		return &fs.PathError{Op: "set the times of", Path: to, Err: err}
 	}
 	return nil
+}
+
+// chmod does not follow a link put where the copy was. Linux before 6.6 has no
+// call for that, and a container may not be let use it, so then the link is only
+// looked for first.
+func chmod(path string, mode uint32) error {
+	err := unix.Fchmodat(unix.AT_FDCWD, path, mode, unix.AT_SYMLINK_NOFOLLOW)
+	if err != nil {
+		var st unix.Stat_t
+		if unix.Lstat(path, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFLNK {
+			err = unix.Chmod(path, mode)
+		}
+	}
+	return err
 }
 
 func copyXattrs(from, to string) error {
