@@ -270,6 +270,10 @@ trustworthy: it unpacks the archive into a container with a network and port of
 its own, starts the app on that data, and requires an HTTP health check to
 answer.
 
+A backup says what it does not hold: read `left_out` in `backup --json`, where
+each entry has a reason, before telling somebody everything is backed up. An
+entry with `"incomplete": true` in `backup list --json` cannot be restored.
+
 ## Installing apps
 
 ```bash

@@ -1,10 +1,15 @@
 package backup
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -13,7 +18,7 @@ import (
 
 // Mount represents a Docker volume or bind mount.
 type Mount struct {
-	Type        string `json:"type"`        // "volume" or "bind"
+	Type        string `json:"type"`        // "volume", "bind", or "file" for a bind of one file
 	Name        string `json:"name"`        // volume name or host path
 	Source      string `json:"source"`      // host path
 	Destination string `json:"destination"` // container path
@@ -24,6 +29,15 @@ type Mount struct {
 	// "this service had no media directory", and an omitted entry says the
 	// second.
 	Excluded bool `json:"excluded,omitempty"`
+
+	// LeftOut is why the archive does not contain the mount when nobody asked
+	// for that: a socket, or a folder a stopped service no longer has.
+	LeftOut string `json:"left_out,omitempty"`
+
+	// Payload is the mount's file under volumes/, when it is not the one its
+	// name gives. Two mounts can come down to the same file name, and then
+	// neither uses it. Read it through mountArchivePath only.
+	Payload string `json:"payload,omitempty"`
 }
 
 // ServiceInfo holds container and mount info for a compose service.
@@ -32,6 +46,8 @@ type ServiceInfo struct {
 	Container string  `json:"container"`
 	Image     string  `json:"image"`
 	Mounts    []Mount `json:"mounts"`
+	// Stopped says the container was not running when it was backed up.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // Manifest describes a backup archive.
@@ -45,6 +61,9 @@ type Manifest struct {
 	// is restoring, possibly months later, and what is missing is the thing
 	// they most need told.
 	Excluded []string `json:"excluded,omitempty"`
+
+	// LeftOut is everything else that is missing, and why, for the same reader.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
 }
 
 // BackupResult is returned after a successful backup.
@@ -66,6 +85,16 @@ type BackupResult struct {
 	// A misspelled path silently backs up the terabytes it was meant to
 	// avoid, and the archive size is the only other place that shows up.
 	UnmatchedExcludes []string `json:"unmatched_excludes,omitempty"`
+
+	// LeftOut names what the archive does not hold that nobody excluded, and
+	// why. Absent when it holds everything.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
+
+	// LeftoverFolders are work folders in the backup folder that look like
+	// ones an interrupted backup of an earlier version left. They can be as
+	// large as an archive. homebutler does not remove them, because an archive
+	// unpacked by hand has the same name.
+	LeftoverFolders []string `json:"leftover_folders,omitempty"`
 }
 
 // ListEntry represents a single backup in the list.
@@ -74,6 +103,8 @@ type ListEntry struct {
 	Path      string `json:"path"`
 	Size      string `json:"size"`
 	CreatedAt string `json:"created_at"`
+	// Incomplete marks an archive that was cut short and cannot be restored.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // ComposeProject represents a docker compose project from `docker compose ls`.
@@ -92,19 +123,61 @@ type ComposeProject struct {
 // writes incidents at this resolution for the same reason.
 const archiveStampLayout = "2006-01-02_150405.000"
 
-// Run performs a backup of all (or filtered) Docker services.
+// Run is RunContext for a caller that has nothing to stop it with.
+func Run(backupDir, service string, retention RetentionConfig, exclude []string) (*BackupResult, error) {
+	return RunContext(context.Background(), backupDir, service, retention, exclude)
+}
+
+// RunContext performs a backup of all (or filtered) Docker services.
+//
+// It either leaves a whole archive under its final name or leaves nothing: on
+// every way out, ctx being cancelled included, what it had written is removed.
+// What a killed run could not remove, the next one does.
 //
 // Retention is applied after the archive is written and only if writing it
 // succeeded. Pruning before, or on the way out of a failure, would delete
 // history to make room for a backup that does not exist.
-func Run(backupDir, service string, retention RetentionConfig, exclude []string) (*BackupResult, error) {
-	release, err := lockFolder(backupDir, "a backup")
+func RunContext(ctx context.Context, backupDir, service string, retention RetentionConfig, exclude []string) (*BackupResult, error) {
+	// docker takes a relative path after -v for the name of a volume.
+	backupDir, err := filepath.Abs(backupDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve backup folder: %w", err)
+	}
+	release, held, err := holdFolder(backupDir, "a backup")
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	var oldFolders []string
+	if held {
+		oldFolders = sweepLeftovers(ctx, backupDir)
+	}
 
-	projects, err := listComposeProjects()
+	result, err := writeBackup(ctx, backupDir, service, exclude)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errors.New("the backup was interrupted, and what it had written was removed")
+		}
+		return nil, err
+	}
+	result.LeftoverFolders = oldFolders
+
+	if !retention.IsZero() {
+		pruned, err := Prune(backupDir, retention)
+		if err != nil {
+			// The backup itself is on disk and valid. Failing the command now
+			// would report a backup that succeeded as a failure, so the
+			// retention problem is surfaced without discarding the result.
+			return result, fmt.Errorf("backup written to %s, but retention failed: %w", result.Archive, err)
+		}
+		result.Pruned = pruned
+	}
+	return result, nil
+}
+
+// writeBackup makes one archive in backupDir, or nothing.
+func writeBackup(ctx context.Context, backupDir, service string, exclude []string) (result *BackupResult, err error) {
+	projects, err := listComposeProjects(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list compose projects: %w", err)
 	}
@@ -114,18 +187,29 @@ func Run(backupDir, service string, retention RetentionConfig, exclude []string)
 	}
 
 	// Create timestamped backup directory.
-	stamp := time.Now().Format(archiveStampLayout)
-	workDir := filepath.Join(backupDir, fmt.Sprintf("backup_%s", stamp))
+	name := "backup_" + time.Now().Format(archiveStampLayout)
+	archivePath := filepath.Join(backupDir, name+archiveSuffix)
+	workDir := filepath.Join(backupDir, name+workSuffix)
 
 	// Checked before any work, so a refusal leaves nothing behind. Overwriting
 	// an existing backup is the one outcome that must not happen quietly, and
 	// the stamp makes it unlikely rather than impossible.
-	if _, err := os.Stat(workDir + ".tar.gz"); err == nil {
-		return nil, fmt.Errorf("a backup already exists at %s; refusing to overwrite it", workDir+".tar.gz")
+	if _, err := os.Stat(archivePath); err == nil {
+		return nil, fmt.Errorf("a backup already exists at %s; refusing to overwrite it", archivePath)
 	}
 	volDir := filepath.Join(workDir, "volumes")
 	composeDir := filepath.Join(workDir, "compose")
 
+	defer func() {
+		// A docker client that was stopped, by Ctrl-C or by commandTimeout,
+		// leaves its container copying. Not under ctx, which may be done.
+		if err != nil {
+			stopHelpers(context.WithoutCancel(ctx), workDir)
+		}
+		if rmErr := os.RemoveAll(workDir); rmErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: failed to clean up temp dir %s: %v\n", workDir, rmErr)
+		}
+	}()
 	if err := os.MkdirAll(volDir, 0o755); err != nil {
 		if util.IsPermissionError(err) {
 			return nil, util.NewHintError("cannot create backup dir "+backupDir, err, backupHint(backupDir, service))
@@ -139,52 +223,70 @@ func Run(backupDir, service string, retention RetentionConfig, exclude []string)
 		return nil, fmt.Errorf("failed to create compose dir: %w", err)
 	}
 
-	var allServices []ServiceInfo
+	var containers []container
+	var leftOut []LeftOut
 
 	for _, proj := range projects {
-		services, err := inspectProject(proj, service)
+		found, err := inspectProject(ctx, proj, service)
 		if err != nil {
 			return nil, err
 		}
-		allServices = append(allServices, services...)
+		containers = append(containers, found.wanted...)
 
-		// Copy compose files
-		if err := copyComposeFiles(proj.ConfigFile, composeDir); err != nil {
+		// With --service, the compose files of the other running projects are
+		// kept as they always were. A stopped one that has nothing to do with
+		// the service is not added to them.
+		if len(found.wanted) == 0 && !found.running {
+			continue
+		}
+		missing, err := copyComposeFiles(proj.ConfigFile, filepath.Join(composeDir, sanitizeName(proj.Name)))
+		if err != nil {
 			return nil, fmt.Errorf("backup compose files: %w", err)
+		}
+		if len(found.wanted) > 0 {
+			for i := range missing {
+				missing[i].Project = proj.Name
+			}
+			leftOut = append(leftOut, missing...)
 		}
 	}
 
-	if len(allServices) == 0 {
-		// Clean up empty dirs
-		os.RemoveAll(workDir)
+	if len(containers) == 0 {
 		if service != "" {
 			return nil, fmt.Errorf("service %q not found in any compose project", service)
 		}
 		return nil, fmt.Errorf("no services found to back up")
 	}
+	// Whoever looks a service up by name takes the first of that name, and an
+	// old stopped project can have one called the same as a running one's.
+	sort.SliceStable(containers, func(i, j int) bool { return containers[i].running && !containers[j].running })
 
-	// Backup volumes
-	volumeCount := 0
+	copies := planCopies(containers)
 	var skipped []string
 	matched := make(map[string]bool, len(exclude))
-	for i := range allServices {
-		svc := &allServices[i]
-		for j := range svc.Mounts {
-			m := &svc.Mounts[j]
-			if pattern, ok := excludedBy(*m, exclude); ok {
+	for _, c := range containers {
+		for _, m := range c.Mounts {
+			if pattern, ok := excludedBy(m, exclude); ok {
 				// Recorded on the mount, not dropped from it: the manifest is
 				// what a restore reads, and a service that had a media
 				// directory needs to look different from one that never did.
-				m.Excluded = true
+				copies[mountKey(m)].mount.Excluded = true
 				matched[pattern] = true
-				skipped = append(skipped, svc.Name+":"+m.Source)
-				continue
+				if entry := c.Name + ":" + m.Source; !slices.Contains(skipped, entry) {
+					skipped = append(skipped, entry)
+				}
 			}
-			if err := backupMount(*m, volDir); err != nil {
-				return nil, fmt.Errorf("failed to backup mount %s: %w", m.Name, err)
-			}
-			volumeCount++
 		}
+	}
+
+	if err := copyMounts(ctx, containers, copies, workDir, volDir); err != nil {
+		return nil, err
+	}
+
+	services, volumeCount, missing := describeServices(containers, copies)
+	leftOut = append(leftOut, missing...)
+	if len(services) == 0 {
+		return nil, fmt.Errorf("nothing left to back up: %s of service %s: %s", missing[0].Target, missing[0].Service, missing[0].Reason)
 	}
 
 	var unmatched []string
@@ -198,8 +300,9 @@ func Run(backupDir, service string, retention RetentionConfig, exclude []string)
 	manifest := Manifest{
 		Version:   "1",
 		CreatedAt: time.Now().Format(time.RFC3339),
-		Services:  allServices,
+		Services:  services,
 		Excluded:  exclude,
+		LeftOut:   leftOut,
 	}
 	manifestData, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -209,50 +312,30 @@ func Run(backupDir, service string, retention RetentionConfig, exclude []string)
 		return nil, fmt.Errorf("failed to write manifest: %w", err)
 	}
 
-	// Create final tar.gz archive
-	archivePath := workDir + ".tar.gz"
-	_, err = runCmd("tar", "czf", archivePath, "-C", backupDir, filepath.Base(workDir))
-	if err != nil {
+	if err := writeArchive(ctx, workDir, name, archivePath); err != nil {
 		return nil, fmt.Errorf("failed to create archive: %w", err)
 	}
 
-	// Remove work directory, keep only the archive
-	if err := os.RemoveAll(workDir); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to clean up temp dir %s: %v\n", workDir, err)
-	}
-
 	// Get archive size
-	info, err := os.Stat(archivePath)
 	size := "unknown"
-	if err == nil {
+	if info, statErr := os.Stat(archivePath); statErr == nil {
 		size = FormatSize(info.Size())
 	}
 
-	svcNames := make([]string, len(allServices))
-	for i, s := range allServices {
+	svcNames := make([]string, len(services))
+	for i, s := range services {
 		svcNames[i] = s.Name
 	}
 
-	result := &BackupResult{
+	return &BackupResult{
 		Archive:           archivePath,
 		Services:          svcNames,
 		Volumes:           volumeCount,
 		Size:              size,
 		Skipped:           skipped,
 		UnmatchedExcludes: unmatched,
-	}
-
-	if !retention.IsZero() {
-		pruned, err := Prune(backupDir, retention)
-		if err != nil {
-			// The backup itself is on disk and valid. Failing the command now
-			// would report a backup that succeeded as a failure, so the
-			// retention problem is surfaced without discarding the result.
-			return result, fmt.Errorf("backup written to %s, but retention failed: %w", archivePath, err)
-		}
-		result.Pruned = pruned
-	}
-	return result, nil
+		LeftOut:           leftOut,
+	}, nil
 }
 
 func backupHint(backupDir, service string) string {
@@ -275,26 +358,28 @@ func List(backupDir string) ([]ListEntry, error) {
 
 	var backups []ListEntry
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".tar.gz") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), archiveSuffix) {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
+		path := filepath.Join(backupDir, e.Name())
 		backups = append(backups, ListEntry{
-			Name:      e.Name(),
-			Path:      filepath.Join(backupDir, e.Name()),
-			Size:      FormatSize(info.Size()),
-			CreatedAt: info.ModTime().Format(time.RFC3339),
+			Name:       e.Name(),
+			Path:       path,
+			Size:       FormatSize(info.Size()),
+			CreatedAt:  info.ModTime().Format(time.RFC3339),
+			Incomplete: archiveStateOf(path) == archiveCut,
 		})
 	}
 	return backups, nil
 }
 
-// listComposeProjects discovers running compose projects.
-func listComposeProjects() ([]ComposeProject, error) {
-	out, err := runCmd("docker", "compose", "ls", "--format", "json")
+// listComposeProjects discovers compose projects, stopped ones included.
+func listComposeProjects(ctx context.Context) ([]ComposeProject, error) {
+	out, err := runOut(ctx, "docker", "compose", "ls", "--all", "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("docker compose ls failed: %w", err)
 	}
@@ -309,38 +394,62 @@ func listComposeProjects() ([]ComposeProject, error) {
 	return projects, nil
 }
 
-// inspectProject discovers services and mounts for a compose project.
-func inspectProject(proj ComposeProject, filterService string) ([]ServiceInfo, error) {
-	// Get container IDs for this project
-	out, err := runCmd("docker", "compose", "-p", proj.Name, "ps", "-q")
+// projectContainers is what one project has to offer a backup.
+type projectContainers struct {
+	wanted []container
+	// running is whether anything in the project runs, wanted or not.
+	running bool
+}
+
+// inspectProject discovers services and mounts for a compose project, running
+// or not.
+//
+// A container can go between being listed and being inspected, as it does
+// while its project is being updated, and what replaces it is only in a new
+// list. So the project is read again before a failure counts. Passing over the
+// container is what this used to do, and the archive said nothing about it.
+func inspectProject(ctx context.Context, proj ComposeProject, filterService string) (projectContainers, error) {
+	var all []container
+	var err error
+	for range 3 {
+		if all, err = readContainers(ctx, proj); err == nil {
+			break
+		}
+	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to list containers for project %s: %w", proj.Name, err)
-	}
-	if out == "" {
-		return nil, nil
+		return projectContainers{}, fmt.Errorf("failed to read the containers of project %s: %w", proj.Name, err)
 	}
 
-	containerIDs := strings.Split(strings.TrimSpace(out), "\n")
-
-	var services []ServiceInfo
-	for _, cid := range containerIDs {
-		cid = strings.TrimSpace(cid)
-		if cid == "" {
+	var found projectContainers
+	for _, c := range all {
+		// What `docker compose run` leaves is a copy of a service made for one
+		// command, with that service's own mounts.
+		if c.oneOff {
 			continue
 		}
+		found.running = found.running || c.running
+		if filterService == "" || c.Name == filterService {
+			found.wanted = append(found.wanted, c)
+		}
+	}
+	return found, nil
+}
 
-		svc, err := inspectContainer(cid)
+func readContainers(ctx context.Context, proj ComposeProject) ([]container, error) {
+	out, err := runOut(ctx, "docker", "compose", "-p", proj.Name, "ps", "--all", "-q")
+	if err != nil {
+		return nil, err
+	}
+	var all []container
+	for _, id := range strings.Fields(out) {
+		c, err := inspectContainer(ctx, id)
 		if err != nil {
-			continue // skip containers we can't inspect
+			return nil, err
 		}
-
-		if filterService != "" && svc.Name != filterService {
-			continue
-		}
-
-		services = append(services, *svc)
+		c.project = proj.Name
+		all = append(all, *c)
 	}
-	return services, nil
+	return all, nil
 }
 
 // dockerInspectResult is the subset of docker inspect JSON we need.
@@ -350,6 +459,10 @@ type dockerInspectResult struct {
 		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
+	State struct {
+		// True for a paused container and for one between two restarts, too.
+		Running bool `json:"Running"`
+	} `json:"State"`
 	Mounts []struct {
 		Type        string `json:"Type"`
 		Name        string `json:"Name"`
@@ -359,10 +472,10 @@ type dockerInspectResult struct {
 }
 
 // inspectContainer returns service info from docker inspect.
-func inspectContainer(containerID string) (*ServiceInfo, error) {
-	out, err := runCmd("docker", "inspect", containerID)
+func inspectContainer(ctx context.Context, containerID string) (*container, error) {
+	out, err := runOut(ctx, "docker", "inspect", containerID)
 	if err != nil {
-		return nil, fmt.Errorf("docker inspect failed for %s: %w", containerID, err)
+		return nil, fmt.Errorf("docker inspect failed for %.12s: %w", containerID, err)
 	}
 
 	var results []dockerInspectResult
@@ -396,72 +509,151 @@ func inspectContainer(containerID string) (*ServiceInfo, error) {
 		mounts = append(mounts, mt)
 	}
 
-	return &ServiceInfo{
-		Name:      name,
-		Container: containerID,
-		Image:     r.Config.Image,
-		Mounts:    mounts,
+	return &container{
+		ServiceInfo: ServiceInfo{
+			Name:      name,
+			Container: containerID,
+			Image:     r.Config.Image,
+			Mounts:    mounts,
+			Stopped:   !r.State.Running,
+		},
+		running: r.State.Running,
+		oneOff:  strings.EqualFold(r.Config.Labels["com.docker.compose.oneoff"], "true"),
 	}, nil
 }
 
-// backupMount backs up a single mount (volume or bind) to the destination directory.
-func backupMount(m Mount, destDir string) error {
-	// Sanitize the archive name
-	safeName := sanitizeName(m.Name)
-	archiveName := safeName + ".tar.gz"
+// describeServices is what the manifest and the result say about the
+// containers once their mounts have been copied: the services, how many
+// mounts the archive holds for them, and what is missing.
+func describeServices(containers []container, copies map[string]*mountCopy) (services []ServiceInfo, volumes int, missing []LeftOut) {
+	listed := make(map[string]bool)   // service
+	recorded := make(map[string]bool) // mount of a service, at a path in it
+	reported := make(map[string]bool) // mount of a service
+	for _, c := range containers {
+		id := c.project + "\x00" + c.Name
+		svc := c.ServiceInfo
+		svc.Mounts = nil
+		held, excluded, lost, adds := 0, 0, 0, false
+		for _, m := range c.Mounts {
+			mc := copies[mountKey(m)]
+			entry := mc.mount
+			entry.Destination = m.Destination
+			entry.LeftOut = mc.leftOut
+			svc.Mounts = append(svc.Mounts, entry)
+			switch {
+			case mc.mount.Excluded:
+				excluded++
+			case mc.lost:
+				lost++
+			case mc.leftOut == "":
+				held++
+			}
 
-	switch m.Type {
-	case "volume":
-		// Named volume: use docker run alpine tar pattern
-		_, err := runCmd("docker", "run", "--rm",
-			"-v", m.Name+":/source:ro",
-			"-v", destDir+":/backup",
-			"alpine",
-			"tar", "czf", "/backup/"+archiveName, "-C", "/source", ".")
-		if err != nil {
-			return fmt.Errorf("failed to backup volume %s: %w", m.Name, err)
+			of := id + "\x00" + mountKey(m)
+			if at := of + "\x00" + m.Destination; !recorded[at] {
+				recorded[at] = true
+				adds = true
+			}
+			if mc.leftOut != "" && !reported[of] {
+				reported[of] = true
+				missing = append(missing, LeftOut{Project: c.project, Service: c.Name, Type: m.Type, Target: mountTarget(m), Reason: mc.leftOut})
+			}
 		}
-	case "bind":
-		// Bind mount: tar directly from host path
-		if _, err := os.Stat(m.Source); err != nil {
-			return fmt.Errorf("bind mount source %s not accessible: %w", m.Source, err)
+		// A replica whose mounts are all in this service's entry already would
+		// only repeat it. One with a volume of its own, as an anonymous volume
+		// is, keeps its entry.
+		if listed[id] && !adds {
+			continue
 		}
-		_, err := runCmd("tar", "czf", filepath.Join(destDir, archiveName), "-C", m.Source, ".")
-		if err != nil {
-			return fmt.Errorf("failed to backup bind mount %s: %w", m.Source, err)
+		// A stopped service that has lost everything it had is not in the
+		// archive, whatever a list of services would suggest.
+		if lost > 0 && held == 0 && excluded == 0 {
+			continue
 		}
-	default:
-		// Skip unknown mount types (tmpfs, etc.)
-		return nil
+		listed[id] = true
+		services = append(services, svc)
+		volumes += held
 	}
-	return nil
+	return services, volumes, missing
 }
 
-// copyComposeFiles copies compose config files to the backup.
-// Returns an error if any file that was successfully read cannot be written.
-func copyComposeFiles(configFiles, destDir string) error {
+// copyComposeFiles copies a project's compose files, and the .env beside each,
+// into the project's own folder in the archive. It returns the ones it could
+// not read, and an error if one that was read cannot be written.
+//
+// Not finding a compose file is reported and not an error, for a running
+// project too: Portainer and tools like it keep the files inside their own
+// container, so the path Docker gives is not one on this host.
+func copyComposeFiles(configFiles, destDir string) (missing []LeftOut, err error) {
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return nil, err
+	}
+	written := make(map[string]string) // name in the archive -> where it is from
+	envTried := make(map[string]bool)
 	for _, f := range strings.Split(configFiles, ",") {
 		f = strings.TrimSpace(f)
 		if f == "" {
 			continue
 		}
-		data, err := os.ReadFile(f)
+		data, err := readRegular(f)
 		if err != nil {
+			missing = append(missing, LeftOut{Type: "compose", Target: f, Reason: composeReason(err)})
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(destDir, filepath.Base(f)), data, 0o600); err != nil {
-			return fmt.Errorf("failed to write compose file %s: %w", filepath.Base(f), err)
+		if err := writeComposeFile(written, destDir, f, data); err != nil {
+			return nil, fmt.Errorf("failed to write compose file %s: %w", filepath.Base(f), err)
 		}
 
 		// Also try to copy .env from same directory
 		envFile := filepath.Join(filepath.Dir(f), ".env")
-		if envData, err := os.ReadFile(envFile); err == nil {
-			if err := os.WriteFile(filepath.Join(destDir, ".env"), envData, 0o600); err != nil {
-				return fmt.Errorf("failed to write .env file: %w", err)
+		if envTried[envFile] {
+			continue
+		}
+		envTried[envFile] = true
+		envData, err := readRegular(envFile)
+		if err != nil {
+			// Most projects have none, and that is nothing to report.
+			if !errors.Is(err, fs.ErrNotExist) {
+				missing = append(missing, LeftOut{Type: "compose", Target: envFile, Reason: composeReason(err)})
 			}
+			continue
+		}
+		if err := writeComposeFile(written, destDir, envFile, envData); err != nil {
+			return nil, fmt.Errorf("failed to write .env file: %w", err)
 		}
 	}
-	return nil
+	return missing, nil
+}
+
+// readRegular reads a file that is one. A project started from standard input
+// or a pipe has that for its compose file, and opening it here would wait.
+func readRegular(name string) ([]byte, error) {
+	info, err := os.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	return os.ReadFile(name)
+}
+
+func composeReason(err error) string {
+	if errors.Is(err, fs.ErrNotExist) {
+		return "the file is not on this host"
+	}
+	return "the file could not be read: " + err.Error()
+}
+
+// writeComposeFile writes data under source's own name, numbered when a
+// project has two files of that name in different folders.
+func writeComposeFile(written map[string]string, destDir, source string, data []byte) error {
+	name := filepath.Base(source)
+	for n := 2; written[name] != "" && written[name] != source; n++ {
+		name = fmt.Sprintf("%s.%d", filepath.Base(source), n)
+	}
+	written[name] = source
+	return os.WriteFile(filepath.Join(destDir, name), data, 0o600)
 }
 
 // sanitizeName replaces path separators and special chars with underscores.

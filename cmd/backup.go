@@ -1,7 +1,11 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/spf13/cobra"
@@ -15,7 +19,7 @@ func newBackupCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "backup",
 		Short: "Backup all Docker service volumes",
-		Long: `Backup Docker service volumes to a tar archive.
+		Long: `Backup Docker service volumes to a tar archive, stopped services included.
 
 Use --service to backup a specific service only.
 Use --to to specify a custom backup destination.`,
@@ -32,7 +36,14 @@ Use --to to specify a custom backup destination.`,
 				backupDir = cfg.ResolveBackupDir()
 			}
 
-			result, err := backup.Run(backupDir, service, cfg.ResolveBackupRetention(), exclude)
+			// Ctrl-C and a stopped cron job or service end the backup rather
+			// than the process, so it can take its unfinished files with it. A
+			// second Ctrl-C ends the process as usual.
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			context.AfterFunc(ctx, stop)
+
+			result, err := backup.RunContext(ctx, backupDir, service, cfg.ResolveBackupRetention(), exclude)
 			if err != nil {
 				return err
 			}

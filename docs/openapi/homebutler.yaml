@@ -1267,7 +1267,7 @@ paths:
         - Backups
       operationId: createBackup
       summary: Create backup
-      description: 'Archives the volumes of the Docker compose services that are running, into your backup directory. Protection: token. Volumes are read while the containers run, so an archive is not proof it restores: [Run backup drill](/reference/api/backups/run-backup-drill) is.'
+      description: 'Archives the volumes of the Docker compose services, running or stopped, into your backup directory. What it could not archive is named in `left_out`. Protection: token. Volumes are read while the containers run, so an archive is not proof it restores: [Run backup drill](/reference/api/backups/run-backup-drill) is.'
       x-protection: token
       security:
         - bearerAuth: []
@@ -4019,7 +4019,7 @@ components:
       properties:
         service:
           type: string
-          description: Back up only this compose service. Without it, every running compose service is backed up.
+          description: Back up only this compose service. Without it, every compose service is backed up, stopped ones included.
           example: gitea
         exclude:
           type: array
@@ -4037,6 +4037,11 @@ components:
           items:
             type: string
           description: The archives retention deleted.
+        incomplete:
+          type: array
+          items:
+            type: string
+          description: Archives that were cut short. They are still there and do not count against the limits.
         freed_bytes:
           type: integer
           description: Bytes freed.
@@ -4078,8 +4083,40 @@ components:
           items:
             type: string
           description: Entries of `exclude` that matched no mount.
+        left_out:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupLeftOut'
+          description: What the archive does not hold that `exclude` did not ask for. Absent when it holds everything.
+        leftover_folders:
+          type: array
+          items:
+            type: string
+          description: Folders that look like ones an interrupted backup of 1.14.1 or earlier left. homebutler does not remove them.
         pruned:
           $ref: '#/components/schemas/PruneResult'
+    BackupLeftOut:
+      type: object
+      required:
+        - type
+        - target
+        - reason
+      properties:
+        project:
+          type: string
+          description: The compose project.
+        service:
+          type: string
+          description: The compose service. Absent for a compose file.
+        type:
+          type: string
+          description: "`bind`, `volume`, `compose` for a compose file or `.env`, or Docker's own name for another kind of mount."
+        target:
+          type: string
+          description: The host path or volume name.
+        reason:
+          type: string
+          description: Why it is not in the archive.
     BackupListEntry:
       type: object
       required:
@@ -4100,6 +4137,9 @@ components:
         created_at:
           type: string
           description: When the archive was written, RFC 3339.
+        incomplete:
+          type: boolean
+          description: True when the archive was cut short and cannot be restored. Absent otherwise.
     DrillRecord:
       type: object
       required:

@@ -478,7 +478,7 @@ Default thresholds: CPU 90%, Memory 85%, Disk 90%. Start with `watch`, then add 
 
 ## Backup & Restore
 
-One-command Docker backup — volumes, compose files, and env variables.
+One-command Docker backup — volumes, compose files, and env variables, stopped services included. What it could not archive is named in the output.
 
 ```bash
 homebutler backup                          # backup everything

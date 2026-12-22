@@ -145,6 +145,31 @@ func TestNoBackupsWarnsWithActionableCommand(t *testing.T) {
 	}
 }
 
+// The newest file in the folder is the likeliest to be a backup that was cut
+// short, and its age is not the age of anything that can be restored.
+func TestACutBackupIsNotTheLatestOne(t *testing.T) {
+	cut := backup.ListEntry{Name: "new.tar.gz", CreatedAt: fixedNow.Add(-time.Hour).Format(time.RFC3339), Incomplete: true}
+	old := backup.ListEntry{Name: "old.tar.gz", CreatedAt: fixedNow.Add(-12 * 24 * time.Hour).Format(time.RFC3339)}
+	for _, tt := range []struct {
+		entries []backup.ListEntry
+		want    string
+	}{
+		{[]backup.ListEntry{old, cut}, "Latest backup is older than expected"},
+		{[]backup.ListEntry{cut}, "No backup can be restored"},
+	} {
+		r, err := Run(nil, doctorFuncs(healthyStatus(), nil, nil, nil, tt.entries), Options{Now: fixedNow, BackupMaxAge: 7 * 24 * time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if findTitle(r.Findings, tt.want) == nil {
+			t.Errorf("missing %q in:\n%s", tt.want, findingsText(r.Findings))
+		}
+		if f := findTitle(r.Findings, "Some backups were cut short"); f == nil || !strings.Contains(f.Detail, "new.tar.gz") {
+			t.Errorf("the cut archive is not named: %+v", f)
+		}
+	}
+}
+
 func TestBackupListErrorIsWarning(t *testing.T) {
 	fns := doctorFuncs(healthyStatus(), nil, nil, nil, nil)
 	fns.BackupListFn = func(string) ([]backup.ListEntry, error) {

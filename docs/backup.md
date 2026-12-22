@@ -27,10 +27,10 @@ When you run `homebutler backup`, here's what happens step by step:
 ### Step 1: Discover Docker services
 
 ```
-docker compose ls
+docker compose ls --all
 ```
 
-homebutler finds all running Docker Compose projects and their compose file locations.
+homebutler finds all Docker Compose projects, stopped ones included, and their compose file locations. A stopped service has data like any other, so it is in the archive too. Containers left by `docker compose run` are not: they are copies of a service made for one command.
 
 ### Step 2: Inspect container mounts
 
@@ -53,7 +53,25 @@ docker run --rm \
 
 The temporary container is removed immediately after (`--rm`). The volume is mounted read-only (`:ro`), so **your data is never modified**.
 
-**Bind mounts** are backed up directly from the host filesystem using `tar`.
+**Bind mounts** are backed up directly from the host filesystem using `tar`. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file.
+
+A mount that several containers share is copied once.
+
+#### What is left out, and said
+
+Some mounts cannot be in an archive. They are printed under `Not in the archive`,
+listed under `left_out` in `--json` and in the manifest, each with a reason, and
+the rest of the backup goes on:
+
+- **Sockets, named pipes and devices**, such as `/var/run/docker.sock`. They hold no data.
+- **A folder a stopped service no longer has**, or that you may not read, or a
+  volume Docker can no longer mount. Projects whose folders were deleted long ago
+  are still in `docker compose ls --all`, and one of them must not cost every
+  other app its backup. `docker compose -p <project> down` removes the old
+  containers, and with them the line. For a *running* service the same thing is
+  an error and stops the backup.
+- **A compose file that is not on this host.** Portainer keeps the files of its
+  stacks inside its own container, for example. The data is still archived.
 
 #### Leaving a bind mount out
 
@@ -84,7 +102,7 @@ the only place that shows.
 
 ### Step 4: Copy compose files
 
-The `docker-compose.yml` and `.env` files are copied into the archive. These are essential for restoring your services.
+The `docker-compose.yml` and `.env` files are copied into the archive, in a folder per project. These are essential for restoring your services. Archives from 1.14.1 and earlier have one `compose/` folder for every project, so of two files with the same name only the last is in there.
 
 ### Step 5: Generate manifest
 
@@ -112,6 +130,12 @@ A `manifest.json` is created with full metadata:
 }
 ```
 
+`type` is `volume`, `bind`, or `file` for a bind mount of a single file. A
+service that was stopped has `"stopped": true`, a mount that was left out has the
+reason under `left_out`, and a mount whose file under `volumes/` is not the one
+its name gives, because two mounts came down to the same file name, has it under
+`payload`.
+
 ### Step 6: Create archive
 
 Everything is bundled into a single `.tar.gz`:
@@ -120,12 +144,40 @@ Everything is bundled into a single `.tar.gz`:
 backup_2026-03-11_1830.tar.gz
 ├── manifest.json
 ├── compose/
-│   ├── docker-compose.yml
-│   └── .env
+│   ├── jellyfin/
+│   │   ├── docker-compose.yml
+│   │   └── .env
+│   └── postgres/
+│       └── docker-compose.yml
 └── volumes/
     ├── postgres_data.tar.gz
     └── jellyfin_config.tar.gz
 ```
+
+### An archive is whole, or it is not there
+
+While a backup runs, its files are called
+`backup_<stamp>.homebutler-work/` and
+`backup_<stamp>.tar.gz.homebutler-partial`. The archive is renamed to its
+`.tar.gz` name only when it is finished and on the disk, so anything that looks
+for `*.tar.gz` never sees half of one.
+
+A backup that fails, that runs out of disk or that is stopped with Ctrl-C removes
+both. One that is killed cannot, so the next backup into the same folder does.
+Nothing else in the folder is touched.
+
+**Archives from 1.14.1 and earlier** were written straight to their final name,
+so an interrupted backup may have left a broken one that looks like the newest.
+Each archive's first and last bytes tell: `backup list` marks it `incomplete`,
+`doctor` names it, `backup drill` uses the newest whole archive instead, and
+retention does not count it, so a good archive is not deleted for a broken one.
+Such a version also left its work folder, `backup_<stamp>/`. An archive you
+unpacked yourself looks the same, so homebutler only tells you about it. It is
+safe to delete if you did not put it there.
+
+Older versions cannot restore everything a new archive holds: they refuse a
+single-file mount as `unknown mount type "file"`, and find no data for a mount
+that has a `payload`.
 
 ## Drill: proving the backup comes back
 
@@ -310,6 +362,9 @@ So retention is opt-in, and two things follow from that:
 - The newest archive is never removed, whatever the limits say — including when
   it exceeds `max_bytes` on its own. A limit that empties the directory has
   misunderstood what it was asked to bound.
+- The limits count archives that are whole. One that was cut short is reported and
+  left in place until a whole archive newer than it is removed, so the folder can
+  hold more than the limits say by the size of it.
 
 Because the default never deletes, `homebutler doctor` says when the directory
 has grown large and has no limit on it. That warning is how the safe default
@@ -351,6 +406,11 @@ homebutler backup --json
   "size": "2.5 GB"
 }
 ```
+
+`left_out` is there when something is not in the archive that `--exclude` did not
+ask for: a list of `project`, `service`, `type`, `target` and `reason`.
+`leftover_folders` names work folders an interrupted backup of 1.14.1 or earlier
+left.
 
 ## ⚠️ Important Notes
 
