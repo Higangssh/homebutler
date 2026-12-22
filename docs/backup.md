@@ -321,7 +321,8 @@ sticky bits; for the rest, a warning says to restore again with `sudo`. A
 mount of a single file is replaced the same way, under stopped containers.
 
 A mount the archive does not hold is left as it is, and is not counted under
-`Volumes`. A warning names it, unless it is a socket, a pipe or a device.
+`Volumes`. A warning names it when the archive says why it is missing, unless it is
+a socket, a pipe or a device. Archives from 1.14.1 and earlier do not say.
 
 Compose files stay in the archive; extract `compose/` yourself if you need them.
 
@@ -540,7 +541,7 @@ off and left one of these services stopped, or a mount half replaced.
 
 homebutler copies volume files as-is. It does **not** automatically stop or pause containers during backup. For most services (config files, media libraries, etc.) this is perfectly fine.
 
-However, **database services** (PostgreSQL, MySQL, MongoDB, etc.) may be writing data during the backup, which can result in an inconsistent snapshot.
+However, a **database** may be written to during the backup, and the copy can then be damaged. That is PostgreSQL, MySQL and MongoDB, and also the SQLite file inside many apps, such as Vaultwarden, Uptime Kuma and Gitea. `backup` prints `Backup complete` either way, and `backup drill` can pass on such an archive.
 
 **Recommended approach for databases:**
 
@@ -550,7 +551,13 @@ docker pause postgres
 homebutler backup --service postgres
 docker unpause postgres
 
-# Option B: Use native database dump (most reliable)
+# Option B: Stop the project. Its stopped services are in the archive;
+# after `docker compose down` they would not be
+docker compose stop
+homebutler backup
+docker compose start
+
+# Option C: Use native database dump (most reliable)
 docker exec postgres pg_dump -U myuser mydb > dump.sql
 homebutler backup  # backs up everything else
 ```
