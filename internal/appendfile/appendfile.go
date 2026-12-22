@@ -39,10 +39,11 @@ type File struct {
 // created says whether this call made it, which is the only case its mode is
 // set.
 func Open(path, name string) (f *os.File, created bool, err error) {
-	f, err = OpenNoFollow(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, 0o600)
+	// Read as well as write, for the last byte: see Append.
+	f, err = OpenNoFollow(path, os.O_RDWR|os.O_APPEND|os.O_CREATE|os.O_EXCL, 0o600)
 	created = err == nil
 	if errors.Is(err, fs.ErrExist) {
-		f, err = OpenNoFollow(path, os.O_WRONLY|os.O_APPEND, 0)
+		f, err = OpenNoFollow(path, os.O_RDWR|os.O_APPEND, 0)
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("%s %s: %w", name, path, OpenError(err, name))
@@ -83,6 +84,10 @@ func OpenError(err error, name string) error {
 
 // Append writes line, which ends in a newline, rotating first when it would
 // take the file past MaxBytes. With sync it is on disk before Append returns.
+//
+// A power cut can leave the last line half written. The new one then starts
+// with a line break, in the same write, so that only the torn line is lost and
+// not this one with it.
 func (a *File) Append(line []byte, sync bool) error {
 	if info, err := os.Lstat(a.Path); err == nil && info.Mode().IsRegular() &&
 		info.Size() > 0 && info.Size()+int64(len(line)) > a.MaxBytes {
@@ -98,6 +103,16 @@ func (a *File) Append(line []byte, sync bool) error {
 	if err != nil {
 		_ = f.Close()
 		return fmt.Errorf("%s: %w", a.Name, err)
+	}
+	if size := info.Size(); size > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, size-1); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("%s: read the last line: %w", a.Name, err)
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
 	}
 	write := a.Write
 	if write == nil {

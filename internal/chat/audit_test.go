@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/capability"
 )
@@ -192,5 +194,41 @@ func TestAnExistingAuditLogKeepsItsMode(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "chmod 600 "+path) {
 		t.Errorf("the open mode was not reported: %s", log.String())
+	}
+}
+
+// A power cut can leave half an entry with no line break. The next one was
+// appended to it, so neither could be read, and the entry written before an
+// approved call runs is the one that must not be lost.
+func TestATornEntryDoesNotTakeTheNextWithIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	a, err := openAudit(path, time.Now, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"time":"2026-`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.writeSynced(Entry{Tool: "docker_restart", Decision: DecisionApproved, Result: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	var e Entry
+	if len(lines) != 2 || json.Unmarshal([]byte(lines[len(lines)-1]), &e) != nil || e.Tool != "docker_restart" {
+		t.Errorf("the entry is not on a line of its own:\n%s", b)
+	}
+
+	// Still fails closed: a short write is an error, and leaves the file as
+	// it was, torn line and all.
+	if err := os.WriteFile(path, []byte(`{"time":"2026-`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.file.Write = func(f *os.File, b []byte) (int, error) { return f.Write(b[:5]) }
+	if err := a.writeSynced(Entry{Tool: "docker_restart", Decision: DecisionApproved}); err == nil {
+		t.Error("a short write was not an error")
+	}
+	if b, _ := os.ReadFile(path); string(b) != `{"time":"2026-` {
+		t.Errorf("the partial entry was left behind: %q", b)
 	}
 }
