@@ -122,7 +122,7 @@ Most clients wait about a minute for a tool. homebutler therefore answers `waiti
 - **A one-shot run**, such as `claude -p "restart nginx"`, is the second case: when the model stops calling, the program ends and takes the server and the question with it. The sentence with `waiting` tells the model so. Use an interactive session when you may take a while.
 - **The server was killed.** The buttons stay, and do nothing.
 
-This was tried with Claude Code and its Haiku model in one-shot runs. Other clients haven't been tried. One that never calls again is safe, because nothing runs without your tap, but its agent won't hear how it ended.
+This was tried with one-shot runs of Claude Code and its Haiku model, and with the Claude desktop app on a Mac. The desktop app called again until the 5 minutes were over, and asked for its own permission each time, unless you choose to always allow the tool there. Other clients haven't been tried. One that never calls again is safe, because nothing runs without your tap, but its agent won't hear how it ended.
 
 ## Refuse when approval isn't set up
 

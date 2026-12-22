@@ -410,11 +410,13 @@ func (a *Asker) next(st askState) (askState, time.Time, error) {
 // question is one open question.
 type question struct {
 	*Asker
-	call  mcp.Call
-	text  htmlText
-	entry Entry
-	audit *audit
-	state askState
+	call mcp.Call
+	text htmlText
+	// deadline follows text for as long as the question can be answered.
+	deadline htmlText
+	entry    Entry
+	audit    *audit
+	state    askState
 
 	// nonce is in the buttons and nowhere else: not in an answer, an error or
 	// a file.
@@ -463,7 +465,8 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 
 	p := &question{Asker: a, call: q.Call, audit: log, state: after, nonce: nonce, offset: offset, stage: 1, asked: a.mark()}
 	by := p.asked.wall.Add(p.within)
-	p.text = a.questionText(q, by)
+	p.text = a.questionText(q)
+	p.deadline = "\n\n⏳ " + italic("Answer within "+humanDuration(a.within)+", by "+a.clock(by)+".")
 	p.entry = Entry{UserID: a.approver, Tool: q.Call.Tool, Args: argsJSON(q.Call.Args), Risk: string(q.Call.Risk), Client: q.Client}
 	if err := a.saveState(after); err != nil {
 		return nil, a.unavailable(err)
@@ -476,7 +479,7 @@ func (a *Asker) ask(ctx context.Context, q Question) (*Approval, error) {
 	// Not on ctx: cut off half way, nobody would know whether it was sent.
 	send, cancel := context.WithTimeout(context.WithoutCancel(ctx), callWithin)
 	defer cancel()
-	id, err := a.api.sendMessage(send, a.approver, p.text, stageOneKeyboard(nonce))
+	id, err := a.api.sendMessage(send, a.approver, p.text+p.deadline, stageOneKeyboard(nonce))
 	if err == nil && id > 0 {
 		p.messageID = id
 		if q.Opened != nil {
@@ -547,14 +550,16 @@ func (a *Asker) explain(err error) error {
 // questionText is what the person approves. The call was checked to be shown
 // whole; everything else somebody else chose is cut, escaped and on a line of
 // its own.
-func (a *Asker) questionText(q Question, by time.Time) htmlText {
+func (a *Asker) questionText(q Question) htmlText {
 	var h htmlBuilder
-	h.line(bold("An agent asks to run " + q.Call.Tool))
-	h.line(codeLines(q.Call.Tool + "\n" + showArgs(q.Call.Args)))
+	h.line("🤖 ", bold("An agent asks to run "+q.Call.Tool))
+	h.line()
+	h.line(codeLines(showArgs(q.Call.Args)))
 	if c, ok := capability.For(q.Call.Tool); ok {
 		what, _, _ := strings.Cut(c.Tool.Description, ". ")
 		h.line(esc(strings.TrimSuffix(what, ".") + "."))
 	}
+	h.line()
 	where := oneLine(a.host, 60)
 	if where == "" {
 		where = "this computer"
@@ -562,20 +567,23 @@ func (a *Asker) questionText(q Question, by time.Time) htmlText {
 	if q.RunsOn != "" {
 		where = oneLine(q.RunsOn, 120) + ", asked from " + where
 	}
-	h.line(esc("Runs on: " + where))
-	h.line(esc("Risk: "), bold(string(q.Call.Risk)))
+	h.line("🖥 ", bold("Runs on:"), esc(" "+where))
+	mark := htmlText("🔴 ")
+	if q.Call.Risk == capability.RiskWrite {
+		mark = "🟡 "
+	}
+	h.line(mark, bold("Risk:"), esc(" "+string(q.Call.Risk)))
 	if name := oneLine(q.Client, 80); name != "" {
-		h.line(esc("It calls itself "), code(`"`+strings.ReplaceAll(name, `"`, `\"`)+`"`), esc(". homebutler cannot check that name."))
+		h.line("👤 ", bold("Asked by:"), " ", code(`"`+strings.ReplaceAll(name, `"`, `\"`)+`"`), esc(" (not verified)"))
 	} else {
-		h.line(esc("It did not say what it is."))
+		h.line("👤 ", bold("Asked by:"), esc(" a program that did not say its name"))
 	}
 	if !q.RanAt.IsZero() {
-		h.line(esc("The same call ran at " + a.clock(q.RanAt) + "."))
+		h.line("🔁 ", esc("The same call ran at "+a.clock(q.RanAt)+"."))
 	}
 	if q.Demo {
-		h.line(esc("Demo: nothing real will change."))
+		h.line("🧪 ", esc("Demo: nothing real will change."))
 	}
-	h.line(italic("Answer within " + humanDuration(a.within) + ", by " + a.clock(by) + ". After that these buttons do nothing."))
 	return h.String()
 }
 
@@ -740,8 +748,8 @@ func (p *question) press(ctx context.Context, q *tgCallbackQuery, update int64, 
 		p.stage = 2
 		if !p.confirmShown {
 			show, cancel := context.WithTimeout(ctx, callWithin)
-			err := p.edit(show, p.messageID, p.text+"\n\n"+bold("Approved once.")+esc(" This is destructive: press Confirm to run it."),
-				stageTwoKeyboard(p.nonce, p.call.Tool))
+			err := p.edit(show, p.messageID, p.text+"\n\n⚠️ "+bold("Approved once.")+esc(" This is destructive: press Confirm to run it.")+p.deadline,
+				stageTwoKeyboard(p.nonce))
 			cancel()
 			if p.confirmShown = err == nil; !p.confirmShown {
 				p.answerPress(ctx, q.ID, "Could not show the confirmation. Press Approve again.")
@@ -767,7 +775,7 @@ func (p *question) approve(ctx context.Context, press string, update int64, read
 		p.logf("an approved question still counts as not approved: %v", err)
 	}
 	ap := &Approval{asker: p.Asker, call: p.call, messageID: p.messageID, pressed: read,
-		text: p.text + "\n\n" + esc("Approved "+p.clock(read.wall)+". "), shown: make(chan struct{})}
+		text: p.text + "\n\n✅ " + bold("Approved "+p.clock(read.wall)+".") + " ", shown: make(chan struct{})}
 	go func() {
 		defer close(ap.shown)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleWithin)
@@ -783,16 +791,16 @@ func (p *question) approve(ctx context.Context, press string, update int64, read
 // one did.
 func (p *question) end(ctx context.Context, status AskStatus, reason, press string) error {
 	no := p.unapproved(status, reason)
-	decision, said := DecisionRefused, "Nothing was run: "+no.Reason+"."
+	decision, mark, said := DecisionRefused, htmlText("⚠️ "), "Nothing was run: "+no.Reason+"."
 	switch {
 	case p.messageID == 0:
 		said = "An agent asked to run " + p.call.Tool + ". If the question is above, its buttons do nothing. Nothing was run."
 	case status == AskDeclined:
-		decision, said = DecisionDeclined, "Declined "+p.clock(p.now())+". Nothing was run."
+		decision, mark, said = DecisionDeclined, "❌ ", "Declined "+p.clock(p.now())+". Nothing was run."
 	case status == AskExpired:
-		decision, said = DecisionExpired, "Expired. Nothing was run."
+		decision, mark, said = DecisionExpired, "⌛ ", "Expired. Nothing was run."
 	case status == AskWithdrawn:
-		decision, said = DecisionWithdrawn, "The program that asked has stopped. Nothing was run."
+		decision, mark, said = DecisionWithdrawn, "🔌 ", "The program that asked has stopped. Nothing was run."
 	}
 	if err := p.record(decision, no.Reason); err != nil {
 		p.logf("%v", err)
@@ -816,12 +824,12 @@ func (p *question) end(ctx context.Context, status AskStatus, reason, press stri
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
 	defer cancel()
 	if p.messageID == 0 {
-		if _, err := p.api.sendMessage(ctx, p.approver, esc(said), nil); err != nil {
+		if _, err := p.api.sendMessage(ctx, p.approver, mark+esc(said), nil); err != nil {
 			p.logf("%v", err)
 		}
 		return no
 	}
-	_ = p.edit(ctx, p.messageID, p.text+"\n\n"+esc(said), nil)
+	_ = p.edit(ctx, p.messageID, p.text+"\n\n"+mark+esc(said), nil)
 	if press != "" {
 		p.answerPress(ctx, press, "Nothing was run.")
 	}
@@ -910,11 +918,11 @@ func (ap *Approval) Finished(status string, err error) {
 	use := ap.use.Load()
 	switch {
 	case use == approvalLate:
-		ap.say("It could not start within " + humanDuration(startWithin) + ", so nothing was run.")
+		ap.say("⚠️ It could not start within " + humanDuration(startWithin) + ", so nothing was run.")
 	case use != approvalStarted:
-		ap.say("It was not started, so nothing was run.")
+		ap.say("⚠️ It was not started, so nothing was run.")
 	case err != nil:
-		ap.say("It failed. The agent was told why.")
+		ap.say("⚠️ It failed. The agent was told why.")
 	case plainName(status) && len(status) <= 40:
 		ap.say("It ended: " + status + ".")
 	default:
