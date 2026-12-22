@@ -433,7 +433,7 @@ func (c *stillCopy) copyGroup(g *group) error {
 			return err
 		}
 	}
-	about := "about " + shortly(took.Round(time.Second))
+	about := "about " + shortly(roundUp(took))
 	if took > 2*time.Hour {
 		about = "hours"
 	}

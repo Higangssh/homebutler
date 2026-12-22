@@ -265,6 +265,18 @@ func TestADrillSaysWhatWasCopiedLive(t *testing.T) {
 	}
 }
 
+func TestATimeOverTheLimitDoesNotReadLikeLess(t *testing.T) {
+	freeOnDisk(t, 2<<20) // no room, so that what is expected does not depend on this disk
+	s := newStillTest(t, app("shop", "db", "tables"))
+	s.maxPause = 100 * time.Millisecond
+	for size, want := range map[int64]string{gzipRate/10 + gzipRate/100: "for about 110ms, and 100ms", gzipRate/10 + 1: "for about 110ms, and", 60*gzipRate + 1: "for about 1m1s, and"} {
+		s.size = map[string]string{"tables": fmt.Sprintf("%d 1", size)}
+		if c, err := s.copy(); err != nil || len(c.warnings) != 1 || !strings.Contains(c.warnings[0], want) {
+			t.Errorf("err %v, warnings %q, want %q", err, c.warnings, want)
+		}
+	}
+}
+
 func TestAPauseIsWrittenShortly(t *testing.T) {
 	for d, want := range map[time.Duration]string{time.Minute: "1m", 90 * time.Second: "1m30s", 2 * time.Hour: "2h", 30 * time.Second: "30s", 10 * time.Minute: "10m"} {
 		if got := shortly(d); got != want {

@@ -338,6 +338,16 @@ func (c *stillCopy) sayLive(parts []*part, why string) {
 		strings.Join(names, ", "), why, tight, damaged)
 }
 
+// roundUp is for a time that is longer than a limit, and must not read as if it
+// were not.
+func roundUp(d time.Duration) time.Duration {
+	unit := time.Second
+	if d < 10*time.Second {
+		unit = 10 * time.Millisecond
+	}
+	return (d + unit - 1).Truncate(unit)
+}
+
 // shortly writes 1m and not 1m0s.
 func shortly(d time.Duration) string {
 	s := d.String()
