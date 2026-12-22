@@ -163,6 +163,18 @@ func TestTheOriginIsAFieldOfItsOwn(t *testing.T) {
 	}
 }
 
+func TestTheOriginSaysHowTheActionWasApproved(t *testing.T) {
+	action := acted("r", "docker_restart", "web", 10, 12)
+	action.ApprovedBy = "telegram"
+	r := reportWith(t, list(web("exited")), list(web("running")), docker.RunTimes{Started: at(11)}, []ledger.Record{action}, nil)
+	if o := r.NotableChanges[0].Origin; o == nil || o.ApprovedBy != "telegram" {
+		t.Errorf("origin %+v", o)
+	}
+	if s := FormatHuman(r); !strings.Contains(s, `(by homebutler: docker_restart via mcp (client says it is "agent 1"), approved on telegram)`) {
+		t.Errorf("the printed report does not say it:\n%s", s)
+	}
+}
+
 func TestALedgerThatCannotBeReadIsAWarning(t *testing.T) {
 	r := reportWith(t, list(web("exited")), list(web("running")), docker.RunTimes{Started: at(11)}, nil, errors.New("permission denied"))
 	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "action ledger") || r.NotableChanges[0].Origin != nil {

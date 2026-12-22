@@ -202,9 +202,9 @@ func TestWhatDidNotRunLeavesNoRecord(t *testing.T) {
 
 // What another homebutler sent here is recorded with the origin it had there.
 func TestACommandSentFromAnotherServerKeepsItsOrigin(t *testing.T) {
-	env := ledger.OriginEnv + "=" + ledger.Origin{Via: ledger.ViaMCP, Client: "some-agent 1"}.Encode()
+	env := ledger.OriginEnv + "=" + ledger.Origin{Via: ledger.ViaMCP, Client: "some-agent 1", ApprovedBy: "telegram"}.Encode()
 	got, out, _ := runHomebutler(t, "", []string{env}, "docker", "restart", "web")
-	if len(got) != 1 || got[0].Via != ledger.ViaMCP || got[0].ClaimedClient != "some-agent 1" || !got[0].Remote {
+	if len(got) != 1 || got[0].Via != ledger.ViaMCP || got[0].ClaimedClient != "some-agent 1" || got[0].ApprovedBy != "telegram" || !got[0].Remote {
 		t.Errorf("%+v\n%s", got, out)
 	}
 }
@@ -344,6 +344,32 @@ func TestATargetCannotPassForOtherColumns(t *testing.T) {
 		for _, s := range []string{out.String(), summary} {
 			if !strings.Contains(s, strconv.Quote(target)) {
 				t.Errorf("%q is not quoted in\n%s", target, s)
+			}
+		}
+	}
+}
+
+// An approval can come from another server's answer. With a line break in it,
+// it printed a second row, of an action nobody took.
+func TestAnApprovalCannotPassForAnotherRow(t *testing.T) {
+	forged := "telegram\n2026-12-22 10:00:02  install_purge  plex  ok  cli\x1b[31m\u202e"
+	for _, remote := range []bool{true, false} {
+		h := ledger.History{Total: 1, Actions: []ledger.Record{{Tool: "docker_stop", Target: "web", Via: ledger.ViaMCP, ApprovedBy: forged, Remote: remote, Result: ledger.ResultOK}}}
+		var out bytes.Buffer
+		if err := printActions(&out, h); err != nil {
+			t.Fatal(err)
+		}
+		if rows := strings.Count(out.String(), "\n"); rows != 2 {
+			t.Errorf("a heading and one action are %d rows:\n%s", rows, out.String())
+		}
+		data, _ := json.Marshal(h)
+		summary, err := summarizeActions(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{out.String(), summary} {
+			if strings.Contains(s, "install_purge") || strings.ContainsAny(s, "\x1b\u202e") {
+				t.Errorf("the forged text is in\n%q", s)
 			}
 		}
 	}

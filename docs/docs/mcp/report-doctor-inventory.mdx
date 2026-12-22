@@ -47,7 +47,7 @@ Compares the machine with the last saved snapshot and returns what changed, what
 | `notable_changes.target` | string | What the change happened to: a container, a port such as `:8101/tcp`, a process or a mount. For `skipped`, empty when there is no snapshot to compare with and `containers` when Docker did not answer. |
 | `notable_changes.detail` | string, optional | What happened, such as `recreated, a823d9a5eec8 → 75c7b65b7c79`. Left out when the kind says it all. |
 | `notable_changes.text` | string | The line the CLI prints. |
-| `notable_changes.origin` | object, optional | The action of homebutler's own that made this change: `action_id`, `tool`, `started_at`, `via`, and `claimed_client`, `rule` and `remote` when they apply. Left out when no recorded action is known to have made it, which doesn't say who did. See [Report](/changes/report#changes-homebutler-made-itself). |
+| `notable_changes.origin` | object, optional | The action of homebutler's own that made this change: `action_id`, `tool`, `started_at`, `via`, and `claimed_client`, `rule`, `approved_by` and `remote` when they apply. Left out when no recorded action is known to have made it, which doesn't say who did. See [Report](/changes/report#changes-homebutler-made-itself). |
 | `compared_to` | string, optional | Timestamp of the snapshot this run was compared with. Left out for a baseline. |
 | `suggested_actions` | array of objects | What to do about the findings. |
 | `suggested_actions.text` | string | The suggestion as a sentence. |

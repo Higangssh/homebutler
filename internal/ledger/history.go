@@ -47,6 +47,10 @@ type Record struct {
 	// ClaimedClient is what the MCP client said it was. Nothing verifies it.
 	ClaimedClient string `json:"claimed_client,omitempty"`
 	Rule          string `json:"rule,omitempty"`
+	// ApprovedBy is the way a person approved the action before it ran, one
+	// of Approvals and never who. When Remote is set it is what the server
+	// that sent it said.
+	ApprovedBy string `json:"approved_by,omitempty"`
 	// Remote is that another homebutler sent this action here with --server.
 	Remote bool   `json:"remote,omitempty"`
 	Result Result `json:"result"`
@@ -91,7 +95,8 @@ func Read(limit int) (History, error) {
 				at[e.ID] = len(h.Actions)
 				h.Actions = append(h.Actions, Record{
 					ID: e.ID, StartedAt: e.Time, Tool: e.Tool, Target: e.Target, Args: e.Args,
-					Via: e.Via, ClaimedClient: e.ClaimedClient, Rule: e.Rule, Remote: e.Remote,
+					Via: e.Via, ClaimedClient: e.ClaimedClient, Rule: e.Rule,
+					ApprovedBy: approval(e.ApprovedBy), Remote: e.Remote,
 					Containers: e.Containers,
 					Result:     ResultUnfinished,
 				})
@@ -193,20 +198,40 @@ func valid(e event) bool {
 	return false
 }
 
-// Who is an origin in words, with a client's name marked as its own claim.
-func (r Record) Who() string { return Who(r.Via, r.ClaimedClient, r.Rule, r.Remote) }
+// Who is where an action came from, in words.
+func (r Record) Who() string {
+	return Origin{Via: r.Via, Client: r.ClaimedClient, Rule: r.Rule, ApprovedBy: r.ApprovedBy, Remote: r.Remote}.Who()
+}
 
-// Who is Record.Who for the parts on their own.
-func Who(via Via, claimedClient, rule string, remote bool) string {
-	s := string(via)
-	if rule != "" {
-		s += fmt.Sprintf(" %q", rule)
+// Who is an origin in words, with what a client or another server says marked
+// as its own claim, and quoted so that it cannot read as more than one.
+func (o Origin) Who() string {
+	approved := ""
+	switch approval(o.ApprovedBy) {
+	case "":
+	case ApprovedOnTelegram:
+		approved = "approved on telegram"
+		if o.Remote {
+			approved = `approved on "telegram"`
+		}
+	default:
+		approved = "approved in a way this version does not know"
 	}
-	if remote {
+	s := string(o.Via)
+	if o.Rule != "" {
+		s += fmt.Sprintf(" %q", o.Rule)
+	}
+	if o.Remote {
 		s += ", sent from another server"
+		if approved != "" {
+			s += ", which says it was " + approved
+		}
 	}
-	if claimedClient != "" {
-		s += fmt.Sprintf(" (client says it is %q)", claimedClient)
+	if o.Client != "" {
+		s += fmt.Sprintf(" (client says it is %q)", o.Client)
+	}
+	if approved != "" && !o.Remote {
+		s += ", " + approved
 	}
 	return s
 }
