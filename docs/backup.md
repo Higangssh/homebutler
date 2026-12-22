@@ -246,9 +246,10 @@ Step 8 runs whether the drill passed, failed or was interrupted with Ctrl-C,
 with `kill -9`, the next one on the same backup folder removes, and any drill
 removes the copies of the data that earlier ones left in the temporary folder.
 1.15.0 and earlier left one per drill of some apps when they ran without root;
-those go once they are a day old and no container uses them. Nothing a drill
-creates outlives it, and it never touches the running copy of the app: the drill boots a second copy
-beside it, on its own port, from the archive's data.
+those go once they are a day old and no container uses them.
+
+A drill never touches the running copy of the app: it boots a second copy beside
+it, on its own port, from the archive's data.
 
 ### Which image it runs
 
@@ -428,7 +429,8 @@ folder that is replaced from the inside, that the restore had begun to swap.
 A backup and a restore of the same volume do not mix, whatever folders the
 archives are in. A backup that meets a restore at work fails and says so, and a
 restore does not start on a volume that a backup is reading, or on a volume,
-folder or file that another restore is replacing. homebutler knows a running
+folder or file that another restore is replacing, until that one has finished.
+The same goes for a folder around the one being replaced. homebutler knows a running
 restore by a lock file in `/tmp`, `homebutler-restore-<id>.lock`. One that has
 another `/tmp`, in a container or a systemd unit with `PrivateTmp=yes`, is not
 seen that way. Two that overlap then can fail with an error from `tar` or `rm`
