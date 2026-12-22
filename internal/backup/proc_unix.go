@@ -97,3 +97,6 @@ func freeBytes(dir string) (int64, error) {
 	kb, err := strconv.ParseInt(col[at-1], 10, 64)
 	return kb * 1024, err
 }
+
+// makePipe makes a named pipe that only its owner can use yet. A test replaces it.
+var makePipe = func(path string) error { return syscall.Mkfifo(path, 0o600) }

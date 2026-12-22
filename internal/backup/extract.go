@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -58,6 +59,11 @@ type extractOptions struct {
 	lostOwner func(uid int)
 	// lostGroup is the same for a group this user is not in.
 	lostGroup func(gid int)
+	// noPipe is called with a named pipe that the filesystem of dest cannot
+	// hold, and that is left out for it: there is no data in one. Without it an
+	// archive with a pipe is refused. That is for homebutler's own files, which
+	// it opens by name after they are unpacked: opening a pipe never returns.
+	noPipe func(rel string)
 }
 
 // extractTree is extractTarGz with a way to stop it and the options above. It
@@ -97,6 +103,11 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 		gid     int
 	}
 	var dirs []deferredDir
+	noPipes := map[string]bool{} // left out, by target
+	noPipe := func(target string) {
+		noPipes[target] = true
+		opts.noPipe(strings.TrimPrefix(target, destReal+string(filepath.Separator)))
+	}
 
 	// tar restores ownership when it runs as root and cannot when it does not.
 	// `sudo homebutler restore` is documented for exactly the case where the
@@ -128,6 +139,10 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 		}
 		if err != nil {
 			return false, fmt.Errorf("read archive %s: %w", archivePath, err)
+		}
+
+		if hdr.Typeflag == tar.TypeXGlobalHeader {
+			continue // says something about the archive, and is no file
 		}
 
 		if !restoreOwner && opts.lostOwner != nil && hdr.Uid != os.Geteuid() {
@@ -163,7 +178,9 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 				opts.dirMade(strings.TrimPrefix(target, destReal+string(filepath.Separator)), target)
 			}
 			dirs = append(dirs, deferredDir{target, modeOf(hdr), hdr.ModTime, hdr.Uid, hdr.Gid})
-		case tar.TypeReg:
+		case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
+			// The reader fills in the holes of a sparse file. A contiguous one is
+			// a file like any other.
 			body, skip, err := memberBody(tr, filepath.Base(target))
 			if err != nil {
 				return false, fmt.Errorf("archive %s: read %q: %w", archivePath, hdr.Name, err)
@@ -213,6 +230,10 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 			if err != nil {
 				return false, fmt.Errorf("archive %s: hard link %q: %w", archivePath, hdr.Name, err)
 			}
+			if _, err := os.Lstat(source); noPipes[source] && os.IsNotExist(err) {
+				noPipe(target) // the second name of one that is not there
+				continue
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return false, fmt.Errorf("create directory for %s: %w", target, err)
 			}
@@ -222,11 +243,39 @@ func extractTree(ctx context.Context, archivePath, dest string, opts extractOpti
 			if err := os.Link(source, target); err != nil {
 				return false, fmt.Errorf("create hard link %s: %w", target, err)
 			}
+		case tar.TypeFifo:
+			if opts.noPipe == nil {
+				return false, fmt.Errorf("archive %s: refusing member %q: it is a named pipe", archivePath, hdr.Name)
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return false, fmt.Errorf("create directory for %s: %w", target, err)
+			}
+			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+				return false, fmt.Errorf("replace %s: %w", target, err)
+			}
+			// FAT has no pipes and says EPERM, and other filesystems and Windows
+			// that they do not support it.
+			err := makePipe(target)
+			if errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EPERM) {
+				noPipe(target)
+				continue
+			}
+			if err != nil {
+				return false, fmt.Errorf("create named pipe %s: %w", target, err)
+			}
+			if err := applyMetadata(target, hdr.ModTime, hdr.Uid, hdr.Gid, restoreOwner); err != nil {
+				return false, err
+			}
+			group(target, hdr.Gid)
+			if err := os.Chmod(target, modeOf(hdr)); err != nil {
+				return false, fmt.Errorf("set mode on %s: %w", target, err)
+			}
 		default:
-			// Device nodes, FIFOs and sockets. A volume backup has no reason to
-			// carry one, creating them is privileged, and dropping them quietly
-			// would mean a restore that says it succeeded while omitting part of
-			// the archive. Naming what was found is more useful than either.
+			// Device nodes above all; tar has no sockets. Making one takes root,
+			// and one from somebody else's archive would open a disk of this
+			// machine to whoever may read the folder. Dropping it quietly would
+			// mean a restore that says it succeeded while omitting part of the
+			// archive. A backup says so when it archives one; see warnDevices.
 			return false, fmt.Errorf("archive %s: refusing member %q of unsupported type %q",
 				archivePath, hdr.Name, string(hdr.Typeflag))
 		}

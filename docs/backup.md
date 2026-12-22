@@ -94,6 +94,18 @@ the rest of the backup goes on:
   `.homebutler-before-restore-<time>`, or its unfinished work, in
   `.homebutler-restore-<id>`. The rest of the mount is archived.
 
+Inside a folder or a volume that is archived:
+
+- **Sockets** are left out, and nothing says so. An app makes its socket again when
+  it starts.
+- **Named pipes** are archived, and `restore` and `backup drill` make them again. On a
+  disk that cannot hold one, such as FAT, `restore` leaves it out and a warning
+  names it.
+- **Devices** are archived too, but `restore` refuses a bind mount with one in it,
+  before it changes anything, and a drill refuses one in a volume as well. The
+  backup names one in a bind mount in a warning. Remove the device,
+  or leave the folder out with `--exclude`, and back up again.
+
 #### Leaving a bind mount out
 
 A bind mount can be the wrong size to archive. A media server mounts a library

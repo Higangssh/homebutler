@@ -3,6 +3,7 @@
 package backup
 
 import (
+	"errors"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -41,3 +42,5 @@ func freeBytes(dir string) (int64, error) {
 	err = windows.GetDiskFreeSpaceEx(name, &free, nil, nil)
 	return int64(free), err
 }
+
+var makePipe = func(string) error { return errors.ErrUnsupported }
