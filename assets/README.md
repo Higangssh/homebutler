@@ -188,11 +188,35 @@ npx playwright screenshot --viewport-size=1280,640 \
 
 Then re-upload it under Settings → General → Social preview.
 
+## dashboard-*.webp, butler*.webp, favicon.png, apple-touch-icon.png
+
+Every picture on homebutler.dev: the dashboard at desktop and phone width, light
+and dark, the butler from `mascot-full.png`, and the icons from `icon-512.png`.
+One script bakes all of them, from the demo of a released version:
+
+```bash
+make build-web
+make build VERSION=v1.15.0     # the released tag, on the code of that tag
+./homebutler serve --demo --host 127.0.0.1 --port 8791
+
+cd web && node ../assets/bake-site-images.mjs
+```
+
+Set `HOMEBUTLER_BASE` when the demo is on another port. The script **refuses a
+build that is not a release tag**, and a page whose disk figures differ from
+`/api/status`. It cannot tell an old release from the newest one, so read the
+version it prints: a demo left running for weeks answers on the same port and
+looks the same.
+
+Then copy the files into `public/images` of the site as they are, and run its
+`tools/check-assets.py`.
+
 ## web-report.png
 
-The Report tab at desktop width, used as the product shot on homebutler.dev. It
-lived only in the site repository until 2026-09-21, which made it the one asset
-with nothing to compare against.
+The Report tab at desktop width. It was the product shot on homebutler.dev until
+2026-12-22, when the page began to write the report out as text. Until
+2026-09-21 it lived only in the site repository, which made it the one asset with
+nothing to compare against.
 
 Re-bake it after any change to the Report tab or to the demo data behind it:
 

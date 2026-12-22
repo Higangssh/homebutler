@@ -1,5 +1,4 @@
-// Bake assets/web-report.png — the Report tab at desktop width, which is also
-// the product shot on homebutler.dev.
+// Bake assets/web-report.png — the Report tab at desktop width.
 //
 // It refuses to write the file when what the page renders disagrees with what
 // the API answered. That check exists because reading the picture is the only
