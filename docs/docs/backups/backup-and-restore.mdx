@@ -344,7 +344,7 @@ Each docker or tar command these jobs run is stopped after 2 hours, so a docker 
 
 ## Limits of a backup
 
-- **A database is copied as a power cut would leave it:** its files come from one moment, because [the app is paused for the copy](#apps-are-paused-while-they-are-copied), and a database recovers from that. A dump made with the database's own tool stays the most reliable. Replace `<user>` and `<database>` with your PostgreSQL user and database:
+- **A database is copied as a power cut would leave it:** its files come from one moment, because [the app is paused for the copy](#apps-are-paused-while-they-are-copied), and a database recovers from that. That isn't so when copying its mount takes longer than the app may be paused, a minute by default: it is then copied while the app runs, may be damaged in the archive, and is named in a warning. A dump made with the database's own tool stays the most reliable. Replace `<user>` and `<database>` with your PostgreSQL user and database:
 
   ```bash
   docker exec postgres pg_dump -U <user> <database> > dump.sql
