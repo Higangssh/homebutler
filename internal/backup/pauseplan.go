@@ -67,7 +67,9 @@ func namesDatabase(file string) bool {
 
 // measureScript prints what a tar of /data is long, and whether there is a
 // database in it. A file with several names is in a tar once.
-var measureScript = helperWatchdog + `cd /data || exit 1
+var measureScript = helperWatchdog + measureData
+
+var measureData = `cd /data || exit 1
 (find . \( -path './` + strings.Join(append([]string{stagingGlob}, insideGlobs...), "' -o -path './") + `' \) -prune -o \( -type f -o -type d \) -exec stat -c '%s %F|%h %d:%i|%n' {} + |
 awk '!/^[0-9]+ (regular|directory)/ {next}
 {s+=512}
@@ -78,6 +80,10 @@ END {printf "%.0f %d\n", s, d}') & wait $!
 // measure fills in the size of a mount and whether it has a database.
 func (j *job) measure(p *part) {
 	p.size = -1
+	if p.through != nil {
+		p.size, p.database = p.through.size, p.through.database
+		return
+	}
 	if p.mount.Type == "volume" {
 		out, err := j.helper(helperRun{mounts: []string{p.mount.Name + ":/data:ro"}, script: measureScript})
 		size, database, ok := strings.Cut(out, " ")
@@ -207,7 +213,7 @@ func (c *stillCopy) try(p *part) time.Duration {
 	}
 	defer os.RemoveAll(dir)
 	j := newJob(c.ctx, c.what, c.folder)
-	mc := &mountCopy{mount: p.mount, plain: true}
+	mc := &mountCopy{mount: p.mount, through: p.through, plain: true}
 	ended := make(chan error, 1)
 	over := false
 	go func() { ended <- copyMount(j, mc, dir) }()
@@ -269,35 +275,47 @@ func (c *stillCopy) compress(mc *mountCopy) error {
 	}
 	from := payloadPath(mc, c.volDir)
 	to := mountArchivePath(mc.mount, c.volDir)
-	if err := compressFile(c.ctx, from, to); err != nil {
+	if err := compressFile(c.ctx, from, to, mc.through); err != nil {
 		return fmt.Errorf("compress the copy of mount %s: %w", mc.mount.Name, err)
 	}
 	return nil
 }
 
-func compressFile(ctx context.Context, from, to string) error {
+func compressFile(ctx context.Context, from, to string, by *through) error {
 	in, err := os.Open(from)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	err = packTo(to, func(w io.Writer) error {
+		if by.mapped() {
+			return by.hostOwners(ctx, in, w)
+		}
+		_, err := io.CopyBuffer(w, ctxReader{ctx, in}, make([]byte, 1<<20))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	in.Close()
+	return os.Remove(from) // the next one needs its room
+}
+
+// packTo makes a file of what write gives it, compressed.
+func packTo(to string, write func(io.Writer) error) error {
 	out, err := os.Create(to)
 	if err != nil {
 		return err
 	}
 	defer out.Close()
 	gz := gzip.NewWriter(out)
-	if _, err := io.CopyBuffer(gz, ctxReader{ctx, in}, make([]byte, 1<<20)); err != nil {
+	if err := write(gz); err != nil {
 		return err
 	}
 	if err := gz.Close(); err != nil {
 		return err
 	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	in.Close()
-	return os.Remove(from) // the next one needs its room
+	return out.Close()
 }
 
 // copyPart copies a mount while containers wait for it.

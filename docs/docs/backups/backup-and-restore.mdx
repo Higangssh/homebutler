@@ -80,6 +80,8 @@ For each service, homebutler runs `docker inspect` and archives every mount it f
 
 - **Named volumes:** archived by a short-lived container from the `alpine` image, which mounts the volume read-only. Docker pulls `alpine` the first time if the host doesn't have it.
 - **Bind mounts:** archived with `tar` straight from the host path. A bind mount of a single file, such as `./config.yml:/config.yml`, is archived as that file and restored as that file. A bind mount of a running service whose host path doesn't exist, or can't be read, stops the backup with an error that names the path.
+
+  Some apps, such as `gitea`, `pi-hole`, `portainer` and `nginx-proxy-manager`, keep files there that only a user of their own can read. When homebutler doesn't run as root and can't read all of a bind mount, an `alpine` container reads it, read-only, as it does a volume. The files keep their owners and modes in the archive. This gives you no right you didn't have, because whoever may use Docker can mount any folder into a container. But the archive is yours, so you can read in it what you can't read on disk. When a container can't read the folder either, as with a Docker on another machine or in a virtual one, the error says to run `sudo homebutler backup --to <folder>`. A folder that holds the backup folder or all of Docker's own data, such as `/` in a monitoring container, isn't read this way. Leave it out with `--exclude`.
 - **Other mount types:** such as `tmpfs`, are skipped.
 
 The archive also holds each project's compose files and its `.env` file, and a `manifest.json` that lists services and mounts:

@@ -80,6 +80,8 @@ type job struct {
 	what string
 	// folder is the backup folder whose lock the job holds.
 	folder string
+	// service is the one a backup was asked for, if it was for one.
+	service string
 	// id is in the name of everything the job creates, so two runs never
 	// pick the same name and a leftover can be told from a live one.
 	id      string
@@ -192,8 +194,9 @@ func (j *job) docker(args ...string) (string, error) {
 
 // helperRun is one helper container.
 type helperRun struct {
-	// mounts are -v values.
+	// mounts are -v values, and flags anything else docker run is to get.
 	mounts []string
+	flags  []string
 	// script is a sh script, args its $1 and on.
 	script string
 	args   []string
@@ -246,6 +249,7 @@ func (j *job) helper(h helperRun) (string, error) {
 	for _, m := range h.mounts {
 		args = append(args, "-v", m)
 	}
+	args = append(args, h.flags...)
 	args = append(args, helperImage, "sh", "-c", h.script, "sh")
 	args = append(args, h.args...)
 
