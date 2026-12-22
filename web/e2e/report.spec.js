@@ -73,7 +73,7 @@ test.describe('doctor', () => {
   // different product.
   test('a finding shows the command and who can run it', async ({ page }) => {
     const backup = page.locator('.findings li').filter({ hasText: 'No backup in the last 7 days' });
-    await expect(backup.locator('.command')).toHaveText('homebutler backup create');
+    await expect(backup.locator('.command')).toHaveText('homebutler backup');
     await expect(backup).toContainText('an agent can run this (backup_create)');
     await expect(backup.getByRole('button')).toHaveCount(0);
   });

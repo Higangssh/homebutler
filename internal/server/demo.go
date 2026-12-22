@@ -706,7 +706,7 @@ func (s *Server) demoDoctor(w http.ResponseWriter, r *http.Request) {
 		"findings": []map[string]any{
 			{"severity": "fail", "category": "backup", "title": "No backup in the last 7 days",
 				"detail": "The most recent archive is 11 days old.", "action": "Take one now",
-				"command": "homebutler backup create", "runner": "mcp", "tool": "backup_create"},
+				"command": "homebutler backup", "runner": "mcp", "tool": "backup_create"},
 			{"severity": "warn", "category": "watch", "title": "watch is configured but no service runs it",
 				"detail": "Three targets are listed and nothing polls them.", "action": "Install the service",
 				"command": "homebutler watch install", "runner": "cli"},

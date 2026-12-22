@@ -229,6 +229,15 @@ arrives at 1.7 TB from a tenth of its own size. **Two views agreeing about one
 wrong number is not a check.** Both defects were re-introduced and the script
 was confirmed to fail on each before this was written.
 
+The release binary does as well as a build, and is what a picture of a release
+should show. Start it with `--token` and give the script the same value in
+`HOMEBUTLER_TOKEN`, so the page has the buttons somebody who can act sees.
+
+`web-dashboard.png` and `report-tab.png` in the product README come from the
+same demo and go stale on the same day: the Dashboard tab at 1200x1186, resampled
+from 2x, and the Report tab at 390 wide, full page at 2x. Retake all three when a
+tab is added or renamed.
+
 Take it from `--demo`, never from a real machine. The demo profile is the only
 thing that keeps a hostname, a private address, or a home directory path out of
 a picture, and a picture is the one place scrubbing cannot reach: the text in it
