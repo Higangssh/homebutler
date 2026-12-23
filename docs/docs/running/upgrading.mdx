@@ -16,9 +16,9 @@ homebutler upgrade
 `upgrade` asks GitHub for the latest release, then handles the local binary and each remote server in turn. It updates only what is out of date. Progress goes to standard error:
 
 ```text
-checking latest version... v1.17.0
+checking latest version... v1.18.0
 
-upgrading local... ─ already v1.17.0
+upgrading local... ─ already v1.18.0
 
 1 already up-to-date
 ```
@@ -27,14 +27,14 @@ Pass `--local` to skip the remote servers and upgrade only the binary you are ru
 
 ```json
 {
-  "latest_version": "1.17.0",
+  "latest_version": "1.18.0",
   "results": [
     {
       "target": "local",
-      "prev_version": "1.17.0",
-      "new_version": "1.17.0",
+      "prev_version": "1.18.0",
+      "new_version": "1.18.0",
       "status": "up-to-date",
-      "message": "already v1.17.0"
+      "message": "already v1.18.0"
     }
   ]
 }
@@ -58,7 +58,7 @@ With `bin` set, `upgrade` replaces that file and no other. `deploy` doesn't inst
 The output for a server that was upgraded and a server that was unreachable, shortened to those lines:
 
 ```text
-upgrading edge... ✓ v1.16.0 → v1.17.0 (linux/amd64)
+upgrading edge... ✓ v1.17.0 → v1.18.0 (linux/amd64)
 upgrading dead... ✗ ssh connect: [dead] SSH connection failed (127.0.0.1:2209): dial tcp 127.0.0.1:2209: connect: connection refused
   → Check: server online? correct host/port? firewall rules?
   → Config: /home/you/.config/homebutler/config.yaml

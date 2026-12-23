@@ -7,9 +7,21 @@ description: What changed in each homebutler release from 1.0.0 on, in summary, 
 
 What changed in each release, newest first. The [full changelog](https://github.com/Higangssh/homebutler/blob/main/CHANGELOG.md) in the repository covers every release since 0.1 in detail. To update, see [Upgrading](/running/upgrading).
 
-## 1.17.0
+## 1.18.0
 
 December 23, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+
+- **[`homebutler update <app> --revert`](/apps/install-apps#go-back-after-an-update-that-worked) goes back from an update that worked**, to the old version and the data from before it. On its own it changes nothing: it says what would leave the app and prints the command that goes back. What the app wrote since is kept in a folder. The next `update` leaves that version alone, and `--retry` brings it.
+- **[`doctor`](/changes/doctor) names a container that keeps [data outside a volume](/apps/docker#data-outside-a-volume)**, which a new container in its place would start without. `docker inspect` says where the data is. `doctor --strict` can exit `1` for it where it exited `0`. See [Upgrading](/running/upgrading).
+- **Asked what changed, the [Telegram chat's](/monitoring/chat#what-the-model-can-do) model reads the report at once.** It was told that a report needs your approval, so it could answer that nothing had changed without looking.
+- **Every message of the Telegram chat is laid out to be read at a glance**, a model's answer too, which ends with the model's name.
+- **An MCP client's model gets a [short text on how to use homebutler](/agents/mcp-server)** when it connects, and is told that `docker_restart` starts a stopped container. It was told that nothing did.
+- **An MCP client may name this machine by its hostname**, as `server`, when the config lists no other server. Such a call was refused.
+- The daily digest no longer says that nothing needs attention when part of the report could not be checked.
+
+## 1.17.0
+
+December 23, 2026 · <Badge tone="warning">Check when upgrading</Badge>
 
 - **[Phone approval](/agents/phone-approval): `homebutler mcp` can ask you on Telegram before it changes anything.** The message shows the tool, every argument and the machine. Approve runs exactly that call, once, and a destructive one takes a second press. An `mcp.approval` block in the config turns it on, and without one nothing asks.
 - **`homebutler mcp --require-approval`** refuses every change when no such block was loaded.
