@@ -112,7 +112,9 @@ func FuzzModelText(f *testing.F) {
 
 // Unclosed fences are read once, not once for each line that opens one.
 func TestUnclosedFencesAreNotReadAgainAndAgain(t *testing.T) {
-	in := strings.Repeat("```yaml\n", 400_000)
+	// Under -race on a slow machine this takes about two seconds, and read
+	// again for each line, well over the limit.
+	in := strings.Repeat("```yaml\n", 50_000)
 	began := time.Now()
 	modelText(in)
 	if took := time.Since(began); took > 10*time.Second {
