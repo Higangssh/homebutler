@@ -3,6 +3,8 @@ package docker
 import (
 	"archive/tar"
 	"context"
+	"errors"
+	"fmt"
 	"os/exec"
 	"path"
 	"regexp"
@@ -53,8 +55,15 @@ type DataAtRisk struct {
 	Where WhereAtRisk `json:"where"`
 }
 
-// maxAtRisk is how many places are named for one container.
-const maxAtRisk = 10
+const (
+	// maxAtRisk is how many places are named for one container.
+	maxAtRisk = 10
+	// maxLookedAt is how many files are asked about to find them.
+	maxLookedAt = 20
+)
+
+// lookWithin is how long docker has for each question. Tests shorten it.
+var lookWithin = 5 * time.Second
 
 var (
 	unnamedVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -62,7 +71,7 @@ var (
 	passing = regexp.MustCompile(`^/(tmp|run|proc|sys|dev|var/(tmp|run|cache|log))(/|$)|(?i)/\.?(cache|caches|logs?|tmp|temp)(/|$)|/node_modules/`)
 	// database is a file that is one by its name, or that only the data folder
 	// of PostgreSQL, MySQL or MongoDB holds.
-	database = regexp.MustCompile(`\.(db|db3|sqlite|sqlite3|mdb|duckdb|rdb)$|/(PG_VERSION|ibdata1|WiredTiger)$`)
+	database = regexp.MustCompile(`(?i:\.(db|db3|sqlite|sqlite3|mdb|duckdb|rdb))$|/(PG_VERSION|ibdata1|WiredTiger)$`)
 )
 
 // atRiskIn finds what a new container would not have in the mounts of docker
@@ -85,11 +94,17 @@ func atRiskIn(mounts []inspectMount, diff string, isLink func(string) bool) []Da
 	sort.Strings(files)
 	// One file for each folder: a second says nothing more.
 	seen := map[string]bool{}
+	asked := 0
 	for _, p := range files {
-		if len(out) >= maxAtRisk {
+		if len(out) >= maxAtRisk || asked >= maxLookedAt {
 			break
 		}
-		if dir := path.Dir(p); !seen[dir] && !isLink(p) {
+		dir := path.Dir(p)
+		if seen[dir] {
+			continue
+		}
+		asked++
+		if !isLink(p) {
 			seen[dir] = true
 			out = append(out, DataAtRisk{p, InContainer})
 		}
@@ -98,16 +113,41 @@ func atRiskIn(mounts []inspectMount, diff string, isLink func(string) bool) []Da
 }
 
 // changes is what docker diff says about the container's own files.
-func changes(name string) (string, error) { return util.DockerOutput("diff", name) }
+func changes(name string) (string, error) {
+	cmd, done := dockerWithin(lookWithin, "diff", name)
+	defer done()
+	out, err := cmd.Output()
+	if errors.Is(cmd.Err, exec.ErrNotFound) {
+		return "", cmd.Err
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			err = errors.New(strings.TrimSpace(string(exit.Stderr)))
+		} else {
+			err = fmt.Errorf("no answer within %s: %w", lookWithin, err)
+		}
+		return "", err
+	}
+	return string(out), nil
+}
+
+// dockerWithin is a docker command that is killed after d, and not waited for
+// when something it started holds on to its output.
+func dockerWithin(d time.Duration, args ...string) (*exec.Cmd, context.CancelFunc) {
+	util.EnsureDockerHost()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.WaitDelay = time.Second
+	return cmd, cancel
+}
 
 // isLink reports whether a path in the container is a symbolic link. docker cp
 // sends it as a tar stream, whose first header says so; the rest is not read.
 // It works on a stopped container and on an image without a shell.
 func isLink(name, p string) bool {
-	util.EnsureDockerHost()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	cmd, cancel := dockerWithin(lookWithin, "cp", name+":"+p, "-")
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", "cp", name+":"+p, "-")
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return false

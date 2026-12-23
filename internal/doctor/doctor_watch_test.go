@@ -349,10 +349,31 @@ func TestDataANewContainerWouldNotHaveIsOneWarning(t *testing.T) {
 	r := &Result{}
 	checkDataAtRisk(r, inv, inspect)
 	got := findingsFor(r, "docker")
-	if len(got) != 1 || got[0].Severity != SeverityWarn || got[0].Title != "2 container(s) keep data that a new container would not have" ||
+	if len(got) != 1 || got[0].Severity != SeverityWarn || got[0].Title != "2 container(s) keep data outside a named volume or folder" ||
 		got[0].Detail != "flows-prev: /root/.flows/a.sqlite is in the container itself, and 1 more; kuma: /app/data is in an unnamed volume" ||
 		got[0].Command != "homebutler docker inspect flows-prev" || got[0].Tool != "docker_inspect" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A container that is gone by the time it is looked at hides nothing about the
+// others, and a docker that does not answer is not asked for each of them.
+func TestAContainerThatIsGoneHidesNothing(t *testing.T) {
+	inv := &inventory.Inventory{}
+	for _, name := range []string{"gone", "kuma", "x1", "x2", "x3", "x4"} {
+		inv.Containers = append(inv.Containers, docker.Container{Name: name, State: "running"})
+	}
+	calls := 0
+	r := &Result{}
+	checkDataAtRisk(r, inv, func(name string) (*docker.InspectResult, error) {
+		calls++
+		if name == "kuma" {
+			return &docker.InspectResult{DataAtRisk: []docker.DataAtRisk{{Path: "/app/data", Where: docker.InUnnamedVolume}}}, nil
+		}
+		return nil, errors.New("No such object: " + name)
+	})
+	if got := findingsFor(r, "docker"); len(got) != 1 || !strings.Contains(got[0].Detail, "kuma") || calls != 4 {
+		t.Errorf("%d calls, %+v", calls, got)
 	}
 }
 

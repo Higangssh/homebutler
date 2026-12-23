@@ -147,14 +147,13 @@ func named(t *testing.T, name string) {
 // The machine homebutler runs on answers to its own name.
 func TestTheNameOfThisMachineIsThisMachine(t *testing.T) {
 	named(t, "homelab.lan")
-	remote := config.ServerConfig{Name: "nas", Host: "192.0.2.1"}
-	s := NewServer(&config.Config{Servers: []config.ServerConfig{remote}}, "test", false)
-	for name, local := range map[string]bool{"homelab": true, "Homelab.LAN": true, "nas": false} {
-		if srv := s.findServer(name); srv == nil || srv.Local != local {
+	s := NewServer(&config.Config{Servers: []config.ServerConfig{{Name: "me", Local: true}}}, "test", false)
+	for _, name := range []string{"homelab", "Homelab.LAN", "me"} {
+		if srv := s.findServer(name); srv == nil || !srv.Local {
 			t.Errorf("%s: %+v", name, srv)
 		}
 	}
-	for _, name := range []string{"", "home", "homelab.other", "lan"} {
+	for _, name := range []string{"", "home", "homelab.other", "lan", "homelab\u212a", "homel\u0430b"} {
 		if srv := s.findServer(name); srv != nil {
 			t.Errorf("%q: %+v", name, srv)
 		}
@@ -164,9 +163,23 @@ func TestTheNameOfThisMachineIsThisMachine(t *testing.T) {
 		t.Errorf("%+v, %v, runs on %q", call, err, s.runsOn(call))
 	}
 
-	// A server of that name in the config is the one meant.
+	if err := NewServer(nil, "test", false).Check(call); err != nil {
+		t.Errorf("without a config: %v", err)
+	}
+}
+
+// A name close to that of another server, or that another server may have
+// too, is not taken for this machine: a stop would land on the wrong one.
+func TestAHostnameIsNotGuessedAtWhenThereAreOtherServers(t *testing.T) {
 	named(t, "nas")
-	if srv := s.findServer("nas"); srv == nil || srv.Local {
+	s := NewServer(&config.Config{Servers: []config.ServerConfig{{Name: "NAS", Host: "192.0.2.1"}, {Name: "nas2", Host: "192.0.2.2"}}}, "test", false)
+	for _, name := range []string{"nas", "Nas"} {
+		_, err := s.CheckStrict(Call{Tool: "docker_stop", Args: map[string]any{"name": "vault", "server": name}})
+		if err == nil || !strings.Contains(err.Error(), "It names: NAS, nas2.") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if srv := s.findServer("NAS"); srv == nil || srv.Local {
 		t.Errorf("%+v", srv)
 	}
 }
@@ -183,7 +196,7 @@ func TestAnUnknownServerSaysWhichThereAre(t *testing.T) {
 	} {
 		s := NewServer(&config.Config{Servers: tc.servers}, "test", false)
 		_, err := s.Execute(Call{Tool: "docker_inspect", Args: map[string]any{"name": "web", "server": "homelab"}})
-		if err == nil || !strings.Contains(err.Error(), `server "homelab" not found in config. `+tc.want) || !strings.Contains(err.Error(), "runs on, pi:") {
+		if err == nil || !strings.Contains(err.Error(), `server "homelab" not found in config. `+tc.want) || !strings.Contains(err.Error(), `runs on, "pi":`) {
 			t.Errorf("%v", err)
 		}
 	}

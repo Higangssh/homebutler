@@ -59,7 +59,7 @@ Inside a container, tools that read the machine they run on refuse a call that l
 
 ## Run a tool on another server
 
-Most tools take an optional `server` argument. It names a server from the `servers:` list of your [config](/reference/configuration). With `server` set, homebutler connects over SSH, runs the same operation with the `homebutler` binary installed on that server, and returns the JSON that server produced. A server entry with `local: true` runs on the local machine, and so does the hostname of the machine homebutler runs on, unless the config lists a server of that name. See [Multi-server](/running/multi-server) for the setup.
+Most tools take an optional `server` argument. It names a server from the `servers:` list of your [config](/reference/configuration). With `server` set, homebutler connects over SSH, runs the same operation with the `homebutler` binary installed on that server, and returns the JSON that server produced. A server entry with `local: true` runs on the local machine, and so does the hostname of the machine homebutler runs on when the config lists no other server. See [Multi-server](/running/multi-server) for the setup.
 
 These tools take no `server` argument: `config_validate`, `install_list`, `install_status`, `install_app`, `install_uninstall`, `install_update`, `install_purge`, `network_scan`, `wake` and every `proxmox_*` tool. The Proxmox tools that query a Proxmox server take `endpoint` instead, and a call that gets `server` returns `tool "<name>" cannot be pointed at a server; use endpoint`. `proxmox_script_list` and `proxmox_script_command` take no `endpoint`, and a call that gets `server` returns `tool "<name>" cannot be pointed at a server`.
 

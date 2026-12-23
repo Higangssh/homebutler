@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
 	"github.com/Higangssh/homebutler/internal/backup"
@@ -1591,25 +1592,47 @@ func intArg(args map[string]any, key string, fallback int) int {
 	return fallback
 }
 
-// findServer is the server of the config with this name. The name of the
-// machine homebutler runs on, which the config has no reason to list, is that
-// machine: an agent asked about "homelab" passes it as server. It gave the tool
-// up when that was refused, and went on without what the tool would have said.
+// findServer is the server of the config with this name, or this machine when
+// the config lists no other and name is what this machine calls itself. An
+// agent asked about "homelab" passes that as server, and when it was refused it
+// gave the tool up and went on without what the tool would have said.
+//
+// With another server in the config the name is not taken for this machine. Two
+// Raspberry Pis are both called raspberrypi until somebody renames one, and a
+// server listed as NAS may be meant by "nas": a stop must not land here because
+// a name was close.
 func (s *Server) findServer(name string) *config.ServerConfig {
 	if s.cfg != nil {
 		if srv := s.cfg.FindServer(name); srv != nil {
 			return srv
 		}
+		for _, srv := range s.cfg.Servers {
+			if !srv.Local {
+				return nil
+			}
+		}
 	}
-	here, err := hostname()
-	if err != nil || name == "" {
-		return nil
-	}
-	short, _, _ := strings.Cut(here, ".")
-	if strings.EqualFold(name, here) || strings.EqualFold(name, short) {
+	if isThisMachine(name) {
 		return &config.ServerConfig{Name: name, Local: true}
 	}
 	return nil
+}
+
+// isThisMachine reports whether name is the hostname, whole or up to its first
+// dot, in either case.
+func isThisMachine(name string) bool {
+	here, err := hostname()
+	if err != nil || name == "" {
+		return false
+	}
+	for _, r := range name {
+		// Letters that only fold to an ASCII one are not that letter.
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	short, _, _ := strings.Cut(here, ".")
+	return strings.EqualFold(name, here) || strings.EqualFold(name, short)
 }
 
 // hostname is replaced by tests.
@@ -1629,9 +1652,9 @@ func (s *Server) unknownServer(name string) error {
 	if len(names) > 0 {
 		known = "It names: " + strings.Join(names, ", ")
 	}
-	here, err := hostname()
-	if err != nil {
-		here = "this one"
+	here := "this one"
+	if h, err := hostname(); err == nil && h != "" {
+		here = strconv.Quote(h)
 	}
 	return fmt.Errorf("server %q not found in config. %s. Without server, homebutler acts on the machine it runs on, %s: leave it out only if that is the one you mean", name, known, here)
 }

@@ -140,10 +140,7 @@ func (s *Server) Check(call Call) error {
 	if c.Supports(capability.TargetProxmox) {
 		return fmt.Errorf("tool %q cannot be pointed at a server; use endpoint", call.Tool)
 	}
-	var srv *config.ServerConfig
-	if s.cfg != nil {
-		srv = s.findServer(server)
-	}
+	srv := s.findServer(server)
 	if srv == nil {
 		return s.unknownServer(server)
 	}

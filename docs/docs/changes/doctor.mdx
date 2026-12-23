@@ -142,7 +142,7 @@ With no `certificates` list and no Proxmox endpoint there is nothing to check, a
 | `How the last update of <app> went cannot be told` | `fail` | The note the update keeps in the app's folder can't be read. The action says what to do with it. |
 | `An update of <app> failed and was not undone` | `fail` | The old version could not be brought back, and the app isn't running or its data is not in place. |
 | `<name> mounts the Docker socket` | `warn` | A running container has `/var/run/docker.sock` mounted. It can create containers on the host as root. One finding per container. |
-| `N container(s) keep data that a new container would not have` | `warn` | A container, running or stopped, has a database in its own files or data in an unnamed volume. The detail names the first place in each. See [Data outside a volume](/apps/docker#data-outside-a-volume). |
+| `N container(s) keep data outside a named volume or folder` | `warn` | A container, running or stopped, has a database in its own files or data in an unnamed volume. The detail names the first place in each. See [Data outside a volume](/apps/docker#data-outside-a-volume). |
 | `N port(s) are listening on all interfaces` | `warn` | Any listener is bound to `0.0.0.0`, `::` or `*`. |
 | `Dashboard installed on <address>` | `pass` | A `serve install` unit exists. The detail says whether it is reachable only from this machine or from the network with `web.token` set. |
 | `An installed dashboard does not say what it binds` | `warn` | The unit names no `--host` and `--port`. |

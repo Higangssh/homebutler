@@ -128,7 +128,7 @@ func DockerInspect(r *docker.InspectResult) string {
 			parts = append(parts, d.Path+" ("+where+")")
 		}
 		fmt.Fprintf(&b, "   %-9s %s\n", "At risk", strings.Join(parts, ", "))
-		b.WriteString("⚠️  A new container in its place would not have that data. Copy it out first.\n")
+		b.WriteString("⚠️  A new container in its place may start without that data. Copy it out first.\n")
 	}
 	if r.DataAtRiskError != "" {
 		fmt.Fprintf(&b, "⚠️  Could not look for data outside volumes: %s\n", r.DataAtRiskError)

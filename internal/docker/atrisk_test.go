@@ -2,6 +2,9 @@ package docker
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -62,5 +65,31 @@ func TestInspectSaysWhatIsAtRisk(t *testing.T) {
 	b, _ := json.Marshal(res)
 	if want := `"data_at_risk":[{"path":"/data","where":"unnamed_volume"},{"path":"/app/app.sqlite","where":"container"}]`; !strings.Contains(string(b), want) {
 		t.Errorf("%s", b)
+	}
+}
+
+// A docker that hangs on the container's files does not hold up the rest, and
+// the answer says that they were not looked at.
+func TestInspectDoesNotWaitForAHangingDiff(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake docker is a shell script")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase $1 in inspect) echo '[{\"Name\":\"/x\",\"Config\":{\"Image\":\"img\"}}]';; diff) sleep 30;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	was := lookWithin
+	lookWithin = 200 * time.Millisecond
+	t.Cleanup(func() { lookWithin = was })
+
+	began := time.Now()
+	res, err := Inspect("x")
+	if err != nil || res.Image != "img" || res.DataAtRisk == nil || !strings.Contains(res.DataAtRiskError, "no answer within") {
+		t.Errorf("%+v, %v", res, err)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("took %s", took)
 	}
 }
