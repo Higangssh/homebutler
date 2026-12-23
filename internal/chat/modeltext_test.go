@@ -43,6 +43,12 @@ func TestModelTextSetsAFewMarksAndLeavesTheRest(t *testing.T) {
 		{"globs unquoted", "ls **.tmp **.bak (**.a|**.b)", "ls **.tmp **.bak (**.a|**.b)"},
 		{"blank lines", "a\n\n\n \u00a0\n\u200b\n\u2800\nb", "a\n\nb"},
 		{"other line breaks", "a\u2028b\u2029c\u0085d\re\vf", "a\nb\nc\nd\ne\nf"},
+		{"globs and symbols", "(**/a|**) (**a|**b) match: **/a=** : **/a+** f(**a) g(**)", "(**/a|**) (**a|**b) match: **/a=** : **/a+** f(**a) g(**)"},
+		{"marks around what shows nothing", "**\u200d** `\u200d`", "**\u200d** `\u200d`"},
+		{"a flag", "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"},
+		{"Persian", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"},
+		{"a direction override", "a\u202eb", "ab"},
+		{"a long gap", "a" + strings.Repeat("\u00a0", 3000) + "b", "a b"},
 		{"an emoji of several", "\U0001f468\u200d\U0001f4bb ⚠\ufe0f", "\U0001f468\u200d\U0001f4bb ⚠\ufe0f"},
 		{"a cron line", "* * * * * /usr/local/bin/backup.sh", "* * * * * /usr/local/bin/backup.sh"},
 		{"a cron line with numbers", "* 3 * * 1-5 run", "* 3 * * 1-5 run"},
@@ -192,5 +198,29 @@ func TestADigestSaysWhenReportsAnswerCannotBeRead(t *testing.T) {
 	h.bot.digestTick(t.Context())
 	if text := h.digests()[0].Text; strings.Contains(text, "Nothing needs attention") || !strings.Contains(text, "report could not be read") {
 		t.Fatalf("digest:\n%s", text)
+	}
+}
+
+// Lines that show nothing cannot keep the name away from what it signs,
+// whatever they are made of.
+func TestLinesThatShowNothingAreOneBlankLine(t *testing.T) {
+	for _, filler := range []string{"", " ", "\u200b", "\u00a0\u200d", "\ufe0f", "\u3000\u200c", "\u2800", "\u3164", "\U000e0061", "\u202e"} {
+		for _, in := range []string{"top\n" + strings.Repeat(filler+"\n", 300) + "end", "```\ntop\n" + strings.Repeat(filler+"\n", 300) + "end\n```"} {
+			if got := plainText(modelText(in)); got != "top\n\nend" {
+				t.Errorf("%q: %d line breaks in %.60q", filler, strings.Count(got, "\n"), got)
+			}
+		}
+	}
+}
+
+func TestAnAnswerThatShowsNothingIsNoAnswer(t *testing.T) {
+	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false, say("\u200b"), say("\u200b"))
+	h.deliver(message(alice, aliceDM, "hello"))
+	if text := h.lastText(); !strings.Contains(text, "The model gave no answer") {
+		t.Errorf("answer %q", text)
+	}
+	h.sendAlert(demoIncident(), alertRestart)
+	if text := h.alertMessages()[0].Text; !strings.Contains(text, "The model did not word this") {
+		t.Errorf("alert:\n%s", text)
 	}
 }

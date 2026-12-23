@@ -659,7 +659,7 @@ func (b *Bot) word(ctx context.Context, within time.Duration, prompt, data, comm
 	defer cancel()
 	entry := Entry{Command: command, Via: viaModel, Provider: b.model.Provider, Model: b.model.Model}
 	reply, err := b.llm.complete(ctx, prompt, nil, []json.RawMessage{b.llm.userText(data)}, false)
-	if err == nil && (reply.refused || strings.TrimSpace(reply.text) == "") {
+	if err == nil && (reply.refused || showsNothing(reply.text)) {
 		err = errors.New("it gave no answer")
 	}
 	if err != nil {

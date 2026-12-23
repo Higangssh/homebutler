@@ -470,7 +470,7 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 		}
 	}
 
-	if strings.TrimSpace(answer) == "" {
+	if showsNothing(answer) {
 		answer = ""
 		// Not kept: an empty answer is not one the next request can
 		// carry, and there is nothing in it to remember.

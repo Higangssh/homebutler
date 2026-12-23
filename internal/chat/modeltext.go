@@ -40,7 +40,7 @@ func modelText(s string) htmlText {
 			unclosed = end < 0
 			if !unclosed {
 				for _, l := range lines[i+1 : end] {
-					if strings.TrimSpace(l) != "" {
+					if l != "" {
 						l = string(code(l))
 					}
 					out = append(out, l)
@@ -49,7 +49,7 @@ func modelText(s string) htmlText {
 				continue
 			}
 		}
-		if m := modelHeading.FindStringSubmatch(line); m != nil {
+		if m := modelHeading.FindStringSubmatch(line); m != nil && !showsNothing(m[1]) {
 			out = append(out, string(bold(unmarked(m[1]))))
 			continue
 		}
@@ -61,7 +61,7 @@ func modelText(s string) htmlText {
 		out = append(out, string(modelInline(line)))
 	}
 	set := htmlText(strings.TrimSpace(strings.Join(out, "\n")))
-	if strings.TrimSpace(plainText(set)) == "" {
+	if showsNothing(plainText(set)) {
 		// Marks around nothing: Telegram refuses an empty message.
 		return esc(strings.TrimSpace(strings.Join(lines, "\n")))
 	}
@@ -91,32 +91,70 @@ func bulleted(s string) htmlText {
 }
 
 // modelLines is a model's words as lines. Whatever an app may break a line at
-// is a line break, a character that shows as nothing is left out, and blank
-// lines in a row are one: none of them may hold what is under them away.
+// is a line break, lines that show nothing are one blank line however many
+// there are, and so is a long run of nothing inside a line one space: none of
+// them may hold what is under them away. A control character, and one that
+// turns the direction of the text after it, is left out.
 func modelLines(s string) []string {
 	s = strings.Map(func(r rune) rune {
-		switch r {
-		case '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+		switch {
+		case r == '\r', r == '\v', r == '\f', r == 0x85, r == 0x2028, r == 0x2029:
 			return '\n'
-		case 0x200C, 0x200D, 0xFE0F: // joiners in Persian and in emoji
+		case r == '\n', r == '\t':
 			return r
-		}
-		if unicode.Is(unicode.Cf, r) || blankLookalike(r) || unicode.IsControl(r) && r != '\n' && r != '\t' {
+		case unicode.IsControl(r), r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
 			return -1
 		}
 		return r
 	}, strings.ReplaceAll(s, "\r\n", "\n"))
 	var lines []string
 	for _, line := range strings.Split(s, "\n") {
-		if strings.Trim(line, " \t\u200c\u200d\ufe0f") == "" || strings.TrimSpace(line) == "" {
+		if showsNothing(line) {
 			if len(lines) > 0 && lines[len(lines)-1] == "" {
 				continue
 			}
 			line = ""
 		}
-		lines = append(lines, line)
+		lines = append(lines, withoutGaps(line))
 	}
 	return lines
+}
+
+// unseen reports whether r shows as nothing on its own.
+func unseen(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || blankLookalike(r)
+}
+
+func showsNothing(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return !unseen(r) }) < 0
+}
+
+// maxGap is how many characters in a row may show as nothing. An indentation
+// is shorter, and so is what a flag emoji is made of.
+const maxGap = 40
+
+func withoutGaps(s string) string {
+	var out strings.Builder
+	start, gap := 0, 0 // the gap being read: where it began, and its length
+	end := func(at int) {
+		if gap > maxGap {
+			out.WriteByte(' ')
+		} else {
+			out.WriteString(s[start:at])
+		}
+		gap = 0
+	}
+	for i, r := range s {
+		if !unseen(r) {
+			end(i)
+			out.WriteRune(r)
+			start = i + utf8.RuneLen(r)
+			continue
+		}
+		gap++
+	}
+	end(len(s))
+	return out.String()
 }
 
 // fenceEnd is the line that closes a fence opened before from, or -1.
@@ -165,7 +203,7 @@ func modelInline(s string) htmlText {
 // or "" when it is not one pair around something.
 func codeSpan(s string) string {
 	inner, _, ok := strings.Cut(s[1:], "`")
-	if !ok || strings.TrimSpace(inner) == "" {
+	if !ok || showsNothing(inner) {
 		return ""
 	}
 	return inner
@@ -183,18 +221,26 @@ func boldSpan(s string, i int) string {
 		}
 	}
 	inner, after, ok := strings.Cut(s[i+2:], "**")
-	if !ok || inner == "" || inner != strings.TrimSpace(inner) || strings.ContainsRune("*.,;:)]}", rune(inner[0])) {
+	if !ok || showsNothing(inner) || inner != strings.TrimSpace(inner) || strings.ContainsRune("*.,;:)]}", rune(inner[0])) {
 		return ""
 	}
 	last, _ := utf8.DecodeLastRuneInString(inner)
-	if inner[0] == '/' && (len(inner) > 1 && last < utf8.RuneSelf && unicode.IsPunct(last) || strings.HasPrefix(after, "/")) {
+	if inner[0] == '/' && (len(inner) > 1 && isMark(last) || strings.HasPrefix(after, "/")) {
+		return ""
+	}
+	if strings.ContainsRune("([{|=<", last) {
 		return ""
 	}
 	next, _ := utf8.DecodeRuneInString(after)
-	if after != "" && last < utf8.RuneSelf && unicode.IsPunct(last) && next < utf8.RuneSelf && (unicode.IsLetter(next) || unicode.IsDigit(next)) {
+	if after != "" && isMark(last) && next < utf8.RuneSelf && (unicode.IsLetter(next) || unicode.IsDigit(next)) {
 		return ""
 	}
 	return inner
+}
+
+// isMark reports whether r is ASCII punctuation or a symbol such as | or =.
+func isMark(r rune) bool {
+	return r < utf8.RuneSelf && (unicode.IsPunct(r) || unicode.IsSymbol(r))
 }
 
 // unmarked is text that is set as a whole, without the marks inside it.
