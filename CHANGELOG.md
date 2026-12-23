@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.18.0](https://github.com/Higangssh/homebutler/compare/v1.17.0...v1.18.0) - 2026-12-23
+
+**An update that passed its health check could not be taken back, however bad the new version turned out to be, short of doing it by hand with Docker; now `homebutler update <app> --revert` brings back the old version and the data from before the update. A container that keeps its data outside a volume also looked like any other until somebody replaced it and the new one was empty, and `doctor` now names it while the data is still there.**
+
+`homebutler update <app> --revert` changes nothing: it says what would leave the app and prints the command that goes back, `homebutler update <app> --revert <id>`. An update after that leaves the version you went back from alone, and `--retry` brings it all the same. [Go back after an update that worked](https://docs.homebutler.dev/apps/install-apps#go-back-after-an-update-that-worked) says what it needs.
+
+### ⚠️ Behavior changes
+
+- **`doctor --strict` can exit 1 where it exited 0.** A container, running or stopped, that has a database in its own files or data in a volume without a name is a new `warn` finding, `N container(s) keep data outside a named volume or folder`. The daily digest and `/doctor` in the Telegram chat show it too. [Data outside a volume](https://docs.homebutler.dev/apps/docker#data-outside-a-volume) says how to move the data; the finding stays until the old container is removed (#525)
+- **`doctor` and `docker inspect` run `docker diff` on the containers they look at**, and `docker cp` on a database file it names, to see whether that is a link. Each has five seconds. Where that is refused, as by a socket proxy that does not allow it, `docker inspect` says so and `doctor` does not: it goes by the volumes alone (#525)
+- **An MCP client may name the machine homebutler runs on by its hostname**, as `server`, when the config lists no other server, and so may `/restart` and `/stop` in the Telegram chat. A call that was refused with `server "homelab" not found in config` now runs, a restart or a stop as well. With another server in the config it is refused as before, and the refusal says which names there are (#525)
+- **Every message of the Telegram chat is laid out anew.** What reads them by their text has to be changed. An answer a model wrote ends with `Written by` and the model's name (#523)
+
+### ✨ Features
+
+- `homebutler update <app> --revert` goes back from an update that worked, until the next update that brings another image. What the app wrote since the update is not in it any more: it is kept, in a folder the output names. It works when the app is down. It is refused when the copy of the data is gone, when `docker-compose.yml` names other images or other data than at the update, or when another container uses the data. When it is cut off before any data was moved, the next `homebutler update` puts nothing back and the app stays at the new version. An update by 1.16.0 or 1.17.0 can be undone this way too, unless `homebutler update` ran again since and found nothing newer (#526)
+- After that, `homebutler update` waits for another release: it exits `3` and says that the newest version is the one you went back from, and `--dry-run` exits `2`. `--retry` updates to it (#526)
+- Going back is for a person, and no MCP tool does it. `install_update` says when the operator went back from the newest version and leaves the app alone. `homebutler actions` and `report` know it as `update_revert` (#526)
+- `docker inspect` names data that a new container in this one's place would not have, under `At risk`, and `--json` and `docker_inspect` under `data_at_risk`. It finds volumes without a name and databases made in the container. It misses plain files, so an empty list is no promise (#525)
+- An MCP client is given a short text for its model when it connects: call `report` first, call a destructive tool only when the user asked for it, and do not go around a refusal with a shell. It is advice and no limit (#524)
+- An answer in the Telegram chat begins with what matters and a mark for how it is, then short lines with the names in bold. A model is asked to answer that way too, and its bold text, lists, headings and code are shown as such. They were shown as asterisks and backticks (#523)
+
+### 🐛 Fixes
+
+- An agent was told that nothing starts a container again after `docker_stop`. `docker_restart` does, and its description did not say that it also starts one the operator stopped on purpose (#524)
+- The agent skill said that `backup_restore` takes a confirmation argument and fails without it. It has none, and neither have `docker_stop`, `install_purge` and `install_update`: the call is what does it. Update the skill where you have a copy (#524)
+- The daily digest in the Telegram chat said `Nothing needs attention` when part of the report could not be checked. It says so, and lists what was not (#523)
+- The answer to `server/discover` lacked `ttlMs` and `cacheScope`, which the 2026-07-28 revision of MCP requires (#524)
+
 ## [1.17.0](https://github.com/Higangssh/homebutler/compare/v1.16.0...v1.17.0) - 2026-12-23
 
 **An agent with homebutler's tools could restart, stop or purge an app the moment it decided to, and the only limit was to take those tools away; now `homebutler mcp` can ask you on Telegram first, and runs the call only when you press Approve.**
