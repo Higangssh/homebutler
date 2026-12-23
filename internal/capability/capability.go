@@ -541,7 +541,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Absent: AbsentNoViewYet},
 		Tool: Definition{
 			Name:        "docker_inspect",
-			Description: "Summarize a Docker container's image, state, restart policy, ports, mounts, networks, and health. Environment variable values are never included",
+			Description: "Summarize a Docker container's image, state, restart policy, ports, mounts, networks, and health. data_at_risk names data that a new container in its place would not have, because it is in the container itself or in an unnamed volume: look at it before anyone removes, recreates or updates the container, and copy it out first. It can miss plain files, so an empty list is no promise. Environment variable values are never included",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{

@@ -136,3 +136,55 @@ func TestConfigValidateCannotBePointedAtAServer(t *testing.T) {
 		t.Error("expected config_validate pointed at a server to be rejected")
 	}
 }
+
+func named(t *testing.T, name string) {
+	t.Helper()
+	was := hostname
+	hostname = func() (string, error) { return name, nil }
+	t.Cleanup(func() { hostname = was })
+}
+
+// The machine homebutler runs on answers to its own name.
+func TestTheNameOfThisMachineIsThisMachine(t *testing.T) {
+	named(t, "homelab.lan")
+	remote := config.ServerConfig{Name: "nas", Host: "192.0.2.1"}
+	s := NewServer(&config.Config{Servers: []config.ServerConfig{remote}}, "test", false)
+	for name, local := range map[string]bool{"homelab": true, "Homelab.LAN": true, "nas": false} {
+		if srv := s.findServer(name); srv == nil || srv.Local != local {
+			t.Errorf("%s: %+v", name, srv)
+		}
+	}
+	for _, name := range []string{"", "home", "homelab.other", "lan"} {
+		if srv := s.findServer(name); srv != nil {
+			t.Errorf("%q: %+v", name, srv)
+		}
+	}
+	call, err := s.CheckStrict(Call{Tool: "docker_restart", Args: map[string]any{"name": "web", "server": "homelab"}})
+	if err != nil || s.runsOn(call) != "" {
+		t.Errorf("%+v, %v, runs on %q", call, err, s.runsOn(call))
+	}
+
+	// A server of that name in the config is the one meant.
+	named(t, "nas")
+	if srv := s.findServer("nas"); srv == nil || srv.Local {
+		t.Errorf("%+v", srv)
+	}
+}
+
+// Another name is refused, with the names there are.
+func TestAnUnknownServerSaysWhichThereAre(t *testing.T) {
+	named(t, "pi")
+	for _, tc := range []struct {
+		servers []config.ServerConfig
+		want    string
+	}{
+		{nil, "It names none."},
+		{[]config.ServerConfig{{Name: "nas", Host: "192.0.2.1"}, {Name: "vps", Host: "192.0.2.2"}}, "It names: nas, vps."},
+	} {
+		s := NewServer(&config.Config{Servers: tc.servers}, "test", false)
+		_, err := s.Execute(Call{Tool: "docker_inspect", Args: map[string]any{"name": "web", "server": "homelab"}})
+		if err == nil || !strings.Contains(err.Error(), `server "homelab" not found in config. `+tc.want) || !strings.Contains(err.Error(), "runs on, pi:") {
+			t.Errorf("%v", err)
+		}
+	}
+}

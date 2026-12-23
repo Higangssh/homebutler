@@ -64,7 +64,7 @@ homebutler docker inspect logger
    Networks  bridge (172.17.0.13)
 ```
 
-The `Mounts` line appears when the container has mounts, and `Health` when the image defines a health check. With `--json`, the same data is under `ports`, `mounts`, `networks` and `health`.
+The `Mounts` line appears when the container has mounts, `Health` when the image defines a health check, and `At risk` when it has [data outside a volume](#data-outside-a-volume). With `--json`, the same data is under `ports`, `mounts`, `networks`, `health` and `data_at_risk`.
 
 `docker top` reads the process list from the host with `docker top`. It doesn't open a shell in the container. The table shows each process's full command line. With `--json`, `command` holds the kernel's name for the process, such as `MainThread` for the main thread of a Node.js process:
 
@@ -76,6 +76,34 @@ homebutler docker top homepage
 PID      USER         COMMAND
 393880   root         node -e require("http").createServer((q,r)=>r.end("ok")).listen(3000)
 ```
+
+### Data outside a volume
+
+A container made anew, to update it or to change a setting, has only what is in a named volume or a folder of the host. An app started without one works just as well, until the new container turns out to be empty. `docker inspect` names such data under `At risk`, and [`doctor`](/changes/doctor) warns about every container that has some:
+
+```text
+   At risk   /var/lib/grafana/grafana.db (in the container itself)
+⚠️  A new container in its place would not have that data. Copy it out first.
+```
+
+It looks for two things:
+
+- **An unnamed volume.** Docker makes one when the image asks for a volume and you gave none. Its name is 64 letters and digits. `docker rm` leaves it on disk, and a new container started with `docker run` gets an empty one. Compose attaches it again on `up`, but not after a `down`.
+- **A database file made in the container itself**, such as `.db` or `.sqlite`, or the data folder of PostgreSQL, MySQL or MongoDB. `docker rm` deletes it.
+
+Pid files, caches, logs and files the image brought aren't reported. Neither are plain files an app wrote, so finding nothing is no promise: `docker diff <container>` lists everything that changed.
+
+To move the data, copy it into a named volume while the old container still exists. The copy has to keep the owner of every file, or the app can't write to it, so don't use `docker cp` to a folder. This is for Grafana, whose data is in `/var/lib/grafana`:
+
+```bash
+docker stop grafana
+docker volume create grafana-data
+docker cp grafana:/var/lib/grafana - | docker run --rm -i -v grafana-data:/data alpine sh -c 'tar -x -C /tmp && cp -a /tmp/grafana/. /data/'
+docker rename grafana grafana-old
+docker run -d --name grafana -p 3000:3000 -v grafana-data:/var/lib/grafana grafana/grafana:latest
+```
+
+`/tmp/grafana` is named after the last part of the path you copy. Start the new container with the settings of the old one. Check that your data is there, and only then remove `grafana-old`: until then `doctor` still warns about it.
 
 ### Read logs
 

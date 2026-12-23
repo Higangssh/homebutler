@@ -671,9 +671,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 
 	// Route to remote if server is specified and not local
 	if server != "" {
-		srv := s.cfg.FindServer(server)
+		srv := s.findServer(server)
 		if srv == nil {
-			return nil, fmt.Errorf("server %q not found in config", server)
+			return nil, s.unknownServer(server)
 		}
 		if !srv.Local {
 			// The registry decides what a tool can be pointed at. Before this,
@@ -1589,4 +1589,49 @@ func intArg(args map[string]any, key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+// findServer is the server of the config with this name. The name of the
+// machine homebutler runs on, which the config has no reason to list, is that
+// machine: an agent asked about "homelab" passes it as server. It gave the tool
+// up when that was refused, and went on without what the tool would have said.
+func (s *Server) findServer(name string) *config.ServerConfig {
+	if s.cfg != nil {
+		if srv := s.cfg.FindServer(name); srv != nil {
+			return srv
+		}
+	}
+	here, err := hostname()
+	if err != nil || name == "" {
+		return nil
+	}
+	short, _, _ := strings.Cut(here, ".")
+	if strings.EqualFold(name, here) || strings.EqualFold(name, short) {
+		return &config.ServerConfig{Name: name, Local: true}
+	}
+	return nil
+}
+
+// hostname is replaced by tests.
+var hostname = os.Hostname
+
+// unknownServer refuses a server that is neither, and says which there are and
+// which machine a call without one goes to, so that an agent neither gives up
+// nor acts on another machine unawares.
+func (s *Server) unknownServer(name string) error {
+	var names []string
+	if s.cfg != nil {
+		for _, srv := range s.cfg.Servers {
+			names = append(names, srv.Name)
+		}
+	}
+	known := "It names none"
+	if len(names) > 0 {
+		known = "It names: " + strings.Join(names, ", ")
+	}
+	here, err := hostname()
+	if err != nil {
+		here = "this one"
+	}
+	return fmt.Errorf("server %q not found in config. %s. Without server, homebutler acts on the machine it runs on, %s: leave it out only if that is the one you mean", name, known, here)
 }

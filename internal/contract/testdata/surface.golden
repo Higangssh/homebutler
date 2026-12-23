@@ -444,6 +444,10 @@ docker.ContainerStats.mem_usage:string
 docker.ContainerStats.name:string
 docker.ContainerStats.net_io:string
 docker.ContainerStats.pids:string
+docker.InspectResult.data_at_risk.path:string
+docker.InspectResult.data_at_risk.where:string
+docker.InspectResult.data_at_risk:[]DataAtRisk
+docker.InspectResult.data_at_risk_error?:string
 docker.InspectResult.health?:string
 docker.InspectResult.image:string
 docker.InspectResult.mounts.destination:string
@@ -914,6 +918,7 @@ watch.kind: docker systemd pm2
 watch.crash.category: oom segfault sigterm panic dependency fatal_error timeout error clean_restart unknown
 watch.crash.confidence: high medium low
 docker.action.status: ok
+docker.data_at_risk.where: container unnamed_volume
 backup.restore.status: complete partial none
 install.status: installed failed uninstalled purged
 update.status: available unchanged updated refused not_updated rolled_back rollback_failed

@@ -333,3 +333,41 @@ func TestDoctorReportsNotifyOnDerivedFromOnIncident(t *testing.T) {
 		t.Fatalf("doctor did not report the mode on_incident chose: %+v", got)
 	}
 }
+
+// One finding for all of them, stopped ones too: an old container kept after
+// an update is where the data is.
+func TestDataANewContainerWouldNotHaveIsOneWarning(t *testing.T) {
+	inv := &inventory.Inventory{Containers: []docker.Container{
+		{Name: "web", State: "running"}, {Name: "kuma", State: "running"}, {Name: "flows-prev", State: "exited"},
+	}}
+	inspect := func(name string) (*docker.InspectResult, error) {
+		return &docker.InspectResult{DataAtRisk: map[string][]docker.DataAtRisk{
+			"kuma":       {{Path: "/app/data", Where: docker.InUnnamedVolume}},
+			"flows-prev": {{Path: "/root/.flows/a.sqlite", Where: docker.InContainer}, {Path: "/b/b.db", Where: docker.InContainer}},
+		}[name]}, nil
+	}
+	r := &Result{}
+	checkDataAtRisk(r, inv, inspect)
+	got := findingsFor(r, "docker")
+	if len(got) != 1 || got[0].Severity != SeverityWarn || got[0].Title != "2 container(s) keep data that a new container would not have" ||
+		got[0].Detail != "flows-prev: /root/.flows/a.sqlite is in the container itself, and 1 more; kuma: /app/data is in an unnamed volume" ||
+		got[0].Command != "homebutler docker inspect flows-prev" || got[0].Tool != "docker_inspect" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Two checks ask about the same containers, and docker is asked once.
+func TestDoctorInspectsAContainerOnce(t *testing.T) {
+	calls := 0
+	inspect := inspectOnce(func(string) (*docker.InspectResult, error) {
+		calls++
+		return &docker.InspectResult{}, nil
+	})
+	inv := &inventory.Inventory{Containers: []docker.Container{{Name: "a", State: "running"}, {Name: "b", State: "running"}}}
+	r := &Result{}
+	checkDockerSocketMounts(r, inv, inspect)
+	checkDataAtRisk(r, inv, inspect)
+	if calls != 2 || len(r.Findings) != 0 {
+		t.Errorf("%d calls, findings %+v", calls, r.Findings)
+	}
+}

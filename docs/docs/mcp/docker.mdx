@@ -240,7 +240,7 @@ Response:
 
 <Badge tone="success">read</Badge>
 
-Summarizes a container's image, state, restart policy, ports, mounts, networks and health. The output has no field for environment variables, so their values never appear.
+Summarizes a container's image, state, restart policy, ports, mounts, networks and health, and names data that would not survive making the container anew. The output has no field for environment variables, so their values never appear.
 
 #### Arguments
 
@@ -270,6 +270,10 @@ Summarizes a container's image, state, restart policy, ports, mounts, networks a
 | `networks.name` | string | Network name. |
 | `networks.ip` | string, optional | The container's address in the network. Left out when none is assigned. |
 | `health` | string, optional | Docker health check status, such as `healthy`. Left out when the container has no health check. |
+| `data_at_risk` | array of objects | Data that a new container in this one's place would not have, up to 10 places. `[]` when none was found. It can miss plain files, so `[]` is no promise. See [Data outside a volume](/apps/docker#data-outside-a-volume). |
+| `data_at_risk.path` | string | The file or folder in the container. |
+| `data_at_risk.where` | string | `container`: in the container itself, deleted with it. `unnamed_volume`: in a volume without a name, which a new container isn't given. |
+| `data_at_risk_error` | string, optional | Why the container's own files were not looked at. |
 
 <Accordion title="Examples">
 
@@ -316,7 +320,8 @@ Response:
       "name": "homelab_default",
       "ip": "172.27.0.2"
     }
-  ]
+  ],
+  "data_at_risk": []
 }
 ```
 
