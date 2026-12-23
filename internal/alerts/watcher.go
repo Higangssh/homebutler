@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -835,16 +836,26 @@ func notHeld(names []string) (out []string, why map[string]string) {
 		if statuses[i].State != "not found" {
 			continue
 		}
-		if real, ok := nameOf(statuses[i].Name); ok {
-			if again, err := CheckContainers([]string{real}); err == nil {
+		real, err := nameOf(names[i])
+		if err == nil && real != "" {
+			var again []ContainerStatus
+			if again, err = CheckContainers([]string{real}); err == nil {
 				statuses[i] = again[0]
 			}
 		}
+		if err != nil {
+			why[names[i]] = unknown(names[i], err)
+		}
 	}
 	for i, name := range names {
+		if why[name] != "" {
+			continue
+		}
 		s := statuses[i]
 		paused := s.State == "paused"
-		job, going, held, _ := heldDown(s.Name)
+		// A hold is told from an old one by the run it was made in.
+		started, _, ran := lastRun(s.Name)
+		job, going, held := deliberate.Held(s.Name, started)
 		if held && !going && s.Running {
 			held = false // killed before it stopped the container, or resumed since
 		}
@@ -861,6 +872,8 @@ func notHeld(names []string) (out []string, why map[string]string) {
 			why[name] = isPaused(name)
 		case others.Err() != nil:
 			why[name] = unknown(name, others.Err())
+		case !ran && s.State != "not found":
+			why[name] = unknown(name, errors.New("docker inspect failed"))
 		default:
 			out = append(out, name)
 		}
@@ -868,14 +881,20 @@ func notHeld(names []string) (out []string, why map[string]string) {
 	return out, why
 }
 
-// nameOf is the name of the container that docker finds under an ID.
-func nameOf(id string) (string, bool) {
+// nameOf is the name of the container that docker finds under an ID, and empty
+// when docker says that there is none.
+func nameOf(id string) (string, error) {
 	if !docker.ValidName(id) {
-		return "", false
+		return "", nil
 	}
 	out, err := util.DockerCmd("inspect", "--type", "container", "-f", "{{.Name}}", id)
-	name := strings.TrimPrefix(strings.TrimSpace(out), "/")
-	return name, err == nil && docker.ValidName(name)
+	if err != nil {
+		if strings.Contains(strings.ToLower(out), "no such") {
+			return "", nil
+		}
+		return "", fmt.Errorf("docker inspect: %w", err)
+	}
+	return strings.TrimPrefix(strings.TrimSpace(out), "/"), nil
 }
 
 // cutOff is what to do about a container that a killed job of homebutler left

@@ -32,7 +32,9 @@ func dockerWith(t *testing.T, states map[string]string) (restarts func() string)
 	}
 	script := "#!/bin/sh\ncase \"$*\" in\n*label=homebutler.holds*) echo asked >>" + bin + "/asked; cat " + bin + "/shared 2>/dev/null; exit 0;;\nesac\n" +
 		"case $1 in\nps) cat " + bin + "/list; if [ -e " + bin + "/next ]; then mv " + bin + "/next " + bin + "/list; fi;;\n" +
-		"inspect) echo '2026-12-01T00:00:00Z|0001-01-01T00:00:00Z';;\nrestart) echo \"$2\" >> " + bin + "/restarts;;\nesac\n"
+		"inspect) for name; do :; done; s=$(awk -F'\t' -v n=\"$name\" '$2 == n {print $5}' " + bin + "/list)\n" +
+		"case $s in '') echo \"No such container: $name\" >&2; exit 1;; running | paused) end=0001-01-01T00:00:00Z;; *) end=2026-12-01T01:00:00Z;; esac\n" +
+		"echo \"2026-12-01T00:00:00Z|$end\";;\nrestart) echo \"$2\" >> " + bin + "/restarts;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +333,19 @@ func TestARuleOnCPURestartsNothingItCannotTellAbout(t *testing.T) {
 		}
 	}
 
+	// The container is there, and what its hold is compared with is not.
+	restarts := dockerWith(t, map[string]string{"app": "running"})
+	first(`case $1 in inspect) echo busy >&2; exit 1;; esac`)
+	if out := evaluateOnce(rule); restarts() != "" || !strings.Contains(out, `docker did not say whether "app" is paused`) {
+		t.Errorf("no inspect: restarted %q and said\n%s", restarts(), out)
+	}
+
 	rule.Watch = []string{"3f2a9c1b7d4e"}
+	restarts = dockerWith(t, map[string]string{"app": "paused"})
+	first(`case $1 in inspect) echo busy >&2; exit 1;; esac`)
+	if out := evaluateOnce(rule); restarts() != "" || !strings.Contains(out, `docker did not say whether "3f2a9c1b7d4e" is paused`) {
+		t.Errorf("no name for its ID: restarted %q and said\n%s", restarts(), out)
+	}
 	for _, c := range []struct{ state, by, want string }{{"paused", "", ""}, {"running", "backup", ""}, {"running", "", "3f2a9c1b7d4e"}} {
 		restarts := dockerWith(t, map[string]string{"app": c.state})
 		first(`case "$*" in *"{{.Name}} 3f2a9c1b7d4e") echo /app; exit 0;; esac`)
@@ -358,7 +372,10 @@ func TestARuleSaysWhyItDoesNotRestartWhatDiedInABackup(t *testing.T) {
 		t.Errorf("after it: restarted %q and said\n%s", restarts(), out)
 	}
 
-	// Paused between the list and the restart, by somebody else.
+	// Paused between the look at its run and the restart, by somebody else.
+	saved := lastRun
+	lastRun = func(string) (time.Time, time.Time, bool) { return time.Now().Add(-time.Hour), time.Now(), true }
+	t.Cleanup(func() { lastRun = saved })
 	restarts = dockerWith(t, map[string]string{"app": "exited"})
 	if err := os.WriteFile(filepath.Join(fakeDockerDir(), "next"), []byte("id\tapp\timage\tstatus\tpaused\t\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -455,7 +472,7 @@ func TestAContainerResumedSinceItWasListedIsNotDown(t *testing.T) {
 }
 
 func TestAContainerInItsFirstRunHasARun(t *testing.T) {
-	dockerWith(t, nil)
+	dockerWith(t, map[string]string{"app": "running"})
 	if started, finished, ok := realLastRun("app"); !ok || started.Year() != 2026 || !started.After(finished) {
 		t.Errorf("read %v, %v, %v", started, finished, ok)
 	}
