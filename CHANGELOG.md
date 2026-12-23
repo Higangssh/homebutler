@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### ✨ Features
 
 - `homebutler update <project> --check` looks at any Docker Compose project before you update it yourself, and changes nothing. It says which images are new, what the old ones are called once their tag has moved on, which data to copy first, and what would be in the way of going back: data outside a volume, an image that came from no registry, an edit that is not applied yet, or an app that does not work now. Without a name it looks at every project. Agents get it as `update_check`, a `read` tool. [Update a Compose app you installed yourself](https://docs.homebutler.dev/apps/compose-updates) has the way there and back
+- `homebutler update <project> --check --since-backup`, after the update, compares the project with its newest backup from before. It says when a service started on another volume or folder than it had, keeps a database inside its container, or doesn't run, and prints the names of the old images and the backup again. It works whoever did the update. Finding nothing is no proof that the app is well, and it says so. The `update_check` tool has the same as `since_backup`
 - `homebutler backup --project <name>`, and `project` of `backup_create`, back up one Compose project. A restore of a backup of everything takes every app back, and `--service db` means the `db` of every project. It goes to `projects/<name>` in the backup folder, retention deletes nothing after it, and what the project only reads of another app is left out
 
 ### 🐛 Fixes

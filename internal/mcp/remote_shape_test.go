@@ -40,6 +40,7 @@ var remoteRecordings = map[string][]remoteRecording{
 	"update_check": {
 		{args: map[string]any{"project": "paper"}, out: `{"projects":[{"project":"paper","folder":"/srv/paper","files":["/srv/paper/compose.yaml"],"installed":false,"way_back":"with_backup","services":[{"name":"web","container":"paper-web-1","image":"paper:1","new_image":"another","old_image":"paper@sha256:aa"}],"data":[{"type":"volume","source":"paper_data","services":["web"]}],"findings":[]}]}`},
 		{out: `{"projects":[]}`},
+		{args: map[string]any{"project": "paper", "since_backup": true}, out: `{"projects":[],"since_backup":{"project":"paper","installed":false,"result":"look","archive":"/b/backup_1.tar.gz","backup_at":"2026-12-23T12:39:02+09:00","mounted":["volume paper_data"],"services":[{"name":"web","container":"paper-web-1","image":"paper:1","change":"another","old_image":"paper@sha256:aa","runs_since":"2026-12-23T13:00:00Z"}],"findings":[{"kind":"data_replaced","look":true,"service":"web","text":"web has another volume","next":"Open the app"}]}}`},
 	},
 	"docker_inspect": {{args: map[string]any{"name": "web"}, out: `{"name":"web","image":"nginx:1","status":"running","restart_policy":"always","restart_count":0,"ports":[],"mounts":[],"networks":[]}`}},
 	// The bare list, in every release from v0.1.0 to v1.7.0.

@@ -1,11 +1,11 @@
 ---
 title: Update a Compose app you installed yourself
-description: Before you pull a new image for a Docker Compose app, see what would be in the way of going back, make a backup of that one app, and take the update back when the new version doesn't work.
+description: Before you pull a new image for a Docker Compose app, see what would be in the way of going back and back up that one app. Afterwards, see whether it still has its data, and take the update back when it doesn't work.
 ---
 
 # Update a Compose app you installed yourself
 
-This page is for a Docker Compose app that `homebutler install` didn't put on the machine. homebutler doesn't update those. `homebutler update <project> --check` looks at one before you do, and the steps below take you there and back.
+This page is for a Docker Compose app that `homebutler install` didn't put on the machine. homebutler doesn't update those. `homebutler update <project> --check` looks at one before you do, `--since-backup` looks again afterwards, and the steps below take you there and back.
 
 `update --check` and `backup --project` are in the versions after 1.18.0.
 
@@ -18,7 +18,7 @@ homebutler update paper --check
 ```
 
 ```text
-✅ paper: an update can be taken back, with a backup from before it.
+✅ paper: the next update can be taken back, if you make a backup first.
 
 Images
   app  vaultwarden/server:latest
@@ -30,6 +30,8 @@ Data it writes, to copy before the update
 
 Before the update, keep the lines above that say what runs now, and make a backup of this project alone:
   homebutler backup --project paper
+After the update, compare the app with that backup:
+  homebutler update paper --check --since-backup
 How to update and how to go back: https://docs.homebutler.dev/apps/compose-updates
 Nothing was changed. Not looked for: plain files outside a volume, and data in a database or a service of another project or machine.
 ```
@@ -68,7 +70,7 @@ It can't see everything. Plain files that an app keeps outside a volume are miss
 
 Do this in the folder of the Compose file. When the check prints a longer `docker compose` command for the project, with `-p` or `-f`, use that one for every `docker compose` below. Without it you would start a second project, or leave out a file.
 
-1. Keep the `runs now` lines from the check.
+1. Keep the `runs now` lines from the check. `--since-backup` prints them again later, from the backup.
 2. Back up this project and no other:
 
    ```bash
@@ -86,7 +88,55 @@ Do this in the folder of the Compose file. When the check prints a longer `docke
    docker compose up -d
    ```
 
-4. Open the app and see that it works.
+4. Open the app, and look for something you added lately. An app that lost its data opens too.
+5. [Compare it with the backup](#look-again-afterwards).
+
+## Look again afterwards
+
+```bash
+homebutler update paper --check --since-backup
+```
+
+```text
+⚠️  proxy: 1 thing to look at, compared with the backup of 2026-12-23 12:39 (2 hours ago).
+
+Look at this
+  • db has another volume without a name at /var/lib/postgresql/data than at the backup, so it may have started without its data. The old one was 3f9c61d0b7a2e84f5c1d9e0a6b38f7245d0c9ab1e67f3482bc5d10e9a7f64c2b
+    Next: Open the app and see whether your data is there. Until you know, run no docker volume prune and no docker system prune: they can delete the old data. If you changed it yourself, that is right
+
+Images
+  app  jc21/nginx-proxy-manager:latest
+    another image than at the backup; runs since 2026-12-23 14:02, no health check
+  db  postgres:17
+    another image than at the backup; runs since 2026-12-23 14:02, no health check
+
+Keep these in case you go back. What was written since the backup is lost then:
+  app ran  jc21/nginx-proxy-manager@sha256:7a0aa23c0947be3582898deb5170ea4359493ed9a76af2badf60a7eb45ac36af
+  db ran  postgres@sha256:4723d86e6797fd629f1f2ff7afd4e37e669df7318f00de31c7ff9acf1fe9db7f
+  backup  /home/you/.homebutler/backups/projects/proxy/backup_2026-12-23_123902.979.tar.gz
+How to go back: https://docs.homebutler.dev/apps/compose-updates#go-back
+Nothing was changed. Not looked for: what is in the data. Some trouble shows only later, so look again tomorrow.
+```
+
+It works for whoever did the update: you, an agent, or a tool that updates by itself. It needs a backup from before, of this project or of everything, in your backup folder. It takes the newest one that has another image than what runs now, so a nightly backup made after the update doesn't get in the way. When it compares with an old one, everything since then counts.
+
+These are worth a look. Each can also be what you wanted, for example because the release notes told you to move a volume:
+
+- **A service has another volume or folder in the same place**, or doesn't have its old one any more. The app may have started from nothing, with the old data still there and unused.
+- **A database writes to a new place**, or a new volume lies over a part of the old data.
+- **A volume is younger than the backup.** It was deleted and made anew, as `docker compose down -v` does. This needs Docker 23 or newer.
+- **A database in the container itself.** What was in there before the update is gone.
+- **Something doesn't run**, keeps restarting or fails its health check.
+
+Other things are only good to know, such as a service with another name, other settings in the Compose file, or a container that Docker had to restart once.
+
+The first line can also say that nothing was compared across an update:
+
+- **Too early to tell:** a container started less than five minutes ago or hasn't passed its health check yet. Run it again.
+- **The same images**, or **nothing was replaced:** there was no update, or there is only a backup from after it.
+- **No backup from before was found.** You still see what doesn't run. A backup from 1.18.0 or earlier can't be used, because it doesn't say which app a service belongs to.
+
+"Nothing was found" is no proof. A new version that deletes rows, ignores a folder it used to read or asks for another database looks the same from outside. That is why there is no ✅, and why you should open the app and look for something recent.
 
 ## Go back
 

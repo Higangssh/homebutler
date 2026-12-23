@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// manifestReadBudget is how much of an archive, uncompressed, ArchiveApps
+// manifestReadBudget is how much of an archive, uncompressed, ReadManifest
 // reads looking for the manifest before giving up. The manifest is written
 // beside the volume copies and tar puts entries in the order the directory
 // lists them, so it can come after gigabytes of volume data. A question
@@ -35,18 +35,33 @@ type manifestKey struct {
 // An archive does not change once written, so what it holds is read once per
 // process. The key carries size and time so a file replaced under the same
 // name is read again.
-var manifestCache sync.Map // manifestKey -> []string
+var manifestCache sync.Map // manifestKey -> *Manifest
 
 // ArchiveApps returns the compose services an archive holds, from its
 // manifest, without extracting anything.
 func ArchiveApps(archivePath string) ([]string, error) {
+	m, err := ReadManifest(archivePath)
+	if err != nil {
+		return nil, err
+	}
+	apps := make([]string, 0, len(m.Services))
+	for _, svc := range m.Services {
+		apps = append(apps, svc.Name)
+	}
+	return apps, nil
+}
+
+// ReadManifest reads an archive's manifest without extracting anything. It is
+// shared by whoever asks, and not to be changed. Whoever can write to the folder
+// can have written what it says.
+func ReadManifest(archivePath string) (*Manifest, error) {
 	info, err := os.Stat(archivePath)
 	if err != nil {
 		return nil, err
 	}
 	key := manifestKey{archivePath, info.Size(), info.ModTime()}
 	if v, ok := manifestCache.Load(key); ok {
-		return v.([]string), nil
+		return v.(*Manifest), nil
 	}
 
 	f, err := os.Open(archivePath)
@@ -83,11 +98,7 @@ func ArchiveApps(archivePath string) ([]string, error) {
 		if err := json.NewDecoder(io.LimitReader(tr, 4<<20)).Decode(&m); err != nil {
 			return nil, fmt.Errorf("read the manifest in %s: %w", archivePath, err)
 		}
-		apps := make([]string, 0, len(m.Services))
-		for _, svc := range m.Services {
-			apps = append(apps, svc.Name)
-		}
-		manifestCache.Store(key, apps)
-		return apps, nil
+		manifestCache.Store(key, &m)
+		return &m, nil
 	}
 }

@@ -40,6 +40,9 @@ type Mount struct {
 	// damaged.
 	Live bool `json:"live,omitempty"`
 
+	// ReadOnly is that this service could not write to it.
+	ReadOnly bool `json:"read_only,omitempty"`
+
 	// Payload is the mount's file under volumes/, when it is not the one its
 	// name gives. Two mounts can come down to the same file name, and then
 	// neither uses it. Read it through mountArchivePath only.
@@ -61,6 +64,13 @@ type ServiceInfo struct {
 	Mounts      []Mount `json:"mounts"`
 	// Stopped says the container was not running when it was backed up.
 	Stopped bool `json:"stopped,omitempty"`
+	// Project is the Compose project it is from. Two can have a service of the
+	// same name. Archives of 1.18.0 and earlier do not say it.
+	Project string `json:"project,omitempty"`
+	// ConfigHash is what Compose makes of the service's settings, and
+	// ComposeVersion which Compose did: another one can hash them differently.
+	ConfigHash     string `json:"config_hash,omitempty"`
+	ComposeVersion string `json:"compose_version,omitempty"`
 }
 
 // Options is what a backup can be asked for besides where to put it.
@@ -89,6 +99,10 @@ type Manifest struct {
 	Version   string        `json:"version"`
 	CreatedAt string        `json:"created_at"`
 	Services  []ServiceInfo `json:"services"`
+
+	// OnlyService is the service the backup was asked for, when it was: what
+	// else there was is not in Services.
+	OnlyService string `json:"only_service,omitempty"`
 
 	// Excluded is what the operator asked to leave out, written into the
 	// archive rather than only reported at the time. The person reading this
@@ -414,11 +428,12 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 
 	// Write manifest
 	manifest := Manifest{
-		Version:   "1",
-		CreatedAt: time.Now().Format(time.RFC3339),
-		Services:  services,
-		Excluded:  exclude,
-		LeftOut:   leftOut,
+		Version:     "1",
+		CreatedAt:   time.Now().Format(time.RFC3339),
+		Services:    services,
+		OnlyService: service,
+		Excluded:    exclude,
+		LeftOut:     leftOut,
 	}
 	manifestData, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -662,6 +677,9 @@ func inspectContainer(ctx context.Context, containerID string) (*container, erro
 			ImageID:   r.Image,
 			Mounts:    mounts,
 			Stopped:   !r.State.Running,
+
+			ConfigHash:     r.Config.Labels["com.docker.compose.config-hash"],
+			ComposeVersion: r.Config.Labels["com.docker.compose.version"],
 		},
 		running: r.State.Running,
 	}, nil
@@ -677,13 +695,14 @@ func describeServices(containers []container, copies map[string]*mountCopy) (ser
 	for _, c := range containers {
 		id := c.project + "\x00" + c.Name
 		svc := c.ServiceInfo
-		svc.Mounts = nil
+		svc.Mounts, svc.Project = nil, c.project
 		held, excluded, lost, adds := 0, 0, 0, false
 		for _, m := range c.Mounts {
 			mc := copies[mountKey(m)]
 			entry := mc.mount
 			entry.Destination = m.Destination
 			entry.LeftOut = mc.leftOut
+			entry.ReadOnly = !m.writable
 			svc.Mounts = append(svc.Mounts, entry)
 			switch {
 			case mc.mount.Excluded:

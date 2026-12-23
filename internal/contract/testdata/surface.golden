@@ -44,7 +44,7 @@ proxmox_task_status risk=read args=[endpoint:string node:string upid:string] req
 proxmox_tasks risk=read args=[endpoint:string node:string] required=[node]
 report risk=write args=[keep:integer no_save:boolean server:string]
 system_status risk=read args=[server:string]
-update_check risk=read args=[project:string server:string]
+update_check risk=read args=[project:string server:string since_backup:boolean]
 wake risk=write args=[broadcast:string target:string] required=[target]
 watch_add risk=write args=[container:string kind:string{docker|pm2|systemd} server:string unit:string] required=[container]
 watch_check risk=write args=[server:string]
@@ -835,6 +835,30 @@ update.Outlooks.projects.services.why?:string
 update.Outlooks.projects.services:[]OutlookService
 update.Outlooks.projects.way_back:string
 update.Outlooks.projects:[]Outlook
+update.Outlooks.since_backup?.archive?:string
+update.Outlooks.since_backup?.archive_lacks?:[]string
+update.Outlooks.since_backup?.archive_shared?:bool
+update.Outlooks.since_backup?.backup_at?:string
+update.Outlooks.since_backup?.findings.kind:string
+update.Outlooks.since_backup?.findings.look:bool
+update.Outlooks.since_backup?.findings.next?:string
+update.Outlooks.since_backup?.findings.service?:string
+update.Outlooks.since_backup?.findings.text:string
+update.Outlooks.since_backup?.findings:[]SinceFinding
+update.Outlooks.since_backup?.installed:bool
+update.Outlooks.since_backup?.mounted:[]string
+update.Outlooks.since_backup?.project:string
+update.Outlooks.since_backup?.result:string
+update.Outlooks.since_backup?.services.change:string
+update.Outlooks.since_backup?.services.container?:string
+update.Outlooks.since_backup?.services.health?:string
+update.Outlooks.since_backup?.services.image:string
+update.Outlooks.since_backup?.services.name:string
+update.Outlooks.since_backup?.services.old_image?:string
+update.Outlooks.since_backup?.services.runs_since?:string
+update.Outlooks.since_backup?.services:[]SinceService
+update.Outlooks.since_backup?.why?:string
+update.Outlooks.since_backup?:?SinceBackup
 update.Result.answers?:?bool
 update.Result.app:string
 update.Result.down_seconds?:int

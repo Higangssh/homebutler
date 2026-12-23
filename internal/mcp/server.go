@@ -745,6 +745,17 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		}
 		return docker.Inspect(cname)
 	case "update_check":
+		if boolArg(args, "since_backup") {
+			project := stringArg(args, "project")
+			if project == "" {
+				return nil, errSinceWhat
+			}
+			since, err := lookBack(context.Background(), project, s.cfg.ResolveBackupDir())
+			if err != nil {
+				return nil, err
+			}
+			return update.Outlooks{Projects: []update.Outlook{}, SinceBackup: since}, nil
+		}
 		found, err := lookAhead(context.Background(), stringArg(args, "project"))
 		if err != nil {
 			return nil, err
@@ -1148,6 +1159,11 @@ var updateApp = update.Run
 // lookAhead is update.LookAhead, for tests.
 var lookAhead = update.LookAhead
 
+// lookBack is update.LookBack, for tests.
+var lookBack = update.LookBack
+
+var errSinceWhat = errors.New("since_backup compares one project: name it in project")
+
 // installApp, uninstallApp and preCheckApp are install.Install, Uninstall and
 // PreCheck, for the same reason: a test can answer with state an earlier
 // install stranded, on a machine without Docker.
@@ -1208,6 +1224,12 @@ func (s *Server) executeRemote(srv *config.ServerConfig, tool string, args map[s
 				return nil, err
 			}
 			remoteArgs = append(remoteArgs, project)
+		}
+		if boolArg(args, "since_backup") {
+			if stringArg(args, "project") == "" {
+				return nil, errSinceWhat
+			}
+			remoteArgs = append(remoteArgs, "--since-backup")
 		}
 	case "open_ports":
 		remoteArgs = []string{"ports", "--json"}

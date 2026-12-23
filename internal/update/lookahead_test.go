@@ -26,6 +26,8 @@ type machine struct {
 	hashes  string // docker compose config --hash
 	images  string // docker compose config --images
 	store   string
+	volumes map[string]string // when each was made
+	version string            // of docker
 	ran     []string
 	asked   []string
 }
@@ -58,6 +60,7 @@ func newMachine(t *testing.T) *machine {
 		hashes:  "web h1\n",
 		images:  "ghcr.io/paper/web:latest\n",
 		store:   docker.StoreClassic,
+		version: "29.1.0",
 	}
 	oldRun, oldOrigins, oldStore, oldResolve, oldInspect := runDocker, imageOrigins, imageStore, resolve, inspectOne
 	t.Cleanup(func() {
@@ -85,6 +88,10 @@ func newMachine(t *testing.T) *machine {
 			return m.hashes, nil
 		case strings.HasSuffix(line, "config --images"):
 			return m.images, nil
+		case strings.HasPrefix(line, "version "):
+			return m.version + "\n", nil
+		case strings.HasPrefix(line, "volume inspect "):
+			return fakeVolumes(m, args[2:])
 		}
 		return "", fmt.Errorf("LookAhead ran docker %s", line)
 	}

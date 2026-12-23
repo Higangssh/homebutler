@@ -290,7 +290,7 @@ they press Approve. With `min_risk: destructive` it asks before the
 | `docker_stats`           | Running container resource usage                                                                                       |
 | `docker_top`             | Processes inside a container, read from the host — no exec, no TTY. Each command is ps's `comm`, nothing from the command line |
 | `docker_inspect`         | Image, state, restart policy, ports, mounts, networks, health, and data a new container would start without. Env values are never included |
-| `update_check`           | What is in the way of taking back an update of a Compose project: data outside volumes, images no registry has, unapplied edits. Pulls and changes nothing |
+| `update_check`           | What is in the way of taking back an update of a Compose project: data outside volumes, images no registry has, unapplied edits. With `since_backup`, whether a project still has its data after an update. Pulls and changes nothing |
 | `wake`                   | Wake-on-LAN magic packet                                                                                               |
 | `open_ports`             | Open ports with process info                                                                                           |
 | `network_scan`           | Discover LAN devices                                                                                                   |

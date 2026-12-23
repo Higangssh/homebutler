@@ -1,0 +1,386 @@
+package update
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Higangssh/homebutler/internal/backup"
+	"github.com/Higangssh/homebutler/internal/docker"
+)
+
+var (
+	thenID = "sha256:" + strings.Repeat("0d", 32)
+	nowID  = "sha256:" + strings.Repeat("0e", 32)
+	anonA  = strings.Repeat("ab", 32)
+	anonB  = strings.Repeat("cd", 32)
+)
+
+// past is a machine after an update, and its backup folder.
+type past struct {
+	*machine
+	dir string
+}
+
+func volumeMount(name, at string) backup.Mount {
+	return backup.Mount{Type: "volume", Name: name, Source: "/var/lib/docker/volumes/" + name + "/_data", Destination: at}
+}
+
+func webThen() backup.ServiceInfo {
+	return backup.ServiceInfo{Name: "web", Project: "paper", Container: "0", Image: "ghcr.io/paper/web:latest", ImageID: thenID,
+		ImageDigest: "ghcr.io/paper/web@sha256:" + strings.Repeat("1a", 32), Mounts: []backup.Mount{volumeMount("paper_data", "/data")},
+		ConfigHash: "h1", ComposeVersion: "5.1.0"}
+}
+
+func newPast(t *testing.T) *past {
+	t.Helper()
+	p := &past{newMachine(t), t.TempDir()}
+	p.volumes = map[string]string{"paper_data": "2020-01-01T00:00:00Z"}
+	p.set("Image", nowID)
+	p.set("State/StartedAt", time.Now().Add(-time.Hour))
+	p.set("Created", time.Now().Add(-time.Hour))
+	p.origins = map[string]docker.ImageOrigin{}
+	return p
+}
+
+// save writes a backup that was made some time ago.
+func (p *past) save(t *testing.T, folder string, ago time.Duration, services ...backup.ServiceInfo) string {
+	t.Helper()
+	return p.saveAs(t, folder, backup.Manifest{Version: "1", CreatedAt: time.Now().Add(-ago).Format(time.RFC3339), Services: services})
+}
+
+func (p *past) saveAs(t *testing.T, folder string, m backup.Manifest) string {
+	t.Helper()
+	at, _ := time.Parse(time.RFC3339, m.CreatedAt)
+	name := "backup_" + at.Format("2006-01-02_150405.000")
+	file := filepath.Join(p.dir, folder, name+".tar.gz")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	raw, _ := json.Marshal(m)
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: name + "/manifest.json", Mode: 0o600, Size: int64(len(raw)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func (p *past) back(t *testing.T) *SinceBackup {
+	t.Helper()
+	s, err := LookBack(context.Background(), "paper", p.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range p.ran {
+		first, _, _ := strings.Cut(line, " ")
+		if first != "ps" && first != "inspect" && first != "version" && !strings.HasPrefix(line, "volume inspect ") {
+			t.Errorf("it ran docker %s", line)
+		}
+	}
+	return s
+}
+
+func (p *past) mounts(ms ...map[string]any) { p.set("Mounts", ms) }
+
+func nowVolume(name, at string) map[string]any {
+	return map[string]any{"Type": "volume", "Name": name, "Destination": at, "RW": true}
+}
+
+const own = "projects/paper"
+
+func TestAGoodUpdateFindsNothing(t *testing.T) {
+	p := newPast(t)
+	file := p.save(t, own, 2*time.Hour, webThen())
+	s := p.back(t)
+	if s.Result != NothingFound || len(s.Findings) != 0 || s.Archive != file || s.ArchiveShared || !slices.Equal(s.Mounted, []string{"volume paper_data"}) {
+		t.Errorf("%+v", s)
+	}
+	if v := s.Services[0]; v.Change != ChangedImage || v.OldImage != webThen().ImageDigest || v.Health != "healthy" || v.RunsSince == "" {
+		t.Errorf("%+v", v)
+	}
+}
+
+func TestWhatAnUpdateLeftBehind(t *testing.T) {
+	then := func(ms ...backup.Mount) func() backup.ServiceInfo {
+		return func() backup.ServiceInfo { s := webThen(); s.Mounts = ms; return s }
+	}
+	folder := func(p, at string) backup.Mount {
+		return backup.Mount{Type: "bind", Name: p, Source: p, Destination: at}
+	}
+	bindNow := func(p, at string) map[string]any {
+		return map[string]any{"Type": "bind", "Source": p, "Destination": at, "RW": true}
+	}
+	for name, tc := range map[string]struct {
+		then func() backup.ServiceInfo
+		now  func(*past)
+		kind string
+		look bool
+	}{
+		// Nginx Proxy Manager with postgres 17, whose folder was mounted one level up.
+		"another volume without a name": {then(volumeMount(anonA, "/var/lib/postgresql/data")), func(p *past) { p.mounts(nowVolume(anonB, "/var/lib/postgresql/data")) }, SinceReplaced, true},
+		// Portainer gives every version of a stack a folder of its own.
+		"another folder at the same place": {then(folder("/data/compose/7/v1/data", "/data")), func(p *past) { p.mounts(bindNow("/data/compose/7/v2/data", "/data")) }, SinceReplaced, true},
+		"nothing has it":                   {webThen, func(p *past) { p.mounts() }, SinceUnused, true},
+		"only another service has it": {webThen, func(p *past) {
+			b := p.like("9", "/paper-files-1", nowID)
+			b["Config"].(map[string]any)["Labels"].(map[string]string)["com.docker.compose.service"] = "files"
+			p.boxes = append(p.boxes, b)
+			p.boxes[0]["Mounts"] = []map[string]any{}
+		}, SinceUnused, true},
+		"a new place for a database": {func() backup.ServiceInfo { s := webThen(); s.Image = "postgres:17"; return s }, func(p *past) {
+			p.mounts(nowVolume("paper_data", "/data"), nowVolume("paper_new", "/var/lib/postgresql"))
+		}, SinceNewPlace, true},
+		"a new volume over a part of the old one": {webThen, func(p *past) { p.mounts(nowVolume("paper_data", "/data"), nowVolume("paper_db", "/data/db")) }, SinceNewPlace, true},
+		"a new place besides":                     {webThen, func(p *past) { p.mounts(nowVolume("paper_data", "/data"), nowVolume("paper_conf", "/conf")) }, SinceNewPlace, false},
+		"it moved within the service":             {webThen, func(p *past) { p.mounts(nowVolume("paper_data", "/config")) }, SinceMoved, false},
+		"a folder was split":                      {then(folder("/srv/paper/data", "/data")), func(p *past) { p.mounts(bindNow("/srv/paper/data/db", "/db")) }, SinceMoved, false},
+		"it cannot be written to": {webThen, func(p *past) {
+			p.mounts(map[string]any{"Type": "volume", "Name": "paper_data", "Destination": "/data", "RW": false})
+		}, SinceReadOnly, true},
+		"the volume was made anew": {webThen, func(p *past) { p.volumes["paper_data"] = time.Now().Add(-time.Hour).Format(time.RFC3339) }, SinceRemade, true},
+		"a docker that does not say when": {webThen, func(p *past) {
+			p.version = "20.10.27"
+			p.volumes["paper_data"] = time.Now().Format(time.RFC3339)
+		}, FindNotLooked, false},
+		// Tandoor without its POSTGRES_ variables.
+		"a database in the container": {webThen, func(p *past) {
+			p.risk["paper-web-1"] = docker.InspectResult{DataAtRisk: []docker.DataAtRisk{{Path: "/app/db.sqlite3", Where: docker.InContainer}}}
+		}, FindDataLeft, true},
+		"the same volume without a name": {then(volumeMount(anonA, "/data")), func(p *past) {
+			p.mounts(nowVolume(anonA, "/data"))
+			p.risk["paper-web-1"] = docker.InspectResult{DataAtRisk: []docker.DataAtRisk{{Path: "/data", Where: docker.InUnnamedVolume}}}
+		}, FindDataLeft, false},
+		"other settings":           {webThen, func(p *past) { p.label("config-hash", "h2") }, SinceSettings, false},
+		"it crashes":               {webThen, func(p *past) { p.set("State/Status", "restarting") }, FindNotWorking, true},
+		"it ended without a word":  {webThen, func(p *past) { p.set("State", map[string]any{"Status": "exited", "ExitCode": 0}) }, FindNotWorking, true},
+		"it fails its check":       {webThen, func(p *past) { p.set("State/Health", map[string]any{"Status": "unhealthy"}) }, FindNotWorking, true},
+		"it was restarted and ran": {webThen, func(p *past) { p.set("RestartCount", 1) }, SinceRestart, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPast(t)
+			p.save(t, own, 2*time.Hour, tc.then())
+			tc.now(p)
+			s := p.back(t)
+			if len(s.Findings) != 1 || s.Findings[0].Kind != tc.kind || s.Findings[0].Look != tc.look {
+				t.Fatalf("want one %s, look %v: %+v", tc.kind, tc.look, s.Findings)
+			}
+			if want := map[bool]Since{true: Look, false: NothingFound}[tc.look]; s.Result != want {
+				t.Errorf("%s, want %s", s.Result, want)
+			}
+			if !slices.Contains(SinceKinds(), s.Findings[0].Kind) || !slices.Contains(Sinces(), s.Result) {
+				t.Error("not in the vocabulary")
+			}
+		})
+	}
+}
+
+// Compose files of Immich and Nextcloud leave their cache without a named volume.
+func TestAnEmptyCacheIsNoLoss(t *testing.T) {
+	p := newPast(t)
+	redis := backup.ServiceInfo{Name: "redis", Project: "paper", Container: "7", Image: "docker.io/valkey/valkey:9", ImageID: thenID, Mounts: []backup.Mount{volumeMount(anonA, "/data")}}
+	p.save(t, own, 2*time.Hour, webThen(), redis)
+	b := p.like("8", "/paper-redis-1", nowID)
+	b["Config"].(map[string]any)["Image"] = "docker.io/valkey/valkey:9"
+	b["Config"].(map[string]any)["Labels"].(map[string]string)["com.docker.compose.service"] = "redis"
+	b["Mounts"] = []map[string]any{nowVolume(anonB, "/data")}
+	p.boxes = append(p.boxes, b)
+	p.risk["paper-redis-1"] = docker.InspectResult{DataAtRisk: []docker.DataAtRisk{{Path: "/data", Where: docker.InUnnamedVolume}}}
+	if s := p.back(t); s.Result != NothingFound || len(s.Findings) != 0 {
+		t.Errorf("%s %+v", s.Result, s.Findings)
+	}
+}
+
+func TestARenamedServiceIsNoLoss(t *testing.T) {
+	p := newPast(t)
+	then := webThen()
+	then.Name = "webserver"
+	p.save(t, own, 2*time.Hour, then)
+	s := p.back(t)
+	if s.Result == Look || len(s.Findings) != 1 || s.Findings[0].Kind != SinceMoved {
+		t.Errorf("%s %+v", s.Result, s.Findings)
+	}
+	if len(s.Services) != 2 || s.Services[0].Change != NotInBackup || s.Services[1].Change != GoneService {
+		t.Errorf("%+v", s.Services)
+	}
+}
+
+func TestAMomentAfterAnUpdateIsTooEarly(t *testing.T) {
+	for name, state := range map[string]map[string]any{
+		"no health check":  {"Status": "running", "StartedAt": time.Now().Add(-20 * time.Second)},
+		"not passed yet":   {"Status": "running", "StartedAt": time.Now().Add(-time.Hour), "Health": map[string]any{"Status": "starting"}},
+		"waits for others": {"Status": "created"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPast(t)
+			p.save(t, own, 2*time.Hour, webThen())
+			p.set("State", state)
+			if s := p.back(t); s.Result != TooEarly {
+				t.Errorf("%s %+v", s.Result, s.Findings)
+			}
+		})
+	}
+}
+
+func TestWhichBackupItIsComparedWith(t *testing.T) {
+	updated := webThen()
+	updated.ImageID, updated.Container = nowID, "1"
+	other := backup.ServiceInfo{Name: "db", Project: "photos", Container: "5", Image: "postgres:17", ImageID: thenID, Mounts: []backup.Mount{}}
+
+	t.Run("a nightly one from after the update is passed over", func(t *testing.T) {
+		p := newPast(t)
+		want := p.save(t, "", 3*time.Hour, webThen(), other)
+		p.save(t, "", 30*time.Minute, updated, other)
+		if s := p.back(t); s.Result != NothingFound || s.Archive != want || !s.ArchiveShared {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("only one from after the update", func(t *testing.T) {
+		p := newPast(t)
+		p.save(t, own, 30*time.Minute, updated)
+		if s := p.back(t); s.Result != NotReplaced {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("new containers of the same images", func(t *testing.T) {
+		p := newPast(t)
+		same := updated
+		same.Container = "0"
+		p.save(t, own, 2*time.Hour, same)
+		if s := p.back(t); s.Result != SameImages {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("another project has a service of that name", func(t *testing.T) {
+		p := newPast(t)
+		theirs := webThen()
+		theirs.Project = "photos"
+		p.save(t, "", 2*time.Hour, theirs)
+		if s := p.back(t); s.Result != NoBackup || s.Archive != "" || s.Services[0].Change != ChangeNotKnown {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("one of a single service, and one that does not say whose it is", func(t *testing.T) {
+		p := newPast(t)
+		p.saveAs(t, own, backup.Manifest{CreatedAt: time.Now().Add(-time.Hour).Format(time.RFC3339), OnlyService: "web", Services: []backup.ServiceInfo{webThen()}})
+		nameless := webThen()
+		nameless.Project = ""
+		p.save(t, "", 2*time.Hour, nameless)
+		if s := p.back(t); s.Result != NoBackup {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("one that cannot be read", func(t *testing.T) {
+		p := newPast(t)
+		file := filepath.Join(p.dir, own, "backup_2026-01-01_000000.000.tar.gz")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte("no archive"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if s := p.back(t); s.Result == NothingFound || s.Archive != "" {
+			t.Errorf("%+v", s)
+		}
+	})
+}
+
+func TestAProjectThatIsGoneButHasABackup(t *testing.T) {
+	p := newPast(t)
+	p.save(t, own, 2*time.Hour, webThen())
+	p.boxes = nil
+	_, err := LookBack(context.Background(), "paper", p.dir)
+	if !errors.Is(err, ErrNoProject) || !strings.Contains(err.Error(), "There is a backup of it") {
+		t.Error(err)
+	}
+	if _, err := LookBack(context.Background(), "--help", p.dir); !errors.Is(err, ErrNoProject) {
+		t.Error(err)
+	}
+}
+
+// What an archive says goes to docker as an argument, and to a terminal.
+func TestAForgedBackup(t *testing.T) {
+	p := newPast(t)
+	bad := webThen()
+	bad.Image, bad.ImageID, bad.ImageDigest = "--help", "--format", "x\x1b[2J@sha256:zz"
+	bad.Mounts = []backup.Mount{volumeMount("--format={{.}}", "/data"), volumeMount("\x1b[2Jx", "/b")}
+	p.mounts(nowVolume("--format={{.}}", "/data"))
+	p.save(t, own, 2*time.Hour, bad)
+	s := p.back(t)
+	raw, _ := json.Marshal(s)
+	if strings.Contains(string(raw), `\u001b`) {
+		t.Errorf("%s", raw)
+	}
+	for _, line := range p.ran {
+		if strings.Contains(line, "--format={{.}}") {
+			t.Errorf("docker %s", line)
+		}
+	}
+}
+
+func TestTheArchiveSaysWhatItLacks(t *testing.T) {
+	p := newPast(t)
+	s := webThen()
+	media := backup.Mount{Type: "bind", Name: "/srv/media", Source: "/srv/media", Destination: "/media", Excluded: true}
+	live := volumeMount("paper_db", "/db")
+	live.Live = true
+	s.Mounts = append(s.Mounts, media, live)
+	p.save(t, own, 2*time.Hour, s)
+	if got := p.back(t).ArchiveLacks; len(got) != 2 || !strings.HasPrefix(got[0], "/srv/media is not in it") || !strings.Contains(got[1], "may be damaged") {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestWhatTheOldImageIsCalled(t *testing.T) {
+	kept := keepName("paper", "web")
+	hub := []string{"ghcr.io/paper/web@" + runs}
+	for name, tc := range map[string]struct {
+		origin *docker.ImageOrigin
+		want   string
+	}{
+		"gone from this machine": {nil, webThen().ImageDigest},
+		"pulled":                 {&docker.ImageOrigin{RepoDigests: hub}, hub[0]},
+		"built here, and kept":   {&docker.ImageOrigin{Known: true, Built: true, RepoTags: []string{kept}}, kept},
+		"built here":             {&docker.ImageOrigin{Known: true, Built: true, RepoDigests: hub}, ""},
+	} {
+		p := newPast(t)
+		p.save(t, own, 2*time.Hour, webThen())
+		if tc.origin != nil {
+			p.origins[thenID] = *tc.origin
+		}
+		if got := p.back(t).Services[0].OldImage; got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func fakeVolumes(m *machine, names []string) (string, error) {
+	var out []map[string]any
+	for _, n := range names {
+		if at := m.volumes[n]; at != "" {
+			out = append(out, map[string]any{"Name": n, "Driver": "local", "CreatedAt": at, "Options": nil})
+		}
+	}
+	raw, _ := json.Marshal(out)
+	if len(out) < len(names) {
+		return string(raw), fmt.Errorf("no such volume")
+	}
+	return string(raw), nil
+}

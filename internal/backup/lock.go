@@ -85,7 +85,7 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 	if dir == "" {
 		return noop, false, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := makeFolder(dir); err != nil {
 		return noop, false, nil
 	}
 	f, err := openPlain(filepath.Join(dir, lockFileName), os.O_RDWR|os.O_CREATE, 0o644)
@@ -119,6 +119,59 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 		filelock.Unlock(f)
 		f.Close()
 	}, true, nil
+}
+
+// makeFolder is os.MkdirAll. As root it gives what it makes to the owner of the
+// folder it is in: after one backup with sudo, that owner could otherwise put no
+// backup of their own beside it.
+//
+// They can also move things in there meanwhile, so nothing is followed by its
+// path: that could hand them a file of the system.
+func makeFolder(dir string) error {
+	if os.Geteuid() != 0 {
+		return os.MkdirAll(dir, 0o755)
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	have := dir
+	for {
+		if _, err := os.Stat(have); err == nil {
+			break
+		} else if !os.IsNotExist(err) || filepath.Dir(have) == have {
+			return err
+		}
+		missing = append(missing, filepath.Base(have))
+		have = filepath.Dir(have)
+	}
+	at, err := os.OpenRoot(have)
+	if err != nil {
+		return err
+	}
+	defer func() { at.Close() }()
+	info, err := at.Stat(".")
+	if err != nil {
+		return err
+	}
+	uid, known := ownerOf(info)
+	for i := len(missing) - 1; i >= 0; i-- {
+		made := at.Mkdir(missing[i], 0o755)
+		if made != nil && !os.IsExist(made) {
+			return made
+		}
+		if made == nil && known && uid != 0 {
+			_ = at.Lchown(missing[i], uid, -1)
+		}
+		next, err := at.OpenRoot(missing[i])
+		if err != nil {
+			return err
+		}
+		at.Close()
+		at = next
+	}
+	return nil
 }
 
 // restoreLocks is where a running restore has its lock file. Every homebutler on
