@@ -221,7 +221,12 @@ func boldSpan(s string, i int) string {
 		}
 	}
 	inner, after, ok := strings.Cut(s[i+2:], "**")
-	if !ok || showsNothing(inner) || inner != strings.TrimSpace(inner) || strings.ContainsRune("*.,;:)]}", rune(inner[0])) {
+	if !ok || showsNothing(inner) || inner != strings.TrimSpace(inner) {
+		return ""
+	}
+	// report names a port :8080/tcp, and no glob starts that way.
+	port := len(inner) > 1 && inner[0] == ':' && inner[1] >= '0' && inner[1] <= '9'
+	if !port && strings.ContainsRune("*.,;:)]}", rune(inner[0])) {
 		return ""
 	}
 	last, _ := utf8.DecodeLastRuneInString(inner)

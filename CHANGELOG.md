@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 
 ### 🐛 Fixes
 
+- Asked in plain words what changed, the model in the Telegram chat could answer that nothing had, with the changes there to be read. `report` was described to it as a call you have to approve, at every `max_risk`, so it left it out and answered from the restarts and alerts on record. It is told now that `report` runs at once, as `/report` does, and saves no snapshot. To save one from the chat, ask for that, and it proposes it. A dry run of `install_update` was described wrongly in the same way (#527)
 - An agent was told that nothing starts a container again after `docker_stop`. `docker_restart` does, and its description did not say that it also starts one the operator stopped on purpose (#524)
 - The agent skill said that `backup_restore` takes a confirmation argument and fails without it. It has none, and neither have `docker_stop`, `install_purge` and `install_update`: the call is what does it. Update the skill where you have a copy (#524)
 - The daily digest in the Telegram chat said `Nothing needs attention` when part of the report could not be checked. It says so, and lists what was not (#523)

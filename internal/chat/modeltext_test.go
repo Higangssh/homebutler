@@ -26,6 +26,8 @@ func TestModelTextSetsAFewMarksAndLeavesTheRest(t *testing.T) {
 
 		{"a glob", "copy **/*.log and **/*.txt", "copy **/*.log and **/*.txt"},
 		{"a path in bold", "- **/mnt/data**: 87%\n- **/**: 38%", "• <b>/mnt/data</b>: 87%\n• <b>/</b>: 38%"},
+		{"a port in bold", "- **:8080/tcp**: nginx → caddy\n- **:443**는 열림", "• <b>:8080/tcp</b>: nginx → caddy\n• <b>:443</b>는 열림"},
+		{"a colon that is no port", "a**: b **: c**", "a**: b **: c**"},
 		{"a glob around a name", "skip **/cache/** there", "skip **/cache/** there"},
 		{"globs in a row", "**/a,**/b", "**/a,**/b"},
 		{"globs in YAML", `paths: ["src/**", "docs/**"]`, `paths: ["src/**", "docs/**"]`},

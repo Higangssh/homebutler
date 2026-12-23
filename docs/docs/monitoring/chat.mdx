@@ -83,7 +83,7 @@ homebutler does not follow redirects from the model API. A redirect would send t
 
 The model is offered the tools `max_risk` allows, as an MCP client started with the same [`--max-risk`](/agents/read-only-mode) is shown them.
 
-- **Reads** run as soon as the model calls them, and what they returned goes back to it.
+- **Reads** run as soon as the model calls them, and what they returned goes back to it. [`report`](/changes/report) is one of them, at any `max_risk`: as with `/report`, it saves no snapshot. To save one from the chat, ask for it with `max_risk: write` or above, and the model proposes it.
 - **Anything above `read`** is a proposal, never run by the model. It goes through the same [approval](#approvals) a `/restart` does: the message names the exact tool and arguments and the message it came from, only the person who asked can approve it, once, within 5 minutes, and a destructive call asks twice. The model is told the call has not run. When you write again, it is told whether the call was approved and what it returned, declined, or expired. The outcome waits until a message carrying it is answered, so a model API that fails once does not lose it.
 - **At most one proposal per message.** A second one in the same answer is refused, and the model is told to let you ask for it next.
 - **Checked before anything is proposed,** exactly as a command is: a tool homebutler does not have, a tool above `max_risk`, an invalid argument and a `server` not in your config are refused, and the model is told why. So are arguments a proposal could not show as they are, or that would not run as shown:
