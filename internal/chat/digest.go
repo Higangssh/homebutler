@@ -332,8 +332,12 @@ func digestStructured(report any, reportErr error, doctor any, doctorErr error, 
 			}
 		}
 	}
-	if reportErr != nil {
-		attention = append(attention, esc("report could not be read: "+reportErr.Error()))
+	if !reportOK {
+		why := "its answer could not be read"
+		if reportErr != nil {
+			why = reportErr.Error()
+		}
+		attention = append(attention, esc("report could not be read: "+why))
 	}
 	if !doctorOK {
 		why := "its answer could not be read"

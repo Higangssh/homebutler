@@ -30,7 +30,7 @@ var (
 
 // modelText is what a model wrote, as a message.
 func modelText(s string) htmlText {
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	lines := modelLines(s)
 	out := make([]string, 0, len(lines))
 	unclosed := false
 	for i := 0; i < len(lines); i++ {
@@ -63,7 +63,7 @@ func modelText(s string) htmlText {
 	set := htmlText(strings.TrimSpace(strings.Join(out, "\n")))
 	if strings.TrimSpace(plainText(set)) == "" {
 		// Marks around nothing: Telegram refuses an empty message.
-		return esc(strings.TrimSpace(s))
+		return esc(strings.TrimSpace(strings.Join(lines, "\n")))
 	}
 	return set
 }
@@ -79,7 +79,7 @@ func (b *Bot) signed(text, after htmlText) htmlText {
 func bulleted(s string) htmlText {
 	var h htmlBuilder
 	for _, line := range strings.Split(string(modelText(s)), "\n") {
-		if line = strings.TrimSpace(line); line == "" {
+		if line = strings.Join(strings.Fields(line), " "); line == "" {
 			continue
 		}
 		if !strings.HasPrefix(line, "• ") {
@@ -88,6 +88,35 @@ func bulleted(s string) htmlText {
 		h.line(htmlText(line))
 	}
 	return h.String()
+}
+
+// modelLines is a model's words as lines. Whatever an app may break a line at
+// is a line break, a character that shows as nothing is left out, and blank
+// lines in a row are one: none of them may hold what is under them away.
+func modelLines(s string) []string {
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+			return '\n'
+		case 0x200C, 0x200D, 0xFE0F: // joiners in Persian and in emoji
+			return r
+		}
+		if unicode.Is(unicode.Cf, r) || blankLookalike(r) || unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, strings.ReplaceAll(s, "\r\n", "\n"))
+	var lines []string
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Trim(line, " \t\u200c\u200d\ufe0f") == "" || strings.TrimSpace(line) == "" {
+			if len(lines) > 0 && lines[len(lines)-1] == "" {
+				continue
+			}
+			line = ""
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // fenceEnd is the line that closes a fence opened before from, or -1.
@@ -149,18 +178,18 @@ func codeSpan(s string) string {
 func boldSpan(s string, i int) string {
 	if i > 0 {
 		before, _ := utf8.DecodeLastRuneInString(s[:i])
-		if before < utf8.RuneSelf && !unicode.IsSpace(before) && !strings.ContainsRune("([\"':>|", before) {
+		if before < utf8.RuneSelf && !unicode.IsSpace(before) && !strings.ContainsRune("([:>", before) {
 			return ""
 		}
 	}
 	inner, after, ok := strings.Cut(s[i+2:], "**")
-	if !ok || inner == "" || inner != strings.TrimSpace(inner) || strings.ContainsRune("*\"',;:)]}", rune(inner[0])) {
-		return ""
-	}
-	if inner[0] == '/' && (len(inner) > 1 && inner[len(inner)-1] == '/' || strings.HasPrefix(after, "/")) {
+	if !ok || inner == "" || inner != strings.TrimSpace(inner) || strings.ContainsRune("*.,;:)]}", rune(inner[0])) {
 		return ""
 	}
 	last, _ := utf8.DecodeLastRuneInString(inner)
+	if inner[0] == '/' && (len(inner) > 1 && last < utf8.RuneSelf && unicode.IsPunct(last) || strings.HasPrefix(after, "/")) {
+		return ""
+	}
 	next, _ := utf8.DecodeRuneInString(after)
 	if after != "" && last < utf8.RuneSelf && unicode.IsPunct(last) && next < utf8.RuneSelf && (unicode.IsLetter(next) || unicode.IsDigit(next)) {
 		return ""

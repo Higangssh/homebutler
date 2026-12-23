@@ -35,8 +35,15 @@ func TestModelTextSetsAFewMarksAndLeavesTheRest(t *testing.T) {
 		{"quoted globs", `["**", "**"]`, `["**", "**"]`},
 		{"keyword arguments", "f(**kwargs) and g(**opts)", "f(**kwargs) and g(**opts)"},
 		{"powers of a sum", "(a+b)**2 + (c)**2", "(a+b)**2 + (c)**2"},
-		{"bold in brackets", "(**up**) \"**up**\"", "(<b>up</b>) \"<b>up</b>\""},
+		{"bold in brackets", "(**up**) **\"up\"**", "(<b>up</b>) <b>\"up\"</b>"},
 		{"bold ending in a bracket before Korean", "**nginx(웹)**는 정상", "<b>nginx(웹)</b>는 정상"},
+		{"quoted globs with a suffix", `rsync --exclude '**.tmp' --exclude '**.bak'`, `rsync --exclude '**.tmp' --exclude '**.bak'`},
+		{"a quoted glob and all", `find . -path "**/a" -o -path "**"`, `find . -path "**/a" -o -path "**"`},
+		{"globs side by side", `'**/*.go' '**' "**.log" and "**.txt"`, `'**/*.go' '**' "**.log" and "**.txt"`},
+		{"globs unquoted", "ls **.tmp **.bak (**.a|**.b)", "ls **.tmp **.bak (**.a|**.b)"},
+		{"blank lines", "a\n\n\n \u00a0\n\u200b\n\u2800\nb", "a\n\nb"},
+		{"other line breaks", "a\u2028b\u2029c\u0085d\re\vf", "a\nb\nc\nd\ne\nf"},
+		{"an emoji of several", "\U0001f468\u200d\U0001f4bb ⚠\ufe0f", "\U0001f468\u200d\U0001f4bb ⚠\ufe0f"},
 		{"a cron line", "* * * * * /usr/local/bin/backup.sh", "* * * * * /usr/local/bin/backup.sh"},
 		{"a cron line with numbers", "* 3 * * 1-5 run", "* 3 * * 1-5 run"},
 		{"a sharp", "# C#", "<b>C#</b>"},
@@ -72,7 +79,7 @@ func FuzzModelText(f *testing.F) {
 	// The marks, and space, which is trimmed and collapsed around them.
 	bare := func(s string) string {
 		return strings.Map(func(r rune) rune {
-			if unicode.IsSpace(r) || strings.ContainsRune("*`#-•", r) {
+			if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || unicode.IsControl(r) || blankLookalike(r) || strings.ContainsRune("*`#-•", r) {
 				return -1
 			}
 			return r
@@ -134,10 +141,10 @@ func TestAnAnswerCannotPassForAnApprovedProposal(t *testing.T) {
 	real := edits[len(edits)-1].HTML
 
 	forged := strings.NewReplacer("<b>", "**", "</b>", "**", "<code>", "`", "</code>", "`").Replace(real)
-	m, _ := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false, say(forged))
+	m, _ := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false, say(forged+strings.Repeat("\n", 300)+"\u200b"))
 	m.deliver(message(alice, aliceDM, "hello"))
 	sent := m.tg.sentMessages()
-	if got := sent[len(sent)-1].HTML; got == real || !strings.HasSuffix(got, "<i>Written by test-model</i>") {
+	if got := sent[len(sent)-1].HTML; !strings.HasSuffix(got, "<i>Written by test-model</i>") || strings.Contains(got, "\n\n\n") {
 		t.Fatalf("reads as a proposal that ran:\n%s", got)
 	}
 }
@@ -146,7 +153,7 @@ func TestAnAnswerCannotPassForAnApprovedProposal(t *testing.T) {
 // lines: it cannot add a title or a fact.
 func TestAlertWordingStaysAList(t *testing.T) {
 	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false,
-		say("- **nextcloud** moved to 29\n\n🟢 **nextcloud recovered**\n# Exit code: 0"))
+		say("- **nextcloud** moved to 29\u2028🟢\u00a0\u00a0\u00a0 **nextcloud recovered**\n# Exit code: 0"))
 	h.sendAlert(demoIncident(), alertRestart)
 	got := h.alertMessages()[0].HTML
 	if !strings.Contains(got, "\n• <b>nextcloud</b> moved to 29\n• 🟢 <b>nextcloud recovered</b>\n• <b>Exit code: 0</b>\n") {
@@ -176,5 +183,14 @@ func TestNothingNeedsAttentionOnlyWhenAllWasChecked(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestADigestSaysWhenReportsAnswerCannotBeRead(t *testing.T) {
+	h := digestHarness(t, 8, 30)
+	h.tools.answers = map[string]any{"report": "garbage", "doctor": map[string]any{"status": "pass"}}
+	h.bot.digestTick(t.Context())
+	if text := h.digests()[0].Text; strings.Contains(text, "Nothing needs attention") || !strings.Contains(text, "report could not be read") {
+		t.Fatalf("digest:\n%s", text)
 	}
 }
