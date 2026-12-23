@@ -335,7 +335,7 @@ Response:
 
 <Badge tone="success">read</Badge>
 
-In the versions after 1.18.0. Says what would be in the way of taking back an update of a Compose project, however it was started. It pulls nothing and changes nothing. With `project` it asks the registry whether there is another image. See [Update a Compose app you installed yourself](/apps/compose-updates).
+From 1.19.0. Says what would be in the way of taking back an update of a Compose project, however it was started. It pulls nothing and changes nothing. With `project` it asks the registry whether there is another image. See [Update a Compose app you installed yourself](/apps/compose-updates).
 
 #### Arguments
 
@@ -343,7 +343,7 @@ In the versions after 1.18.0. Says what would be in the way of taking back an up
 | --- | --- | --- |
 | `project` | string | Compose project name. Without it every project is looked at, and no registry is asked. |
 | `since_backup` | boolean | Compare the project with its newest backup from before an update, in place of looking ahead to the next one. Needs `project`. Default `false`. |
-| `server` | string | Server from your config to run on. It needs a homebutler newer than 1.18.0 there. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
+| `server` | string | Server from your config to run on. It needs homebutler 1.19.0 or newer there. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
 
 #### Response
 

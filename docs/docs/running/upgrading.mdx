@@ -95,6 +95,8 @@ The binary on each remote server is separate from the one on the hub. After you 
 
 The newest release comes first. Skip what is older than the version you run now.
 
+- **Backups of apps with data under `/usr/local`:** from 1.19.0, `backup` pauses these apps too while it copies their data, for a minute at most. Before, it copied the data while the app wrote to it.
+- **The check after an update** ([`update --check --since-backup`](/apps/compose-updates#look-again-afterwards)) needs a backup made by 1.19.0 or newer. Make one after upgrading, before your next update.
 - **`doctor --strict` and data outside a volume:** from 1.18.0 it exits `1` while a container, running or stopped, keeps a database in its own files or data in an unnamed volume. Run `homebutler doctor` by hand after upgrading, and [move that data](/apps/docker#data-outside-a-volume). The finding goes when the old container is removed.
 - **A call that names this machine:** from 1.18.0, an MCP client can pass the hostname of the machine homebutler runs on as `server`, when the config lists no other server. Before, such a call was refused.
 - **Scripts that read the Telegram chat:** from 1.18.0 its messages are laid out anew, so match on something else than their old text.

@@ -2,17 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.19.0](https://github.com/Higangssh/homebutler/compare/v1.18.0...v1.19.0) - 2026-12-24
+
+**An app that lost its data in an update looks like one that did not: the container runs and the page opens. For the Docker Compose apps homebutler does not install or update itself, `homebutler update <project> --check` now says before an update what would be in the way of going back, and `--since-backup` says afterwards whether the app still has the volumes and folders it had.**
+
+The way there and back is three commands around your own `docker compose pull` and `up -d`: `homebutler update <project> --check`, `homebutler backup --project <project>`, and then `homebutler update <project> --check --since-backup`. Neither check changes anything, and it does not matter who did the update. [Update a Compose app you installed yourself](https://docs.homebutler.dev/apps/compose-updates) has the steps, and those for going back.
+
+### ⚠️ Behavior changes
+
+- **`backup` pauses an app that has data in a folder under `/usr/local`**, for as long as the copy takes and a minute at most, as it does for data anywhere else. Until now it copied that data while the app went on writing to it, without a warning, and a database in it could be damaged in the archive (#529)
+- **A backup made with sudo or by root gives a new `projects/<name>` folder to the owner of the backup folder it is in.** The archives in it belong to that owner too, as those in the backup folder already do (#530)
 
 ### ✨ Features
 
-- `homebutler update <project> --check` looks at any Docker Compose project before you update it yourself, and changes nothing. It says which images are new, what the old ones are called once their tag has moved on, which data to copy first, and what would be in the way of going back: data outside a volume, an image that came from no registry, an edit that is not applied yet, or an app that does not work now. Without a name it looks at every project. Agents get it as `update_check`, a `read` tool. [Update a Compose app you installed yourself](https://docs.homebutler.dev/apps/compose-updates) has the way there and back
-- `homebutler update <project> --check --since-backup`, after the update, compares the project with its newest backup from before. It says when a service started on another volume or folder than it had, keeps a database inside its container, or doesn't run, and prints the names of the old images and the backup again. It works whoever did the update. Finding nothing is no proof that the app is well, and it says so. The `update_check` tool has the same as `since_backup`
-- `homebutler backup --project <name>`, and `project` of `backup_create`, back up one Compose project. A restore of a backup of everything takes every app back, and `--service db` means the `db` of every project. It goes to `projects/<name>` in the backup folder, retention deletes nothing after it, and what the project only reads of another app is left out
+- `homebutler update <project> --check` looks at any Docker Compose project before you update it. It says which images are new, what the old ones are called once their tag has moved on, which data to copy first, and what would be in the way of going back: data outside a volume, an image that came from no registry, an edit that is not applied yet, or an app that does not work now. Without a name it looks at every project. Agents get it as `update_check`, a `read` tool (#529)
+- `homebutler update <project> --check --since-backup` compares the project with its newest backup from before the update. It says when a service started on another volume or folder than it had, when a volume was deleted and made anew, when a database is inside the container, or when something does not run, and prints the names of the old images and the backup again. Finding nothing is no proof that the app is well, and it says so: a new version that deletes rows leaves no trace outside the data. `update_check` has the same as `since_backup`. It needs a backup made by 1.19.0 or newer (#530)
+- `homebutler backup --project <name>`, and `project` of `backup_create`, back up one Compose project. A restore of a backup of everything takes every app back, and `--service db` means the `db` of every project. It goes to `projects/<name>` in the backup folder, retention deletes nothing after it, and what the project only reads of another app is left out (#529)
 
 ### 🐛 Fixes
 
-- `backup` copied data that an app keeps in a folder under `/usr/local` while the app went on writing to it, and gave no warning. It took everything under `/usr` for the system's own. The app is paused for it now, as for any other folder
+- `doctor` and `docker inspect` no longer count the unnamed volume that MongoDB's image asks for at `/data/configdb` as data that would be lost. Only the config server of a cluster keeps anything there (#530)
 
 ## [1.18.0](https://github.com/Higangssh/homebutler/compare/v1.17.0...v1.18.0) - 2026-12-23
 

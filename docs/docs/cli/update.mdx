@@ -214,7 +214,7 @@ homebutler update <project> --check
 homebutler update <project> --check --since-backup
 ```
 
-In the versions after 1.18.0. Says whether an update could be taken back, and what is in the way, for any Compose project. It pulls nothing and changes nothing. With a name it also asks the registry whether there is another image. The exit code is `0` whatever it finds, and `2` when there is no such project.
+From 1.19.0. Says whether an update could be taken back, and what is in the way, for any Compose project. It pulls nothing and changes nothing. With a name it also asks the registry whether there is another image. The exit code is `0` whatever it finds, and `2` when there is no such project.
 
 With `--since-backup` it looks back instead: it compares the project with its newest backup from before an update, and says whether each service still has the volumes and folders it had and whether everything runs.
 
