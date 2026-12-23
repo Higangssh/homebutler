@@ -93,7 +93,8 @@ func TestTheLargestProposalFitsWhole(t *testing.T) {
 		command: strings.Repeat("\U0001F433", maxCommandRunes),
 		userID:  9223372036854775807,
 	}
-	markup := h.bot.proposalText(p)
+	// Its longest form: the second confirmation of a destructive call.
+	markup := h.bot.secondStep(p)
 	if fitHTML(markup) != markup {
 		t.Fatalf("the largest proposal was cut (%d UTF-16 units)", visibleLen(markup))
 	}

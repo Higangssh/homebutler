@@ -121,21 +121,42 @@ func (b *Bot) proposalText(p *approval) htmlText {
 	} else {
 		h.line("🛠 ", bold("Approve "+p.call.Tool+"?"))
 	}
-	h.line(codeLines(p.call.Tool + "\n" + showArgs(p.call.Args)))
-	h.line(esc("Risk: "), bold(string(p.call.Risk)))
+	h.line()
+	h.line(codeLines(showArgs(p.call.Args)))
+	h.line()
+	h.line(riskMark(p.call.Risk), bold("Risk:"), esc(" "+string(p.call.Risk)))
 	who := p.asker
 	if who == "" {
 		who = strconv.FormatInt(p.userID, 10)
 	}
-	if p.via == viaModel {
-		h.line(esc("From "), bold(who), esc("'s message: "+quoteForProposal(p.command)))
-	} else if strings.HasPrefix(p.command, "/") {
-		h.line(esc("Asked by "), bold(who), esc(" with "), code(p.command))
-	} else {
-		h.line(esc("Asked by "), bold(who), esc(" with "+p.command+"."))
+	h.write("👤 ", bold("Asked by:"), esc(" "+who))
+	switch {
+	case p.via == viaModel:
+		h.line().line("💬 ", bold("Message:"), esc(" "+quoteForProposal(p.command)))
+	case strings.HasPrefix(p.command, "/"):
+		h.line(esc(" with "), code(p.command))
+	default:
+		h.line(esc(" with " + p.command))
 	}
-	h.line(italic("Only they can answer, within " + humanDuration(b.ttl) + "."))
 	return h.String()
+}
+
+// deadline follows a proposal for as long as it can be answered.
+func (b *Bot) deadline() htmlText {
+	return "\n\n⏳ " + italic("Only they can answer, within "+humanDuration(b.ttl)+".")
+}
+
+// secondStep is a destructive proposal that was approved once.
+func (b *Bot) secondStep(p *approval) htmlText {
+	return b.proposalText(p) + "\n\n⚠️ " + bold("Approved once.") + esc(" This is destructive: press Confirm to run it.") + b.deadline()
+}
+
+// riskMark goes before the risk a call is classed.
+func riskMark(r capability.Risk) htmlText {
+	if r == capability.RiskWrite {
+		return "🟡 "
+	}
+	return "🔴 "
 }
 
 // displayName is a person as a message shows them: first and last name and
@@ -238,7 +259,7 @@ const auditDown = "the audit log cannot be written, and nothing above read runs 
 func (b *Bot) propose(ctx context.Context, m *tgMessage, command string, call mcp.Call, entry Entry, via string) (string, bool) {
 	id, err := newApprovalID()
 	if err != nil {
-		b.reply(ctx, m.Chat.ID, "Could not make an approval for this, so nothing was run.")
+		b.reply(ctx, m.Chat.ID, "⚠️ Could not make an approval for this, so nothing was run.")
 		entry.Decision, entry.Error = DecisionRefused, "no approval id: "+err.Error()
 		_ = b.record(entry)
 		return "", false
@@ -256,10 +277,10 @@ func (b *Bot) propose(ctx context.Context, m *tgMessage, command string, call mc
 
 	entry.Decision, entry.Approval = DecisionProposed, id
 	if err := b.record(p.stamp(entry)); err != nil {
-		b.reply(ctx, p.chatID, "Not proposed: "+auditDown+". ("+err.Error()+")")
+		b.reply(ctx, p.chatID, "⚠️ Not proposed: "+auditDown+". ("+err.Error()+")")
 		return "", false
 	}
-	msgID, err := b.api.sendMessage(ctx, p.chatID, b.proposalText(p), stageOneKeyboard(id))
+	msgID, err := b.api.sendMessage(ctx, p.chatID, b.proposalText(p)+b.deadline(), stageOneKeyboard(id))
 	if err != nil {
 		b.logf("could not send a proposal: %v", err)
 		entry.Decision, entry.Error = DecisionRefused, "the proposal could not be sent"
@@ -392,7 +413,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 	before.Decision, before.Result = DecisionApproved, "running"
 	if err := b.recordSynced(before); err != nil {
 		b.answer(ctx, q.ID, "Not run: the audit log cannot be written.")
-		b.reply(ctx, p.chatID, "Not run: "+auditDown+". The proposal is still waiting. ("+err.Error()+")")
+		b.reply(ctx, p.chatID, "⚠️ Not run: "+auditDown+". The proposal is still waiting. ("+err.Error()+")")
 		return
 	}
 	// Used before it runs, so a press that arrives while it is running finds
@@ -413,13 +434,13 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgCallbackQuery) {
 	result, err := b.tools.Execute(p.call)
 	if err != nil {
 		text := mcp.ErrorText(err)
-		b.settle(ctx, p, b.proposalText(p)+"\n\n"+esc("Approved by ")+bold(displayName(&q.From))+esc(".")+"\n"+outcomeText(p.call.Tool, nil, err))
+		b.settle(ctx, p, b.proposalText(p)+"\n\n👍 "+esc("Approved by ")+bold(displayName(&q.From))+esc(".")+"\n"+outcomeText(p.call.Tool, nil, err))
 		entry.Error = text
 		_ = b.record(entry)
 		b.noteOutcome(p, "was approved by the user and failed: "+text, nil)
 		return
 	}
-	b.settle(ctx, p, b.proposalText(p)+"\n\n"+esc("Approved by ")+bold(displayName(&q.From))+esc(".")+"\n"+outcomeText(p.call.Tool, result, nil))
+	b.settle(ctx, p, b.proposalText(p)+"\n\n👍 "+esc("Approved by ")+bold(displayName(&q.From))+esc(".")+"\n"+outcomeText(p.call.Tool, result, nil))
 	entry.Result = strings.Join(strings.Fields(jsonText(result)), " ")
 	_ = b.record(entry)
 	b.noteOutcome(p, "was approved by the user and ran", result)
@@ -434,11 +455,10 @@ func (b *Bot) firstConfirmation(ctx context.Context, q *tgCallbackQuery, p *appr
 	first.Decision, first.Result = DecisionApproved, "first of two confirmations"
 	if err := b.record(first); err != nil {
 		b.answer(ctx, q.ID, "Not run: the audit log cannot be written.")
-		b.reply(ctx, p.chatID, "Not run: "+auditDown+". The proposal is still waiting. ("+err.Error()+")")
+		b.reply(ctx, p.chatID, "⚠️ Not run: "+auditDown+". The proposal is still waiting. ("+err.Error()+")")
 		return
 	}
-	if err := b.edit(ctx, p, b.proposalText(p)+"\n\n⚠️ "+bold("Approved once.")+esc(" This is destructive: press Confirm to run it."),
-		stageTwoKeyboard(p.id)); err != nil {
+	if err := b.edit(ctx, p, b.secondStep(p), stageTwoKeyboard(p.id)); err != nil {
 		b.answer(ctx, q.ID, "Could not show the confirmation, so nothing changed. Press Approve again.")
 		entry.Decision, entry.Error = DecisionRefused, "the confirmation could not be shown"
 		_ = b.record(entry)

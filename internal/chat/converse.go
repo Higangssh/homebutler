@@ -243,7 +243,9 @@ When you talk about what changed around an incident, say that a change in the wi
 
 When a tool returned a recent incident, crash, restart, failure or warning, say that first, before anything that is fine. Never call the server fine or healthy without naming them.
 
-Answers are read on a phone. Keep them to a few short lines unless the user asks for detail or a list. Write plain text with no Markdown and no backticks: the message is shown exactly as written, so a backtick, an asterisk or a heading mark appears as that character. Answer in the language the user wrote in.`
+Answers are scanned on a phone. Keep them to a few short lines unless the user asks for detail or a list. The first line answers the question by itself. When the question is about how something is, start that line with one mark: 🔴 when a tool returned something down, failed or crashed, 🟡 when it returned only warnings, 🟢 when it returned neither. Say more only if it is needed: after a blank line, one item a line, starting with "- ", with the name it is about in **bold** and then its state or number. With more than one group of items, give each a heading on a line of its own, such as "# Containers", and a blank line before it.
+
+Only those marks are shown as formatting: **bold**, a "- " list, a "# " heading, and ` + "`backticks`" + ` around a command or a path to copy. Anything else, such as a table or a link in Markdown, is shown as the characters you typed. Answer in the language the user wrote in, headings included.`
 
 const hostedPromptNote = `
 
@@ -480,10 +482,11 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 	b.memory.delivered(conv, len(notes))
 	entry.Decision = DecisionAllowed
 	entry.Result = fmt.Sprintf("answered after %d tool call(s), %d tokens", t.calls, t.tokens)
+	out := modelText(answer)
 	if err := b.record(entry); err != nil {
-		answer += "\n\nThis was not written to the audit log: " + err.Error()
+		out += "\n\n⚠️ " + italic("This was not written to the audit log: "+err.Error())
 	}
-	b.reply(ctx, chatID, answer)
+	b.replyHTML(ctx, chatID, out)
 }
 
 // endTurn answers a message the model did not finish. The turn is not kept,
@@ -492,7 +495,7 @@ func (b *Bot) endTurn(ctx context.Context, entry Entry, say, why string, t *turn
 	entry.Decision, entry.Error = DecisionRefused, why
 	entry.Result = fmt.Sprintf("%d tool call(s), %d tokens", t.calls, t.tokens)
 	_ = b.record(entry)
-	b.reply(context.WithoutCancel(ctx), entry.ChatID, say)
+	b.replyHTML(context.WithoutCancel(ctx), entry.ChatID, "⚠️ "+esc(say))
 }
 
 // modelFailed tells the person briefly, and the log in more detail. Neither
@@ -525,7 +528,7 @@ func (b *Bot) modelFailed(ctx context.Context, entry Entry, err error, t *turn) 
 	entry.Decision, entry.Error = DecisionError, brief
 	entry.Result = fmt.Sprintf("%d tool call(s), %d tokens", t.calls, t.tokens)
 	_ = b.record(entry)
-	b.reply(context.WithoutCancel(ctx), entry.ChatID, "No answer from the model: "+brief+".")
+	b.replyHTML(context.WithoutCancel(ctx), entry.ChatID, "⚠️ "+bold("No answer from the model:")+esc(" "+brief+"."))
 }
 
 // modelCall decides one tool call the model asked for. A read runs; a call
@@ -594,7 +597,7 @@ func (b *Bot) modelCall(ctx context.Context, t *turn, c modelCall) toolOutcome {
 	if err := b.record(entry); err != nil {
 		// A read has run; the model gets its result, and the answer says
 		// the record is missing.
-		b.reply(ctx, chatID, "A read the model made was not written to the audit log: "+err.Error())
+		b.reply(ctx, chatID, "⚠️ A read the model made was not written to the audit log: "+err.Error())
 	}
 	return toolOutcome{id: c.id, content: out}
 }

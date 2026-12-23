@@ -120,13 +120,12 @@ func TestWordingSaysLogFieldsAreLeftOutOnPurpose(t *testing.T) {
 }
 
 // Asked whether the server was ok right after a crash, a real model opened
-// with "Yes"; its answers ran to a screen on a phone, with backticks in
-// them.
+// with "Yes", and its answers ran to a screen on a phone.
 func TestTheConversationPromptLeadsWithTroubleAndStaysShort(t *testing.T) {
 	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskWrite, true, say("It restarted three times."))
 	h.deliver(message(alice, aliceDM, "is the server ok?"))
 	system := fm.system(0)
-	for _, want := range []string{"say that first", "a few short lines", "no backticks"} {
+	for _, want := range []string{"say that first", "a few short lines", "Only those marks are shown as formatting"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the conversation prompt does not say %q", want)
 		}

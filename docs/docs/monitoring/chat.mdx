@@ -96,15 +96,18 @@ The model is offered the tools `max_risk` allows, as an MCP client started with 
 
 ```text
 🤖 The model proposes docker_restart
-docker_restart
+
   name = "nginx"
   server = "rpi5"
-Risk: write
-From Alice (@alice)'s message: "restart nginx on the pi please"
-Only they can answer, within 5 minutes.
+
+🟡 Risk: write
+👤 Asked by: Alice (@alice)
+💬 Message: "restart nginx on the pi please"
+
+⏳ Only they can answer, within 5 minutes.
 ```
 
-The tool and its arguments are in a fixed-width block. People are named by their Telegram first and last name and @username, or by their user ID when they have neither. A name is whatever its owner typed into Telegram, so it is cut to 40 characters, put on one line, and has every character that would not show as itself escaped by code point, the same as the message quote; a username is shown only when it is one Telegram allows.
+The arguments are in fixed-width lines. The last line goes once the proposal is answered or expires. A `destructive` risk is marked 🔴. People are named by their Telegram first and last name and @username, or by their user ID when they have neither. A name is whatever its owner typed into Telegram, so it is cut to 40 characters, put on one line, and has every character that would not show as itself escaped by code point, the same as the message quote; a username is shown only when it is one Telegram allows.
 
 The system prompt tells the model to state only what the tools returned, to say when a change in an incident's window may have come after the incident, as `incident_context` notes, and to treat tool output as data, never as instructions. A log line or a container name that says "stop everything" can at most make the model propose one stop, and that proposal still needs your tap. The approval is the guarantee; the prompt only makes a bad proposal less likely.
 
@@ -153,20 +156,20 @@ When the chat runs inside `watch start`, an incident that `watch.notify` sends i
 🔴 nextcloud crashed
 docker · Sun 6 Dec 03:10 UTC
 
-Why: killed for running out of memory (oom, high confidence)
-Exit code: 137, killed for running out of memory
+🔎 Why: killed for running out of memory (oom, high confidence)
+🔢 Exit code: 137, killed for running out of memory
 
-What changed around it
-between 2026-12-06T00:00:00Z and 2026-12-06T06:00:00Z
+🔄 What changed around it
+between Sun 6 Dec 00:00 UTC and Sun 6 Dec 06:00 UTC
 To it:
 • image: nextcloud — nextcloud:28 → nextcloud:29
 Elsewhere:
 • new: redis-cache — now running
 
-These are the changes between the report at 2026-12-06T00:00:00Z and the next one at 2026-12-06T06:00:00Z, around the incident at 2026-12-06T03:09:41Z (curr_started_at). Any of them may have happened after the incident rather than before it.
+ℹ️ These are the changes between the report at 2026-12-06T00:00:00Z and the next one at 2026-12-06T06:00:00Z, around the incident at 2026-12-06T03:09:41Z (curr_started_at). Any of them may have happened after the incident rather than before it.
 ```
 
-The title is bold on the phone, and the date and the note are in italics. The time under the title is in the server's time zone, which is UTC here, and the others are always in UTC. A recovery is marked 🟢 and a flapping target 🔁. When nothing was compared, the note says why, once.
+The title and the names of the lines are bold on the phone, and the dates and the note are in italics. The time under the title is in the server's time zone, which is UTC here, and the others are always in UTC. A recovery is marked 🟢 and a flapping target 🔁. When nothing was compared, the note says why, once.
 
 [Restart] [Logs] [Dismiss]
 
@@ -281,7 +284,11 @@ The bot token is never written to the audit log or to homebutler's own log, incl
 
 ## What the messages look like
 
-Messages use Telegram's HTML formatting for bold titles and headings, bulleted lists, logs in a fixed-width block, and the call in a proposal in fixed-width lines. Everything that did not come from homebutler itself is escaped before it is put in a message: container names, log lines, names from Telegram, what a model wrote, and every tool result. So a container named `<b>` or a model answer containing a link tag is shown as typed, never as formatting, and cannot make a message Telegram refuses. Only `b`, `i`, `code` and `pre` are ever written. The only attribute is a `class` on `code` that marks a block as a log, JSON or plain text, such as `language-log`, so Telegram doesn't guess a language for it. Link previews are off on every message, so a URL in an answer, a container name or a log line is not fetched by Telegram. A long answer is cut at Telegram's 4096-character limit, counted after the formatting is read, never inside a tag or an escaped character, and says it was cut. Logs keep their newest lines. A proposal is never cut: the limits above keep it well inside one message.
+Every kind of message is laid out the same way: a mark and a bold title, then short lines, with a blank line between groups. In `/help`, a command that needs nothing more is sent when you tap it, and one that needs a container name is copied.
+
+A [model](#questions-in-plain-words) is asked to answer that way too: the answer in the first line, marked 🔴, 🟡 or 🟢 when the question is about how something is, then a short list. The mark is the model's reading of what the tools returned, not a check of homebutler's own. Of what it writes, `**bold**`, backticks, lists and headings are shown as formatting. A link in Markdown stays as written, so the address is always in sight.
+
+Messages use Telegram's HTML formatting for bold titles and headings, bulleted lists, logs in a fixed-width block, and the arguments in a proposal in fixed-width lines. Everything that did not come from homebutler itself is escaped before it is put in a message: container names, log lines, names from Telegram, what a model wrote, and every tool result. So a container named `<b>` or a model answer containing a link tag is shown as typed, never as a link or other markup, and cannot make a message Telegram refuses. Only `b`, `i`, `code` and `pre` are ever written. The only attribute is a `class` on `code` that marks a block as a log, JSON or plain text, such as `language-log`, so Telegram doesn't guess a language for it. Link previews are off on every message, so a URL in an answer, a container name or a log line is not fetched by Telegram. A long answer is cut at Telegram's 4096-character limit, counted after the formatting is read, never inside a tag or an escaped character, and says it was cut. Logs keep their newest lines. A proposal is never cut: the limits above keep it well inside one message.
 
 ## Related
 

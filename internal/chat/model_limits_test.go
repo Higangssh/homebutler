@@ -99,9 +99,9 @@ func TestAProposalShowsWhatRunsAndNothingThatReadsAsStructure(t *testing.T) {
 	}
 	risks := 0
 	for _, line := range strings.Split(prop.Text, "\n") {
-		if strings.HasPrefix(line, "Risk:") {
+		if strings.HasSuffix(line, "Risk: write") || strings.HasSuffix(line, "Risk: read") {
 			risks++
-			if line != "Risk: write" {
+			if line != "🟡 Risk: write" {
 				t.Errorf("risk line %q", line)
 			}
 		}

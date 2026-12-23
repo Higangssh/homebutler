@@ -615,7 +615,7 @@ func TestAModelRefusalIsSaid(t *testing.T) {
 	bothShapes(t, func(t *testing.T, kind string) {
 		h, _ := modelHarness(t, kind, capability.RiskRead, false, step{stop: "refusal"})
 		h.deliver(message(alice, aliceDM, "something"))
-		if got := h.lastText(); got != "The model declined to answer that." {
+		if got := h.lastText(); got != "⚠️ The model declined to answer that." {
 			t.Errorf("answer %q", got)
 		}
 	})
