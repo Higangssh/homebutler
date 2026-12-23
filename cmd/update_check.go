@@ -75,7 +75,7 @@ func outlookVerdict(o update.Outlook) string {
 	if o.Installed {
 		return "homebutler update can update it and take that back"
 	}
-	return "an update can be taken back, with a backup from before it"
+	return "the next update can be taken back, if you make a backup first"
 }
 
 func outlookText(o update.Outlook) string {
@@ -143,6 +143,7 @@ func outlookText(o update.Outlook) string {
 		if o.Compose != "" {
 			line("This project needs more than plain docker compose:\n  %s", o.Compose)
 		}
+		line("After the update, compare the app with that backup:\n  homebutler update %s --check --since-backup", o.Project)
 		line("How to update and how to go back: https://docs.homebutler.dev/apps/compose-updates")
 	}
 	line("Nothing was changed. Not looked for: plain files outside a volume, and data in a database or a service of another project or machine.")

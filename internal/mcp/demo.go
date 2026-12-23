@@ -334,6 +334,9 @@ func (s *Server) executeDemoTool(name string, args map[string]any) (any, error) 
 		return demoUpdate(app, boolArg(args, "dry_run")), nil
 
 	case "update_check":
+		if boolArg(args, "since_backup") {
+			return demoSince(stringArg(args, "project"))
+		}
 		return demoOutlook(stringArg(args, "project"))
 
 	case "install_purge":
@@ -365,6 +368,29 @@ func demoUpdate(app string, dryRun bool) update.Result {
 		r.Services[0].AfterVersion = "" // only the digest is known before a pull
 	}
 	return r
+}
+
+// demoSince is an update after which nothing was found.
+func demoSince(project string) (any, error) {
+	switch project {
+	case "":
+		return nil, errSinceWhat
+	case "monitoring":
+	default:
+		return nil, fmt.Errorf("%w: the demo has a backup of monitoring only", update.ErrNoProject)
+	}
+	digest := func(two string) string { return "@sha256:" + strings.Repeat(two, 32) }
+	return update.Outlooks{Projects: []update.Outlook{}, SinceBackup: &update.SinceBackup{
+		Project: project, Result: update.NothingFound,
+		Archive:  "/home/demo/.homebutler/backups/projects/monitoring/backup_2026-01-01_090000.000.tar.gz",
+		BackupAt: "2026-01-01T09:00:00Z",
+		Mounted:  []string{"volume monitoring_grafana", "volume monitoring_prometheus"},
+		Services: []update.SinceService{
+			{Name: "grafana", Container: "grafana", Image: "grafana/grafana:latest", Change: update.ChangedImage, OldImage: "grafana/grafana" + digest("3c"), RunsSince: "2026-01-01T09:05:00Z", Health: "healthy"},
+			{Name: "prometheus", Container: "prometheus", Image: "prom/prometheus:latest", Change: update.KeptImage, OldImage: "prom/prometheus" + digest("4d"), RunsSince: "2026-01-01T09:05:00Z"},
+		},
+		Findings: []update.SinceFinding{},
+	}}, nil
 }
 
 // demoOutlook is one project that can go back and one that cannot, of the

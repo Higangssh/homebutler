@@ -140,6 +140,9 @@ type OutlookFinding struct {
 // project and for all of them.
 type Outlooks struct {
 	Projects []Outlook `json:"projects"`
+	// SinceBackup is there when that was asked for, and Projects is empty then:
+	// what is in the way of the next update says nothing about the last one.
+	SinceBackup *SinceBackup `json:"since_backup,omitempty"`
 }
 
 // ErrNoProject is that docker has no container of a project of that name.
@@ -163,17 +166,33 @@ var inspectOne = docker.Inspect
 // box is a container as LookAhead reads it.
 type box struct {
 	container
-	State struct {
+	Created time.Time `json:"Created"`
+	State   struct {
 		Status    string    `json:"Status"`
 		StartedAt time.Time `json:"StartedAt"`
 		ExitCode  int       `json:"ExitCode"`
 		Health    *struct {
-			Status string `json:"Status"`
+			Status        string `json:"Status"`
+			FailingStreak int    `json:"FailingStreak"`
 		} `json:"Health"`
 	} `json:"State"`
 	NetworkSettings struct {
 		Networks map[string]struct{} `json:"Networks"`
 	} `json:"NetworkSettings"`
+}
+
+// health is what docker says of the health check, and empty without one. Pausing a
+// container makes docker call it unhealthy until the next check, with none that
+// failed, and a backup pauses it. That is "starting" here: not known yet.
+func (c box) health() string {
+	switch h := c.State.Health; {
+	case h == nil || h.Status == "none":
+		return ""
+	case h.Status == "unhealthy" && h.FailingStreak == 0:
+		return "starting"
+	default:
+		return h.Status
+	}
 }
 
 func (c box) project() string { return c.Config.Labels["com.docker.compose.project"] }
@@ -278,15 +297,9 @@ func (l *lookahead) once(kind string, gap bool, service, next, text string, args
 
 func (l *lookahead) look(ctx context.Context, project string, ask bool) Outlook {
 	first := l.mine[0]
-	l.out = Outlook{Project: project, Folder: first.label("project.working_dir"), Files: []string{},
+	l.out = Outlook{Project: project, Folder: first.label("project.working_dir"), Files: first.files(),
 		Services: []OutlookService{}, Data: []OutlookData{}, Findings: []OutlookFinding{}}
-	for f := range strings.SplitSeq(first.label("project.config_files"), ",") {
-		if f = strings.TrimSpace(f); f != "" {
-			l.out.Files = append(l.out.Files, f)
-		}
-	}
-	l.out.Installed = install.ValidateAppName(project) == nil && install.Installed(project) &&
-		slices.Contains(l.out.Files, filepath.Join(install.GetInstalledPath(project), "docker-compose.yml"))
+	l.out.Installed = installedHere(project, l.out.Files)
 
 	l.images(ctx, ask)
 	l.state()
@@ -306,6 +319,22 @@ func (l *lookahead) look(ctx context.Context, project string, ask bool) Outlook 
 		}
 	}
 	return l.out
+}
+
+func installedHere(project string, files []string) bool {
+	return install.ValidateAppName(project) == nil && install.Installed(project) &&
+		slices.Contains(files, filepath.Join(install.GetInstalledPath(project), "docker-compose.yml"))
+}
+
+// files are the Compose files the project was started from, as docker says it.
+func (c box) files() []string {
+	out := []string{}
+	for f := range strings.SplitSeq(c.label("project.config_files"), ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // images says what each container runs, what that is called for the way back,
@@ -461,7 +490,7 @@ func databaseWithoutMajor(image string) string {
 	if anyDigit.MatchString(baseSystem.ReplaceAllString(tag, "")) {
 		return ""
 	}
-	return databases[name[strings.LastIndexByte(name, '/')+1:]]
+	return databases[baseName(image)]
 }
 
 // state says what does not run as it should, which is no state to go back to,
@@ -482,11 +511,11 @@ func (l *lookahead) state() {
 			l.find(FindNotWorking, true, c.service(), "", "container %s is %s. After an update nobody could tell what the update broke", c.Name, why)
 		case s == "paused":
 			l.find(FindNotWorking, true, c.service(), "", "container %s is paused", c.Name)
-		case c.State.Health != nil && c.State.Health.Status == "starting":
-			l.find(FindNotLooked, false, c.service(), "Look again in a minute", "container %s was started a moment ago and has not passed its health check yet", c.Name)
+		case c.health() == "starting":
+			l.find(FindNotLooked, false, c.service(), "Look again in a minute", "container %s was started or paused a moment ago, as a backup does, and has not passed its health check since", c.Name)
 		case c.RestartCount > 0 && !c.State.StartedAt.IsZero() && time.Since(c.State.StartedAt) < 2*time.Minute:
 			l.find(FindNotWorking, true, c.service(), "", "docker has restarted container %s, the last time less than two minutes ago, so it may be crashing again and again", c.Name)
-		case c.State.Health != nil && c.State.Health.Status == "unhealthy":
+		case c.health() == "unhealthy":
 			l.find(FindNotWorking, true, c.service(), "", "container %s fails its health check now. After an update nobody could tell what the update broke", c.Name)
 		}
 	}
@@ -568,22 +597,33 @@ func (l *lookahead) data() {
 // version can change what it keeps in one of them, and a backup of this project
 // does not hold that. Whether it uses them, docker does not know.
 func (l *lookahead) elsewhere() {
+	if found := databasesInReach(l.mine, l.all, l.out.Project); len(found) > 0 {
+		l.find(FindDatabaseElse, false, "", "If it uses one, back that one's project up as well", "it shares a network with %s, which may hold data of this app. A backup of this project does not have that", strings.Join(found, ", "))
+	}
+}
+
+// databasesInReach is every database of something else that shares a network with
+// one of mine.
+func databasesInReach(mine, all []box, project string) []string {
 	var found []string
-	for _, c := range l.all {
-		name := nameOf(c.Config.Image)
-		if !c.up() || c.project() == l.out.Project || databases[name[strings.LastIndexByte(name, '/')+1:]] == "" {
+	for _, c := range all {
+		if !c.up() || c.project() == project || databases[baseName(c.Config.Image)] == "" {
 			continue
 		}
 		for network := range c.NetworkSettings.Networks {
 			if network != "bridge" && network != "host" && network != "none" && !slices.Contains(found, c.Name) &&
-				slices.ContainsFunc(l.mine, func(own box) bool { _, on := own.NetworkSettings.Networks[network]; return on }) {
+				slices.ContainsFunc(mine, func(own box) bool { _, on := own.NetworkSettings.Networks[network]; return on }) {
 				found = append(found, c.Name)
 			}
 		}
 	}
-	if len(found) > 0 {
-		l.find(FindDatabaseElse, false, "", "If it uses one, back that one's project up as well", "it shares a network with %s, which may hold data of this app. A backup of this project does not have that", strings.Join(found, ", "))
-	}
+	return found
+}
+
+// baseName is postgres for docker.io/library/postgres:17.
+func baseName(image string) string {
+	name := nameOf(image)
+	return name[strings.LastIndexByte(name, '/')+1:]
 }
 
 func unnamed(volume string) bool {

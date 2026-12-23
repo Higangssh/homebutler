@@ -342,6 +342,7 @@ In the versions after 1.18.0. Says what would be in the way of taking back an up
 | Argument | Type | Description |
 | --- | --- | --- |
 | `project` | string | Compose project name. Without it every project is looked at, and no registry is asked. |
+| `since_backup` | boolean | Compare the project with its newest backup from before an update, in place of looking ahead to the next one. Needs `project`. Default `false`. |
 | `server` | string | Server from your config to run on. It needs a homebutler newer than 1.18.0 there. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
 
 #### Response
@@ -366,6 +367,27 @@ In the versions after 1.18.0. Says what would be in the way of taking back an up
 | `projects.findings.service` | string, optional | The service it is about. |
 | `projects.findings.text` | string | What was found. |
 | `projects.findings.next` | string, optional | What to do about it. |
+| `since_backup` | object, optional | Only with the argument `since_backup`, and `projects` is `[]` then. |
+| `since_backup.project` | string | Compose project name. |
+| `since_backup.installed` | boolean | `homebutler install` put it here. |
+| `since_backup.result` | string | `nothing_found`, which is no proof that the app works or has its data. `look`: a finding needs a person. `too_early`: a container has not run for long, so ask again. `same_images` or `not_replaced`: there was no update since the backup. `no_backup` or `not_readable`: there was nothing to compare with. |
+| `since_backup.why` | string, optional | Why nothing was compared across an update. With `look`, the findings are about how the app is now. |
+| `since_backup.archive` | string, optional | The backup it was compared with. Left out when there was none. |
+| `since_backup.backup_at` | string, optional | When that was made. |
+| `since_backup.archive_shared` | boolean, optional | It holds other apps too, and a restore of all of it takes them back as well. |
+| `since_backup.archive_lacks` | array of strings, optional | What of this project is not in it, or may be damaged there. |
+| `since_backup.mounted` | array of strings | Volumes and folders that are mounted where they were. Whether the app still reads them isn't known. |
+| `since_backup.services` | array of objects | One entry a container: `name` of the service, `container` and `image`. A service that is gone has no `container`. |
+| `since_backup.services.change` | string | The image against the backup: `another`, `same`, `gone`, `not_in_backup` or `unknown`. |
+| `since_backup.services.old_image` | string, optional | What the service ran at the backup, for going back. An ID, `sha256:…`, is an image that is only on this machine: give it a name with `docker tag` first. Left out when no name is known. |
+| `since_backup.services.runs_since` | string, optional | When the container started. Left out when it doesn't run. |
+| `since_backup.services.health` | string, optional | What its health check says. Left out when it has none. |
+| `since_backup.findings` | array of objects | What to know after the update. `[]` when there is nothing. |
+| `since_backup.findings.kind` | string | `not_working`, `data_unused`, `data_replaced`, `data_remade`, `data_read_only`, `data_left`, `data_moved`, `data_new_place`, `too_early`, `restarted`, `settings_changed`, `database_elsewhere`, `went_back`, `backup_not_read` or `not_looked`. |
+| `since_backup.findings.look` | boolean | Somebody should look at it. It may be what they wanted. |
+| `since_backup.findings.service` | string, optional | The service it is about. |
+| `since_backup.findings.text` | string | What was found. |
+| `since_backup.findings.next` | string, optional | What to do about it. |
 
 </Tool>
 

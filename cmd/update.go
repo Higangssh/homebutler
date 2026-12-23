@@ -28,7 +28,7 @@ const (
 var updateApp = update.Run
 
 func newUpdateCmd() *cobra.Command {
-	var dryRun, undo, retry, check bool
+	var dryRun, undo, retry, check, since bool
 	var revert string
 	var wait time.Duration
 
@@ -59,6 +59,11 @@ update does not bring that version again, unless you say --retry.
 images are new, which data to copy first and what would be in the way of going
 back, and changes nothing. Without a name it looks at every project.
 
+After the update, --check --since-backup compares the project with its newest
+backup from before: whether its services still have the volumes and folders they
+had, and whether they run. It changes nothing, and its exit status does not say
+what it found.
+
 Exit status:
   0  updated, or there was nothing newer; with --dry-run, also when there is;
      with --revert, the old version runs on the data from before
@@ -74,7 +79,8 @@ To upgrade homebutler itself, run homebutler upgrade.`,
   homebutler update gitea --wait 15m
   homebutler update vaultwarden --revert
   homebutler update --check
-  homebutler update paperless --check`,
+  homebutler update paperless --check
+  homebutler update paperless --check --since-backup`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			// --revert may stand alone, so the name of an update that comes after
 			// it with a space is an argument of its own.
@@ -97,7 +103,16 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 						return fmt.Errorf("--check changes nothing and goes with no other flag of update, such as --%s", other)
 					}
 				}
+				if since {
+					if len(args) == 0 {
+						return errors.New("--since-backup compares one project. Name it, such as homebutler update paperless --check --since-backup")
+					}
+					return runUpdateSince(args[0])
+				}
 				return runUpdateCheck(strings.Join(args, ""))
+			}
+			if since {
+				return errors.New("--since-backup goes with --check, and updates nothing: homebutler update <project> --check --since-backup")
 			}
 			if dryRun && undo {
 				return errors.New("--undo changes the app, so it cannot be a --dry-run")
@@ -142,6 +157,7 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 	}
 
 	cmd.Flags().BoolVar(&check, "check", false, "Say what an update of any Compose project would need to be taken back, and change nothing")
+	cmd.Flags().BoolVar(&since, "since-backup", false, "With --check, compare the project with its newest backup from before the update")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Ask the registry whether there is another image, and pull and change nothing")
 	cmd.Flags().BoolVar(&undo, "undo", false, "Put the old version and its data back after an update that was cut off")
 	cmd.Flags().StringVar(&revert, "revert", "", "Go back from an `update` that worked, by the name that --revert alone tells")

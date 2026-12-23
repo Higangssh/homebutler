@@ -1153,3 +1153,38 @@ func TestOneProjectIsBackedUpAlone(t *testing.T) {
 		}
 	}
 }
+
+// The check after an update has nothing but the manifest to compare with.
+func TestTheManifestSaysWhoseAServiceIs(t *testing.T) {
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "paper", service: "db", running: true, readOnly: []string{"paper_conf"}, mounts: []Mount{volume("paper_db", "/data"), volume("paper_conf", "/conf")}},
+		composeContainer{project: "photos", service: "db", running: true, mounts: []Mount{volume("photos_db", "/data")}})
+	for _, v := range []string{"paper_db", "paper_conf", "photos_db"} {
+		writeFile(t, filepath.Join(volumes, v, "row"), "1")
+	}
+	res, err := Run(t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ReadManifest(res.Archive)
+	if err != nil || len(m.Services) != 2 || m.OnlyService != "" {
+		t.Fatalf("%+v, %v", m, err)
+	}
+	for _, s := range m.Services {
+		if (s.Project != "paper" || len(s.Mounts) != 2) && s.Project != "photos" {
+			t.Errorf("%+v", s)
+		}
+		for _, mount := range s.Mounts {
+			if mount.ReadOnly != (mount.Name == "paper_conf") {
+				t.Errorf("%s: read only %v", mount.Name, mount.ReadOnly)
+			}
+		}
+	}
+	res, err = Run(t.TempDir(), Options{Project: "paper", Service: "db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadManifest(res.Archive); err != nil || m.OnlyService != "db" {
+		t.Errorf("%+v, %v", m, err)
+	}
+}

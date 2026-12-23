@@ -85,7 +85,7 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 	if dir == "" {
 		return noop, false, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := makeFolder(dir); err != nil {
 		return noop, false, nil
 	}
 	f, err := openPlain(filepath.Join(dir, lockFileName), os.O_RDWR|os.O_CREATE, 0o644)
@@ -119,6 +119,57 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 		filelock.Unlock(f)
 		f.Close()
 	}, true, nil
+}
+
+// makeFolder is os.MkdirAll. As root it also gives the folder of a project, in a
+// backup folder that is there, to that one's owner: after one backup with sudo,
+// they could otherwise put no backup of their own beside it.
+//
+// They can move things in there meanwhile, and Mkdir does not say what it made. So
+// the owner is changed on the open folder, and only of an empty one that is root's:
+// by its name, it could be a file of the system by then.
+func makeFolder(dir string) error {
+	backups := filepath.Dir(filepath.Dir(dir))
+	if info, err := os.Stat(backups); os.Geteuid() == 0 && err == nil && filepath.Base(filepath.Dir(dir)) == projectsFolder {
+		if uid, ok := ownerOf(info); ok && uid != 0 {
+			at, err := os.OpenRoot(backups)
+			if err != nil {
+				return err
+			}
+			for _, name := range []string{projectsFolder, filepath.Base(dir)} {
+				made := at.Mkdir(name, 0o755) == nil
+				next, err := at.OpenRoot(name)
+				at.Close()
+				if err != nil {
+					// A link to another disk, which a Root does not follow.
+					return os.MkdirAll(dir, 0o755)
+				}
+				if at = next; made {
+					giveEmpty(at, uid)
+				}
+			}
+			return at.Close()
+		}
+	}
+	return os.MkdirAll(dir, 0o755)
+}
+
+func giveEmpty(folder *os.Root, uid int) {
+	f, err := folder.Open(".")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	if owner, ok := ownerOf(info); !ok || owner != 0 {
+		return
+	}
+	if _, err := f.Readdirnames(1); errors.Is(err, io.EOF) {
+		_ = f.Chown(uid, -1)
+	}
 }
 
 // restoreLocks is where a running restore has its lock file. Every homebutler on

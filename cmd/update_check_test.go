@@ -106,7 +106,7 @@ func TestUpdateCheckJSONIsOneShape(t *testing.T) {
 
 func TestUpdateCheckText(t *testing.T) {
 	text := outlookText(paper)
-	for _, want := range []string{"✅ paper: an update can be taken back, with a backup from before it.", "runs now: ghcr.io/paper/web@sha256:aa", "folder /srv/paper  (web)", "homebutler backup", "Nothing was changed."} {
+	for _, want := range []string{"✅ paper: the next update can be taken back, if you make a backup first.", "runs now: ghcr.io/paper/web@sha256:aa", "folder /srv/paper  (web)", "homebutler backup", "Nothing was changed."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
 		}

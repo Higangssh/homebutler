@@ -176,6 +176,7 @@ homebutler report --json
 - **Install apps** — deploy Uptime Kuma, Jellyfin, Pi-hole, Gitea, Portainer, and more with one command
 - **Update them with a way back** — `update` copies an app's data first, and puts the old version and that data back when the new one does not work, or later, when you say `--revert`
 - **Map your server** — see containers, exposed ports, system ports, and service topology
+- **See whether an update kept your data** — for any Docker Compose app, `update <project> --check` says before an update what is in the way of going back, and with `--since-backup` it says afterwards whether the app still has the volumes and folders it had
 - **Run a doctor check** — diagnose resource pressure, stopped containers, containers whose data a new one would start without, image tags their registry has moved, public ports, backup hygiene, notifications, report baseline readiness, configured Proxmox endpoint reachability, expiring certificates, and pending security updates or reboots
 - **Catch crashes** — save logs before/after Docker, systemd, or PM2 restarts and detect flapping loops
 - **Ask from Telegram** — `/report`, `/changes`, `/doctor` and `/status` in a private chat with the bot that sends your alerts, for the user IDs you list, or plain questions answered by a model you choose (Anthropic, OpenAI, or a local one such as Ollama) from homebutler's own tools; with `max_risk: write` a restart is proposed with Approve and Decline and runs only when you approve it, a hosted model is never sent container logs, and every request goes to an audit log ([docs](https://docs.homebutler.dev/monitoring/chat))
@@ -578,6 +579,11 @@ homebutler update uptime-kuma
 
 # Changed your mind later? Says what going back would do, then how
 homebutler update uptime-kuma --revert
+
+# An app you installed yourself: look before you pull, and again afterwards
+homebutler update paperless --check
+homebutler backup --project paperless
+homebutler update paperless --check --since-backup
 
 # Stop (data preserved)
 homebutler install uninstall uptime-kuma

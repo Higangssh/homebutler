@@ -44,7 +44,8 @@ homebutler mcp
 - `inventory_scan`, `inventory_export`, `network_scan`, `config_validate`
 - `docker_list`, `docker_logs`, `docker_stats`, `docker_top`, `docker_inspect`
 - `update_check` — what is in the way of taking back an update of a Compose
-  project, and what the images it runs now are called
+  project, and what the images it runs now are called; with `since_backup`,
+  whether it still has its data after an update
 - `backup_list`, `install_list`, `install_status`
 - `watch_list`, `watch_history`
 - `actions_history` — what homebutler itself did, which way it was asked, and
@@ -215,7 +216,15 @@ operator about those. When the operator then asks for the update:
    when `warnings` is not empty or `left_out` names data of this app.
 3. In its folder: `docker compose pull`, then `docker compose up -d`. When
    `compose` was there, use it in place of `docker compose`, here and below.
-4. Ask the operator to look at the app. Running is not working.
+4. `update_check` with `project` and `since_backup: true`. Tell the operator every
+   finding with `look: true`, and ask whether they wanted it. On `too_early`, ask
+   again in five minutes. `nothing_found` is no proof.
+5. Ask the operator to open the app and look for something they added lately.
+   Running is not working, and an app that lost its data opens too.
+
+Somebody else may have updated it, by hand or with a tool that does it by itself.
+Step 4 works then too, if there is a backup from before. Until the operator has
+seen their data, delete no volume and no image.
 
 Going back loses what was written since, so ask first. The order matters:
 

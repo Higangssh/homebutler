@@ -26,6 +26,8 @@ type machine struct {
 	hashes  string // docker compose config --hash
 	images  string // docker compose config --images
 	store   string
+	volumes map[string]string // when each was made
+	version string            // of docker
 	ran     []string
 	asked   []string
 }
@@ -58,6 +60,7 @@ func newMachine(t *testing.T) *machine {
 		hashes:  "web h1\n",
 		images:  "ghcr.io/paper/web:latest\n",
 		store:   docker.StoreClassic,
+		version: "29.1.0",
 	}
 	oldRun, oldOrigins, oldStore, oldResolve, oldInspect := runDocker, imageOrigins, imageStore, resolve, inspectOne
 	t.Cleanup(func() {
@@ -85,6 +88,10 @@ func newMachine(t *testing.T) *machine {
 			return m.hashes, nil
 		case strings.HasSuffix(line, "config --images"):
 			return m.images, nil
+		case strings.HasPrefix(line, "version "):
+			return m.version + "\n", nil
+		case strings.HasPrefix(line, "volume inspect "):
+			return fakeVolumes(m, args[2:])
 		}
 		return "", fmt.Errorf("LookAhead ran docker %s", line)
 	}
@@ -193,6 +200,7 @@ func TestWhatStandsInTheWay(t *testing.T) {
 		"a store that does not tell a pull from a build": {func(m *machine) { m.store = docker.StoreContainerd }, NotKnown, FindNotLooked},
 		"podman":                   {func(m *machine) { m.store = "" }, NotKnown, FindNotLooked},
 		"not passed its check yet": {func(m *machine) { m.set("State/Health", map[string]any{"Status": "starting"}) }, NotKnown, FindNotLooked},
+		"a backup paused it":       {func(m *machine) { m.set("State/Health", map[string]any{"Status": "unhealthy", "FailingStreak": 0}) }, NotKnown, FindNotLooked},
 		"caught between two crashes": {func(m *machine) {
 			m.set("RestartCount", 5)
 			m.set("State/StartedAt", time.Now().Add(-10*time.Second))
@@ -223,7 +231,7 @@ func TestWhatStandsInTheWay(t *testing.T) {
 		}, WithBackup, FindDatabaseElse},
 		"no word of the image": {func(m *machine) { m.origins = nil }, NotKnown, FindNotLooked},
 		"crash loop":           {func(m *machine) { m.set("State/Status", "restarting") }, Gaps, FindNotWorking},
-		"unhealthy":            {func(m *machine) { m.set("State/Health", map[string]any{"Status": "unhealthy"}) }, Gaps, FindNotWorking},
+		"unhealthy":            {func(m *machine) { m.set("State/Health", map[string]any{"Status": "unhealthy", "FailingStreak": 3}) }, Gaps, FindNotWorking},
 		"stopped":              {func(m *machine) { m.set("State/Status", "exited") }, Gaps, FindNotWorking},
 		"no health check":      {func(m *machine) { m.set("State/Health", nil) }, WithBackup, FindNoHealth},
 		"edited since":         {func(m *machine) { m.hashes = "web h2\n" }, Gaps, FindFileChanged},
