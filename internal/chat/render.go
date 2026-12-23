@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Higangssh/homebutler/internal/util"
@@ -87,10 +88,10 @@ func renderStatus(result any) htmlText {
 	h.line("🖥 ", bold(s.Hostname))
 	h.line(italic(fmt.Sprintf("%s/%s · up %s", s.OS, s.Arch, s.Uptime)))
 	h.line()
-	h.line(bold("CPU"), esc(fmt.Sprintf("  %.1f%% of %d cores", s.CPU.Usage, s.CPU.Cores)))
-	h.line(bold("Memory"), esc(fmt.Sprintf("  %.1f / %.1f GB (%.0f%%)", s.Memory.Used, s.Memory.Total, s.Memory.Percent)))
+	h.line("⚙️ ", bold("CPU:"), esc(fmt.Sprintf(" %.1f%% of %d cores", s.CPU.Usage, s.CPU.Cores)))
+	h.line("🧠 ", bold("Memory:"), esc(fmt.Sprintf(" %.0f%% (%.1f of %.1f GB)", s.Memory.Percent, s.Memory.Used, s.Memory.Total)))
 	for _, d := range s.Disks {
-		h.line(bold("Disk "+d.Mount), esc(fmt.Sprintf("  %.0f / %.0f GB (%.0f%%)", d.Used, d.Total, d.Percent)))
+		h.line("💾 ", bold("Disk "+d.Mount+":"), esc(fmt.Sprintf(" %.0f%% (%.0f of %.0f GB)", d.Percent, d.Used, d.Total)))
 	}
 	return h.String()
 }
@@ -105,6 +106,7 @@ type reportView struct {
 		Text string `json:"text"`
 	} `json:"needs_attention"`
 	NotableChanges []struct {
+		Kind string `json:"kind"`
 		Text string `json:"text"`
 	} `json:"notable_changes"`
 	SuggestedActions []struct {
@@ -117,7 +119,17 @@ func (r reportView) since() string {
 	if r.ComparedTo == "" {
 		return ""
 	}
-	return " since " + r.ComparedTo
+	return " since " + readTime(r.ComparedTo)
+}
+
+// readTime is a tool's timestamp as a person reads it, in the zone it came
+// in. Text that is not one is left as it is.
+func readTime(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return s
+	}
+	return t.Format("Mon 2 Jan 15:04 MST")
 }
 
 // section writes a bold heading and its items, with a blank line before.
@@ -136,7 +148,7 @@ func renderReport(result any) htmlText {
 	}
 	var h htmlBuilder
 	h.line("📋 ", bold("Report: "+r.ServerName))
-	h.line(italic(r.Timestamp))
+	h.line(italic(readTime(r.Timestamp)))
 	if r.IsBaseline {
 		h.line()
 		h.text("No earlier snapshot to compare with, and the chat does not save one. Run homebutler report on the server, or let its cron do it, and the next report compares against that.")
@@ -148,25 +160,41 @@ func renderReport(result any) htmlText {
 			items = append(items, f.Text)
 		}
 		section(&h, "⚠️ "+bold("Needs attention"), items)
+	} else {
+		h.line()
+		h.line(nothingFound(r))
 	}
 	if !r.IsBaseline {
-		section(&h, bold("Changed"+r.since()), changeItems(r))
+		section(&h, "🔄 "+bold("Changed"+r.since()), changeItems(r))
 	}
 	if len(r.Status) > 0 {
-		section(&h, bold("Now"), r.Status)
+		section(&h, "📊 "+bold("Now"), r.Status)
 	}
 	if len(r.SuggestedActions) > 0 {
 		var items []string
 		for _, a := range r.SuggestedActions {
 			items = append(items, a.Text)
 		}
-		section(&h, bold("Suggested"), items)
+		section(&h, "💡 "+bold("Suggested"), items)
 	}
 	for _, w := range r.Warnings {
 		h.line()
-		h.line(italic("Warning: " + w))
+		h.line("⚠️ ", italic("Warning: "+w))
 	}
 	return h.String()
+}
+
+// nothingFound says that nothing needs attention, or that something could not
+// be looked at or compared, which is not the same.
+func nothingFound(r reportView) htmlText {
+	whole := len(r.Warnings) == 0
+	for _, c := range r.NotableChanges {
+		whole = whole && c.Kind != "skipped"
+	}
+	if !whole {
+		return "❔ " + bold("Nothing found, but not everything could be checked")
+	}
+	return "✅ " + bold("Nothing needs attention")
 }
 
 func changeItems(r reportView) []string {
@@ -192,6 +220,7 @@ func renderChanges(result any) htmlText {
 	}
 	var h htmlBuilder
 	h.line("🔄 ", bold("Changed on "+r.ServerName+r.since()))
+	h.line()
 	for _, it := range changeItems(r) {
 		h.line(bullet(esc(it)))
 	}
@@ -236,7 +265,16 @@ func renderDoctor(result any) htmlText {
 	}
 	var h htmlBuilder
 	h.line("🩺 ", bold("Doctor: "+d.ServerName+" — "+strings.ToUpper(d.Status)))
-	h.line(italic(fmt.Sprintf("pass %d · warn %d · fail %d · info %d", d.Summary.Pass, d.Summary.Warn, d.Summary.Fail, d.Summary.Info)))
+	var counts []string
+	for _, c := range []struct {
+		n    int
+		what string
+	}{{d.Summary.Fail, "🔴 %d fail"}, {d.Summary.Warn, "⚠️ %d warn"}, {d.Summary.Info, "ℹ️ %d info"}, {d.Summary.Pass, "✅ %d pass"}} {
+		if c.n > 0 {
+			counts = append(counts, fmt.Sprintf(c.what, c.n))
+		}
+	}
+	h.line(esc(strings.Join(counts, " · ")))
 	for _, f := range d.Findings {
 		if f.Severity == "pass" {
 			continue
@@ -255,7 +293,7 @@ func renderDoctor(result any) htmlText {
 	}
 	if d.Summary.Warn+d.Summary.Fail+d.Summary.Info == 0 {
 		h.line()
-		h.line(esc("Nothing needs attention."))
+		h.line("✅ ", bold("Nothing needs attention"))
 	}
 	return h.String()
 }

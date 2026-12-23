@@ -92,12 +92,15 @@ func (h *htmlBuilder) String() htmlText {
 // for nothing and an entity such as &amp; for one character. The cut never
 // falls inside a tag or an entity, and every tag open at the cut is closed
 // after it.
-func fitHTML(s htmlText) htmlText {
-	if visibleLen(s) <= telegramMaxText {
+func fitHTML(s htmlText) htmlText { return fitTo(s, telegramMaxText) }
+
+// fitTo is fitHTML for a part of a message, which may take max.
+func fitTo(s htmlText, max int) htmlText {
+	if visibleLen(s) <= max {
 		return s
 	}
 	note := esc(truncatedNote)
-	room := telegramMaxText - visibleLen(note)
+	room := max - visibleLen(note)
 	var out strings.Builder
 	var open []string
 	used := 0

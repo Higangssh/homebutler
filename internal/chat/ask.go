@@ -568,11 +568,7 @@ func (a *Asker) questionText(q Question) htmlText {
 		where = oneLine(q.RunsOn, 120) + ", asked from " + where
 	}
 	h.line("🖥 ", bold("Runs on:"), esc(" "+where))
-	mark := htmlText("🔴 ")
-	if q.Call.Risk == capability.RiskWrite {
-		mark = "🟡 "
-	}
-	h.line(mark, bold("Risk:"), esc(" "+string(q.Call.Risk)))
+	h.line(riskMark(q.Call.Risk), bold("Risk:"), esc(" "+string(q.Call.Risk)))
 	if name := oneLine(q.Client, 80); name != "" {
 		h.line("👤 ", bold("Asked by:"), " ", code(`"`+strings.ReplaceAll(name, `"`, `\"`)+`"`), esc(" (not verified)"))
 	} else {

@@ -612,7 +612,7 @@ func (b *Bot) handleSafely(ctx context.Context, u tgUpdate) {
 		_ = b.record(Entry{UserID: user, ChatID: chatID, UpdateID: u.UpdateID, Decision: DecisionError,
 			Error: fmt.Sprintf("panic: %v", r)})
 		if private && b.isAllowed(user) {
-			b.reply(ctx, chatID, "Something went wrong handling that, and nothing more will be done with it.")
+			b.reply(ctx, chatID, "⚠️ Something went wrong handling that, and nothing more will be done with it.")
 		}
 	}()
 	b.handle(ctx, u)
@@ -691,15 +691,11 @@ func (b *Bot) replyHTML(ctx context.Context, chatID int64, text htmlText) {
 	}
 }
 
-const helpText = `homebutler answers these:
-
-/status — CPU, memory, disks and uptime
-/report — what needs attention and what changed. It never saves a snapshot
-/changes — only what changed since the last saved report
-/doctor — certificates, updates, backups and the rest of doctor's checks
-/restart <container> [server] — propose a restart, for you to approve
-/stop <container> [server] — propose a stop. Destructive, so it asks twice
-/help — this list`
+// refuse answers something that was not run, or not sent to the model, with
+// why.
+func (b *Bot) refuse(ctx context.Context, chatID int64, why string) {
+	b.replyHTML(ctx, chatID, "⛔ "+bold("Refused:")+esc(" "+why))
+}
 
 func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 	chatID := m.Chat.ID
@@ -733,7 +729,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 	// it quotes is escaped there.
 	if b.llm != nil && !strings.HasPrefix(text, "/") {
 		if !freeTextSafe(text) {
-			b.reply(ctx, chatID, "Refused: the message contains control characters. Nothing was sent to the model.")
+			b.refuse(ctx, chatID, "the message contains control characters. Nothing was sent to the model.")
 			_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused,
 				Error: "control characters"})
 			return
@@ -744,7 +740,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 	// Before the text is split: strings.Fields treats U+2028 as a space,
 	// so a line separator would otherwise vanish into an argument boundary.
 	if !displaySafe(text) {
-		b.reply(ctx, chatID, "Refused: the message contains control or formatting characters, which would make what is shown differ from what runs. Nothing was run.")
+		b.refuse(ctx, chatID, "the message contains control or formatting characters, which would make what is shown differ from what runs. Nothing was run.")
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused,
 			Error: "control or formatting characters"})
 		return
@@ -767,13 +763,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 
 	switch cmd {
 	case "/start", "/help":
-		help := helpText
-		if b.llm != nil {
-			help += "\n/new — forget this conversation and start again\n\n" + fmt.Sprintf(
-				"Anything else is answered by %s %s, which calls these same tools. It can propose a change for you to approve, and cannot run one itself.",
-				b.model.Provider, b.model.Model)
-		}
-		b.replyHTML(ctx, chatID, renderHelp(help+fmt.Sprintf("\n\nchat.max_risk is %s: anything classed above it is refused.", b.maxRisk)))
+		b.replyHTML(ctx, chatID, b.helpText())
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionAllowed})
 	case "/new":
 		if b.llm == nil {
@@ -782,7 +772,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 			return
 		}
 		b.memory.reset(chatID)
-		b.reply(ctx, chatID, "Started a new conversation. Nothing said before this is remembered.")
+		b.reply(ctx, chatID, "🆕 Started a new conversation. Nothing said before this is remembered.")
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionAllowed})
 	case "/status":
 		b.request(ctx, m, text, "system_status", nil, renderStatus)
@@ -797,7 +787,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *tgMessage) {
 		b.request(ctx, m, text, "doctor", nil, renderDoctor)
 	case "/restart", "/stop":
 		if len(rest) == 0 || len(rest) > 2 {
-			b.reply(ctx, chatID, fmt.Sprintf("Usage: %s <container> [server]", cmd))
+			b.replyHTML(ctx, chatID, bold("Usage:")+" "+code(cmd+" <container> [server]"))
 			_ = b.record(Entry{UserID: user, ChatID: chatID, Command: text, Decision: DecisionRefused, Error: "usage"})
 			return
 		}
@@ -1033,7 +1023,7 @@ func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, a
 	v := b.vet(tool, args, command)
 	entry.Args, entry.Risk = v.args, v.risk
 	if v.refused != "" {
-		b.reply(ctx, chatID, "Refused: "+v.refused+" Nothing was run.")
+		b.refuse(ctx, chatID, v.refused+" Nothing was run.")
 		entry.Decision, entry.Error = DecisionRefused, v.logged
 		_ = b.record(entry)
 		return
@@ -1050,7 +1040,7 @@ func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, a
 	result, err := b.tools.Execute(call)
 	if err != nil {
 		text := mcp.ErrorText(err)
-		out = "❌ " + bold(command+" failed") + "\n" + esc(text)
+		out = "❌ " + bold(command+" failed") + "\n\n" + esc(text)
 		entry.Error = text
 	} else {
 		if render == nil {
@@ -1062,7 +1052,7 @@ func (b *Bot) request(ctx context.Context, m *tgMessage, command, tool string, a
 	// A read has already happened; it is answered, and the answer says the
 	// record of it is missing.
 	if err := b.record(entry); err != nil {
-		out += "\n\n" + italic("This was not written to the audit log: "+err.Error())
+		out += "\n\n⚠️ " + italic("This was not written to the audit log: "+err.Error())
 	}
 	b.replyHTML(ctx, chatID, out)
 }
@@ -1072,20 +1062,32 @@ func firstLine(s string) string {
 	return line
 }
 
-// renderHelp sets the help as a phone reads it: its first line bold, each
-// command in code with what it does beside it.
-func renderHelp(text string) htmlText {
+// helpText lists the commands. One that takes no argument is left as plain
+// text, which Telegram's apps make a link that sends it; one that needs a
+// name is set as code, which they copy when it is tapped.
+func (b *Bot) helpText() htmlText {
 	var h htmlBuilder
-	for i, line := range strings.Split(text, "\n") {
-		cmd, what, isCmd := strings.Cut(line, " — ")
-		switch {
-		case i == 0:
-			h.line(bold(line))
-		case isCmd && strings.HasPrefix(cmd, "/"):
-			h.line(code(cmd), esc(" — "+what))
-		default:
-			h.line(esc(line))
-		}
+	h.line("👋 ", bold("homebutler answers these"))
+	h.line()
+	h.line("🔎 ", bold("Look"))
+	h.line(esc("/status — CPU, memory, disks and uptime"))
+	h.line(esc("/report — what needs attention and what changed. It never saves a snapshot"))
+	h.line(esc("/changes — only what changed since the last saved report"))
+	h.line(esc("/doctor — certificates, updates, backups and the rest of doctor's checks"))
+	h.line()
+	h.line("🛠 ", bold("Change, once you approve it"))
+	h.line(code("/restart <container> [server]"), esc(" — propose a restart"))
+	h.line(code("/stop <container> [server]"), esc(" — propose a stop. Destructive, so it asks twice"))
+	h.line()
+	if b.llm != nil {
+		h.line("💬 ", bold("Ask in your own words"))
+		h.line(esc(fmt.Sprintf("Anything else is answered by %s %s, which calls these same tools. It can propose a change for you to approve, and cannot run one itself.",
+			b.model.Provider, b.model.Model)))
+		h.line(esc("/new — forget this conversation and start again"))
+		h.line()
 	}
+	h.line(esc("/help — this list"))
+	h.line()
+	h.line("🔒 ", italic(fmt.Sprintf("chat.max_risk is %s: anything classed above it is refused.", b.maxRisk)))
 	return h.String()
 }

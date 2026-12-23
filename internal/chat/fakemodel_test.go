@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -342,6 +343,17 @@ func (h *harness) lastText() string {
 		h.t.Fatal("nothing was sent to the chat")
 	}
 	return sent[len(sent)-1].Text
+}
+
+// lastAnswer is what the model said in the last message sent, which has to
+// end with its name.
+func (h *harness) lastAnswer() string {
+	h.t.Helper()
+	said, ok := strings.CutSuffix(h.lastText(), "\n\n🤖 Written by test-model")
+	if !ok {
+		h.t.Fatalf("a model's answer does not say so: %q", h.lastText())
+	}
+	return said
 }
 
 // proposals counts the messages sent with buttons.

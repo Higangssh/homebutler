@@ -78,7 +78,7 @@ func TestAFollowUpCarriesTheLatestResultWhole(t *testing.T) {
 	h.deliver(message(alice, aliceDM, "is the server ok?"))
 	h.deliver(message(alice, aliceDM, "and what about the crashed one?"))
 	h.deliver(message(alice, aliceDM, "thanks"))
-	if got := h.lastText(); got != "third answer" {
+	if got := h.lastAnswer(); got != "third answer" {
 		t.Fatalf("the third message was answered %q", got)
 	}
 
@@ -115,7 +115,7 @@ func TestACutResultSaysTheRestWasRead(t *testing.T) {
 	h.deliver(message(alice, aliceDM, "is the server ok?"))
 	h.deliver(message(alice, aliceDM, "and what about the crashed one?"))
 
-	if got := h.lastText(); got != "second answer" {
+	if got := h.lastAnswer(); got != "second answer" {
 		t.Fatalf("the second message was answered %q", got)
 	}
 	last := fm.toolResults(-1)

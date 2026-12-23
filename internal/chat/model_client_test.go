@@ -67,7 +67,7 @@ func TestAnthropicRequestsMarkTheirCachedPrefix(t *testing.T) {
 	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
 		call("system_status", map[string]any{}), say("all fine"))
 	h.deliver(message(alice, aliceDM, "how is it"))
-	if got := h.lastText(); got != "all fine" {
+	if got := h.lastAnswer(); got != "all fine" {
 		t.Fatalf("answer %q", got)
 	}
 	if n := fm.requestCount(); n != 2 {
@@ -133,7 +133,7 @@ func TestAnOverloadedModelIsAskedAgain(t *testing.T) {
 	fastRetries(t)
 	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskRead, false, overloaded, overloaded, say("there it is"))
 	h.deliver(message(alice, aliceDM, "hello"))
-	if got := h.lastText(); got != "there it is" {
+	if got := h.lastAnswer(); got != "there it is" {
 		t.Errorf("answer %q", got)
 	}
 	if n := fm.requestCount(); n != 3 {
@@ -286,7 +286,7 @@ func TestARateLimitIsRetriedAfterItsRetryAfter(t *testing.T) {
 		say("after the wait"))
 	start := time.Now()
 	h.deliver(message(alice, aliceDM, "hello"))
-	if got := h.lastText(); got != "after the wait" {
+	if got := h.lastAnswer(); got != "after the wait" {
 		t.Fatalf("answer %q", got)
 	}
 	if took := time.Since(start); took < 300*time.Millisecond {
@@ -313,7 +313,7 @@ func TestAnAnswerWithNoWordsIsNotRemembered(t *testing.T) {
 		h, fm := modelHarness(t, kind, capability.RiskRead, false, step{stop: "max_tokens"}, say("second"))
 		h.deliver(message(alice, aliceDM, "first"))
 		h.deliver(message(alice, aliceDM, "again"))
-		if got := h.lastText(); got != "second" {
+		if got := h.lastAnswer(); got != "second" {
 			t.Fatalf("answer %q", got)
 		}
 		if n := countRole(fm.request(1), "assistant"); n != 0 {

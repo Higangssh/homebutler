@@ -27,17 +27,20 @@ func TestProposalNamesThePersonAndSaysWhatRan(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite)
 	h.deliver(named(message(alice, aliceDM, "/restart nginx"), "Alice", "Kim", "alice"))
 	p, id := h.proposal()
-	if !strings.Contains(p.Text, "Asked by Alice Kim (@alice) with /restart nginx") || strings.Contains(p.Text, "1001") {
+	if !strings.Contains(p.Text, "👤 Asked by: Alice Kim (@alice) with /restart nginx") || strings.Contains(p.Text, "1001") {
 		t.Fatalf("proposal:\n%s", p.Text)
 	}
 	// The call is set in monospace line by line, not in a block: Telegram's
 	// apps label a block with a guessed language, and one read as Lua.
-	if strings.Contains(p.HTML, "<pre") || !strings.Contains(p.HTML, "<code>docker_restart</code>\n<code>  name = &quot;nginx&quot;</code>") && !strings.Contains(p.HTML, "<code>docker_restart</code>\n<code>  name = \"nginx\"</code>") {
+	if strings.Contains(p.HTML, "<pre") || !strings.Contains(p.HTML, "<b>Approve docker_restart?</b>\n\n<code>  name = \"nginx\"</code>\n") {
 		t.Fatalf("proposal markup:\n%s", p.HTML)
 	}
 	h.deliver(named(press(alice, aliceDM, p.MessageID, callbackData(actionApprove, id)), "Alice", "Kim", "alice"))
 	edits := h.tg.editedMessages()
 	last := edits[len(edits)-1].Text
+	if strings.Contains(last, "Only they can answer") {
+		t.Errorf("an answered proposal still asks for an answer:\n%s", last)
+	}
 	if !strings.Contains(last, "Approved by Alice Kim (@alice).\n✅ Restarted nginx.") || strings.Contains(last, `"status"`) {
 		t.Fatalf("outcome:\n%s", last)
 	}
@@ -50,7 +53,7 @@ func TestAHostileNameIsShownAsTyped(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite)
 	h.deliver(named(message(alice, aliceDM, "/restart nginx"), "<b>Bob</b>\u202e & co", "", "bad name<i>"))
 	p, _ := h.proposal()
-	if !strings.Contains(p.Text, "Asked by <b>Bob</b>\\u202e & co with") || strings.Contains(p.Text, "@") {
+	if !strings.Contains(p.Text, "Asked by: <b>Bob</b>\\u202e & co with") || strings.Contains(p.Text, "@") {
 		t.Fatalf("proposal:\n%s\n%s", p.Text, p.HTML)
 	}
 }
@@ -90,7 +93,7 @@ func TestModelMarkupReadsAsTyped(t *testing.T) {
 		t.Errorf("alert:\n%s", text)
 	}
 	h.deliver(message(alice, aliceDM, "how is it going?"))
-	if text := h.lastText(); text != words {
+	if text := h.lastAnswer(); text != words {
 		t.Errorf("answer: %q", text)
 	}
 }
@@ -139,8 +142,8 @@ func TestADigestWithNoBaselineSaysItOnce(t *testing.T) {
 func TestEveryMessageIsCutToFit(t *testing.T) {
 	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskRead, false, say(strings.Repeat("a < b & c ", 1000)))
 	h.deliver(message(alice, aliceDM, "say a lot"))
-	text := h.lastText()
-	if utf16Len(text) > telegramMaxText || !strings.HasSuffix(text, truncatedNote) {
+	text := h.lastAnswer()
+	if utf16Len(h.lastText()) > telegramMaxText || !strings.HasSuffix(text, truncatedNote) {
 		t.Fatalf("%d characters, cut %v", utf16Len(text), strings.HasSuffix(text, truncatedNote))
 	}
 }
@@ -167,7 +170,7 @@ func TestAnAlertProposalNamesWhoTapped(t *testing.T) {
 	h.sendAlert(demoIncident(), alertRestart)
 	a := h.alertMessages()[0]
 	h.deliver(named(press(alice, aliceDM, a.MessageID, button(t, a, "Restart")), "Alice", "", "alice"))
-	if p, _ := h.proposal(); !strings.Contains(p.Text, "Asked by Alice (@alice) with the Restart button") {
+	if p, _ := h.proposal(); !strings.Contains(p.Text, "Asked by: Alice (@alice) with the Restart button") {
 		t.Fatalf("proposal:\n%s", p.Text)
 	}
 }

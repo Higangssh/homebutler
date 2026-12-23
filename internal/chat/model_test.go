@@ -25,7 +25,7 @@ func TestAModelAnswersWithWhatAReadReturned(t *testing.T) {
 
 		h.deliver(message(alice, aliceDM, "how is the server doing?"))
 
-		if got := h.lastText(); got != "homelab-server is up; CPU at 23.5%." {
+		if got := h.lastAnswer(); got != "homelab-server is up; CPU at 23.5%." {
 			t.Fatalf("answer %q", got)
 		}
 		runs := h.tools.executed()
@@ -615,7 +615,7 @@ func TestAModelRefusalIsSaid(t *testing.T) {
 	bothShapes(t, func(t *testing.T, kind string) {
 		h, _ := modelHarness(t, kind, capability.RiskRead, false, step{stop: "refusal"})
 		h.deliver(message(alice, aliceDM, "something"))
-		if got := h.lastText(); got != "The model declined to answer that." {
+		if got := h.lastText(); got != "⚠️ The model declined to answer that." {
 			t.Errorf("answer %q", got)
 		}
 	})
