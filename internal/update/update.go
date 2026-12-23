@@ -701,6 +701,11 @@ func (e *engine) recover(ctx context.Context) {
 			return
 		}
 		say(e.putOff(ctx, all, up, cause))
+		if e.res.Status == Updated && (e.opts.Undo || e.opts.Revert != "") {
+			// It was asked for, and did not happen.
+			e.res.Recovered = ""
+			e.refuse(advise(errors.New("the copy of the data from before the update is gone, so there is nothing to put back"), "Nothing is left to do: %s stays as it is", e.app))
+		}
 		return
 	case RollingBack:
 		e.rollBack(cause)
@@ -759,7 +764,8 @@ func (e *engine) takeUp(ctx context.Context, all []container, up bool, cause err
 			return e.leave(fmt.Errorf("%w: %w", errNotStarted, err), then)
 		}
 	}
-	if e.runs(all, oldImage) && !e.runs(all, newImage) {
+	reverting := e.rec.state() == Reverting
+	if !reverting && e.runs(all, oldImage) && !e.runs(all, newImage) {
 		// It may have been put back by hand, on data that the new version
 		// changed. The snapshot goes only if it works on that.
 		if err := e.check(bg, e.limit(false), steadyOld, oldImage); err != nil {
@@ -768,7 +774,6 @@ func (e *engine) takeUp(ctx context.Context, all []container, up bool, cause err
 		e.startOld(cause)
 		return "The old version was running on the data."
 	}
-	reverting := e.rec.state() == Reverting
 	var err error
 	if !reverting {
 		err = e.save(Checking)
@@ -865,7 +870,9 @@ func (e *engine) finish(s Status, cause error) {
 	}
 	switch s {
 	case Updated:
-		e.res.Snapshot, e.res.SnapshotBytes = e.path(snapshotDir), e.rec.SnapshotBytes
+		if e.lost() == "" {
+			e.res.Snapshot, e.res.SnapshotBytes = e.path(snapshotDir), e.rec.SnapshotBytes
+		}
 	case Unchanged, NotUpdated, RolledBack:
 		// The tag of the compose file names the old image again, or still.
 		for _, s := range e.rec.Services {

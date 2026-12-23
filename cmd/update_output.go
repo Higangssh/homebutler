@@ -24,7 +24,7 @@ func updateText(r update.Result, opts update.Options) string {
 		line("✅ %s already runs the image its registry has.", r.App)
 	case update.Updated:
 		if r.Recovered != "" {
-			line("✅ %s runs the new version.", r.App)
+			line("✅ %s %s.", r.App, map[bool]string{true: "runs the new version", false: "works"}[r.Running == update.New])
 			break
 		}
 		line("✅ %s was updated.", r.App)

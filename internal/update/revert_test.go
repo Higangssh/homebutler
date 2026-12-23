@@ -292,19 +292,14 @@ func TestGoingBackThatWasCutOffEarlyLeavesAWorkingApp(t *testing.T) {
 		since func(w *world, id string)
 		says  string
 	}{
-		"in use":                   {func(*world, string) {}, "--revert"},
-		"down since":               {func(w *world, _ string) { w.boxes[0].State.Status = "exited" }, "--revert"},
-		"the copy is gone":         {func(w *world, id string) { os.RemoveAll(filepath.Join(w.dir, ".update", id, snapshotDir)) }, "is gone"},
-		"asked again, and no copy": {func(w *world, id string) { os.RemoveAll(filepath.Join(w.dir, ".update", id, snapshotDir)) }, "is gone"},
+		"in use":           {func(*world, string) {}, "--revert"},
+		"down since":       {func(w *world, _ string) { w.boxes[0].State.Status = "exited" }, "--revert"},
+		"the copy is gone": {func(w *world, id string) { os.RemoveAll(filepath.Join(w.dir, ".update", id, snapshotDir)) }, "is gone"},
 	} {
 		w, id := reverting(t)
 		c.since(w, id)
-		opts := Options{}
-		if strings.HasPrefix(name, "asked") {
-			opts.Revert = id
-		}
 		w.log = nil
-		res := w.update(opts)
+		res := w.update(Options{})
 		w.settled(t, res)
 		data, _ := os.ReadFile(filepath.Join(w.dir, "data", "new"))
 		if res.Status != Updated || res.Running != New || !strings.Contains(res.Recovered, c.says) || string(data) != "written after" || strings.Contains(strings.Join(w.log, "\n"), "compose stop") {
@@ -332,5 +327,38 @@ func TestGoingBackThatWasCutOffEarlyFromAnAppThatFails(t *testing.T) {
 		if res.Status != RolledBack || !res.Reverted || res.Interrupted || !strings.Contains(res.Next, "--retry") {
 			t.Errorf("undo %v: %+v", undo, res)
 		}
+	}
+}
+
+// Asked for, and impossible: that is no success, and no reason to stop the app.
+func TestGoingBackAgainWithoutTheCopyIsRefused(t *testing.T) {
+	for _, undo := range []bool{false, true} {
+		w, id := reverting(t)
+		os.RemoveAll(filepath.Join(w.dir, ".update", id, snapshotDir))
+		opts := Options{Revert: id}
+		if undo {
+			opts = Options{Undo: true}
+		}
+		w.log = nil
+		res := w.update(opts)
+		w.settled(t, res)
+		if res.Status != Refused || res.Running != New || !strings.Contains(res.Reason, "gone") || res.Snapshot != "" || slices.Contains(w.log, "compose stop") {
+			t.Errorf("undo %v: %+v", undo, res)
+		}
+	}
+}
+
+// Somebody started the old version themselves. The copy is still theirs.
+func TestThePlainRunKeepsTheCopyWhenTheOldVersionWasStartedByHand(t *testing.T) {
+	w, id := reverting(t)
+	w.write("data/db", "v1 again") // it runs on what is there
+	w.boxes[0].Image, w.images[imgName] = oldID, oldID
+	res := w.update(Options{})
+	copied, _ := os.ReadFile(filepath.Join(w.dir, ".update", id, snapshotDir, "data", "db"))
+	if res.Status != Updated || res.Running != Old || !strings.Contains(res.Recovered, "by other means") || string(copied) != "v1 rows" || w.db() != "v1 again" {
+		t.Errorf("%+v, the copy holds %q", res, copied)
+	}
+	if res := w.update(Options{Revert: id}); res.Status != Refused || !strings.Contains(res.Reason, "already runs") {
+		t.Errorf("result = %+v", res)
 	}
 }

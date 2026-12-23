@@ -182,6 +182,9 @@ func (e *engine) putOff(ctx context.Context, all []container, up bool, cause err
 	if e.lost() != "" {
 		return "Nothing was put back: the copy of the data from before the update is gone, and the app stays as it is."
 	}
+	if now, err := e.containers(context.WithoutCancel(ctx)); err == nil && e.runs(now, oldImage) {
+		return "Nothing was put back. The old version was started by other means, on the data as it is now. The data from before the update is still in " + e.path(snapshotDir)
+	}
 	return fmt.Sprintf("Nothing was put back, since the app may have been in use. To go back, run %s --revert %s", e.again(), e.rec.ID)
 }
 
