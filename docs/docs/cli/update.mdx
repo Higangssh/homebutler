@@ -13,7 +13,7 @@ homebutler update <app> [flags]
 
 It takes the image the tag in the app's compose file names now, copies the app's data while the app is stopped, and starts the new version. When that version does not answer its health check, or stops working within half a minute after it did, the old image and the copy of the data both go back. The compose file is never written.
 
-The app is down while its data is copied. The command runs on Linux and macOS. There is no `--server`, and an app you installed another way is refused. To update homebutler itself, see [`upgrade`](/cli/upgrade).
+The app is down while its data is copied. The command runs on Linux and macOS. There is no `--server`, and an app you installed another way is refused: for one of those, [`--check`](#check-a-compose-project) says what you need to go back from an update you do yourself. To update homebutler itself, see [`upgrade`](/cli/upgrade).
 
 For what is checked, what is refused and where everything is kept, see [Install apps](/apps/install-apps#update-an-app).
 
@@ -25,6 +25,7 @@ For what is checked, what is refused and where everything is kept, see [Install 
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| `--check` | boolean | `false` | Look at any Compose project, however it was started, and change nothing. See [Check a Compose project](#check-a-compose-project). Goes with no other flag here. |
 | `--dry-run` | boolean | `false` | Only say whether there is another image and whether homebutler would update to it. Asks the registry, pulls nothing and changes nothing. |
 | `--undo` | boolean | `false` | After an update that was [cut off](/apps/install-apps#if-an-update-was-cut-off): put the old version and the data from before back, whatever the new version does now. For one that ended, there is `--revert`. |
 | `--revert` | update, or nothing | - | Go back from an update that worked: the old version and the data from before both come back. Alone it changes nothing, and says what would leave the app and which command does it. Goes with no other flag here. See [Go back after an update that worked](/apps/install-apps#go-back-after-an-update-that-worked). |
@@ -37,7 +38,7 @@ For what is checked, what is refused and where everything is kept, see [Install 
 | --- | --- | --- |
 | `0` | `updated`, `unchanged`, `available` | The new version works, there was nothing newer, or a dry run found another image. With `--revert`: the old version runs again, on the data from before (`rolled_back`). |
 | `1` | - | The command was given wrongly, such as an unknown flag. |
-| `2` | `refused` | The app was left as it was. Also when an update had been cut off after the new version started and that one doesn't work now: whether to undo it is yours to decide. And from `--revert` without the name of the update. |
+| `2` | `refused` | The app was left as it was. Also when an update had been cut off after the new version started and that one doesn't work now: whether to undo it is yours to decide. And from `--revert` without the name of the update, and from `--check` when there is no such project. |
 | `3` | `not_updated` | Given up before the new version started. The old version runs, unless something else stopped it. Also when the newest version is the one you went back from. |
 | `4` | `rolled_back` | The new version did not work or could not be started, or the update was interrupted or undone. The old version runs, on the data from before. |
 | `5` | `rollback_failed` | The old version could not be brought back. The app needs you. |
@@ -204,3 +205,14 @@ vaultwarden was not updated, and nothing was changed.
   Next: Update it the way it was installed. homebutler updates only what homebutler install put here
 error: vaultwarden was not updated
 ```
+
+## Check a Compose project
+
+```bash
+homebutler update --check
+homebutler update <project> --check
+```
+
+In the versions after 1.18.0. Says whether an update could be taken back, and what is in the way, for any Compose project. It pulls nothing and changes nothing. With a name it also asks the registry whether there is another image. The exit code is `0` whatever it finds, and `2` when there is no such project.
+
+[Update a Compose app you installed yourself](/apps/compose-updates) shows the output and how to go there and back. `--json` prints the fields of the [`update_check`](/mcp/docker#update_check) tool.

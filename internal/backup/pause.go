@@ -342,10 +342,16 @@ func (mc *mountCopy) dataPlace() (place, bool) {
 	return dataPlace(mc.mount)
 }
 
+// SystemFile is systemFile, for a check of what an app writes.
+func SystemFile(p string) bool { return systemFile(p) }
+
 // systemFile is a path that containers get to see the host's settings and not
 // to keep anything in. Many mount /etc/localtime without :ro, and that must not
 // make every one of them a writer to the same data.
 func systemFile(p string) bool {
+	if strings.HasPrefix(p, "/usr/local/") {
+		return false // what people put there themselves, apps and their data too
+	}
 	for _, own := range []string{"/usr", "/lib", "/boot", "/proc", "/sys", "/dev", "/etc/ssl", "/etc/localtime", "/etc/timezone",
 		"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/etc/machine-id", "/etc/os-release", "/etc/passwd", "/etc/group"} {
 		if p == own || strings.HasPrefix(p, own+"/") {

@@ -77,6 +77,7 @@ var ToolOutputs = map[string]any{
 	"install_uninstall": InstallResult{},
 	"install_purge":     InstallResult{},
 	"install_update":    update.Result{},
+	"update_check":      update.Outlooks{},
 
 	"config_validate":  ConfigValidateResult{},
 	"inventory_export": InventoryExportResult{},

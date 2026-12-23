@@ -134,7 +134,7 @@ func TestAProposalShowsWhatRunsAndNothingThatReadsAsStructure(t *testing.T) {
 // remembered shorter than it was read.
 func TestALongConversationKeepsWorking(t *testing.T) {
 	h, fm := modelHarness(t, ProviderAnthropic, capability.RiskRead, false)
-	h.bot.turnTokens = 30_000
+	h.bot.turnTokens = 33_000
 	fm.sizeTokens = true
 	fm.then = func(n int) step {
 		if n%2 == 1 {

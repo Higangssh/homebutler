@@ -37,12 +37,14 @@ homebutler mcp
 
 ### The tools
 
-**Read (29)** — nothing changes; see what a read still exposes, below.
+**Read (30)** — nothing changes; see what a read still exposes, below.
 
 - `system_status`, `processes`, `open_ports`, `alerts`, `alerts_history`
 - `doctor` — health, exposure, backup age and readiness, as findings
 - `inventory_scan`, `inventory_export`, `network_scan`, `config_validate`
 - `docker_list`, `docker_logs`, `docker_stats`, `docker_top`, `docker_inspect`
+- `update_check` — what is in the way of taking back an update of a Compose
+  project, and what the images it runs now are called
 - `backup_list`, `install_list`, `install_status`
 - `watch_list`, `watch_history`
 - `actions_history` — what homebutler itself did, which way it was asked, and
@@ -196,6 +198,34 @@ homebutler upgrade
 
 No tool exposes any of these, and a test checks that against the registry
 rather than trusting this list.
+
+### Updating a Compose app by hand
+
+`install_update` is for apps homebutler installed. For any other Compose project,
+call `update_check` with its name before you or the operator pull or recreate
+anything, and tell the operator what it says. When `way_back` is `gaps` or
+`unknown`, stop and settle those findings first. It does not see plain files
+outside a volume, or data in a database of another project or machine: ask the
+operator about those. When the operator then asks for the update:
+
+1. Write down `old_image` of every service, `compose` if it is there, and every
+   `bind` in `data`.
+2. `backup_create` with `project`, and keep `archive` from the answer. Without
+   `project` it holds every app, and a restore takes them all back. Stop and ask
+   when `warnings` is not empty or `left_out` names data of this app.
+3. In its folder: `docker compose pull`, then `docker compose up -d`. When
+   `compose` was there, use it in place of `docker compose`, here and below.
+4. Ask the operator to look at the app. Running is not working.
+
+Going back loses what was written since, so ask first. The order matters:
+
+1. `docker compose down`, never with `-v`.
+2. Put `old_image` into the compose file, for every service that was updated.
+3. `homebutler restore <archive>`, with `--allow-bind <folder>` for each `bind`.
+   Go on when it says `Restore complete`, or when all it names as not restored
+   is data this app only reads. Otherwise the old version starts on data the new
+   one has changed.
+4. `docker compose up -d`.
 
 ### Replacing a container by hand
 

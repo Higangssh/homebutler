@@ -1,6 +1,6 @@
 ---
 title: Docker
-description: "Reference for the MCP tools that list, inspect, read logs from, restart and stop Docker containers: docker_list, docker_stats, docker_logs, docker_top, docker_inspect, docker_restart and docker_stop."
+description: "Reference for the MCP tools that list, inspect, read logs from, restart and stop Docker containers: docker_list, docker_stats, docker_logs, docker_top, docker_inspect, update_check, docker_restart and docker_stop."
 sidebar_position: 4
 ---
 
@@ -326,6 +326,46 @@ Response:
 ```
 
 </Accordion>
+
+</Tool>
+
+<Tool>
+
+### update_check
+
+<Badge tone="success">read</Badge>
+
+In the versions after 1.18.0. Says what would be in the way of taking back an update of a Compose project, however it was started. It pulls nothing and changes nothing. With `project` it asks the registry whether there is another image. See [Update a Compose app you installed yourself](/apps/compose-updates).
+
+#### Arguments
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `project` | string | Compose project name. Without it every project is looked at, and no registry is asked. |
+| `server` | string | Server from your config to run on. It needs a homebutler newer than 1.18.0 there. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
+
+#### Response
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `projects` | array of objects | One entry a project. |
+| `projects.project` | string | Compose project name. |
+| `projects.folder` | string, optional | The folder it was started from, as Docker recorded it. |
+| `projects.files` | array of strings | Its Compose files. With a tool such as Portainer they are paths inside that tool's container. |
+| `projects.compose` | string, optional | How to call Docker Compose for this project, with its `-p`, `-f` and `--env-file`. Left out when plain `docker compose` in `folder` does. |
+| `projects.installed` | boolean | `homebutler install` put it here, so `install_update` updates it and goes back. |
+| `projects.way_back` | string | `with_backup`: a backup from before the update holds all the data that was found. `gaps`: something is in the way. `unknown`: Docker didn't say enough. |
+| `projects.services` | array of objects | One entry a container: `name` of the service, `container` and `image`. |
+| `projects.services.new_image` | string | `another`: the registry has another image under that tag. `same`, `pinned` by digest, `local` when it didn't come from a registry under that name, or `unknown`. |
+| `projects.services.why` | string, optional | Why it is `unknown`. |
+| `projects.services.old_image` | string, optional | What the container runs now, by digest, or by the name `docker tag` gave it. Keep it: the tag moves on. |
+| `projects.data` | array of objects | What the project writes to: `type`, which is `volume` or `bind`, `source` and `services`. |
+| `projects.findings` | array of objects | What to know before the update. `[]` when there is nothing. |
+| `projects.findings.kind` | string | `data_left`, `data_shared`, `data_not_saved`, `no_old_image`, `not_working`, `file_changed`, `file_not_read`, `major_version`, `no_health`, `database_elsewhere` or `not_looked`. |
+| `projects.findings.gap` | boolean | It is in the way of going back. |
+| `projects.findings.service` | string, optional | The service it is about. |
+| `projects.findings.text` | string | What was found. |
+| `projects.findings.next` | string, optional | What to do about it. |
 
 </Tool>
 

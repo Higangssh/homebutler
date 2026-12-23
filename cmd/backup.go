@@ -14,7 +14,7 @@ import (
 )
 
 func newBackupCmd() *cobra.Command {
-	var service string
+	var service, project string
 	var backupTo string
 	var exclude []string
 	var noPause bool
@@ -30,6 +30,9 @@ that its files come from one moment, and resumed right after. What would take
 longer than --max-pause is copied while the apps go on writing, and named in a
 warning; --no-pause copies everything like that.
 
+Use --project to back up one Compose project. A restore of that archive leaves
+every other app alone, unless it shares a volume or a folder with this one. It
+goes to projects/<name> in the backup folder, and retention deletes none of it.
 Use --service to backup a specific service only.
 Use --to to specify a custom backup destination.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -50,14 +53,21 @@ Use --to to specify a custom backup destination.`,
 			backupDir := backupTo
 			if backupDir == "" {
 				backupDir = cfg.ResolveBackupDir()
+				if project != "" {
+					var err error
+					if backupDir, err = backup.ProjectFolder(backupDir, project); err != nil {
+						return err
+					}
+				}
 			}
 
 			ctx, stop := untilInterrupted()
 			defer stop()
 
-			done := beginAction("backup_create", map[string]any{"service": service, "to": backupTo, "no_pause": noPause})
+			done := beginAction("backup_create", map[string]any{"service": service, "project": project, "to": backupTo, "no_pause": noPause})
 			result, err := backup.RunContext(ctx, backupDir, backup.Options{
 				Service:   service,
+				Project:   project,
 				Exclude:   exclude,
 				Retention: cfg.ResolveBackupRetention(),
 				NoPause:   noPause || !cfg.BackupPauses(),
@@ -76,6 +86,7 @@ Use --to to specify a custom backup destination.`,
 	}
 
 	cmd.Flags().StringVar(&service, "service", "", "Backup a specific service only")
+	cmd.Flags().StringVar(&project, "project", "", "Back up one Compose project only")
 	cmd.Flags().StringVar(&backupTo, "to", "", "Custom backup destination")
 	cmd.Flags().StringSliceVar(&exclude, "exclude", nil, "Host path not to archive; repeatable. Covers bind mounts at or under it")
 

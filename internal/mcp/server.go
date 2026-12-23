@@ -744,6 +744,12 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 			return nil, fmt.Errorf("missing required parameter: name")
 		}
 		return docker.Inspect(cname)
+	case "update_check":
+		found, err := lookAhead(context.Background(), stringArg(args, "project"))
+		if err != nil {
+			return nil, err
+		}
+		return update.Outlooks{Projects: found}, nil
 	case "wake":
 		target, ok := requireString(args, "target")
 		if !ok {
@@ -936,10 +942,17 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		backupDir := stringArg(args, "to")
 		if backupDir == "" {
 			backupDir = s.cfg.ResolveBackupDir()
+			if project := stringArg(args, "project"); project != "" {
+				var err error
+				if backupDir, err = backup.ProjectFolder(backupDir, project); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return recordedAs(s.begin(name, args), func() (any, error) {
 			return backup.Run(backupDir, backup.Options{
 				Service:   stringArg(args, "service"),
+				Project:   stringArg(args, "project"),
 				Exclude:   stringSliceArg(args, "exclude"),
 				Retention: s.cfg.ResolveBackupRetention(),
 				NoPause:   boolArg(args, "no_pause") || !s.cfg.BackupPauses(),
@@ -1132,6 +1145,9 @@ var purgeApp = install.Purge
 // updateApp is update.Run, for the same reason.
 var updateApp = update.Run
 
+// lookAhead is update.LookAhead, for tests.
+var lookAhead = update.LookAhead
+
 // installApp, uninstallApp and preCheckApp are install.Install, Uninstall and
 // PreCheck, for the same reason: a test can answer with state an earlier
 // install stranded, on a machine without Docker.
@@ -1185,6 +1201,14 @@ func (s *Server) executeRemote(srv *config.ServerConfig, tool string, args map[s
 		remoteArgs = []string{"docker", "top", stringArg(args, "name"), "--json"}
 	case "docker_inspect":
 		remoteArgs = []string{"docker", "inspect", stringArg(args, "name"), "--json"}
+	case "update_check":
+		remoteArgs = []string{"update", "--check", "--json"}
+		if project := stringArg(args, "project"); project != "" {
+			if err := update.CheckProject(project); err != nil {
+				return nil, err
+			}
+			remoteArgs = append(remoteArgs, project)
+		}
 	case "open_ports":
 		remoteArgs = []string{"ports", "--json"}
 	case "alerts":
@@ -1295,6 +1319,10 @@ func (s *Server) executeRemote(srv *config.ServerConfig, tool string, args map[s
 		remoteArgs = []string{"backup", "--json"}
 		if service := stringArg(args, "service"); service != "" {
 			remoteArgs = append(remoteArgs, "--service", service)
+		}
+		// Newer than 1.18.0. An older remote refuses the flag.
+		if project := stringArg(args, "project"); project != "" {
+			remoteArgs = append(remoteArgs, "--project="+project)
 		}
 		if to := stringArg(args, "to"); to != "" {
 			remoteArgs = append(remoteArgs, "--to", to)

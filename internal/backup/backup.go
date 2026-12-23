@@ -67,6 +67,13 @@ type ServiceInfo struct {
 type Options struct {
 	// Service backs up only the named service when set.
 	Service string
+	// Project backs up only the named Compose project when set. A restore of the
+	// whole archive then leaves every app alone that shares no data with it, which
+	// Service does not promise: two projects can each have a service called db.
+	//
+	// Nothing is pruned after it. It is mostly made to take back an update, and
+	// must neither push out a backup of everything nor the way back of another app.
+	Project string
 	// Exclude lists host paths whose bind mounts are left out.
 	Exclude   []string
 	Retention RetentionConfig
@@ -218,7 +225,7 @@ func RunContext(ctx context.Context, backupDir string, opts Options) (*BackupRes
 		return result, fmt.Errorf("backup written to %s, but %s", result.Archive, strings.Join(stuck, "; "))
 	}
 
-	if !opts.Retention.IsZero() {
+	if !opts.Retention.IsZero() && opts.Project == "" {
 		pruned, err := Prune(backupDir, opts.Retention)
 		if err != nil {
 			// The backup itself is on disk and valid. Failing the command now
@@ -243,6 +250,12 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 
 	if len(projects) == 0 {
 		return nil, nil, fmt.Errorf("no docker compose projects found")
+	}
+	if opts.Project != "" {
+		projects = slices.DeleteFunc(projects, func(p ComposeProject) bool { return p.Name != opts.Project })
+		if len(projects) == 0 {
+			return nil, nil, fmt.Errorf("no docker compose project is called %q", opts.Project)
+		}
 	}
 
 	// Create timestamped backup directory.
@@ -316,6 +329,9 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 
 	if len(containers) == 0 {
 		if service != "" {
+			if opts.Project != "" {
+				return nil, nil, fmt.Errorf("project %q has no service %q", opts.Project, service)
+			}
 			return nil, nil, fmt.Errorf("service %q not found in any compose project", service)
 		}
 		return nil, nil, fmt.Errorf("no services found to back up")
@@ -337,6 +353,11 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	}
 
 	copies := planCopies(containers)
+	if opts.Project != "" {
+		if err := leaveToOthers(ctx, projects[0], containers, copies); err != nil {
+			return nil, nil, err
+		}
+	}
 	var skipped []string
 	matched := make(map[string]bool, len(exclude))
 	for _, c := range containers {

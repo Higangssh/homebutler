@@ -32,6 +32,7 @@ homebutler backup [command]
 | `--exclude` | string, repeatable | - | Host path to leave out. Repeat for several paths. Excludes bind mounts at or under the path, and records them in the archive. A path that matches no mount is reported. |
 | `--max-pause` | duration | `1m` | How long the containers of an app are paused at most, such as `10m`. What would take longer is copied while they run, and named in a warning. `0` means no limit. Without the flag, `backup.max_pause` in the config counts. |
 | `--no-pause` | boolean | `false` | Copy the data while the apps go on writing to it. A database can then be archived damaged. `backup.pause: false` in the config does the same. |
+| `--project` | string | - | In the versions after 1.18.0. Back up this Compose project only. A restore of the archive then leaves every other app alone, unless it shares a volume or a folder with this one. `--service` doesn't promise that: two projects can each have a service called `db`. Without `--to` the archive goes to `projects/<name>` in the backup folder, where `backup list`, [`doctor`](/changes/doctor) and drills don't look. Retention deletes nothing after it. |
 | `--service` | string | - | Back up this Compose service only. The name is the service name in the Compose file. |
 | `--to` | string | - | Directory to write the archive to, instead of the configured backup directory. |
 

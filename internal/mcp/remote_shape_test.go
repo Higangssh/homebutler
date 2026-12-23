@@ -37,6 +37,10 @@ var remoteRecordings = map[string][]remoteRecording{
 	"docker_stop":    {{args: map[string]any{"name": "web"}, out: `{"action":"stop","container":"web","status":"ok"}`}},
 	"docker_logs":    {{args: map[string]any{"name": "web"}, out: `{"container":"web","lines":"50","logs":"ready\n"}`}},
 	"docker_top":     {{args: map[string]any{"name": "web"}, out: `{"container":"web","processes":[{"pid":"1","user":"root","command":"nginx"}]}`}},
+	"update_check": {
+		{args: map[string]any{"project": "paper"}, out: `{"projects":[{"project":"paper","folder":"/srv/paper","files":["/srv/paper/compose.yaml"],"installed":false,"way_back":"with_backup","services":[{"name":"web","container":"paper-web-1","image":"paper:1","new_image":"another","old_image":"paper@sha256:aa"}],"data":[{"type":"volume","source":"paper_data","services":["web"]}],"findings":[]}]}`},
+		{out: `{"projects":[]}`},
+	},
 	"docker_inspect": {{args: map[string]any{"name": "web"}, out: `{"name":"web","image":"nginx:1","status":"running","restart_policy":"always","restart_count":0,"ports":[],"mounts":[],"networks":[]}`}},
 	// The bare list, in every release from v0.1.0 to v1.7.0.
 	"open_ports": {

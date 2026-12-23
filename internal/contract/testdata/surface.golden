@@ -6,7 +6,7 @@
 actions_history risk=read args=[limit:integer server:string]
 alerts risk=read args=[server:string]
 alerts_history risk=read args=[server:string]
-backup_create risk=write args=[exclude:array<string> no_pause:boolean server:string service:string to:string]
+backup_create risk=write args=[exclude:array<string> no_pause:boolean project:string server:string service:string to:string]
 backup_drill risk=write args=[all:boolean app:string archive:string server:string]
 backup_list risk=read args=[server:string]
 backup_restore risk=destructive args=[archive:string server:string service:string] required=[archive]
@@ -44,6 +44,7 @@ proxmox_task_status risk=read args=[endpoint:string node:string upid:string] req
 proxmox_tasks risk=read args=[endpoint:string node:string] required=[node]
 report risk=write args=[keep:integer no_save:boolean server:string]
 system_status risk=read args=[server:string]
+update_check risk=read args=[project:string server:string]
 wake risk=write args=[broadcast:string target:string] required=[target]
 watch_add risk=write args=[container:string kind:string{docker|pm2|systemd} server:string unit:string] required=[container]
 watch_check risk=write args=[server:string]
@@ -93,6 +94,7 @@ proxmox_task_status {"readOnlyHint":true,"destructiveHint":false}
 proxmox_tasks {"readOnlyHint":true,"destructiveHint":false}
 report {"readOnlyHint":false,"destructiveHint":true}
 system_status {"readOnlyHint":true,"destructiveHint":false}
+update_check {"readOnlyHint":true,"destructiveHint":false}
 wake {"readOnlyHint":false,"destructiveHint":false}
 watch_add {"readOnlyHint":false,"destructiveHint":false}
 watch_check {"readOnlyHint":false,"destructiveHint":true}
@@ -197,6 +199,7 @@ proxmox_task_status: TaskStatus
 proxmox_tasks: []Task
 report: Report
 system_status: StatusDoc
+update_check: Outlooks
 wake: WakeResult
 watch_add: WatchAddResult
 watch_check: RunResult
@@ -221,6 +224,7 @@ proxmox_script_command: no-view-yet
 proxmox_script_list: no-view-yet
 proxmox_task_status: no-view-yet
 proxmox_tasks: no-view-yet
+update_check: no-view-yet
 
 ## json
 report.Report.compared_to?:string
@@ -807,6 +811,30 @@ system.StatusDoc.os:string
 system.StatusDoc.schema_version:int
 system.StatusDoc.time:string
 system.StatusDoc.uptime:string
+update.Outlooks.projects.compose?:string
+update.Outlooks.projects.data.services:[]string
+update.Outlooks.projects.data.source:string
+update.Outlooks.projects.data.type:string
+update.Outlooks.projects.data:[]OutlookData
+update.Outlooks.projects.files:[]string
+update.Outlooks.projects.findings.gap:bool
+update.Outlooks.projects.findings.kind:string
+update.Outlooks.projects.findings.next?:string
+update.Outlooks.projects.findings.service?:string
+update.Outlooks.projects.findings.text:string
+update.Outlooks.projects.findings:[]OutlookFinding
+update.Outlooks.projects.folder?:string
+update.Outlooks.projects.installed:bool
+update.Outlooks.projects.project:string
+update.Outlooks.projects.services.container:string
+update.Outlooks.projects.services.image:string
+update.Outlooks.projects.services.name:string
+update.Outlooks.projects.services.new_image:string
+update.Outlooks.projects.services.old_image?:string
+update.Outlooks.projects.services.why?:string
+update.Outlooks.projects.services:[]OutlookService
+update.Outlooks.projects.way_back:string
+update.Outlooks.projects:[]Outlook
 update.Result.answers?:?bool
 update.Result.app:string
 update.Result.down_seconds?:int

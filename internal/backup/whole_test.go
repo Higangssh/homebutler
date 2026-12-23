@@ -94,6 +94,11 @@ func composeDocker(t *testing.T, configFiles map[string]string, containers ...co
 			allUp = append(allUp, strings.Split(line, "|")[1])
 		}
 	}
+	every := ""
+	for i, c := range containers {
+		every += fmt.Sprintf("c%d|%s\n", i, c.project)
+	}
+	write("ps---all", every, 0o644) // of no project in particular
 	write("ps-q", strings.Join(allUp, "\n")+"\n", 0o644)
 	for project := range ids {
 		write("ps-"+project, strings.Join(up[project], "\n")+"\n", 0o644)
@@ -1035,6 +1040,116 @@ func TestReasonLine(t *testing.T) {
 	} {
 		if got := reasonLine(tt.in); got != tt.want {
 			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
+// What another app writes to would be put back over its live data.
+func TestAProjectLeavesOutWhatItOnlyReadsOfAnother(t *testing.T) {
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "paper", service: "web", running: true, readOnly: []string{"photos_db", "paper_conf"},
+			mounts: []Mount{volume("paper_db", "/data"), volume("photos_db", "/photos"), volume("paper_conf", "/conf")}},
+		composeContainer{project: "photos", service: "db", mounts: []Mount{volume("photos_db", "/data")}})
+	for _, v := range []string{"paper_db", "photos_db", "paper_conf"} {
+		writeFile(t, filepath.Join(volumes, v, "row"), "1")
+	}
+	res, err := Run(t.TempDir(), Options{Project: "paper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := unpack(t, res.Archive)
+	if got := remaining(t, filepath.Join(dir, "volumes")); len(got) != 2 || slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "photos") }) {
+		t.Errorf("holds %v", got)
+	}
+	if len(res.LeftOut) != 1 || res.LeftOut[0].Target != "photos_db" || !strings.Contains(res.LeftOut[0].Reason, "db of project photos writes to it") {
+		t.Errorf("left out %+v", res.LeftOut)
+	}
+}
+
+func TestAProjectKeepsWhatIsItsOwn(t *testing.T) {
+	root := t.TempDir()
+	stack, media := filepath.Join(root, "stacks", "site"), filepath.Join(root, "media")
+	writeFile(t, filepath.Join(stack, "compose.yaml"), "#")
+	writeFile(t, filepath.Join(stack, "conf", "Caddyfile"), "x")
+	writeFile(t, filepath.Join(media, "photos", "db"), "x")
+	volumes := composeDocker(t, map[string]string{"site": filepath.Join(stack, "compose.yaml")},
+		composeContainer{project: "site", service: "web", running: true, readOnly: []string{"certs", filepath.Join(stack, "conf"), media},
+			mounts: []Mount{volume("certs", "/certs"), bind(filepath.Join(stack, "conf"), "/conf"), bind(media, "/media")}},
+		composeContainer{project: "site", service: "certbot", oneOff: true, mounts: []Mount{volume("certs", "/certs")}},
+		composeContainer{project: "dockge", service: "dockge", running: true, mounts: []Mount{bind(filepath.Join(root, "stacks"), "/stacks")}},
+		composeContainer{project: "photos", service: "db", running: true, mounts: []Mount{bind(filepath.Join(media, "photos"), "/data")}})
+	writeFile(t, filepath.Join(volumes, "certs", "key"), "1")
+	for _, opts := range []Options{{Project: "site"}, {Project: "site", Service: "web"}} {
+		res, err := Run(t.TempDir(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// media is the only one of the three that holds another app's data.
+		if res.Volumes != 2 || len(res.LeftOut) != 1 || res.LeftOut[0].Target != media {
+			t.Errorf("%+v holds %d, left out %+v", opts, res.Volumes, res.LeftOut)
+		}
+		if slices.ContainsFunc(res.Paused, func(p PausedContainer) bool { return strings.Contains(p.Container, "photos") }) {
+			t.Errorf("%+v paused another app: %+v", opts, res.Paused)
+		}
+	}
+}
+
+func TestWhatIsUnderUsrLocalIsData(t *testing.T) {
+	for p, want := range map[string]bool{"/usr/local/docker/paper/data": false, "/usr/share/zoneinfo": true, "/lib/modules": true, "/etc/localtime": true} {
+		if systemFile(p) != want {
+			t.Errorf("%s: want %v", p, want)
+		}
+	}
+}
+
+func TestABackupOfOneProjectPrunesNothing(t *testing.T) {
+	volumes := composeDocker(t, nil, composeContainer{project: "paper", service: "db", running: true, mounts: []Mount{volume("paper_db", "/data")}})
+	writeFile(t, filepath.Join(volumes, "paper_db", "row"), "1")
+	dir := t.TempDir()
+	keep := RetentionConfig{MaxArchives: 1}
+	if _, err := Run(dir, Options{Retention: keep}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	res, err := Run(dir, Options{Project: "paper", Retention: keep})
+	if err != nil || res.Pruned != nil {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if list, _ := List(dir); len(list) != 2 {
+		t.Errorf("%d archives left, want both", len(list))
+	}
+	for _, bad := range []string{"", "..", "../x", "a/b", "-x", "A"} {
+		if f, err := ProjectFolder(dir, bad); err == nil {
+			t.Errorf("%q goes to %s", bad, f)
+		}
+	}
+}
+
+// A restore puts back everything an archive holds, so one made to take back an
+// update of one app must not hold another, whatever its services are called.
+func TestOneProjectIsBackedUpAlone(t *testing.T) {
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "paper", service: "db", running: true, mounts: []Mount{volume("paper_db", "/data")}},
+		composeContainer{project: "photos", service: "db", running: true, mounts: []Mount{volume("photos_db", "/data")}})
+	writeFile(t, filepath.Join(volumes, "paper_db", "row"), "1")
+	writeFile(t, filepath.Join(volumes, "photos_db", "row"), "2")
+
+	for _, opts := range []Options{{Project: "paper"}, {Project: "paper", Service: "db"}} {
+		res, err := Run(t.TempDir(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Services) != 1 || res.Volumes != 1 || len(res.LeftOut) != 0 {
+			t.Errorf("%+v holds %+v", opts, res)
+		}
+		dir, _ := unpack(t, res.Archive)
+		if got := remaining(t, filepath.Join(dir, "volumes")); len(got) != 1 || !strings.HasPrefix(got[0], "paper_db") {
+			t.Errorf("%+v holds %v", opts, got)
+		}
+	}
+	for want, opts := range map[string]Options{`no docker compose project is called "nosuch"`: {Project: "nosuch"}, `project "paper" has no service "web"`: {Project: "paper", Service: "web"}} {
+		if _, err := Run(t.TempDir(), opts); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v, want %s", opts, err, want)
 		}
 	}
 }

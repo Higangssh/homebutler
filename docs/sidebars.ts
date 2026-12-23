@@ -21,7 +21,7 @@ const sidebars: SidebarsConfig = {
       'monitoring/alerts',
     ]),
     group('Backups', ['backups/backup-and-restore', 'backups/drill', 'backups/scheduled']),
-    group('Manage your server', ['apps/docker', 'apps/install-apps', 'apps/proxmox', 'apps/wake-on-lan']),
+    group('Manage your server', ['apps/docker', 'apps/install-apps', 'apps/compose-updates', 'apps/proxmox', 'apps/wake-on-lan']),
     group('Running homebutler', [
       'running/multi-server',
       'running/container',

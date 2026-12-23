@@ -43,7 +43,7 @@ var tools = map[string]spec{
 
 	// exclude is a list of host paths, which says more about the machine than
 	// about the action, and the archive's manifest already holds it.
-	"backup_create":  {args: []string{"service", "to", "no_pause"}, omits: []string{"exclude"}, target: []string{"service"}},
+	"backup_create":  {args: []string{"service", "project", "to", "no_pause"}, omits: []string{"exclude"}, target: []string{"service", "project"}},
 	"backup_drill":   {args: []string{"app", "all", "archive"}, target: []string{"app"}},
 	"backup_restore": {args: []string{"archive", "service"}, target: []string{"archive"}},
 
