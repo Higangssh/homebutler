@@ -200,6 +200,7 @@ func TestWhatStandsInTheWay(t *testing.T) {
 		"a store that does not tell a pull from a build": {func(m *machine) { m.store = docker.StoreContainerd }, NotKnown, FindNotLooked},
 		"podman":                   {func(m *machine) { m.store = "" }, NotKnown, FindNotLooked},
 		"not passed its check yet": {func(m *machine) { m.set("State/Health", map[string]any{"Status": "starting"}) }, NotKnown, FindNotLooked},
+		"a backup paused it":       {func(m *machine) { m.set("State/Health", map[string]any{"Status": "unhealthy", "FailingStreak": 0}) }, NotKnown, FindNotLooked},
 		"caught between two crashes": {func(m *machine) {
 			m.set("RestartCount", 5)
 			m.set("State/StartedAt", time.Now().Add(-10*time.Second))
@@ -230,7 +231,7 @@ func TestWhatStandsInTheWay(t *testing.T) {
 		}, WithBackup, FindDatabaseElse},
 		"no word of the image": {func(m *machine) { m.origins = nil }, NotKnown, FindNotLooked},
 		"crash loop":           {func(m *machine) { m.set("State/Status", "restarting") }, Gaps, FindNotWorking},
-		"unhealthy":            {func(m *machine) { m.set("State/Health", map[string]any{"Status": "unhealthy"}) }, Gaps, FindNotWorking},
+		"unhealthy":            {func(m *machine) { m.set("State/Health", map[string]any{"Status": "unhealthy", "FailingStreak": 3}) }, Gaps, FindNotWorking},
 		"stopped":              {func(m *machine) { m.set("State/Status", "exited") }, Gaps, FindNotWorking},
 		"no health check":      {func(m *machine) { m.set("State/Health", nil) }, WithBackup, FindNoHealth},
 		"edited since":         {func(m *machine) { m.hashes = "web h2\n" }, Gaps, FindFileChanged},

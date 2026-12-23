@@ -93,8 +93,10 @@ Do this in the folder of the Compose file. When the check prints a longer `docke
 
 ## Look again afterwards
 
+Here for another app, Nginx Proxy Manager as the project `proxy`, whose database came up on a new volume:
+
 ```bash
-homebutler update paper --check --since-backup
+homebutler update proxy --check --since-backup
 ```
 
 ```text
@@ -123,10 +125,10 @@ It works for whoever did the update: you, an agent, or a tool that updates by it
 These are worth a look. Each can also be what you wanted, for example because the release notes told you to move a volume:
 
 - **A service has another volume or folder in the same place**, or doesn't have its old one any more. The app may have started from nothing, with the old data still there and unused.
-- **A database writes to a new place**, or a new volume lies over a part of the old data.
+- **A service has a new volume or folder where a database keeps its data**, or over a part of the old data, or had none at all before.
 - **A volume is younger than the backup.** It was deleted and made anew, as `docker compose down -v` does. This needs Docker 23 or newer.
-- **A database in the container itself.** What was in there before the update is gone.
-- **Something doesn't run**, keeps restarting or fails its health check.
+- **A database in the container itself.** It is deleted with the container. Copy it out before you make a new one.
+- **Something doesn't run**, never started, keeps restarting or fails its health check.
 
 Other things are only good to know, such as a service with another name, other settings in the Compose file, or a container that Docker had to restart once.
 
@@ -134,9 +136,9 @@ The first line can also say that nothing was compared across an update:
 
 - **Too early to tell:** a container started less than five minutes ago or hasn't passed its health check yet. Run it again.
 - **The same images**, or **nothing was replaced:** there was no update, or there is only a backup from after it.
-- **No backup from before was found.** You still see what doesn't run. A backup from 1.18.0 or earlier can't be used, because it doesn't say which app a service belongs to.
+- **No backup from before was found**, or it couldn't be read. You still see what doesn't run. A backup from 1.18.0 or earlier can't be used, because it doesn't say which app a service belongs to.
 
-"Nothing was found" is no proof. A new version that deletes rows, ignores a folder it used to read or asks for another database looks the same from outside. That is why there is no ✅, and why you should open the app and look for something recent.
+"Nothing was found" is no proof. A new version that deletes rows, ignores a folder it used to read or asks for another database looks the same from outside. Folders are compared by their path, so a link on the host that points somewhere else now, or a disk that isn't mounted, isn't noticed. That is why there is no ✅, and why you should open the app and look for something recent.
 
 ## Go back
 

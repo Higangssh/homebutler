@@ -121,57 +121,54 @@ func holdFolder(dir, what string) (release func(), held bool, err error) {
 	}, true, nil
 }
 
-// makeFolder is os.MkdirAll. As root it gives what it makes to the owner of the
-// folder it is in: after one backup with sudo, that owner could otherwise put no
-// backup of their own beside it.
+// makeFolder is os.MkdirAll. As root it also gives the folder of a project, in a
+// backup folder that is there, to that one's owner: after one backup with sudo,
+// they could otherwise put no backup of their own beside it.
 //
-// They can also move things in there meanwhile, so nothing is followed by its
-// path: that could hand them a file of the system.
+// They can move things in there meanwhile, and Mkdir does not say what it made. So
+// the owner is changed on the open folder, and only of an empty one that is root's:
+// by its name, it could be a file of the system by then.
 func makeFolder(dir string) error {
-	if os.Geteuid() != 0 {
-		return os.MkdirAll(dir, 0o755)
+	backups := filepath.Dir(filepath.Dir(dir))
+	if info, err := os.Stat(backups); os.Geteuid() == 0 && err == nil && filepath.Base(filepath.Dir(dir)) == projectsFolder {
+		if uid, ok := ownerOf(info); ok && uid != 0 {
+			at, err := os.OpenRoot(backups)
+			if err != nil {
+				return err
+			}
+			for _, name := range []string{projectsFolder, filepath.Base(dir)} {
+				made := at.Mkdir(name, 0o755) == nil
+				next, err := at.OpenRoot(name)
+				at.Close()
+				if err != nil {
+					return err
+				}
+				if at = next; made {
+					giveEmpty(at, uid)
+				}
+			}
+			return at.Close()
+		}
 	}
-	dir, err := filepath.Abs(dir)
+	return os.MkdirAll(dir, 0o755)
+}
+
+func giveEmpty(folder *os.Root, uid int) {
+	f, err := folder.Open(".")
 	if err != nil {
-		return err
+		return
 	}
-	var missing []string
-	have := dir
-	for {
-		if _, err := os.Stat(have); err == nil {
-			break
-		} else if !os.IsNotExist(err) || filepath.Dir(have) == have {
-			return err
-		}
-		missing = append(missing, filepath.Base(have))
-		have = filepath.Dir(have)
-	}
-	at, err := os.OpenRoot(have)
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
-		return err
+		return
 	}
-	defer func() { at.Close() }()
-	info, err := at.Stat(".")
-	if err != nil {
-		return err
+	if owner, ok := ownerOf(info); !ok || owner != 0 {
+		return
 	}
-	uid, known := ownerOf(info)
-	for i := len(missing) - 1; i >= 0; i-- {
-		made := at.Mkdir(missing[i], 0o755)
-		if made != nil && !os.IsExist(made) {
-			return made
-		}
-		if made == nil && known && uid != 0 {
-			_ = at.Lchown(missing[i], uid, -1)
-		}
-		next, err := at.OpenRoot(missing[i])
-		if err != nil {
-			return err
-		}
-		at.Close()
-		at = next
+	if _, err := f.Readdirnames(1); errors.Is(err, io.EOF) {
+		_ = f.Chown(uid, -1)
 	}
-	return nil
 }
 
 // restoreLocks is where a running restore has its lock file. Every homebutler on

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Higangssh/homebutler/internal/update"
 )
@@ -121,6 +122,12 @@ func sinceText(s update.SinceBackup, now time.Time) string {
 			}
 			says += runs
 		}
+		if v.RunsSince == "" && v.Container != "" {
+			if says != "" {
+				says += "; "
+			}
+			says += "does not run"
+		}
 		if says != "" {
 			line("    %s", says)
 		}
@@ -138,7 +145,7 @@ func sinceText(s update.SinceBackup, now time.Time) string {
 		line("Which version ran before, and whether data was left behind, is not known. %s", openTheApp)
 		line("If something is missing, run no docker volume prune and no docker system prune: the old data may be in a volume that nothing uses.")
 		line("A backup made now cannot tell about this update. It is for the next one, which begins with:\n  homebutler update %s --check", s.Project)
-	case s.Result == update.NotReplaced:
+	case s.Result == update.NotReplaced || slices.ContainsFunc(s.Findings, func(f update.SinceFinding) bool { return f.Kind == update.SinceBack }):
 	default:
 		line("Keep these in case you go back. What was written since the backup is lost then:")
 		told := map[string]bool{}
@@ -149,11 +156,18 @@ func sinceText(s update.SinceBackup, now time.Time) string {
 			told[v.Name] = true
 			old := v.OldImage
 			if old == "" {
-				old = "(no name that a registry has)"
+				old = "(no name is known for it)"
+			} else if strings.HasPrefix(old, "sha256:") {
+				old += "\n    That one is only on this machine. Give it a name with docker tag before anything prunes it"
 			}
 			line("  %s ran  %s", v.Name, old)
 		}
-		line("  backup  %s", s.Archive)
+		line("  backup  %s", strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return '?'
+			}
+			return r
+		}, s.Archive))
 		for _, lacks := range s.ArchiveLacks {
 			line("    %s", lacks)
 		}

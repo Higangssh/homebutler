@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+const projectsFolder = "projects"
+
 var projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // ProjectFolder is where a backup of one project goes when nobody says where: a
@@ -19,7 +21,7 @@ func ProjectFolder(backupDir, project string) (string, error) {
 	if !projectName.MatchString(project) {
 		return "", fmt.Errorf("%q is not the name of a compose project", project)
 	}
-	return filepath.Join(backupDir, "projects", project), nil
+	return filepath.Join(backupDir, projectsFolder, project), nil
 }
 
 // leaveToOthers leaves out what the project only reads and something else writes

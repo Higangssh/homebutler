@@ -23,8 +23,8 @@ import (
 // what they did without it.
 var manifestReadBudget int64 = 256 << 20
 
-// errManifestTooDeep is that "unknown".
-var errManifestTooDeep = errors.New("manifest not found within the read budget")
+// ErrManifestTooDeep is that "unknown". The archive can be a good one.
+var ErrManifestTooDeep = errors.New("manifest not found within the read budget")
 
 type manifestKey struct {
 	path string
@@ -81,7 +81,7 @@ func ReadManifest(archivePath string) (*Manifest, error) {
 		hdr, err := tr.Next()
 		if err != nil {
 			if budget.N <= 0 {
-				return nil, errManifestTooDeep
+				return nil, ErrManifestTooDeep
 			}
 			if errors.Is(err, io.EOF) {
 				return nil, fmt.Errorf("no manifest.json in %s", archivePath)

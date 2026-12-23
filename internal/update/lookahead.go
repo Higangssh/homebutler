@@ -172,12 +172,27 @@ type box struct {
 		StartedAt time.Time `json:"StartedAt"`
 		ExitCode  int       `json:"ExitCode"`
 		Health    *struct {
-			Status string `json:"Status"`
+			Status        string `json:"Status"`
+			FailingStreak int    `json:"FailingStreak"`
 		} `json:"Health"`
 	} `json:"State"`
 	NetworkSettings struct {
 		Networks map[string]struct{} `json:"Networks"`
 	} `json:"NetworkSettings"`
+}
+
+// health is what docker says of the health check, and empty without one. Pausing a
+// container makes docker call it unhealthy until the next check, with none that
+// failed, and a backup pauses it. That is "starting" here: not known yet.
+func (c box) health() string {
+	switch h := c.State.Health; {
+	case h == nil || h.Status == "none":
+		return ""
+	case h.Status == "unhealthy" && h.FailingStreak == 0:
+		return "starting"
+	default:
+		return h.Status
+	}
 }
 
 func (c box) project() string { return c.Config.Labels["com.docker.compose.project"] }
@@ -496,11 +511,11 @@ func (l *lookahead) state() {
 			l.find(FindNotWorking, true, c.service(), "", "container %s is %s. After an update nobody could tell what the update broke", c.Name, why)
 		case s == "paused":
 			l.find(FindNotWorking, true, c.service(), "", "container %s is paused", c.Name)
-		case c.State.Health != nil && c.State.Health.Status == "starting":
-			l.find(FindNotLooked, false, c.service(), "Look again in a minute", "container %s was started a moment ago and has not passed its health check yet", c.Name)
+		case c.health() == "starting":
+			l.find(FindNotLooked, false, c.service(), "Look again in a minute", "container %s was started or paused a moment ago, as a backup does, and has not passed its health check since", c.Name)
 		case c.RestartCount > 0 && !c.State.StartedAt.IsZero() && time.Since(c.State.StartedAt) < 2*time.Minute:
 			l.find(FindNotWorking, true, c.service(), "", "docker has restarted container %s, the last time less than two minutes ago, so it may be crashing again and again", c.Name)
-		case c.State.Health != nil && c.State.Health.Status == "unhealthy":
+		case c.health() == "unhealthy":
 			l.find(FindNotWorking, true, c.service(), "", "container %s fails its health check now. After an update nobody could tell what the update broke", c.Name)
 		}
 	}

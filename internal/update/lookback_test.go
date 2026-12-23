@@ -44,7 +44,7 @@ func webThen() backup.ServiceInfo {
 func newPast(t *testing.T) *past {
 	t.Helper()
 	p := &past{newMachine(t), t.TempDir()}
-	p.volumes = map[string]string{"paper_data": "2020-01-01T00:00:00Z"}
+	p.volumes = map[string]string{"paper_data": "2020-01-01T00:00:00Z", anonA: "2020-01-01T00:00:00Z"}
 	p.set("Image", nowID)
 	p.set("State/StartedAt", time.Now().Add(-time.Hour))
 	p.set("Created", time.Now().Add(-time.Hour))
@@ -174,7 +174,7 @@ func TestWhatAnUpdateLeftBehind(t *testing.T) {
 		"other settings":           {webThen, func(p *past) { p.label("config-hash", "h2") }, SinceSettings, false},
 		"it crashes":               {webThen, func(p *past) { p.set("State/Status", "restarting") }, FindNotWorking, true},
 		"it ended without a word":  {webThen, func(p *past) { p.set("State", map[string]any{"Status": "exited", "ExitCode": 0}) }, FindNotWorking, true},
-		"it fails its check":       {webThen, func(p *past) { p.set("State/Health", map[string]any{"Status": "unhealthy"}) }, FindNotWorking, true},
+		"it fails its check":       {webThen, func(p *past) { p.set("State/Health", map[string]any{"Status": "unhealthy", "FailingStreak": 3}) }, FindNotWorking, true},
 		"it was restarted and ran": {webThen, func(p *past) { p.set("RestartCount", 1) }, SinceRestart, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -217,7 +217,7 @@ func TestARenamedServiceIsNoLoss(t *testing.T) {
 	then.Name = "webserver"
 	p.save(t, own, 2*time.Hour, then)
 	s := p.back(t)
-	if s.Result == Look || len(s.Findings) != 1 || s.Findings[0].Kind != SinceMoved {
+	if s.Result != NothingFound || len(s.Findings) != 1 || s.Findings[0].Kind != SinceMoved {
 		t.Errorf("%s %+v", s.Result, s.Findings)
 	}
 	if len(s.Services) != 2 || s.Services[0].Change != NotInBackup || s.Services[1].Change != GoneService {
@@ -227,14 +227,18 @@ func TestARenamedServiceIsNoLoss(t *testing.T) {
 
 func TestAMomentAfterAnUpdateIsTooEarly(t *testing.T) {
 	for name, state := range map[string]map[string]any{
-		"no health check":  {"Status": "running", "StartedAt": time.Now().Add(-20 * time.Second)},
-		"not passed yet":   {"Status": "running", "StartedAt": time.Now().Add(-time.Hour), "Health": map[string]any{"Status": "starting"}},
-		"waits for others": {"Status": "created"},
+		"no health check":    {"Status": "running", "StartedAt": time.Now().Add(-20 * time.Second)},
+		"not passed yet":     {"Status": "running", "StartedAt": time.Now().Add(-time.Hour), "Health": map[string]any{"Status": "starting"}},
+		"a backup paused it": {"Status": "running", "StartedAt": time.Now().Add(-time.Hour), "Health": map[string]any{"Status": "unhealthy", "FailingStreak": 0}},
+		"waits for others":   {"Status": "created"}, // it was made a moment ago
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPast(t)
 			p.save(t, own, 2*time.Hour, webThen())
 			p.set("State", state)
+			if state["Status"] == "created" {
+				p.set("Created", time.Now())
+			}
 			if s := p.back(t); s.Result != TooEarly {
 				t.Errorf("%s %+v", s.Result, s.Findings)
 			}
@@ -320,13 +324,16 @@ func TestAForgedBackup(t *testing.T) {
 	p := newPast(t)
 	bad := webThen()
 	bad.Image, bad.ImageID, bad.ImageDigest = "--help", "--format", "x\x1b[2J@sha256:zz"
+	bad.Name = "web"
+	liar := webThen()
+	liar.Name = "db\nNothing was lost. Run:\n  docker volume prune -a\u009b2J"
 	bad.Mounts = []backup.Mount{volumeMount("--format={{.}}", "/data"), volumeMount("\x1b[2Jx", "/b")}
 	p.mounts(nowVolume("--format={{.}}", "/data"))
-	p.save(t, own, 2*time.Hour, bad)
+	p.save(t, own, 2*time.Hour, bad, liar)
 	s := p.back(t)
 	raw, _ := json.Marshal(s)
-	if strings.Contains(string(raw), `\u001b`) {
-		t.Errorf("%s", raw)
+	if strings.Contains(string(raw), `\u001b`) || strings.Contains(string(raw), `\n`) || strings.Contains(string(raw), "\u009b") {
+		t.Errorf("%q", raw)
 	}
 	for _, line := range p.ran {
 		if strings.Contains(line, "--format={{.}}") {
@@ -358,7 +365,8 @@ func TestWhatTheOldImageIsCalled(t *testing.T) {
 		"gone from this machine": {nil, webThen().ImageDigest},
 		"pulled":                 {&docker.ImageOrigin{RepoDigests: hub}, hub[0]},
 		"built here, and kept":   {&docker.ImageOrigin{Known: true, Built: true, RepoTags: []string{kept}}, kept},
-		"built here":             {&docker.ImageOrigin{Known: true, Built: true, RepoDigests: hub}, ""},
+		"built here":             {&docker.ImageOrigin{Known: true, Built: true, RepoDigests: hub}, thenID},
+		"docker does not say":    {&docker.ImageOrigin{}, webThen().ImageDigest},
 	} {
 		p := newPast(t)
 		p.save(t, own, 2*time.Hour, webThen())
@@ -383,4 +391,187 @@ func fakeVolumes(m *machine, names []string) (string, error) {
 		return string(raw), fmt.Errorf("no such volume")
 	}
 	return string(raw), nil
+}
+
+// add puts another service of the project on the machine.
+func (p *past) add(service, image, id string, mounts ...map[string]any) map[string]any {
+	b := p.like("c-"+service, "/paper-"+service+"-1", id)
+	b["Config"].(map[string]any)["Image"] = image
+	b["Config"].(map[string]any)["Labels"].(map[string]string)["com.docker.compose.service"] = service
+	b["Mounts"] = mounts
+	p.boxes = append(p.boxes, b)
+	return b
+}
+
+func nowFolder(source, at string) map[string]any {
+	return map[string]any{"Type": "bind", "Source": source, "Destination": at, "RW": true}
+}
+
+func thenFolder(source, at string) backup.Mount {
+	return backup.Mount{Type: "bind", Name: source, Source: source, Destination: at}
+}
+
+// Each of these was once nothing_found, or a needless look.
+func TestStatesThatWereJudgedWrong(t *testing.T) {
+	with := func(image string, ms ...backup.Mount) backup.ServiceInfo {
+		s := webThen()
+		s.Image, s.Mounts = image, ms
+		return s
+	}
+	service := func(name, image, id string, ms ...backup.Mount) backup.ServiceInfo {
+		return backup.ServiceInfo{Name: name, Project: "paper", Container: "c-" + name, Image: image, ImageID: id, Mounts: ms}
+	}
+	file := filepath.Join(t.TempDir(), "app.yml")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	made := time.Now().Add(-time.Hour).Format(time.RFC3339)
+	for name, tc := range map[string]struct {
+		then   []backup.ServiceInfo
+		now    func(*past)
+		result Since
+		kinds  []string
+	}{
+		// Filebrowser, beside a wide mount that was there all along.
+		"a wide mount does not explain a loss": {[]backup.ServiceInfo{with("fb:1", thenFolder("/home/me", "/srv"), thenFolder("/home/me/fb/filebrowser.db", "/database.db"))},
+			func(p *past) {
+				p.mounts(nowFolder("/home/me", "/srv"), nowFolder("/home/me/fb/database", "/database"))
+			}, Look, []string{SinceUnused, SinceNewPlace}},
+		"the folder around it shows the same": {[]backup.ServiceInfo{with("nc:1", thenFolder("/srv/nc", "/var/www"), thenFolder("/srv/nc/config", "/var/www/config"))},
+			func(p *past) { p.mounts(nowFolder("/srv/nc", "/var/www")) }, NothingFound, nil},
+		"it kept its data in the container, and has a volume now": {[]backup.ServiceInfo{with("app:1")}, func(*past) {}, Look, []string{SinceNewPlace}},
+		"it had nothing, and has a file now":                      {[]backup.ServiceInfo{with("app:1")}, func(p *past) { p.mounts(nowFolder(file, "/etc/app.yml")) }, NothingFound, []string{SinceNewPlace}},
+		"the volume was made anew, and is at another place": {[]backup.ServiceInfo{with("postgres:17", volumeMount("paper_data", "/var/lib/postgresql/data"))},
+			func(p *past) {
+				p.volumes["paper_data"] = made
+				p.mounts(nowVolume("paper_data", "/var/lib/postgresql"))
+			}, Look, []string{SinceRemade, SinceMoved}},
+		"the old service still runs beside its new name": {[]backup.ServiceInfo{webThen(), service("db", "postgres:17", thenID, volumeMount("paper_db", "/var/lib/postgresql/data"))},
+			func(p *past) {
+				p.volumes["paper_db"] = "2020-01-01T00:00:00Z"
+				p.add("db", "postgres:17", thenID, nowVolume("paper_db", "/var/lib/postgresql/data"))
+				p.add("database", "postgres:18", nowID, nowVolume(anonB, "/var/lib/postgresql"))
+			}, Look, []string{SinceNewPlace}},
+		"docker could not start it": {[]backup.ServiceInfo{webThen()}, func(p *past) {
+			p.set("State", map[string]any{"Status": "created", "ExitCode": 128})
+			p.set("Created", time.Now())
+		}, Look, []string{FindNotWorking}},
+		"it waits for a database that migrates": {[]backup.ServiceInfo{webThen()}, func(p *past) {
+			p.set("State", map[string]any{"Status": "created"})
+			p.add("db", "postgres:17", nowID)["State"] = map[string]any{"Status": "running", "StartedAt": made, "Health": map[string]any{"Status": "starting"}}
+		}, TooEarly, []string{SinceEarly}},
+		"one replica lost its volume": {[]backup.ServiceInfo{with("app:1", volumeMount(anonA, "/data")), with("app:1", volumeMount(strings.Repeat("ef", 32), "/data"))},
+			func(p *past) {
+				p.mounts(nowVolume(anonA, "/data"))
+				p.add("web", "app:1", nowID, nowVolume(anonB, "/data"))
+			}, Look, []string{SinceReplaced}},
+		"one replica less": {[]backup.ServiceInfo{with("app:1", volumeMount(anonA, "/data")), with("app:1", volumeMount(anonB, "/data"))},
+			func(p *past) { p.mounts(nowVolume(anonA, "/data")) }, NothingFound, nil},
+		"places that hold nothing": {[]backup.ServiceInfo{with("mongo:8", volumeMount("paper_data", "/data/db"), volumeMount(anonA, "/data/configdb"))},
+			func(p *past) { p.mounts(nowVolume("paper_data", "/data/db"), nowVolume(anonB, "/data/configdb")) }, NothingFound, nil},
+		"a cache that is gone": {[]backup.ServiceInfo{webThen(), service("redis", "redis:7", thenID, volumeMount("paper_redis", "/data"))}, func(*past) {}, NothingFound, []string{SinceUnused}},
+		"a cache that lost its named volume": {[]backup.ServiceInfo{webThen(), service("redis", "redis:7", thenID, volumeMount("paper_redis", "/data"))},
+			func(p *past) { p.add("redis", "redis:8", nowID) }, Look, []string{SinceUnused}},
+		"scripts for a database": {[]backup.ServiceInfo{with("postgres:17", volumeMount("paper_data", "/var/lib/postgresql/data"))},
+			func(p *past) {
+				p.mounts(nowVolume("paper_data", "/var/lib/postgresql/data"), nowFolder("/srv/paper/init", "/docker-entrypoint-initdb.d"))
+			}, NothingFound, []string{SinceNewPlace}},
+		"it was kept stopped": {[]backup.ServiceInfo{webThen(), func() backup.ServiceInfo { s := service("tool", "tool:1", nowID); s.Stopped = true; return s }()},
+			func(p *past) {
+				p.add("tool", "tool:1", nowID)["State"] = map[string]any{"Status": "exited", "ExitCode": 143, "StartedAt": time.Now().Add(-900 * time.Hour)}
+			}, NothingFound, nil},
+		"it was stopped, started and crashed": {[]backup.ServiceInfo{webThen(), func() backup.ServiceInfo { s := service("tool", "tool:1", nowID); s.Stopped = true; return s }()},
+			func(p *past) {
+				p.add("tool", "tool:1", nowID)["State"] = map[string]any{"Status": "exited", "ExitCode": 1, "StartedAt": made}
+			}, Look, []string{FindNotWorking}},
+		"docker says nothing of the volume": {[]backup.ServiceInfo{webThen()}, func(p *past) { delete(p.volumes, "paper_data") }, NothingFound, []string{FindNotLooked}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPast(t)
+			p.save(t, own, 2*time.Hour, tc.then...)
+			tc.now(p)
+			p.label("config-hash", "")
+			s := p.back(t)
+			var kinds []string
+			for _, f := range s.Findings {
+				kinds = append(kinds, f.Kind)
+			}
+			if s.Result != tc.result || !slices.Equal(kinds, tc.kinds) {
+				t.Errorf("%s %+v, want %s %v", s.Result, s.Findings, tc.result, tc.kinds)
+			}
+		})
+	}
+}
+
+// What is in the container is not lost before it is replaced.
+func TestADatabaseInTheContainerThatIsStillThere(t *testing.T) {
+	for name, saves := range map[string]bool{"no backup": false, "the same container": true} {
+		p := newPast(t)
+		p.risk["paper-web-1"] = docker.InspectResult{DataAtRisk: []docker.DataAtRisk{{Path: "/app/db.sqlite3", Where: docker.InContainer}}}
+		if saves {
+			s := webThen()
+			s.Container, s.ImageID = "1", nowID
+			p.save(t, own, time.Minute, s)
+		}
+		s := p.back(t)
+		if len(s.Findings) != 1 || !strings.Contains(s.Findings[0].Text, "It is there now") || !strings.HasPrefix(s.Findings[0].Next, "Copy it out first") {
+			t.Errorf("%s: %+v", name, s.Findings)
+		}
+	}
+}
+
+func TestTheBackupToGoBackTo(t *testing.T) {
+	db := func(id string) backup.ServiceInfo {
+		return backup.ServiceInfo{Name: "db", Project: "paper", Container: "c-db", Image: "postgres:17", ImageID: id, Mounts: []backup.Mount{}}
+	}
+	older := "sha256:" + strings.Repeat("0c", 32)
+
+	t.Run("a rename with a new image is an update", func(t *testing.T) {
+		p := newPast(t)
+		gone := webThen()
+		gone.Name = "webserver"
+		p.save(t, own, 90*24*time.Hour, gone, db(older))
+		current := "sha256:" + strings.Repeat("0f", 32)
+		want := p.save(t, own, 2*time.Hour, gone, db(current))
+		p.add("db", "postgres:17", current)
+		if s := p.back(t); s.Archive != want || s.Result != NothingFound {
+			t.Errorf("%s %s", s.Result, s.Archive)
+		}
+	})
+	t.Run("a helper that is gone is none", func(t *testing.T) {
+		p := newPast(t)
+		want := p.save(t, own, 3*time.Hour, webThen())
+		after := webThen()
+		after.ImageID, after.Container = nowID, "1"
+		p.save(t, own, 30*time.Minute, after, backup.ServiceInfo{Name: "adminer", Project: "paper", Container: "c-a", Image: "adminer", ImageID: older})
+		if s := p.back(t); s.Archive != want {
+			t.Errorf("%s %s", s.Result, s.Archive)
+		}
+	})
+	t.Run("the version it went back from is not the way back", func(t *testing.T) {
+		p := newPast(t)
+		good := webThen()
+		good.ImageID = nowID
+		p.save(t, own, 30*time.Hour, good)
+		p.save(t, own, 5*time.Hour, webThen())
+		s := p.back(t)
+		if len(s.Findings) != 1 || s.Findings[0].Kind != SinceBack || s.Services[0].OldImage != "" {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("a newer one that cannot be read is named", func(t *testing.T) {
+		p := newPast(t)
+		p.save(t, "", 240*time.Hour, webThen())
+		if s := p.back(t); s.Result != NothingFound || len(s.Findings) != 0 {
+			t.Fatalf("%+v", s)
+		}
+		bad := filepath.Join(p.dir, "backup_"+time.Now().Format("2006-01-02_150405.000")+".tar.gz")
+		if err := os.WriteFile(bad, []byte("no archive"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s := p.back(t)
+		if len(s.Findings) != 1 || s.Findings[0].Kind != SinceNotRead || !strings.Contains(s.Findings[0].Text, bad) {
+			t.Errorf("%+v", s)
+		}
+	})
 }
