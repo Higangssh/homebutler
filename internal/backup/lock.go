@@ -141,7 +141,8 @@ func makeFolder(dir string) error {
 				next, err := at.OpenRoot(name)
 				at.Close()
 				if err != nil {
-					return err
+					// A link to another disk, which a Root does not follow.
+					return os.MkdirAll(dir, 0o755)
 				}
 				if at = next; made {
 					giveEmpty(at, uid)

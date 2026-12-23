@@ -371,7 +371,7 @@ In the versions after 1.18.0. Says what would be in the way of taking back an up
 | `since_backup.project` | string | Compose project name. |
 | `since_backup.installed` | boolean | `homebutler install` put it here. |
 | `since_backup.result` | string | `nothing_found`, which is no proof that the app works or has its data. `look`: a finding needs a person. `too_early`: a container has not run for long, so ask again. `same_images` or `not_replaced`: there was no update since the backup. `no_backup` or `not_readable`: there was nothing to compare with. |
-| `since_backup.why` | string, optional | Why nothing was compared. |
+| `since_backup.why` | string, optional | Why nothing was compared across an update. With `look`, the findings are about how the app is now. |
 | `since_backup.archive` | string, optional | The backup it was compared with. Left out when there was none. |
 | `since_backup.backup_at` | string, optional | When that was made. |
 | `since_backup.archive_shared` | boolean, optional | It holds other apps too, and a restore of all of it takes them back as well. |
@@ -379,7 +379,7 @@ In the versions after 1.18.0. Says what would be in the way of taking back an up
 | `since_backup.mounted` | array of strings | Volumes and folders that are mounted where they were. Whether the app still reads them isn't known. |
 | `since_backup.services` | array of objects | One entry a container: `name` of the service, `container` and `image`. A service that is gone has no `container`. |
 | `since_backup.services.change` | string | The image against the backup: `another`, `same`, `gone`, `not_in_backup` or `unknown`. |
-| `since_backup.services.old_image` | string, optional | What the service ran at the backup, for going back. An ID, `sha256:…`, is an image that is only on this machine: give it a name with `docker tag` first. Left out when no name is known, and when the app has already gone back. |
+| `since_backup.services.old_image` | string, optional | What the service ran at the backup, for going back. An ID, `sha256:…`, is an image that is only on this machine: give it a name with `docker tag` first. Left out when no name is known. |
 | `since_backup.services.runs_since` | string, optional | When the container started. Left out when it doesn't run. |
 | `since_backup.services.health` | string, optional | What its health check says. Left out when it has none. |
 | `since_backup.findings` | array of objects | What to know after the update. `[]` when there is nothing. |

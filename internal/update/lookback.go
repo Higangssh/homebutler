@@ -152,6 +152,7 @@ const (
 	// maxArchives is how many backups of everything are looked into, newest first.
 	maxArchives = 200
 
+	openIt  = "Open the app and see whether your data is there"
 	noPrune = "Open the app and see whether your data is there. Until you know, run no docker volume prune and no docker system prune: they can delete the old data"
 )
 
@@ -211,7 +212,6 @@ type lookback struct {
 	before    *oldBackup
 	replaced  bool // since the backup
 	another   bool // an image is
-	back      bool // to the images of an older backup
 	out       SinceBackup
 }
 
@@ -252,6 +252,9 @@ func (l *lookback) result(backups string, unread []notRead, others bool) {
 		l.out.Result = SameImages
 	}
 	if len(l.out.Findings) > 0 && l.out.Findings[0].Look {
+		if l.out.Result == NotReplaced {
+			l.out.Why = "nothing was replaced since that backup, so it does not show the app before an update, and is no way back from one"
+		}
 		l.out.Result = Look
 	}
 }
@@ -369,12 +372,15 @@ func (l *lookback) pick(found []oldBackup) {
 			return change == ChangedImage || change == GoneService && l.renamed(b.services, s)
 		}) {
 			l.before, l.replaced, l.another = &b, true, true
-			for _, older := range found[i+1:] {
-				if !slices.ContainsFunc(l.mine, func(c box) bool { return l.change(older.services, c.service()) != KeptImage }) {
-					l.back = true
-					l.find(SinceBack, false, "", "", "the images that run now are those of the backup of %s, so the app looks to have gone back. The backup it is compared with holds the version it went back from", older.at.Local().Format("2006-01-02 15:04"))
-					break
+			for k, older := range found[i+1:] {
+				if slices.ContainsFunc(l.mine, func(c box) bool { return l.change(older.services, c.service()) != KeptImage }) {
+					continue
 				}
+				// With the images of b before that one as well, this is another try.
+				if !slices.ContainsFunc(found[i+k+2:], func(first oldBackup) bool { return sameImages(first.services, b.services) }) {
+					l.find(SinceBack, false, "", "", "the images that run now are also those of the backup of %s. Either the app went back, and the backup it is compared with holds the version it went back from, or this is another try of that version", older.at.Local().Format("2006-01-02 15:04"))
+				}
+				break
 			}
 			break
 		}
@@ -394,6 +400,12 @@ func (l *lookback) pick(found []oldBackup) {
 	if b := l.before; b != nil {
 		l.out.Archive, l.out.BackupAt, l.out.ArchiveShared = b.path, b.at.Format(time.RFC3339), b.shared
 	}
+}
+
+func sameImages(a, b []backup.ServiceInfo) bool {
+	return !slices.ContainsFunc(b, func(s backup.ServiceInfo) bool {
+		return !slices.ContainsFunc(a, func(o backup.ServiceInfo) bool { return o.Name == s.Name && o.ImageID == s.ImageID })
+	})
 }
 
 // renamed is whether a service that is gone lives on under another name and with
@@ -455,12 +467,17 @@ func (l *lookback) services() {
 			ids = append(ids, s.ImageID)
 		}
 	}
+	for _, c := range l.mine {
+		if !slices.Contains(ids, c.Image) {
+			ids = append(ids, c.Image)
+		}
+	}
 	origins, _ := imageOrigins(ids)
 	store, _ := imageStore()
 	old := map[string]string{}
 	var unsure []string
 	for _, s := range before {
-		if old[s.Name] == "" && !l.back {
+		if old[s.Name] == "" {
 			var sure bool
 			if old[s.Name], sure = l.oldName(s, origins, store); !sure && !slices.Contains(unsure, s.Name) {
 				unsure = append(unsure, s.Name)
@@ -509,7 +526,8 @@ func (l *lookback) oldName(s backup.ServiceInfo, origins map[string]docker.Image
 	case ref.Pinned():
 		return oneLine(s.Image), true
 	case !here:
-		return noted, true
+		built := baseName(s.Image) == l.out.Project+"-"+s.Name || slices.ContainsFunc(l.of(s.Name), func(c box) bool { return origins[c.Image].Built })
+		return noted, noted == "" || store == docker.StoreClassic || !built
 	default:
 		if from, digests := cameFrom(origin, ref, s.ImageID, store); from == fromItsRegistry {
 			return oneLine(nameOf(s.Image)) + "@" + digests[0], true
@@ -544,6 +562,9 @@ func (l *lookback) state() {
 			young = append(young, c.Name)
 		case s == "created":
 			l.find(FindNotWorking, true, c.service(), "", "container %s was made and has never started. It waits for another container, or docker could not start it", c.Name)
+		case s == "running" && c.RestartCount > 2 && age < youngFor:
+			// Before the health check, which is "starting" again after each crash.
+			l.find(FindNotWorking, true, c.service(), "", "docker has restarted container %s %d times, the last time less than five minutes ago, so it may be crashing again and again", c.Name, c.RestartCount)
 		case s == "running" && health == "starting":
 			young = append(young, c.Name)
 		case s == "exited" && c.State.ExitCode == 0:
@@ -554,8 +575,6 @@ func (l *lookback) state() {
 			l.find(FindNotWorking, true, c.service(), "", "container %s is %s", c.Name, s)
 		case health == "unhealthy":
 			l.find(FindNotWorking, true, c.service(), "", "container %s fails its health check. That can be the app, or the check itself: whether it passed before is not in a backup", c.Name)
-		case c.RestartCount > 2 && age < youngFor:
-			l.find(FindNotWorking, true, c.service(), "", "docker has restarted container %s %d times, the last time less than five minutes ago, so it may be crashing again and again", c.Name, c.RestartCount)
 		case health != "healthy" && age < youngFor:
 			young = append(young, c.Name)
 		case c.RestartCount > 0:
@@ -598,9 +617,13 @@ func (l *lookback) stopped(c box) {
 type had struct {
 	kind, source, at string // volume or bind; its name, or the path on the host; the path in the container
 	readOnly         bool
+	file             bool // a bind of one
 }
 
 func (m had) String() string {
+	if m.file {
+		return "file " + m.source
+	}
 	return map[string]string{"volume": "volume ", "bind": "folder "}[m.kind] + m.source
 }
 
@@ -622,11 +645,23 @@ func (o had) shows(m had) bool {
 }
 
 // single is whether it is one file, such as a configuration, and no database.
-func (m had) single() bool {
-	if m.kind != "bind" || docker.IsDatabaseFile(m.at) {
-		return false
+func (m had) single() bool { return m.file && !docker.IsDatabaseFile(m.at) }
+
+// part is whether it is a folder in o, which holds only some of what o has.
+func (m had) part(o had) bool {
+	return m.kind == "bind" && o.kind == "bind" && m.source != o.source && within(m.source, o.source)
+}
+
+// next is what to do when it may be lost. A prune does not touch a folder.
+func (m had) next() string {
+	if m.kind == "volume" {
+		return noPrune
 	}
-	info, err := os.Stat(m.source)
+	return openIt
+}
+
+func regular(p string) bool {
+	info, err := os.Stat(p)
 	return err == nil && info.Mode().IsRegular()
 }
 
@@ -649,12 +684,10 @@ func (m had) keeps() bool {
 
 func hadThen(s backup.ServiceInfo) (out []had) {
 	for _, m := range s.Mounts {
-		h := had{m.Type, m.Name, path.Clean(m.Destination), m.ReadOnly}
-		if m.Type == "file" {
-			h.kind = "bind"
-		}
-		if h.kind == "bind" {
-			h.source = filepath.Clean(hostPath(m.Source))
+		h := had{kind: m.Type, source: m.Name, at: path.Clean(m.Destination), readOnly: m.ReadOnly}
+		if m.Type == "bind" || m.Type == "file" {
+			h.kind, h.source = "bind", filepath.Clean(hostPath(m.Source))
+			h.file = m.Type == "file" || regular(h.source)
 		}
 		if h.keeps() {
 			out = append(out, h)
@@ -665,9 +698,10 @@ func hadThen(s backup.ServiceInfo) (out []had) {
 
 func hasNow(c box) (out []had) {
 	for _, m := range c.Mounts {
-		h := had{m.Type, m.Name, path.Clean(m.Destination), !m.RW}
+		h := had{kind: m.Type, source: m.Name, at: path.Clean(m.Destination), readOnly: !m.RW}
 		if m.Type == "bind" {
 			h.source = filepath.Clean(hostPath(m.Source))
+			h.file = regular(h.source)
 		}
 		if h.keeps() {
 			out = append(out, h)
@@ -742,7 +776,7 @@ func (l *lookback) data(ctx context.Context) {
 			}
 			if !m.readOnly && !slices.ContainsFunc(here, func(o had) bool { return !o.readOnly }) {
 				told[m.at] = true
-				l.find(SinceReadOnly, true, name, "", "%s could write to %s at the backup, and cannot now, so it may save nothing", name, m)
+				l.find(SinceReadOnly, !m.single(), name, "", "%s could write to %s at the backup, and cannot now", name, m)
 			}
 			if said := oneLine(m.String()); !m.unnamed() && !slices.Contains(l.out.Mounted, said) {
 				l.out.Mounted = append(l.out.Mounted, said)
@@ -773,13 +807,33 @@ func (l *lookback) data(ctx context.Context) {
 		}
 		names = append(names, name)
 		for _, m := range l.now(name) {
-			if m.readOnly || l.holdsNothing(name, m) || slices.ContainsFunc(all, func(o had) bool { return o.same(m) || o.near(m) }) {
+			base := l.isOne(name, isDatabase)
+			if m.readOnly || l.holdsNothing(name, m) || slices.ContainsFunc(all, func(o had) bool { return o.same(m) || o.near(m) && !base }) {
 				continue
 			}
-			l.find(SinceNewPlace, l.isOne(name, isDatabase), name, "", "%s is not in the backup, and has %s at %s. If it took the place of another service, it may have started without that one's data", name, m.said(), m.at)
+			l.find(SinceNewPlace, (base || l.inPlaceOfOld(m)) && !m.single(), name, "", "%s is not in the backup, and has %s at %s. If it took the place of another service, it may have started without that one's data", name, m.said(), m.at)
 		}
 	}
 	l.remade(ctx)
+}
+
+// inPlaceOfOld is whether a service that is gone had its data where one that is not
+// in the backup now has m, and none of those has that data.
+func (l *lookback) inPlaceOfOld(m had) bool {
+	return slices.ContainsFunc(l.before.services, func(s backup.ServiceInfo) bool {
+		return len(l.of(s.Name)) == 0 && !isCache(baseName(s.Image)) && slices.ContainsFunc(hadThen(s), func(old had) bool {
+			return !old.readOnly && old.at == m.at && !slices.ContainsFunc(l.mine, func(c box) bool {
+				return l.change(l.before.services, c.service()) == NotInBackup && slices.ContainsFunc(hasNow(c), old.same)
+			})
+		})
+	})
+}
+
+// spare is the volume the image of PostgreSQL 18 asks for around the place where
+// its data used to be. With the data still there, it is empty.
+func (m had) spare(now []had) bool {
+	return m.unnamed() && m.at == "/var/lib/postgresql" &&
+		slices.ContainsFunc(now, func(o had) bool { return o.at == "/var/lib/postgresql/data" && !o.unnamed() })
 }
 
 // holdsNothing is whether nobody misses what is in a volume without a name.
@@ -790,7 +844,7 @@ func (l *lookback) holdsNothing(service string, m had) bool {
 // newPlaces is about what a service can write to and did not have.
 func (l *lookback) newPlaces(name string, then, now, homes []had, told map[string]bool) {
 	for _, m := range now {
-		if m.readOnly || told[m.at] || l.holdsNothing(name, m) || slices.Contains(homes, m) ||
+		if m.readOnly || told[m.at] || l.holdsNothing(name, m) || m.spare(now) || slices.Contains(homes, m) ||
 			slices.ContainsFunc(then, func(o had) bool { return o.same(m) || o.shows(m) }) {
 			continue
 		}
@@ -801,7 +855,7 @@ func (l *lookback) newPlaces(name string, then, now, homes []had, told map[strin
 		over := slices.ContainsFunc(then, func(o had) bool { return within(m.at, o.at) || within(o.at, m.at) })
 		keeps := l.isOne(name, isDatabase) && slices.ContainsFunc(databaseKeeps, func(at string) bool { return within(m.at, at) })
 		if (over || keeps) && !m.single() {
-			l.find(SinceNewPlace, true, name, noPrune, "%s has %s at %s, which it did not at the backup, so it may have started without its old data. If you moved the data there yourself, that is right", name, m.said(), m.at)
+			l.find(SinceNewPlace, true, name, m.next(), "%s has %s at %s, which it did not at the backup, so it may have started without its old data. If you moved the data there yourself, that is right", name, m.said(), m.at)
 			continue
 		}
 		l.find(SinceNewPlace, false, name, "", "%s can now also write to %s at %s, which it did not have at the backup", name, m.said(), m.at)
@@ -828,7 +882,11 @@ func (m had) said() string {
 // the answer is where the old one is instead.
 func (l *lookback) missing(service string, m had, then, now, at []had) (homes []had) {
 	runs := len(l.of(service)) > 0
-	if l.holdsNothing(service, m) {
+	if l.holdsNothing(service, m) || m.spare(now) {
+		return nil
+	}
+	if len(at) > 0 && m.single() && at[0].single() {
+		l.find(SinceReplaced, false, service, "", "%s has %s at %s, and had %s at the backup", service, at[0], m.at, m)
 		return nil
 	}
 	if len(at) > 0 && !m.readOnly {
@@ -836,27 +894,41 @@ func (l *lookback) missing(service string, m had, then, now, at []had) (homes []
 		if m.unnamed() && at[0].unnamed() {
 			what = fmt.Sprintf("%s has another volume without a name at %s than at the backup, so it may have started without its data. The old one was %s", service, m.at, m.source)
 		}
-		l.find(SinceReplaced, true, service, noPrune+". If you changed it yourself, that is right", "%s", what)
+		l.find(SinceReplaced, true, service, m.next()+". If you changed it yourself, that is right", "%s", what)
 		return nil
 	}
 	// A mount that was there all along does not explain where this one went.
-	moved := func(before, after []had) []had {
+	// Neither does a folder inside it, to a database: ./postgres/18 is empty, and
+	// what was in ./postgres is not to be seen from there.
+	moved := func(to string, before, after []had) []had {
 		return among(after, func(o had) bool {
+			if o.part(m) && (l.isOne(to, isDatabase) || docker.HoldsNothing(o.at)) {
+				return false
+			}
 			return (o.same(m) || o.near(m)) && !slices.ContainsFunc(before, func(b had) bool { return b.same(o) && b.at == o.at })
 		})
 	}
-	if homes = moved(then, now); len(homes) > 0 {
+	if homes = moved(service, then, now); len(homes) > 0 {
 		l.find(SinceMoved, false, service, "", "%s has %s at %s, and had %s at %s at the backup. That is right if the new version wants it there", service, homes[0], homes[0].at, m, m.at)
 		return homes
 	}
-	var others []string
+	var others, readers []string
+	var theirs had
 	for _, c := range l.mine {
 		other := c.service()
-		if other == service || slices.Contains(others, other) {
+		if other == service || slices.Contains(others, other) || slices.Contains(readers, other) {
 			continue
 		}
-		if slices.ContainsFunc(hasNow(c), m.same) || !runs && len(moved(l.then(other), hasNow(c))) > 0 {
-			others = append(others, other)
+		has := among(hasNow(c), m.same)
+		if len(has) == 0 && !runs {
+			has = moved(other, l.then(other), hasNow(c))
+		}
+		switch {
+		case len(has) == 0:
+		case !runs && !m.readOnly && !slices.ContainsFunc(has, func(o had) bool { return !o.readOnly }):
+			readers = append(readers, other) // a backup of it, and not the app
+		default:
+			others, theirs = append(others, other), has[0]
 		}
 	}
 	const right = "If the release notes told you to change that, it is right. If not, the app runs without it"
@@ -865,17 +937,21 @@ func (l *lookback) missing(service string, m had, then, now, at []had) (homes []
 	})
 	switch {
 	case len(others) > 0 && !runs:
-		l.find(SinceMoved, false, service, "", "service %s is gone, and %s has its %s", service, strings.Join(others, ", "), m)
+		l.find(SinceMoved, false, service, "", "service %s is gone. It had %s, and %s has %s", service, m, strings.Join(others, ", "), theirs)
 	case !runs && l.isOne(service, isCache):
 		l.find(SinceUnused, false, service, "", "service %s is gone, and nothing uses its %s any more", service, m)
+	case m.single():
+		l.find(SinceUnused, false, service, "", "%s does not have %s at %s any more", service, m, m.at)
+	case len(readers) > 0:
+		l.find(SinceUnused, true, service, m.next(), "service %s is gone, and only %s has its %s, which it can only read. %s", service, strings.Join(readers, ", "), m, right)
 	case m.readOnly:
 		l.find(SinceUnused, false, service, "", "%s does not have %s at %s any more, which it could only read", service, m, m.at)
 	case len(still) > 0:
-		l.find(SinceUnused, true, service, noPrune, "%s does not have %s at %s any more. It still sees it at %s, as before. %s", service, m, m.at, still[0].at, right)
+		l.find(SinceUnused, true, service, m.next(), "%s does not have %s at %s any more. It still sees it at %s, as before. %s", service, m, m.at, still[0].at, right)
 	case len(others) > 0:
-		l.find(SinceUnused, true, service, noPrune, "%s does not have %s any more, and only %s has. %s", service, m, strings.Join(others, ", "), right)
+		l.find(SinceUnused, true, service, m.next(), "%s does not have %s any more, and only %s has. %s", service, m, strings.Join(others, ", "), right)
 	default:
-		l.find(SinceUnused, true, service, noPrune, "nothing in %s has %s any more, which %s had at %s. %s", l.out.Project, m, service, m.at, right)
+		l.find(SinceUnused, true, service, m.next(), "nothing in %s has %s any more, which %s had at %s. %s", l.out.Project, m, service, m.at, right)
 	}
 	return nil
 }
@@ -913,10 +989,14 @@ func (l *lookback) remade(ctx context.Context) {
 	}
 	for _, v := range volumes {
 		at, err := time.Parse(time.RFC3339, v.CreatedAt)
-		if err != nil || v.Driver != "local" || v.Options["device"] != "" || !at.After(l.before.at) {
+		if err != nil || v.Driver != "local" || !at.After(l.before.at) {
 			continue
 		}
-		l.find(SinceRemade, true, "", "Open the app and see whether your data is there", "volume %s was made on %s, after the backup, so it began empty. If you restored it or moved it here since, that is right", v.Name, at.Local().Format("2006-01-02 15:04"))
+		if device := v.Options["device"]; device != "" {
+			l.find(SinceRemade, true, "", openIt, "volume %s was made after the backup, and is %s. If it was not that before, it began without the old data", v.Name, device)
+			continue
+		}
+		l.find(SinceRemade, true, "", openIt, "volume %s was made on %s, after the backup, so it began empty. If you restored it or moved it here since, that is right", v.Name, at.Local().Format("2006-01-02 15:04"))
 	}
 }
 

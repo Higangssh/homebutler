@@ -484,6 +484,41 @@ func TestStatesThatWereJudgedWrong(t *testing.T) {
 			func(p *past) {
 				p.add("tool", "tool:1", nowID)["State"] = map[string]any{"Status": "exited", "ExitCode": 1, "StartedAt": made}
 			}, Look, []string{FindNotWorking}},
+		// The official Nextcloud file, with app renamed and in an empty folder.
+		"the cron job still has the volume": {[]backup.ServiceInfo{service("app", "nextcloud:31", thenID, volumeMount("nc", "/var/www/html")), service("cron", "nextcloud:31", thenID, volumeMount("nc", "/var/www/html"))},
+			func(p *past) {
+				p.volumes["nc"] = "2020-01-01T00:00:00Z"
+				p.boxes = p.boxes[:1]
+				p.set("Config/Image", "nextcloud:32")
+				p.mounts(nowFolder("/srv/nc/html", "/var/www/html"))
+				p.add("cron", "nextcloud:32", nowID, nowVolume("nc", "/var/www/html"))
+			}, Look, []string{SinceNewPlace, SinceMoved}},
+		"only a backup of it is left": {[]backup.ServiceInfo{webThen(), service("app", "nextcloud:31", thenID, volumeMount("nc", "/var/www/html"))},
+			func(p *past) {
+				p.volumes["nc"] = "2020-01-01T00:00:00Z"
+				p.add("saver", "saver:1", nowID, map[string]any{"Type": "volume", "Name": "nc", "Destination": "/backup", "RW": false})
+			}, Look, []string{SinceUnused}},
+		"a worker that the app took in": {[]backup.ServiceInfo{webThen(), service("worker", "ghcr.io/paper/web:latest", thenID, volumeMount("paper_data", "/data"))}, func(*past) {}, NothingFound, []string{SinceMoved}},
+		"postgres 18 in a folder inside the old one": {[]backup.ServiceInfo{with("postgres:17", thenFolder("/srv/a/postgres", "/var/lib/postgresql/data"))},
+			func(p *past) { p.mounts(nowFolder("/srv/a/postgres/18", "/var/lib/postgresql")) }, Look, []string{SinceUnused, SinceNewPlace}},
+		"postgres 18 with its data where it was": {[]backup.ServiceInfo{with("postgres:17", volumeMount("paper_data", "/var/lib/postgresql/data"))},
+			func(p *past) {
+				p.mounts(nowVolume("paper_data", "/var/lib/postgresql/data"), nowVolume(anonB, "/var/lib/postgresql"))
+			}, NothingFound, nil},
+		"a new database beside a mount of everything": {[]backup.ServiceInfo{webThen(), service("db", "postgres:17", thenID, thenFolder("/srv/a/pg17", "/var/lib/postgresql/data")), service("saver", "saver:1", thenID, thenFolder("/srv/a", "/src"))},
+			func(p *past) {
+				p.add("db", "postgres:17", thenID, nowFolder("/srv/a/pg17", "/var/lib/postgresql/data"))
+				p.add("saver", "saver:1", nowID, nowFolder("/srv/a", "/src"))
+				p.add("database", "postgres:18", nowID, nowFolder("/srv/a/pg18", "/var/lib/postgresql"))
+			}, Look, []string{SinceNewPlace}},
+		"another configuration file": {[]backup.ServiceInfo{with("app:1", volumeMount("paper_data", "/data"), backup.Mount{Type: "file", Name: "/srv/old.yml", Source: "/srv/old.yml", Destination: "/etc/app.yml"})},
+			func(p *past) { p.mounts(nowVolume("paper_data", "/data"), nowFolder(file, "/etc/app.yml")) }, NothingFound, []string{SinceReplaced}},
+		"a configuration file less": {[]backup.ServiceInfo{with("app:1", volumeMount("paper_data", "/data"), backup.Mount{Type: "file", Name: "/srv/old.yml", Source: "/srv/old.yml", Destination: "/etc/app.yml"})},
+			func(*past) {}, NothingFound, []string{SinceUnused}},
+		"it crashes, and its health check starts again": {[]backup.ServiceInfo{webThen()}, func(p *past) {
+			p.set("RestartCount", 400)
+			p.set("State", map[string]any{"Status": "running", "StartedAt": time.Now().Add(-20 * time.Second), "Health": map[string]any{"Status": "starting"}})
+		}, Look, []string{FindNotWorking}},
 		"docker says nothing of the volume": {[]backup.ServiceInfo{webThen()}, func(p *past) { delete(p.volumes, "paper_data") }, NothingFound, []string{FindNotLooked}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -555,7 +590,21 @@ func TestTheBackupToGoBackTo(t *testing.T) {
 		p.save(t, own, 30*time.Hour, good)
 		p.save(t, own, 5*time.Hour, webThen())
 		s := p.back(t)
-		if len(s.Findings) != 1 || s.Findings[0].Kind != SinceBack || s.Services[0].OldImage != "" {
+		if len(s.Findings) != 1 || s.Findings[0].Kind != SinceBack || s.Services[0].OldImage == "" {
+			t.Errorf("%+v", s)
+		}
+		p.save(t, own, 60*time.Hour, webThen()) // so it is the second try of a version
+		if s := p.back(t); len(s.Findings) != 0 || s.Services[0].OldImage == "" {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("one of what runs now is none", func(t *testing.T) {
+		p := newPast(t)
+		after := webThen()
+		after.ImageID, after.Container = nowID, "1"
+		p.save(t, own, 30*time.Minute, after)
+		p.set("State/Health", map[string]any{"Status": "unhealthy", "FailingStreak": 3})
+		if s := p.back(t); s.Result != Look || s.Why == "" {
 			t.Errorf("%+v", s)
 		}
 	})

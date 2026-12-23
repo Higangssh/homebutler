@@ -58,7 +58,7 @@ func sinceText(s update.SinceBackup, now time.Time) string {
 	case looks > 0:
 		line("⚠️  %s: %s to look at. There was no backup from before to compare with.", s.Project, things(looks))
 	}
-	if looks > 0 && compared && !slices.ContainsFunc(s.Services, func(v update.SinceService) bool { return v.Change != update.KeptImage }) {
+	if looks > 0 && compared && s.Why == "" && !slices.ContainsFunc(s.Services, func(v update.SinceService) bool { return v.Change != update.KeptImage }) {
 		line("No image changed since that backup, so it does not show the app before an update.")
 	}
 	switch s.Result {
@@ -145,9 +145,13 @@ func sinceText(s update.SinceBackup, now time.Time) string {
 		line("Which version ran before, and whether data was left behind, is not known. %s", openTheApp)
 		line("If something is missing, run no docker volume prune and no docker system prune: the old data may be in a volume that nothing uses.")
 		line("A backup made now cannot tell about this update. It is for the next one, which begins with:\n  homebutler update %s --check", s.Project)
-	case s.Result == update.NotReplaced || slices.ContainsFunc(s.Findings, func(f update.SinceFinding) bool { return f.Kind == update.SinceBack }):
+	case s.Result == update.NotReplaced || s.Why != "":
 	default:
-		line("Keep these in case you go back. What was written since the backup is lost then:")
+		if slices.ContainsFunc(s.Findings, func(f update.SinceFinding) bool { return f.Kind == update.SinceBack }) {
+			line("If this is another try of that version, keep these in case you go back. If you went back already, they are what you left. What was written since the backup is lost with it:")
+		} else {
+			line("Keep these in case you go back. What was written since the backup is lost then:")
+		}
 		told := map[string]bool{}
 		for _, v := range s.Services {
 			if told[v.Name] || v.Change == update.NotInBackup || v.Change == update.KeptImage {
