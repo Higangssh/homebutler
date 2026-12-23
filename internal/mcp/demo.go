@@ -560,6 +560,7 @@ func demoDockerInspect(container string) map[string]any {
 		"status":         c.status,
 		"restart_policy": c.policy,
 		"restart_count":  c.restarts,
+		"data_at_risk":   []docker.DataAtRisk{},
 	}
 	if c.uptime != "" {
 		res["uptime"] = c.uptime

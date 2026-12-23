@@ -140,12 +140,9 @@ func (s *Server) Check(call Call) error {
 	if c.Supports(capability.TargetProxmox) {
 		return fmt.Errorf("tool %q cannot be pointed at a server; use endpoint", call.Tool)
 	}
-	var srv *config.ServerConfig
-	if s.cfg != nil {
-		srv = s.cfg.FindServer(server)
-	}
+	srv := s.findServer(server)
 	if srv == nil {
-		return fmt.Errorf("server %q not found in config", server)
+		return s.unknownServer(server)
 	}
 	if !srv.Local && !c.Supports(capability.TargetServer) {
 		return fmt.Errorf("tool %q cannot be pointed at a server", call.Tool)
@@ -315,7 +312,7 @@ func (s *Server) runsHere(args map[string]any) bool {
 	if server == "" || s.cfg == nil {
 		return true
 	}
-	srv := s.cfg.FindServer(server)
+	srv := s.findServer(server)
 	return srv != nil && srv.Local
 }
 

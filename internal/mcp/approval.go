@@ -438,7 +438,7 @@ func (s *Server) runsOn(call Call) string {
 	if s.runsHere(call.Args) {
 		return ""
 	}
-	srv := s.cfg.FindServer(stringArg(call.Args, "server"))
+	srv := s.findServer(stringArg(call.Args, "server"))
 	return fmt.Sprintf("%s (%s)", srv.Name, srv.Host)
 }
 

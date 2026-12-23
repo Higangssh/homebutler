@@ -172,7 +172,7 @@ func newDockerInspectCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "inspect <container>",
 		Short: "Show a readable summary of a container's configuration and state",
-		Long:  "Show a readable summary of a container's image, state, restart policy, ports, mounts, networks, and health. Environment variable values are never included.",
+		Long:  "Show a readable summary of a container's image, state, restart policy, ports, mounts, networks, and health, and data a new container in its place may start without. Environment variable values are never included.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := loadConfig(); err != nil {

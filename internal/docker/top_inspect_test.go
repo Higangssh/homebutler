@@ -126,7 +126,7 @@ func TestParseDockerInspectLinuxFixture(t *testing.T) {
 	started := time.Date(2026, 8, 21, 16, 34, 28, 132382975, time.UTC)
 	now := started.Add(4 * 24 * time.Hour)
 
-	res, err := parseDockerInspect(mustReadFixture(t, "inspect-linux.json"), now)
+	res, err := parseDockerInspect(mustReadFixture(t, "inspect-linux.json"), "", nil, now)
 	if err != nil {
 		t.Fatalf("parse fixture: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestParseDockerInspectLinuxFixture(t *testing.T) {
 // no field for them, and this is what proves it against a document carrying a
 // planted password.
 func TestInspectNeverCarriesEnvValues(t *testing.T) {
-	res, err := parseDockerInspect(mustReadFixture(t, "inspect-linux.json"), time.Now())
+	res, err := parseDockerInspect(mustReadFixture(t, "inspect-linux.json"), "", nil, time.Now())
 	if err != nil {
 		t.Fatalf("parse fixture: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestParseDockerInspectVariants(t *testing.T) {
 	   "Mounts":[],"NetworkSettings":{"Ports":{},"Networks":{}}}]`
 
 	t.Run("stopped container", func(t *testing.T) {
-		res, err := parseDockerInspect(stopped, time.Now())
+		res, err := parseDockerInspect(stopped, "", nil, time.Now())
 		if err != nil {
 			t.Fatalf("parse: %v", err)
 		}
@@ -240,20 +240,20 @@ func TestParseDockerInspectVariants(t *testing.T) {
 	})
 
 	t.Run("unparseable output", func(t *testing.T) {
-		if _, err := parseDockerInspect("Error: No such object: ghost", time.Now()); err == nil {
+		if _, err := parseDockerInspect("Error: No such object: ghost", "", nil, time.Now()); err == nil {
 			t.Error("expected an error for non-JSON output")
 		}
 	})
 
 	t.Run("empty array", func(t *testing.T) {
-		if _, err := parseDockerInspect("[]", time.Now()); err == nil {
+		if _, err := parseDockerInspect("[]", "", nil, time.Now()); err == nil {
 			t.Error("expected an error for an empty inspect array")
 		}
 	})
 
 	t.Run("uptime not claimed before start", func(t *testing.T) {
 		doc := `[{"Name":"/x","Config":{"Image":"img"},"State":{"Status":"running","Running":true,"StartedAt":"2026-08-20T00:00:00Z"}}]`
-		res, err := parseDockerInspect(doc, time.Date(2026, 8, 19, 0, 0, 0, 0, time.UTC))
+		res, err := parseDockerInspect(doc, "", nil, time.Date(2026, 8, 19, 0, 0, 0, 0, time.UTC))
 		if err != nil {
 			t.Fatalf("parse: %v", err)
 		}
