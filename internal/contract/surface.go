@@ -95,6 +95,7 @@ func Surface() string {
 	b.WriteString("watch.crash.category: " + strings.Join(watch.CrashCategories(), " ") + "\n")
 	b.WriteString("watch.crash.confidence: " + strings.Join(watch.CrashConfidences(), " ") + "\n")
 	b.WriteString("docker.action.status: " + words(docker.ActionStatuses()) + "\n")
+	b.WriteString("docker.data_at_risk.where: " + words(docker.WheresAtRisk()) + "\n")
 	b.WriteString("backup.restore.status: " + words(backup.RestoreStatuses()) + "\n")
 	b.WriteString("install.status: " + words(install.Outcomes()) + "\n")
 	b.WriteString("update.status: " + words(appupdate.Statuses()) + "\n")

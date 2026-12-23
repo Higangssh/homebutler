@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
 	"github.com/Higangssh/homebutler/internal/backup"
@@ -671,9 +672,9 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 
 	// Route to remote if server is specified and not local
 	if server != "" {
-		srv := s.cfg.FindServer(server)
+		srv := s.findServer(server)
 		if srv == nil {
-			return nil, fmt.Errorf("server %q not found in config", server)
+			return nil, s.unknownServer(server)
 		}
 		if !srv.Local {
 			// The registry decides what a tool can be pointed at. Before this,
@@ -1589,4 +1590,71 @@ func intArg(args map[string]any, key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+// findServer is the server of the config with this name, or this machine when
+// the config lists no other and name is what this machine calls itself. An
+// agent asked about "homelab" passes that as server, and when it was refused it
+// gave the tool up and went on without what the tool would have said.
+//
+// With another server in the config the name is not taken for this machine. Two
+// Raspberry Pis are both called raspberrypi until somebody renames one, and a
+// server listed as NAS may be meant by "nas": a stop must not land here because
+// a name was close.
+func (s *Server) findServer(name string) *config.ServerConfig {
+	if s.cfg != nil {
+		if srv := s.cfg.FindServer(name); srv != nil {
+			return srv
+		}
+		for _, srv := range s.cfg.Servers {
+			if !srv.Local {
+				return nil
+			}
+		}
+	}
+	if isThisMachine(name) {
+		return &config.ServerConfig{Name: name, Local: true}
+	}
+	return nil
+}
+
+// isThisMachine reports whether name is the hostname, whole or up to its first
+// dot, in either case.
+func isThisMachine(name string) bool {
+	here, err := hostname()
+	if err != nil || name == "" {
+		return false
+	}
+	for _, r := range name {
+		// Letters that only fold to an ASCII one are not that letter.
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	short, _, _ := strings.Cut(here, ".")
+	return strings.EqualFold(name, here) || strings.EqualFold(name, short)
+}
+
+// hostname is replaced by tests.
+var hostname = os.Hostname
+
+// unknownServer refuses a server that is neither, and says which there are and
+// which machine a call without one goes to, so that an agent neither gives up
+// nor acts on another machine unawares.
+func (s *Server) unknownServer(name string) error {
+	var names []string
+	if s.cfg != nil {
+		for _, srv := range s.cfg.Servers {
+			names = append(names, srv.Name)
+		}
+	}
+	known := "It names none"
+	if len(names) > 0 {
+		known = "It names: " + strings.Join(names, ", ")
+	}
+	here := "this one"
+	if h, err := hostname(); err == nil && h != "" {
+		here = strconv.Quote(h)
+	}
+	return fmt.Errorf("server %q not found in config. %s. Without server, homebutler acts on the machine it runs on, %s: leave it out only if that is the one you mean", name, known, here)
 }

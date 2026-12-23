@@ -347,7 +347,9 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkCutOffPauses(r, inv)
 	checkPublicPorts(r, inv.Ports)
 	checkBackups(r, cfg, fns.BackupListFn, opts)
-	checkDockerSocketMounts(r, inv, fns.InspectFn)
+	inspect := inspectOnce(fns.InspectFn)
+	checkDockerSocketMounts(r, inv, inspect)
+	checkDataAtRisk(r, inv, inspect)
 	checkImageUpdates(r, cfg, inv, fns.ImageUpdates, opts)
 	checkCutOffUpdates(r, inv)
 	checkProxmoxTrust(r, cfg)
@@ -774,6 +776,64 @@ func checkDockerSocketMounts(r *Result, inv *inventory.Inventory, inspectFn func
 			break
 		}
 	}
+}
+
+// inspectOnce keeps what fn answered, for the checks that ask about the same
+// containers.
+func inspectOnce(fn func(string) (*docker.InspectResult, error)) func(string) (*docker.InspectResult, error) {
+	type answer struct {
+		details *docker.InspectResult
+		err     error
+	}
+	known := map[string]answer{}
+	return func(name string) (*docker.InspectResult, error) {
+		a, ok := known[name]
+		if !ok {
+			a.details, a.err = fn(name)
+			known[name] = a
+		}
+		return a.details, a.err
+	}
+}
+
+// checkDataAtRisk reports containers whose data an update by hand would leave
+// behind. A stopped one counts: it is often the old one, kept until somebody
+// tidies up. It is one finding however many there are. A container that is gone
+// by now is passed over, so that it hides nothing about the others.
+func checkDataAtRisk(r *Result, inv *inventory.Inventory, inspectFn func(string) (*docker.InspectResult, error)) {
+	if inv == nil || inspectFn == nil {
+		return
+	}
+	var found []string
+	for _, c := range inv.Containers {
+		details, err := inspectFn(c.Name)
+		if err != nil {
+			continue
+		}
+		if len(details.DataAtRisk) == 0 {
+			continue
+		}
+		first := details.DataAtRisk[0]
+		where := "is in the container itself"
+		if first.Where == docker.InUnnamedVolume {
+			where = "is in an unnamed volume"
+		}
+		more := ""
+		if n := len(details.DataAtRisk) - 1; n > 0 {
+			more = fmt.Sprintf(", and %d more", n)
+		}
+		found = append(found, fmt.Sprintf("%s: %s %s%s", c.Name, first.Path, where, more))
+	}
+	if len(found) == 0 {
+		return
+	}
+	sort.Strings(found)
+	name, _, _ := strings.Cut(found[0], ":")
+	r.add(SeverityWarn, "docker",
+		fmt.Sprintf("%d container(s) keep data outside a named volume or folder", len(found)),
+		strings.Join(found, "; "),
+		"Before you remove, recreate or update one by hand, copy that data into a folder or a named volume and mount it there.",
+		"homebutler docker inspect "+name)
 }
 
 // checkProxmoxTrust reports an endpoint left on insecure: true.

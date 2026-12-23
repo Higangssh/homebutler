@@ -118,6 +118,21 @@ func DockerInspect(r *docker.InspectResult) string {
 	if r.Health != "" {
 		fmt.Fprintf(&b, "   %-9s %s\n", "Health", r.Health)
 	}
+	if len(r.DataAtRisk) > 0 {
+		parts := make([]string, 0, len(r.DataAtRisk))
+		for _, d := range r.DataAtRisk {
+			where := "in the container itself"
+			if d.Where == docker.InUnnamedVolume {
+				where = "in an unnamed volume"
+			}
+			parts = append(parts, d.Path+" ("+where+")")
+		}
+		fmt.Fprintf(&b, "   %-9s %s\n", "At risk", strings.Join(parts, ", "))
+		b.WriteString("⚠️  A new container in its place may start without that data. Copy it out first.\n")
+	}
+	if r.DataAtRiskError != "" {
+		fmt.Fprintf(&b, "⚠️  Could not look for data outside volumes: %s\n", r.DataAtRiskError)
+	}
 	return b.String()
 }
 

@@ -570,6 +570,11 @@ type InspectResult struct {
 	Mounts        []Mount       `json:"mounts"`
 	Networks      []Network     `json:"networks"`
 	Health        string        `json:"health,omitempty"`
+	// DataAtRisk is what a new container in this one's place would not have.
+	// It can miss data: an empty list is not a promise.
+	DataAtRisk []DataAtRisk `json:"data_at_risk"`
+	// DataAtRiskError says why the container's own files were not looked at.
+	DataAtRiskError string `json:"data_at_risk_error,omitempty"`
 }
 
 // PortBinding is one published or exposed port. Host is empty when the port
@@ -602,12 +607,26 @@ func Inspect(name string) (*InspectResult, error) {
 		// to the Docker daemon"), so surface it rather than the bare exit code.
 		return nil, fmt.Errorf("failed to inspect %s: %s", name, out)
 	}
-	return parseDockerInspect(out, time.Now())
+	diff, diffErr := changes(name)
+	res, err := parseDockerInspect(out, diff, func(p string) bool { return isLink(name, p) }, time.Now())
+	if err == nil && diffErr != nil {
+		res.DataAtRiskError = "docker diff: " + diffErr.Error()
+	}
+	return res, err
 }
 
 // inspectDoc mirrors only the fields of the docker inspect document this
 // reads. It is an array at the top level because docker accepts several names,
 // though it errors before returning anything unless exactly one object matched.
+type inspectMount struct {
+	Type        string `json:"Type"`
+	Name        string `json:"Name"`
+	Source      string `json:"Source"`
+	Destination string `json:"Destination"`
+	Mode        string `json:"Mode"`
+	RW          bool   `json:"RW"`
+}
+
 type inspectDoc struct {
 	Name         string `json:"Name"`
 	Image        string `json:"Image"`
@@ -628,12 +647,7 @@ type inspectDoc struct {
 			Name string `json:"Name"`
 		} `json:"RestartPolicy"`
 	} `json:"HostConfig"`
-	Mounts []struct {
-		Source      string `json:"Source"`
-		Destination string `json:"Destination"`
-		Mode        string `json:"Mode"`
-		RW          bool   `json:"RW"`
-	} `json:"Mounts"`
+	Mounts          []inspectMount `json:"Mounts"`
 	NetworkSettings struct {
 		Ports map[string][]struct {
 			HostIP   string `json:"HostIp"`
@@ -645,9 +659,9 @@ type inspectDoc struct {
 	} `json:"NetworkSettings"`
 }
 
-// parseDockerInspect decodes docker inspect JSON into a summary. now is
-// injected so uptime stays testable.
-func parseDockerInspect(out string, now time.Time) (*InspectResult, error) {
+// parseDockerInspect decodes docker inspect JSON into a summary, with what
+// docker diff said and link about a file it names. now is injected so uptime stays testable.
+func parseDockerInspect(out, diff string, link func(string) bool, now time.Time) (*InspectResult, error) {
 	var docs []inspectDoc
 	if err := json.Unmarshal([]byte(out), &docs); err != nil {
 		return nil, fmt.Errorf("could not parse docker inspect output: %w", err)
@@ -665,6 +679,7 @@ func parseDockerInspect(out string, now time.Time) (*InspectResult, error) {
 		Ports:         make([]PortBinding, 0),
 		Mounts:        make([]Mount, 0),
 		Networks:      make([]Network, 0),
+		DataAtRisk:    atRiskIn(d.Mounts, diff, link),
 	}
 	if res.RestartPolicy == "" {
 		res.RestartPolicy = "no"

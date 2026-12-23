@@ -934,7 +934,7 @@ Commands:
   docker stop <n>     Stop a container
   docker logs <n>     Show container logs
   docker top <n>      Show processes running inside a container
-  docker inspect <n>  Show image, state, ports, mounts, networks, health
+  docker inspect <n>  Show image, state, ports, mounts, networks, health, data at risk
   report              What changed since the last snapshot
   actions             What homebutler did, and which way it was asked
   chat                Answer from Telegram, and ask before acting

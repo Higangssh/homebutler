@@ -194,6 +194,16 @@ homebutler upgrade
 No tool exposes any of these, and a test checks that against the registry
 rather than trusting this list.
 
+### Replacing a container by hand
+
+A container made anew, to update it or to change a setting, has only what is in
+a named volume or a host folder. Before you or the operator remove or replace
+one, call `docker_inspect` and read `data_at_risk`. If it names something, copy
+that data out, give the new container a volume for it, and check that the data
+is there before you say it is done. An empty list is no promise, since plain files
+are not found, and no list at all means nothing was looked for. Never call the old container safe to remove until the new one has
+its data.
+
 ### `restore` has a tool, and you should still run it yourself
 
 `restore` writes over the data an app is running on, and the path it writes to

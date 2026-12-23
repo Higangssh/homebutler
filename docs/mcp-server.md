@@ -276,7 +276,7 @@ they press Approve. With `min_risk: destructive` it asks before the
 |--------------------------|------------------------------------------------------------------------------------------------------------------------|
 | `system_status`          | CPU, memory, disk, uptime                                                                                              |
 | `report`                 | Butler-style health report with snapshot comparison and suggested actions                                              |
-| `doctor`                 | Read-only diagnosis of resource pressure, stopped containers, public ports, backup hygiene, notification readiness including whether watch will actually send anything, whether a watch service is installed, config file permissions, containers mounting the Docker socket, Proxmox endpoints accepting any certificate, incident history nearing its limit, and configured Proxmox endpoint reachability |
+| `doctor`                 | Read-only diagnosis of resource pressure, stopped containers, public ports, backup hygiene, notification readiness including whether watch will actually send anything, whether a watch service is installed, config file permissions, containers mounting the Docker socket, containers with data outside a named volume, Proxmox endpoints accepting any certificate, incident history nearing its limit, and configured Proxmox endpoint reachability |
 | `watch_check`            | One-shot restart check on watched targets; reports systemd and pm2 targets as skipped rather than healthy              |
 | `watch_history`          | Recorded restart incidents, newest first. Captured logs are excluded unless `include_logs` is set                      |
 | `incident_context`       | One incident, by `id` or the latest for a `container`, with the report changes between the snapshot before it and the first one after it (or the current state, flagged `after_is_current`), split into `about_target` and `other_changes` by container identity. The window is placed at the restart (`anchored_on`), and `note` says any change in it may have come after the incident, or why nothing was compared |
@@ -289,7 +289,7 @@ they press Approve. With `min_risk: destructive` it asks before the
 | `docker_logs`            | Container log output                                                                                                   |
 | `docker_stats`           | Running container resource usage                                                                                       |
 | `docker_top`             | Processes inside a container, read from the host — no exec, no TTY. Each command is ps's `comm`, nothing from the command line |
-| `docker_inspect`         | Image, state, restart policy, ports, mounts, networks, health. Env values are never included                           |
+| `docker_inspect`         | Image, state, restart policy, ports, mounts, networks, health, and data a new container would start without. Env values are never included |
 | `wake`                   | Wake-on-LAN magic packet                                                                                               |
 | `open_ports`             | Open ports with process info                                                                                           |
 | `network_scan`           | Discover LAN devices                                                                                                   |
