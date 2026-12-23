@@ -519,6 +519,19 @@ func TestStatesThatWereJudgedWrong(t *testing.T) {
 			p.set("RestartCount", 400)
 			p.set("State", map[string]any{"Status": "running", "StartedAt": time.Now().Add(-20 * time.Second), "Health": map[string]any{"Status": "starting"}})
 		}, Look, []string{FindNotWorking}},
+		// Only the image changed: InfluxDB 1 and 2 keep their data in two places.
+		"an image that moved its data folder": {[]backup.ServiceInfo{with("influxdb:latest", volumeMount("paper_data", "/var/lib/influxdb"))},
+			func(p *past) {
+				p.mounts(nowVolume("paper_data", "/var/lib/influxdb"), nowVolume(anonB, "/var/lib/influxdb2"))
+			}, Look, []string{SinceNewPlace}},
+		"a new volume without a name for logs": {[]backup.ServiceInfo{with("app:1", volumeMount("paper_data", "/data"))},
+			func(p *past) { p.mounts(nowVolume("paper_data", "/data"), nowVolume(anonB, "/var/log/app")) }, NothingFound, nil},
+		"it kept its data in the container, beside a configuration": {[]backup.ServiceInfo{with("app:1", backup.Mount{Type: "file", Name: file, Source: file, Destination: "/etc/app.yml", ReadOnly: true})},
+			func(p *past) {
+				p.mounts(nowVolume("paper_data", "/data"), map[string]any{"Type": "bind", "Source": file, "Destination": "/etc/app.yml", "RW": false})
+			}, Look, []string{SinceNewPlace}},
+		"another name, and a folder inside the old one": {[]backup.ServiceInfo{webThen(), service("server", "app:1", thenID, thenFolder("/srv/a", "/data"))},
+			func(p *past) { p.add("app", "app:2", nowID, nowFolder("/srv/a/data", "/data")) }, Look, []string{SinceUnused}},
 		"docker says nothing of the volume": {[]backup.ServiceInfo{webThen()}, func(p *past) { delete(p.volumes, "paper_data") }, NothingFound, []string{FindNotLooked}},
 	} {
 		t.Run(name, func(t *testing.T) {

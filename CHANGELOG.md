@@ -10,7 +10,7 @@ The way there and back is three commands around your own `docker compose pull` a
 
 ### ⚠️ Behavior changes
 
-- **`backup` pauses an app that has data in a folder under `/usr/local`**, for as long as the copy takes and a minute at most, as it does for data anywhere else. Until now it copied that data while the app went on writing to it, without a warning, and a database in it could be damaged in the archive (#529)
+- **`backup` pauses an app that has data in a folder under `/usr/local`**, other than `bin` and `sbin`, for as long as the copy takes and a minute at most, as it does for data anywhere else. Until now it copied that data while the app went on writing to it, without a warning, and a database in it could be damaged in the archive (#529)
 - **A backup made with sudo or by root gives a new `projects/<name>` folder to the owner of the backup folder it is in.** The archives in it belong to that owner too, as those in the backup folder already do (#530)
 
 ### ✨ Features

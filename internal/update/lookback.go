@@ -848,13 +848,16 @@ func (l *lookback) newPlaces(name string, then, now, homes []had, told map[strin
 			slices.ContainsFunc(then, func(o had) bool { return o.same(m) || o.shows(m) }) {
 			continue
 		}
-		if len(then) == 0 {
-			l.find(SinceNewPlace, !m.single() && !l.isOne(name, isCache), name, "", "%s had no volume or folder at the backup, and has %s at %s now. What it kept before was in the old container, and is gone unless it was copied. If it was, or if there was nothing to keep, that is right", name, m.said(), m.at)
+		if !slices.ContainsFunc(then, func(o had) bool { return !o.readOnly && !o.single() }) {
+			l.find(SinceNewPlace, !m.single() && !l.isOne(name, isCache), name, "", "%s had no volume or folder that it could write to at the backup, and has %s at %s now. What it kept before was in the old container, and is gone unless it was copied. If it was, or if there was nothing to keep, that is right", name, m.said(), m.at)
 			continue
 		}
 		over := slices.ContainsFunc(then, func(o had) bool { return within(m.at, o.at) || within(o.at, m.at) })
 		keeps := l.isOne(name, isDatabase) && slices.ContainsFunc(databaseKeeps, func(at string) bool { return within(m.at, at) })
-		if (over || keeps) && !m.single() {
+		// The image asks for a volume itself, and nobody gave it one: with another
+		// image than before, that is how one looks that has moved its data folder.
+		asks := m.unnamed() && l.change(l.before.services, name) == ChangedImage
+		if (over || keeps || asks) && !m.single() {
 			l.find(SinceNewPlace, true, name, m.next(), "%s has %s at %s, which it did not at the backup, so it may have started without its old data. If you moved the data there yourself, that is right", name, m.said(), m.at)
 			continue
 		}
@@ -902,7 +905,7 @@ func (l *lookback) missing(service string, m had, then, now, at []had) (homes []
 	// what was in ./postgres is not to be seen from there.
 	moved := func(to string, before, after []had) []had {
 		return among(after, func(o had) bool {
-			if o.part(m) && (l.isOne(to, isDatabase) || docker.HoldsNothing(o.at)) {
+			if o.part(m) && (o.at == m.at || l.isOne(to, isDatabase) || docker.HoldsNothing(o.at)) {
 				return false
 			}
 			return (o.same(m) || o.near(m)) && !slices.ContainsFunc(before, func(b had) bool { return b.same(o) && b.at == o.at })

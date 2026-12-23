@@ -125,7 +125,7 @@ It works for whoever did the update: you, an agent, or a tool that updates by it
 These are worth a look. Each can also be what you wanted, for example because the release notes told you to move a volume:
 
 - **A service has another volume or folder in the same place**, or doesn't have its old one any more. The app may have started from nothing, with the old data still there and unused.
-- **A service has a new volume or folder where a database keeps its data**, or over a part of the old data, or had none at all before.
+- **A service has a new volume or folder where a database keeps its data**, or over a part of the old data, or had none at all before. The same goes for a volume without a name that a new image asks for: some images keep their data in another place from one version to the next.
 - **A volume is younger than the backup.** It was deleted and made anew, as `docker compose down -v` does. This needs Docker 23 or newer.
 - **A database in the container itself.** It is deleted with the container. Copy it out before you make a new one.
 - **Something doesn't run**, never started, keeps restarting or fails its health check.
