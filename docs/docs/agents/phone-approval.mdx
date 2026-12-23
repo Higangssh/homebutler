@@ -93,11 +93,11 @@ The message names the tool, every argument, what the tool does, the machine it r
 
 You approve the words on the screen, not the state of the machine. If the container is replaced by another one with the same name in between, the new one is restarted.
 
-A call that can't be shown whole and as it is gets refused instead of shortened: more than 512 bytes of arguments, or an argument that has the wrong type, isn't one of the tool's, starts with `-` or isn't plain ASCII. The refusal tells the agent which one.
+A call that can't be shown whole and as it is gets refused instead of shortened: more than 512 bytes of arguments, or an argument that has the wrong type, isn't one of the tool's, starts with `-` or isn't plain ASCII. The name of a server, a Proxmox endpoint or a wake target from your config can be in any script. The refusal tells the agent which one.
 
 ## What the agent is told
 
-Every answer to a call that needs you has the status in `_meta`, under `dev.homebutler/approval`, and a sentence for the model. Everything but `approved` has `isError` set to `true`.
+Every answer to a call that needs you has the status in `_meta`, under `dev.homebutler/approval`, and a sentence for the model. Everything but `approved` has `isError` set to `true`. A call that was refused for its arguments is a plain error without a status.
 
 | `status` | Meaning |
 | --- | --- |

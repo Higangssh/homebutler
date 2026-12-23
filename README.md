@@ -213,7 +213,7 @@ caller filters on it without reading the title:
 | `watch` | targets listed with nothing polling them |
 | `notifications` | channels configured, or never tested |
 | `proxmox` | an endpoint that cannot be reached with the token it has |
-| `config` | the config file itself — permissions, keys homebutler does not know, an `mcp` block with which nobody can be asked for approval |
+| `config` | the config file itself — permissions, an `mcp` block with which nobody can be asked for approval. `homebutler config validate` finds the keys homebutler does not know |
 | `incomplete` | a collector did not answer, so this diagnosis is partial |
 | `overall` | reserved: older releases sent it as the all-clear, `No obvious issues found`; doctor no longer does |
 

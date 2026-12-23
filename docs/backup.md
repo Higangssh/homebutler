@@ -748,8 +748,8 @@ stop, whichever user they and the backup run as. While containers are paused,
 homebutler runs a small container, `homebutler-hold-<id>`, whose labels name them.
 It has no network and none of your data, runs the `alpine` image, and ends with the
 backup, also when that is killed. Where Docker does not have that image and cannot
-pull it, the backup goes on without, and the watchers of other users report the
-pause. An alert rule does not restart a paused container either way: it says to
+pull it, a backup of bind mounts goes on without, and the watchers of other users
+report the pause. One of a named volume needs the image for the copy and fails. An alert rule does not restart a paused container either way: it says to
 resume it with `docker unpause`.
 
 1.16.0 does not know that container and does not start one. When either side is

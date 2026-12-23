@@ -247,17 +247,18 @@ the ceiling is refused by this server whatever the client does with its hints.
 
 With an `mcp.approval` block in the config, the server asks the owner on
 Telegram before it runs a `write` or `destructive` tool, and runs it only when
-they press Approve. The steps, and what each answer means, are at
+they press Approve. With `min_risk: destructive` it asks before the
+`destructive` ones only. The steps, and what each answer means, are at
 [docs.homebutler.dev/agents/phone-approval](https://docs.homebutler.dev/agents/phone-approval).
 1.16.0 and earlier ignore the block and ask nobody.
 
 - **It limits what goes through `homebutler mcp`.** An agent with a shell as
   you, or one that can edit your files, goes around it. The dashboard, the
   command line and alert rules do not ask.
-- **It fails closed.** With a mistake in the block, or when Telegram cannot be
-  reached, reads work and everything else is refused with the reason.
-  `--require-approval` does the same when no block was loaded at all, such as
-  from a config file that was not found.
+- **It fails closed.** With a mistake in the block, reads work and everything
+  else is refused with the reason. `--require-approval` does the same when no
+  block was loaded at all, such as from a config file that was not found. When
+  Telegram cannot be reached, every call it would have asked about is refused.
 - **`report` never saves a snapshot** on a server that asks about writes,
   because asking for every report would teach you to press Approve unread.
 - **The question outlives one call.** Clients give up on a call after about a
@@ -265,7 +266,8 @@ they press Approve. The steps, and what each answer means, are at
   call again, which does not ask twice. When the client closes, the question is
   withdrawn.
 - Every answer to a call that needs approval has its status in `_meta`, under
-  `dev.homebutler/approval`. In `tools/list` the descriptions of the tools that
+  `dev.homebutler/approval`, but for one that is refused for its arguments,
+  which is a plain error. In `tools/list` the descriptions of the tools that
   ask say so, and `cacheScope` is `private`.
 
 ## Available Tools
