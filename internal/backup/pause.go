@@ -349,8 +349,11 @@ func SystemFile(p string) bool { return systemFile(p) }
 // to keep anything in. Many mount /etc/localtime without :ro, and that must not
 // make every one of them a writer to the same data.
 func systemFile(p string) bool {
-	if strings.HasPrefix(p, "/usr/local/") {
-		return false // what people put there themselves, apps and their data too
+	// What people put in /usr/local themselves can be an app's data. A program in
+	// there that several apps share is not: it would have them all stand still
+	// together, for as long as the data of all of them takes.
+	if strings.HasPrefix(p, "/usr/local/") && !strings.HasPrefix(p+"/", "/usr/local/bin/") && !strings.HasPrefix(p+"/", "/usr/local/sbin/") {
+		return false
 	}
 	for _, own := range []string{"/usr", "/lib", "/boot", "/proc", "/sys", "/dev", "/etc/ssl", "/etc/localtime", "/etc/timezone",
 		"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/etc/machine-id", "/etc/os-release", "/etc/passwd", "/etc/group"} {

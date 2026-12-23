@@ -1095,7 +1095,7 @@ func TestAProjectKeepsWhatIsItsOwn(t *testing.T) {
 }
 
 func TestWhatIsUnderUsrLocalIsData(t *testing.T) {
-	for p, want := range map[string]bool{"/usr/local/docker/paper/data": false, "/usr/share/zoneinfo": true, "/lib/modules": true, "/etc/localtime": true} {
+	for p, want := range map[string]bool{"/usr/local/docker/paper/data": false, "/usr/local/lib/paper": false, "/usr/local/binary": false, "/usr/local/bin": true, "/usr/local/bin/tailscale": true, "/usr/local/sbin/x": true, "/usr/share/zoneinfo": true, "/lib/modules": true, "/etc/localtime": true} {
 		if systemFile(p) != want {
 			t.Errorf("%s: want %v", p, want)
 		}
