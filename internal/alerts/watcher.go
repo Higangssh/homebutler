@@ -516,12 +516,10 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 							downDetails += ", and " + s.Note
 						}
 					}
-					if held && s.State == "paused" {
-						leftAlone = append(leftAlone, fmt.Sprintf("%q was paused by a homebutler %s that was cut off; resume it with docker unpause %s", s.Name, job, s.Name))
-					} else if held {
+					if held {
 						// Down for good unless somebody acts, so it is
 						// reported, but not on this data.
-						leftAlone = append(leftAlone, fmt.Sprintf("%q was stopped by a homebutler %s that was cut off, and its data may be half replaced; run that %s again", s.Name, job, job))
+						leftAlone = append(leftAlone, cutOff(s.Name, job, s.State == "paused"))
 					} else if kind == watch.KindDocker && s.State == "paused" {
 						// Nothing pauses a container but a person or a program
 						// that means to, and may be copying its data.
@@ -583,6 +581,17 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 			case "exec":
 				run = down
 			}
+		} else if rule.Action == "restart" && rule.EffectiveKind() == watch.KindDocker && len(rule.Watch) > 0 {
+			// Copying or packing data is itself what can take cpu or a disk
+			// over the threshold.
+			var why map[string]string
+			acted.Watch, why = notHeld(rule.Watch)
+			for _, name := range rule.Watch {
+				if why[name] != "" {
+					leftAlone = append(leftAlone, why[name])
+				}
+			}
+			run = len(acted.Watch) > 0
 		}
 		resultStatus := "skipped"
 		if run {
@@ -805,31 +814,77 @@ func resumed(name string) bool {
 // notHeld leaves out the containers a job of homebutler has down, whoever runs
 // it, and those that are paused. It asks at the moment of acting, since the job
 // may have begun after the states were read. why has a sentence for each that is
-// left out.
+// left out. When docker does not say, none is restarted: a rule trips again, and
+// a copy that was damaged does not mend.
 func notHeld(names []string) (out []string, why map[string]string) {
 	var others deliberate.Look
 	why = map[string]string{}
-	paused := map[string]bool{}
-	if statuses, err := CheckContainers(names); err == nil {
-		for _, s := range statuses {
-			paused[s.Name] = s.State == "paused"
+	unknown := func(name string, err error) string {
+		return fmt.Sprintf("docker did not say whether %q is paused or a backup is at work on it (%v)", name, err)
+	}
+	statuses, err := CheckContainers(names)
+	if err != nil {
+		for _, name := range names {
+			why[name] = unknown(name, err)
+		}
+		return nil, why
+	}
+	for i := range statuses {
+		// docker restart takes an ID as well, and all that is looked up here
+		// goes by name.
+		if statuses[i].State != "not found" {
+			continue
+		}
+		if real, ok := nameOf(statuses[i].Name); ok {
+			if again, err := CheckContainers([]string{real}); err == nil {
+				statuses[i] = again[0]
+			}
 		}
 	}
-	for _, name := range names {
-		job, _, held, _ := heldDown(name)
-		if !held && !paused[name] {
-			job, held = others.Held(name, "")
+	for i, name := range names {
+		s := statuses[i]
+		paused := s.State == "paused"
+		job, going, held, _ := heldDown(s.Name)
+		if held && !going && s.Running {
+			held = false // killed before it stopped the container, or resumed since
+		}
+		if !held && !paused {
+			job, held = others.Held(s.Name, "")
+			going = held // what says so ends with the job
 		}
 		switch {
+		case held && !going:
+			why[name] = cutOff(name, job, paused)
 		case held:
 			why[name] = fmt.Sprintf("a homebutler %s is at work on %q; it can be restarted once that has ended", job, name)
-		case paused[name]:
+		case paused:
 			why[name] = isPaused(name)
+		case others.Err() != nil:
+			why[name] = unknown(name, others.Err())
 		default:
 			out = append(out, name)
 		}
 	}
 	return out, why
+}
+
+// nameOf is the name of the container that docker finds under an ID.
+func nameOf(id string) (string, bool) {
+	if !docker.ValidName(id) {
+		return "", false
+	}
+	out, err := util.DockerCmd("inspect", "--type", "container", "-f", "{{.Name}}", id)
+	name := strings.TrimPrefix(strings.TrimSpace(out), "/")
+	return name, err == nil && docker.ValidName(name)
+}
+
+// cutOff is what to do about a container that a killed job of homebutler left
+// paused or down.
+func cutOff(name, job string, paused bool) string {
+	if paused {
+		return fmt.Sprintf("%q was paused by a homebutler %s that was cut off; resume it with docker unpause %s", name, job, name)
+	}
+	return fmt.Sprintf("%q was stopped by a homebutler %s that was cut off, and its data may be half replaced; run that %s again", name, job, job)
 }
 
 func isPaused(name string) string {

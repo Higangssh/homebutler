@@ -132,14 +132,14 @@ type SharedHold struct {
 }
 
 // SharedHolds asks Docker for them. A test replaces it.
-var SharedHolds = func() []SharedHold {
+var SharedHolds = func() ([]SharedHold, error) {
 	util.EnsureDockerHost()
 	out, err := util.RunCmdContext(context.Background(), 30*time.Second, "docker", "ps", "--no-trunc", "--filter", "label="+sharedByLabel,
 		"--format", `{{.Names}}|{{.CreatedAt}}|{{.Label "`+sharedByLabel+`"}}|{{.Label "`+sharedContainersLabel+`"}}`)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return parseSharedHolds(out.Stdout)
+	return parseSharedHolds(out.Stdout), nil
 }
 
 func parseSharedHolds(out string) []SharedHold {
@@ -167,13 +167,17 @@ func parseSharedHolds(out string) []SharedHold {
 type Look struct {
 	once  sync.Once
 	holds []SharedHold
+	err   error
 }
+
+// Err is why Docker could not be asked, once Held was.
+func (l *Look) Err() error { return l.err }
 
 // Held reports which job, of whatever user, has a container in that state, as
 // docker names it: a backup has it paused, and the other jobs have it down. An
 // empty state asks for any job that is at work on it or is about to be.
 func (l *Look) Held(container, state string) (by string, held bool) {
-	l.once.Do(func() { l.holds = SharedHolds() })
+	l.once.Do(func() { l.holds, l.err = SharedHolds() })
 	for _, h := range l.holds {
 		if slices.Contains(h.Containers, container) && (state == "" || (h.By == "backup") == (state == "paused")) {
 			return h.By, true
@@ -186,7 +190,8 @@ func (l *Look) Held(container, state string) (by string, held bool) {
 // than the one it found, and says itself when the new version does not stay up.
 // Any other job stops a container, which takes a kill.
 func claimShared(container string, died, killed time.Time) (by string, ok bool) {
-	for _, h := range SharedHolds() {
+	holds, _ := SharedHolds()
+	for _, h := range holds {
 		if h.By == "backup" || h.Since.IsZero() || died.Before(h.Since) || !slices.Contains(h.Containers, container) {
 			continue
 		}

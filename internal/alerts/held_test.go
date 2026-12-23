@@ -12,6 +12,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/deliberate"
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/system"
 )
 
 // Taken before TestMain replaces it.
@@ -238,6 +239,106 @@ func TestARuleDoesNotRestartWhatABackupIsAboutToPause(t *testing.T) {
 	rule := Rule{Name: "heal", Metric: "container", Watch: []string{"app", "web"}, Action: "restart"}
 	if out := evaluateOnce(rule); restarts() != "web" {
 		t.Errorf("restarted %q and said\n%s", restarts(), out)
+	}
+}
+
+// A backup can itself take cpu or a disk over the threshold of a rule.
+func TestARuleOnCPURestartsNothingThatIsPausedOrHeld(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	run := time.Now().Add(-time.Hour)
+	savedRun, savedResume, savedStatus := lastRun, resumeCutOff, ruleSystemStatus
+	lastRun = func(string) (time.Time, time.Time, bool) { return run, time.Time{}, true }
+	resumeCutOff = func() []string { return nil }
+	ruleSystemStatus = func() (*system.StatusInfo, error) {
+		return &system.StatusInfo{CPU: system.CPUInfo{UsagePercent: 99}}, nil
+	}
+	t.Cleanup(func() {
+		lastRun, resumeCutOff, ruleSystemStatus = savedRun, savedResume, savedStatus
+		deliberate.Release("app")
+	})
+	rule := Rule{Name: "busy", Metric: "cpu", Threshold: 90, Watch: []string{"app", "web"}, Action: "restart"}
+	for _, c := range []struct {
+		what, app, by string
+		own           func()
+		says          string
+	}{
+		{"paused by somebody", "paused", "", func() {}, "resume it with docker unpause app"},
+		{"a backup of another user has it paused", "paused", "backup", func() {}, "docker unpause app"},
+		{"a backup of another user is about to pause it", "running", "backup", func() {}, `a homebutler backup is at work on "app"`},
+		{"a restore of another user has it down", "exited", "restore", func() {}, `a homebutler restore is at work on "app"`},
+		{"a backup of this user has it paused", "paused", "", func() { deliberate.HoldPaused("app", "backup", run) }, `a homebutler backup is at work on "app"`},
+		{"a backup of this user was killed", "paused", "", func() { deliberate.GiveUp("app") }, "paused by a homebutler backup that was cut off"},
+	} {
+		c.own()
+		restarts := dockerWith(t, map[string]string{"app": c.app, "web": "running"})
+		sharedHold(t, c.by, "db,app")
+		out := evaluateOnce(rule)
+		if restarts() != "web" || !strings.Contains(out, "cpu 99.0% >= 90%") || !strings.Contains(out, c.says) {
+			t.Errorf("%s: restarted %q and said\n%s", c.what, restarts(), out)
+		}
+	}
+	deliberate.Release("app")
+
+	restarts := dockerWith(t, map[string]string{"app": "running", "web": "running"})
+	if out := evaluateOnce(rule); restarts() != "app web" || strings.Contains(out, "Not acted on") {
+		t.Errorf("nothing is held: restarted %q and said\n%s", restarts(), out)
+	}
+	// A restore that was killed before it stopped this one left a note.
+	deliberate.Hold("app", "restore", run)
+	deliberate.GiveUp("app")
+	restarts = dockerWith(t, map[string]string{"app": "running", "web": "running"})
+	if out := evaluateOnce(rule); restarts() != "app web" {
+		t.Errorf("a stale note on one that runs: restarted %q and said\n%s", restarts(), out)
+	}
+	deliberate.Release("app")
+
+	rule.Watch = []string{"app"}
+	restarts = dockerWith(t, map[string]string{"app": "paused"})
+	if out := evaluateOnce(rule); restarts() != "" || strings.Contains(out, "Executing") || !strings.Contains(out, "busy triggered") {
+		t.Errorf("all are paused: restarted %q and said\n%s", restarts(), out)
+	}
+}
+
+// docker answers less reliably just when a backup keeps it busy, and docker
+// restart takes an ID where all else goes by name.
+func TestARuleOnCPURestartsNothingItCannotTellAbout(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	saved := ruleSystemStatus
+	ruleSystemStatus = func() (*system.StatusInfo, error) {
+		return &system.StatusInfo{CPU: system.CPUInfo{UsagePercent: 99}}, nil
+	}
+	t.Cleanup(func() { ruleSystemStatus = saved })
+	rule := Rule{Name: "busy", Metric: "cpu", Threshold: 90, Watch: []string{"app"}, Action: "restart"}
+	// first runs before the docker of dockerWith.
+	first := func(sh string) {
+		p := filepath.Join(fakeDockerDir(), "docker")
+		script, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(strings.Replace(string(script), "#!/bin/sh\n", "#!/bin/sh\n"+sh+"\n", 1)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, sh := range map[string]string{
+		"the list fails":           `case "$*" in *holds*) ;; ps*) echo busy >&2; exit 1;; esac`,
+		"the jobs cannot be asked": `case "$*" in *holds*) echo busy >&2; exit 1;; esac`,
+	} {
+		restarts := dockerWith(t, map[string]string{"app": "running"})
+		first(sh)
+		if out := evaluateOnce(rule); restarts() != "" || !strings.Contains(out, `docker did not say whether "app" is paused`) {
+			t.Errorf("%s: restarted %q and said\n%s", what, restarts(), out)
+		}
+	}
+
+	rule.Watch = []string{"3f2a9c1b7d4e"}
+	for _, c := range []struct{ state, by, want string }{{"paused", "", ""}, {"running", "backup", ""}, {"running", "", "3f2a9c1b7d4e"}} {
+		restarts := dockerWith(t, map[string]string{"app": c.state})
+		first(`case "$*" in *"{{.Name}} 3f2a9c1b7d4e") echo /app; exit 0;; esac`)
+		sharedHold(t, c.by, "app")
+		if out := evaluateOnce(rule); restarts() != c.want {
+			t.Errorf("by its ID, %s, %q: restarted %q and said\n%s", c.state, c.by, restarts(), out)
+		}
 	}
 }
 

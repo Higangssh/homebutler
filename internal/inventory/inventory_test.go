@@ -465,9 +465,9 @@ func TestCollect_KnowsWhatABackupOfAnotherUserHasPaused(t *testing.T) {
 	saved := deliberate.SharedHolds
 	t.Cleanup(func() { deliberate.SharedHolds = saved })
 	asked := 0
-	deliberate.SharedHolds = func() []deliberate.SharedHold {
+	deliberate.SharedHolds = func() ([]deliberate.SharedHold, error) {
 		asked++
-		return []deliberate.SharedHold{{By: "backup", Containers: []string{"db", "web"}}}
+		return []deliberate.SharedHold{{By: "backup", Containers: []string{"db", "web"}}}, nil
 	}
 	collect := func(state string) map[string]bool {
 		fns := fakeFuncs([]docker.Container{{Name: "db", State: state}, {Name: "theirs", State: state}, {Name: "web", State: "exited"}}, nil, nil, nil)
