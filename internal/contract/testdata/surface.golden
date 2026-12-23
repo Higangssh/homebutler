@@ -814,6 +814,7 @@ update.Result.log?:string
 update.Result.next?:string
 update.Result.reason?:string
 update.Result.recovered?:string
+update.Result.reverted?:bool
 update.Result.running:string
 update.Result.services.after?:string
 update.Result.services.after_version?:string

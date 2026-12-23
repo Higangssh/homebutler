@@ -355,6 +355,8 @@ An update that was refused, undone or failed is a normal result, and `isError` i
 
 A call after an update that was cut off sees to that one, says so in `recovered`, and begins no new one. When the new version had been started and doesn't work now, the answer is `refused`, and undoing it is left to a person, with [`homebutler update <app> --undo`](/apps/install-apps#if-an-update-was-cut-off).
 
+Going back from an update that worked is for a person too, with [`homebutler update <app> --revert`](/apps/install-apps#go-back-after-an-update-that-worked). While the newest version is the one they went back from, a dry run answers `refused` and a call `not_updated`, with the reason.
+
 #### Arguments
 
 | Argument | Type | Description |
@@ -378,6 +380,7 @@ A call after an update that was cut off sees to that one, says so in `recovered`
 | `next` | string, optional | What to do about it. |
 | `down_seconds` | integer, optional | How long the app was down. |
 | `interrupted` | boolean, optional | `true` when a signal, a kill or a power cut ended the update, and not the new version. |
+| `reverted` | boolean, optional | `true` when the owner had asked to go back from an update that worked, and this call finished that. |
 | `recovered` | string, optional | What this call did about an earlier update that had been cut off. |
 | `snapshot`, `snapshot_bytes` | string and integer, optional | Folder with the data from before the update, and its size. |
 | `snapshot_at`, `failed_at` | string, optional | When the data was copied and when the new version was stopped. What was written between the two is not in the live data after a rollback. |

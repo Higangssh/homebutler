@@ -576,6 +576,9 @@ homebutler install status uptime-kuma
 homebutler update uptime-kuma --dry-run
 homebutler update uptime-kuma
 
+# Changed your mind later? Says what going back would do, then how
+homebutler update uptime-kuma --revert
+
 # Stop (data preserved)
 homebutler install uninstall uptime-kuma
 

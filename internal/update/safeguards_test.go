@@ -20,7 +20,7 @@ func cutOffWhile(t *testing.T, state State) *world {
 	t.Helper()
 	for at := 1; at < 200; at++ {
 		w := newWorld(t, "")
-		if !w.updateKilled(at) {
+		if !w.updateKilled(at, Options{}) {
 			break
 		}
 		if n, cut := install.UnfinishedUpdate(appName); cut && State(n.State) == state {

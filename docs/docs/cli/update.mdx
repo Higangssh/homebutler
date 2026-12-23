@@ -26,17 +26,19 @@ For what is checked, what is refused and where everything is kept, see [Install 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--dry-run` | boolean | `false` | Only say whether there is another image and whether homebutler would update to it. Asks the registry, pulls nothing and changes nothing. |
-| `--undo` | boolean | `false` | After an update that was [cut off](/apps/install-apps#if-an-update-was-cut-off): put the old version and the data from before back, whatever the new version does now. Not for an update that ended. |
+| `--undo` | boolean | `false` | After an update that was [cut off](/apps/install-apps#if-an-update-was-cut-off): put the old version and the data from before back, whatever the new version does now. For one that ended, there is `--revert`. |
+| `--revert` | update, or nothing | - | Go back from an update that worked: the old version and the data from before both come back. Alone it changes nothing, and says what would leave the app and which command does it. Goes with no other flag here. See [Go back after an update that worked](/apps/install-apps#go-back-after-an-update-that-worked). |
+| `--retry` | boolean | `false` | Update to the version you went back from, too. Without it, an update waits for another release. |
 | `--wait` | duration | `90s` or `4m`, by app | How long the new version may take to answer, such as `15m` for one that migrates a large database. |
 
 ## Exit codes
 
 | Code | Status | Meaning |
 | --- | --- | --- |
-| `0` | `updated`, `unchanged`, `available` | The new version works, there was nothing newer, or a dry run found another image. |
+| `0` | `updated`, `unchanged`, `available` | The new version works, there was nothing newer, or a dry run found another image. With `--revert`: the old version runs again, on the data from before (`rolled_back`). |
 | `1` | - | The command was given wrongly, such as an unknown flag. |
-| `2` | `refused` | The app was left as it was. Also when an update had been cut off after the new version started and that one doesn't work now: whether to undo it is yours to decide. |
-| `3` | `not_updated` | Given up before the new version started. The old version runs, unless something else stopped it. |
+| `2` | `refused` | The app was left as it was. Also when an update had been cut off after the new version started and that one doesn't work now: whether to undo it is yours to decide. And from `--revert` without the name of the update. |
+| `3` | `not_updated` | Given up before the new version started. The old version runs, unless something else stopped it. Also when the newest version is the one you went back from. |
 | `4` | `rolled_back` | The new version did not work or could not be started, or the update was interrupted or undone. The old version runs, on the data from before. |
 | `5` | `rollback_failed` | The old version could not be brought back. The app needs you. |
 
@@ -103,6 +105,7 @@ Waiting for the new version to answer, then watching it for half a minute...
   It answers its health check. That does not show that everything in it works, so have a look.
   Its data from before the update is in /home/you/.homebutler/apps/vaultwarden/.update/20261222-123241.865/snapshot
   That takes 300.0 KB and stays, like the old image, until the next update.
+  To go back to both, run homebutler update vaultwarden --revert. It says first what that would do.
 ```
 
 A new version that does not work is undone, and the command exits with `4`. For this run the database was changed by hand beforehand, so that the new version could not migrate it.
@@ -152,6 +155,44 @@ The update of 2026-12-22 12:31:43 had not ended (checking). It was undone.
   What was written from 2026-12-22 12:32:13 to 2026-12-22 12:32:22 is not in the live data. It is kept, and nothing deletes it but a purge:
     /home/you/.homebutler/apps/vaultwarden/.update/20261222-123143.144/failed
 error: vaultwarden was not updated: the old version is back, with its data
+```
+
+Go back from an update that worked. The first command changes nothing and exits with `2`.
+
+```bash
+homebutler update vaultwarden --revert
+```
+
+```text
+Checking vaultwarden...
+Nothing of vaultwarden was changed.
+  Why:  going back puts the data from 2026-12-23 07:43:59 in place again, so what vaultwarden wrote since is not in the app any more. It is kept in a folder
+  Next: To go back, run homebutler update vaultwarden --revert 20261223-074316.733
+
+  vaultwarden: vaultwarden/server:latest
+    had  1.32.7 (sha256:7a0aa23c0947)
+    new  1.38.0 (sha256:56a42f2a8c00)
+error: vaultwarden was left as it is
+```
+
+```bash
+homebutler update vaultwarden --revert 20261223-074316.733
+```
+
+```text
+Checking vaultwarden...
+Putting the old version and its data back...
+✅ vaultwarden went back to the version before the update, on the data from then.
+  Next: homebutler update vaultwarden stays at this version until there is another release. To try the same one again, run homebutler update vaultwarden --retry
+
+  vaultwarden: vaultwarden/server:latest
+    runs 1.32.7 (sha256:7a0aa23c0947)
+    new  1.38.0 (sha256:56a42f2a8c00)
+
+  It was away for 3s, and answers its health check again.
+
+  What was written from 2026-12-23 07:43:59 to 2026-12-23 07:44:36 is not in the live data. It is kept, and nothing deletes it but a purge:
+    /home/you/.homebutler/apps/vaultwarden/.update/20261223-074316.733/failed
 ```
 
 An app that `homebutler install` didn't put on this machine is refused, and the command exits with `2`.

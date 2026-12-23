@@ -218,7 +218,7 @@ func (w *world) run(line string, args []string) (string, error) {
 		if w.build {
 			build = `{"context":"."}`
 		}
-		return fmt.Sprintf(`{"services":{%q:{"image":%q,"build":%s}}}`, appName, w.image, build), nil
+		return fmt.Sprintf(`{"services":{%q:{"image":%q,"build":%s,"volumes":[{"type":"bind","source":%q,"target":"/data"}]}}}`, appName, w.image, build, filepath.Join(w.dir, "data")), nil
 	case is("compose ps"):
 		var ids []string
 		for _, c := range w.boxes {
@@ -350,7 +350,7 @@ func (w *world) update(opts Options) Result {
 }
 
 // updateKilled runs an update that is killed at a step, and says whether it was.
-func (w *world) updateKilled(at int) (dead bool) {
+func (w *world) updateKilled(at int, opts Options) (dead bool) {
 	w.step, w.killAt = 0, at
 	defer func() {
 		w.killAt = -1
@@ -361,7 +361,7 @@ func (w *world) updateKilled(at int) (dead bool) {
 			dead = true
 		}
 	}()
-	w.update(Options{})
+	w.update(opts)
 	return false
 }
 
@@ -476,14 +476,14 @@ func TestAKilledUpdateIsFinishedOrUndoneByTheNext(t *testing.T) {
 		}
 		for at := 1; ; at += every {
 			w := newWorld(t, broken)
-			if !w.updateKilled(at) {
+			if !w.updateKilled(at, Options{}) {
 				if at < 40 {
 					t.Fatalf("an update takes only %d steps", at)
 				}
 				break
 			}
 			if at%3 == 0 {
-				w.updateKilled(at*7%31 + 1)
+				w.updateKilled(at*7%31+1, Options{})
 			}
 			if _, cut := install.UnfinishedUpdate(appName); cut {
 				if _, err := install.Uninstall(appName); err == nil || !strings.Contains(err.Error(), "cut off") {
@@ -825,7 +825,7 @@ func TestAnotherContainerOnTheDataStopsTheUpdate(t *testing.T) {
 func TestAnInterruptedLookDoesNotSayItFinished(t *testing.T) {
 	var w *world
 	for at := 1; ; at++ { // until the kill comes in the check
-		if w = newWorld(t, ""); !w.updateKilled(at) {
+		if w = newWorld(t, ""); !w.updateKilled(at, Options{}) {
 			t.Fatal("it was never killed while checking")
 		}
 		if n, _ := install.UnfinishedUpdate(appName); State(n.State) == Checking {
@@ -907,7 +907,7 @@ func TestBeginIsForWhatChangesSomething(t *testing.T) {
 		t.Errorf("a dry run and a refusal began %d times", begun)
 	}
 	w.hash = "h1"
-	for !w.updateKilled(60) {
+	for !w.updateKilled(60, Options{}) {
 		t.Fatal("not killed")
 	}
 	if res := w.update(Options{Begin: begin}); begun != 1 {

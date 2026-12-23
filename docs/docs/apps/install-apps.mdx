@@ -232,7 +232,7 @@ An update starts only where homebutler can go back. It changes nothing and says 
 | Where, under `~/.homebutler/apps/<app>/.update/` | What | Until |
 | --- | --- | --- |
 | `<update>/snapshot/` | The data from before an update that worked. | The next update. |
-| `<update>/failed/` and `failed.log` | What a version that didn't work left in the data, and its log. Anything written while it ran is only here. | You delete it, or `install purge` does. |
+| `<update>/failed/` and `failed.log` | What a version that was undone left in the data, and its log. Anything written while it ran is only here. | You delete it, or `install purge` does. |
 
 The old image is kept too, tagged `homebutler-rollback/<app>:<update>-<service>`. `docker image prune -a` can take it once no container uses it; a rollback then pulls it again by its digest.
 
@@ -240,7 +240,24 @@ The old image is kept too, tagged `homebutler-rollback/<app>:<update>-<service>`
 
 ### Go back after an update that worked
 
-homebutler undoes an update only while it runs or when it was cut off. To go back later, while the snapshot is still there, use Docker. Whatever was written since the update stays in `data.new` and is not in the app any more. Run this in `~/.homebutler/apps/<app>/`, with the names `ls .update` and `docker images 'homebutler-rollback/*'` show, and with `sudo` for `mv` and `cp` when the app's files belong to another user. If a `data.new` is there from an earlier time, rename or delete it first, or `mv` puts the data inside it:
+A version can answer its health check and still not be what you want. Until the next update that brings another image, `--revert` goes back:
+
+```bash
+homebutler update vaultwarden --revert
+```
+
+On its own it changes nothing. It says from when the data would be, and prints the command with the name of the update, which does it. The old image and the data from before the update then both come back. **What the app wrote since the update is not in it any more.** It's in `failed/`, in the folder the output names.
+
+- **The same version isn't brought again.** `homebutler update` and its dry run say that the newest version is the one you went back from, and wait for another release. `--retry` updates to it all the same.
+- **It works when the app is down,** since that can be why you go back.
+- **It's refused** when the copy of the data is gone, when `docker-compose.yml` names another image or other folders than at the update, or when another container uses the data. Other changes to that file stay, and the old version starts with them.
+- **It's for a person.** The [`install_update`](/mcp/install#install_update) tool can't do it, because an agent can't know what you wrote since.
+
+An update by 1.17.0 or earlier can be undone this way too, unless `homebutler update` ran again since and found nothing newer.
+
+### Go back by hand
+
+When `--revert` can't, Docker can, as long as the snapshot is there. Whatever was written since the update stays in `data.new` and is not in the app any more. Run this in `~/.homebutler/apps/<app>/`, with the names `ls .update` and `docker images 'homebutler-rollback/*'` show, and with `sudo` for `mv` and `cp` when the app's files belong to another user. If a `data.new` is there from an earlier time, rename or delete it first, or `mv` puts the data inside it:
 
 ```bash
 docker compose down

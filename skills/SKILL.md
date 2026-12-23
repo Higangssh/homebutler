@@ -75,6 +75,9 @@ homebutler mcp
 - `install_purge` — removes an app and deletes its data
 - `install_update` — stops an app, updates it, and undoes that when the new
   version does not work. `dry_run: true` only looks, and needs no permission
+  - The operator may have gone back from the newest version. The tool then says
+    so and leaves the app alone. Do not run `--retry` or `--revert` for them:
+    going back takes out of the app what was written since
 - `proxmox_guest_shutdown`
 
 ### What the classes mean for you
