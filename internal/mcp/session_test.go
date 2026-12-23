@@ -13,7 +13,7 @@ import (
 
 // testdata/session.txt was recorded before a server could ask for approval:
 // lines sent, each after "> ", and what came back, after "< ". One that asks
-// nobody has to answer the same bytes. The list of tools is not written there,
+// nobody has to answer the same bytes, but for what was added since. The list of tools is not written there,
 // because it changes with every tool.
 func TestAServerThatAsksNobodyAnswersAsItDid(t *testing.T) {
 	recorded, err := os.ReadFile("testdata/session.txt")

@@ -349,7 +349,7 @@ Response:
 
 <Badge tone="danger">destructive</Badge>
 
-Updates an app homebutler installed to the image its tag names now, and puts the old image and the data from before back when the new version doesn't work. The app is down while its data is copied, and the new version is watched for half a minute, so a call takes a minute or more. Call it with `dry_run` first. A server started with [`--max-risk read` or `write`](/agents/read-only-mode) offers it as a dry run only. The tool takes no `server` argument. See [Update an app](/apps/install-apps#update-an-app).
+Updates an app homebutler installed to the image its tag names now, and puts the old image and the data from before back when the new version doesn't work. The app is down while its data is copied, and the new version is watched for half a minute, so a call takes a minute or more. A client that gives up sooner doesn't stop the update: when it has ended, [`actions_history`](/mcp/system#actions_history) says how. Call it with `dry_run` first. A server started with [`--max-risk read` or `write`](/agents/read-only-mode) offers it as a dry run only. The tool takes no `server` argument. See [Update an app](/apps/install-apps#update-an-app).
 
 An update that was refused, undone or failed is a normal result, and `isError` is not set for it: read `status` before you report success.
 

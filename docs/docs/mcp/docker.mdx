@@ -330,7 +330,7 @@ Response:
 
 <Badge tone="warning">write</Badge>
 
-Restarts a container by name. The container goes down and comes back. The result says the restart command succeeded, not that the app inside is serving again. Read the logs first if you don't know why it needs a restart.
+Restarts a container by name. The container goes down and comes back, and one that is stopped is started. The result says the restart command succeeded, not that the app inside is serving again. Read the logs first if you don't know why it needs a restart.
 
 #### Arguments
 
@@ -383,7 +383,7 @@ missing required parameter: name
 
 <Badge tone="danger">destructive</Badge>
 
-Stops a container by name. homebutler has no tool that starts a container again, so the operator brings it back.
+Stops a container by name. There is no start tool, but [`docker_restart`](#docker_restart) also starts a container that is stopped.
 
 #### Arguments
 
