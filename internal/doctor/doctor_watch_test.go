@@ -357,23 +357,21 @@ func TestDataANewContainerWouldNotHaveIsOneWarning(t *testing.T) {
 }
 
 // A container that is gone by the time it is looked at hides nothing about the
-// others, and a docker that does not answer is not asked for each of them.
+// others, nor does one whose own files could not be looked at.
 func TestAContainerThatIsGoneHidesNothing(t *testing.T) {
 	inv := &inventory.Inventory{}
-	for _, name := range []string{"gone", "kuma", "x1", "x2", "x3", "x4"} {
+	for _, name := range []string{"x1", "x2", "x3", "x4", "kuma"} {
 		inv.Containers = append(inv.Containers, docker.Container{Name: name, State: "running"})
 	}
-	calls := 0
 	r := &Result{}
 	checkDataAtRisk(r, inv, func(name string) (*docker.InspectResult, error) {
-		calls++
 		if name == "kuma" {
-			return &docker.InspectResult{DataAtRisk: []docker.DataAtRisk{{Path: "/app/data", Where: docker.InUnnamedVolume}}}, nil
+			return &docker.InspectResult{DataAtRiskError: "docker diff: no answer", DataAtRisk: []docker.DataAtRisk{{Path: "/app/data", Where: docker.InUnnamedVolume}}}, nil
 		}
 		return nil, errors.New("No such object: " + name)
 	})
-	if got := findingsFor(r, "docker"); len(got) != 1 || !strings.Contains(got[0].Detail, "kuma") || calls != 4 {
-		t.Errorf("%d calls, %+v", calls, got)
+	if got := findingsFor(r, "docker"); len(got) != 1 || !strings.Contains(got[0].Detail, "kuma") {
+		t.Errorf("%+v", got)
 	}
 }
 

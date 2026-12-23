@@ -114,44 +114,43 @@ func atRiskIn(mounts []inspectMount, diff string, isLink func(string) bool) []Da
 
 // changes is what docker diff says about the container's own files.
 func changes(name string) (string, error) {
-	cmd, done := dockerWithin(lookWithin, "diff", name)
+	ctx, done := context.WithTimeout(context.Background(), lookWithin)
 	defer done()
-	out, err := cmd.Output()
-	if errors.Is(cmd.Err, exec.ErrNotFound) {
-		return "", cmd.Err
+	out, err := dockerUntil(ctx, "diff", name).Output()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return string(out), nil
+	case ctx.Err() != nil:
+		return "", fmt.Errorf("no answer within %s", lookWithin)
+	case errors.As(err, &exit) && len(exit.Stderr) > 0:
+		return "", errors.New(strings.TrimSpace(string(exit.Stderr)))
 	}
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			err = errors.New(strings.TrimSpace(string(exit.Stderr)))
-		} else {
-			err = fmt.Errorf("no answer within %s: %w", lookWithin, err)
-		}
-		return "", err
-	}
-	return string(out), nil
+	return "", err
 }
 
-// dockerWithin is a docker command that is killed after d, and not waited for
-// when something it started holds on to its output.
-func dockerWithin(d time.Duration, args ...string) (*exec.Cmd, context.CancelFunc) {
+// dockerUntil is a docker command that is killed when ctx ends, and not waited
+// for when something it started holds on to its output.
+func dockerUntil(ctx context.Context, args ...string) *exec.Cmd {
 	util.EnsureDockerHost()
-	ctx, cancel := context.WithTimeout(context.Background(), d)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.WaitDelay = time.Second
-	return cmd, cancel
+	return cmd
 }
 
 // isLink reports whether a path in the container is a symbolic link. docker cp
 // sends it as a tar stream, whose first header says so; the rest is not read.
 // It works on a stopped container and on an image without a shell.
 func isLink(name, p string) bool {
-	cmd, cancel := dockerWithin(lookWithin, "cp", name+":"+p, "-")
+	ctx, cancel := context.WithTimeout(context.Background(), lookWithin)
 	defer cancel()
+	cmd := dockerUntil(ctx, "cp", name+":"+p, "-")
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return false
 	}
+	// The read below ends with ctx too, whoever still holds the other end.
+	context.AfterFunc(ctx, func() { _ = out.Close() })
 	header, err := tar.NewReader(out).Next()
 	cancel()
 	_ = cmd.Wait()

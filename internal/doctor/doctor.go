@@ -799,25 +799,16 @@ func inspectOnce(fn func(string) (*docker.InspectResult, error)) func(string) (*
 // checkDataAtRisk reports containers whose data an update by hand would leave
 // behind. A stopped one counts: it is often the old one, kept until somebody
 // tidies up. It is one finding however many there are. A container that is gone
-// by now is passed over, and after three without an answer Docker is not asked
-// again: each may take seconds.
+// by now is passed over, so that it hides nothing about the others.
 func checkDataAtRisk(r *Result, inv *inventory.Inventory, inspectFn func(string) (*docker.InspectResult, error)) {
 	if inv == nil || inspectFn == nil {
 		return
 	}
 	var found []string
-	unanswered := 0
 	for _, c := range inv.Containers {
-		if unanswered == 3 {
-			break
-		}
 		details, err := inspectFn(c.Name)
 		if err != nil {
-			unanswered++
 			continue
-		}
-		if details.DataAtRiskError != "" {
-			unanswered++
 		}
 		if len(details.DataAtRisk) == 0 {
 			continue

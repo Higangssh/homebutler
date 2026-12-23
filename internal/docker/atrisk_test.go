@@ -75,7 +75,7 @@ func TestInspectDoesNotWaitForAHangingDiff(t *testing.T) {
 		t.Skip("the fake docker is a shell script")
 	}
 	dir := t.TempDir()
-	script := "#!/bin/sh\ncase $1 in inspect) echo '[{\"Name\":\"/x\",\"Config\":{\"Image\":\"img\"}}]';; diff) sleep 30;; esac\n"
+	script := "#!/bin/sh\ncase $1 in inspect) echo '[{\"Name\":\"/x\",\"Config\":{\"Image\":\"img\"}}]';; diff) echo slow >&2; sleep 15;; cp) sleep 15 & sleep 15;; esac\n"
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +88,9 @@ func TestInspectDoesNotWaitForAHangingDiff(t *testing.T) {
 	res, err := Inspect("x")
 	if err != nil || res.Image != "img" || res.DataAtRisk == nil || !strings.Contains(res.DataAtRiskError, "no answer within") {
 		t.Errorf("%+v, %v", res, err)
+	}
+	if isLink("x", "/a.db") {
+		t.Error("a file nobody could look at is a link")
 	}
 	if took := time.Since(began); took > 10*time.Second {
 		t.Errorf("took %s", took)
