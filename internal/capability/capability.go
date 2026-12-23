@@ -457,7 +457,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Method: "POST", Path: "/api/docker/{name}/restart", Protection: ProtectionToken, Target: "docker_list"},
 		Tool: Definition{
 			Name:        "docker_restart",
-			Description: "Restart a Docker container by name. It goes down and comes back, and the result says the restart command succeeded, not that the app inside is serving again. Read the logs first if you do not know why it needs restarting",
+			Description: "Restart a Docker container by name. It goes down and comes back, and one that is stopped is started, so do not call it on a container the operator stopped on purpose. The result says the restart command succeeded, not that the app inside is serving again. Read the logs first if you do not know why it needs restarting",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{
@@ -474,7 +474,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Method: "POST", Path: "/api/docker/{name}/stop", Protection: ProtectionTokenAndConfirm, Target: "docker_list"},
 		Tool: Definition{
 			Name:        "docker_stop",
-			Description: "Stop a Docker container by name. Nothing here starts it again: there is no start tool, so the operator brings it back themselves",
+			Description: "Stop a Docker container by name. Its service is down until something starts it again. There is no start tool, but docker_restart also starts a container that is stopped",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{

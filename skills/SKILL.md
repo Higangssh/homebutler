@@ -60,7 +60,9 @@ homebutler mcp
 **Write (13)** — something changes, or something leaves the machine.
 
 - `report` — the comparison, and it saves a snapshot
-- `docker_restart`, `wake`, `notify_test`
+- `docker_restart` — also starts a container that is stopped, so leave one the
+  operator stopped on purpose alone
+- `wake`, `notify_test`
 - `backup_create`, `backup_drill`
 - `install_app`, `install_uninstall`
 - `watch_add`, `watch_check`, `watch_remove`
@@ -69,7 +71,8 @@ homebutler mcp
 **Destructive (5)** — ask first.
 
 - `backup_restore` — overwrites volumes with an archive
-- `docker_stop`, `install_purge` — stops a service, deletes its data
+- `docker_stop` — stops a service. `docker_restart` starts it again
+- `install_purge` — removes an app and deletes its data
 - `install_update` — stops an app, updates it, and undoes that when the new
   version does not work. `dry_run: true` only looks, and needs no permission
 - `proxmox_guest_shutdown`
@@ -98,9 +101,10 @@ homebutler mcp
   `install_purge`, and "make it match production" is not permission to run
   `backup_restore`.
 
-`backup_restore` and the Proxmox power tools take an explicit confirmation
-argument, so a call without it fails rather than proceeding. That is a backstop,
-not the rule — the rule is that the operator asked.
+Only the three `proxmox_guest_*` power tools take a `confirm` argument and fail
+without it. `backup_restore`, `docker_stop`, `install_purge` and
+`install_update` have none: the call itself is what does it. So the rule is not
+the argument — the rule is that the operator asked.
 
 When an action is refused for lack of confirmation, say what would be destroyed
 and let the operator decide. Do not re-send the same call with the confirmation

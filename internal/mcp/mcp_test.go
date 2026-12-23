@@ -642,6 +642,34 @@ func TestModernDiscover(t *testing.T) {
 	if discover.Meta.ServerInfo.Name != "homebutler" || discover.Meta.ServerInfo.Version != "test" {
 		t.Errorf("serverInfo = %+v", discover.Meta.ServerInfo)
 	}
+	// 2026-07-28 requires both.
+	if discover.TTLMS <= 0 || discover.CacheScope != "public" {
+		t.Errorf("ttlMs %d, cacheScope %q", discover.TTLMS, discover.CacheScope)
+	}
+}
+
+// A client gives its model the instructions before any tool is looked at.
+// Codex asks for the first 512 characters to stand on their own, and a tool
+// they name has to exist.
+func TestInstructionsReachBothKindsOfClient(t *testing.T) {
+	for _, req := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"server/discover"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
+	} {
+		s, out := newTestServer()
+		result, _ := sendAndReceive(t, s, out, req).Result.(map[string]any)
+		if result["instructions"] != instructions {
+			t.Errorf("%s: instructions %q", req, result["instructions"])
+		}
+	}
+	if len(instructions) > 512 {
+		t.Errorf("%d characters", len(instructions))
+	}
+	for _, tool := range []string{"report", "install_update"} {
+		if _, ok := capability.For(tool); !ok || !strings.Contains(instructions, tool) {
+			t.Errorf("the instructions and the registry disagree about %s", tool)
+		}
+	}
 }
 
 func TestDiscoverProbeWorksWithoutMetadata(t *testing.T) {
