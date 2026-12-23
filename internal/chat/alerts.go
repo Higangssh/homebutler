@@ -575,7 +575,7 @@ func (b *Bot) alertText(ctx context.Context, inc watch.Incident, status string, 
 				h.line(changesText(cv))
 				h.line(italic("(The model did not word this: " + err.Error() + ".)"))
 			} else {
-				h.line(modelText(worded))
+				h.line(bulleted(worded))
 			}
 		} else {
 			h.line(changesText(cv))

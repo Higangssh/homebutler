@@ -285,8 +285,7 @@ func (b *Bot) digestText(ctx context.Context, since, slot time.Time, first bool)
 	if err != nil {
 		return head + "\n\n" + structured + "\n\n" + italic("(The model did not word this: "+err.Error()+".)")
 	}
-	// Model text is data: escaped whole.
-	return head + "\n\n" + modelText(worded)
+	return b.signed(head+"\n\n"+modelText(worded), "")
 }
 
 const digestPrompt = `You are homebutler's chat on Telegram, writing the operator's daily digest of their home server from what homebutler's tools returned: report, doctor and the incidents watch recorded in the window.
@@ -344,7 +343,7 @@ func digestStructured(report any, reportErr error, doctor any, doctorErr error, 
 		attention = append(attention, esc("doctor could not be read: "+why))
 	}
 	if len(attention) == 0 {
-		h.line("✅ ", bold("Nothing needs attention"))
+		h.line(nothingFound(r))
 	} else {
 		h.line("⚠️ ", bold("Needs attention"))
 		for _, a := range attention {
@@ -364,6 +363,14 @@ func digestStructured(report any, reportErr error, doctor any, doctorErr error, 
 			h.line()
 			h.line("🔄 ", bold("Changed"))
 			h.line(bullet(esc("No saved report to compare with yet.")))
+		}
+	}
+
+	if len(r.Warnings) > 0 {
+		h.line()
+		h.line("❔ ", bold("Not checked"))
+		for _, w := range r.Warnings {
+			h.line(bullet(esc(w)))
 		}
 	}
 

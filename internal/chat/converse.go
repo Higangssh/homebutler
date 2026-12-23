@@ -245,7 +245,7 @@ When a tool returned a recent incident, crash, restart, failure or warning, say 
 
 Answers are scanned on a phone. Keep them to a few short lines unless the user asks for detail or a list. The first line answers the question by itself. When the question is about how something is, start that line with one mark: 🔴 when a tool returned something down, failed or crashed, 🟡 when it returned only warnings, 🟢 when it returned neither. Say more only if it is needed: after a blank line, one item a line, starting with "- ", with the name it is about in **bold** and then its state or number. With more than one group of items, give each a heading on a line of its own, such as "# Containers", and a blank line before it.
 
-Only those marks are shown as formatting: **bold**, a "- " list, a "# " heading, and ` + "`backticks`" + ` around a command or a path to copy. Anything else, such as a table or a link in Markdown, is shown as the characters you typed. Answer in the language the user wrote in, headings included.`
+Only those marks are shown as formatting: **bold**, a "- " list, a "# " heading, and ` + "`backticks`" + ` around a command or a path to copy, with a ` + "```" + ` line before and after when it is several lines, such as a piece of a config. Anything else, such as a table or a link in Markdown, is shown as the characters you typed. Answer in the language the user wrote in, headings included.`
 
 const hostedPromptNote = `
 
@@ -471,7 +471,7 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 	}
 
 	if strings.TrimSpace(answer) == "" {
-		answer = fmt.Sprintf("The model gave no answer after %d tool call(s).", t.calls)
+		answer = ""
 		// Not kept: an empty answer is not one the next request can
 		// carry, and there is nothing in it to remember.
 		kept = nil
@@ -482,11 +482,15 @@ func (b *Bot) converse(ctx context.Context, m *tgMessage, text string) {
 	b.memory.delivered(conv, len(notes))
 	entry.Decision = DecisionAllowed
 	entry.Result = fmt.Sprintf("answered after %d tool call(s), %d tokens", t.calls, t.tokens)
-	out := modelText(answer)
+	var unrecorded htmlText
 	if err := b.record(entry); err != nil {
-		out += "\n\n⚠️ " + italic("This was not written to the audit log: "+err.Error())
+		unrecorded = "\n\n⚠️ " + italic("This was not written to the audit log: "+err.Error())
 	}
-	b.replyHTML(ctx, chatID, out)
+	if answer == "" {
+		b.replyHTML(ctx, chatID, "⚠️ "+esc(fmt.Sprintf("The model gave no answer after %d tool call(s).", t.calls))+unrecorded)
+		return
+	}
+	b.replyHTML(ctx, chatID, b.signed(modelText(answer), unrecorded))
 }
 
 // endTurn answers a message the model did not finish. The turn is not kept,

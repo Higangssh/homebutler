@@ -93,7 +93,7 @@ func TestModelMarkupReadsAsTyped(t *testing.T) {
 		t.Errorf("alert:\n%s", text)
 	}
 	h.deliver(message(alice, aliceDM, "how is it going?"))
-	if text := h.lastText(); text != words {
+	if text := h.lastAnswer(); text != words {
 		t.Errorf("answer: %q", text)
 	}
 }
@@ -142,8 +142,8 @@ func TestADigestWithNoBaselineSaysItOnce(t *testing.T) {
 func TestEveryMessageIsCutToFit(t *testing.T) {
 	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskRead, false, say(strings.Repeat("a < b & c ", 1000)))
 	h.deliver(message(alice, aliceDM, "say a lot"))
-	text := h.lastText()
-	if utf16Len(text) > telegramMaxText || !strings.HasSuffix(text, truncatedNote) {
+	text := h.lastAnswer()
+	if utf16Len(h.lastText()) > telegramMaxText || !strings.HasSuffix(text, truncatedNote) {
 		t.Fatalf("%d characters, cut %v", utf16Len(text), strings.HasSuffix(text, truncatedNote))
 	}
 }

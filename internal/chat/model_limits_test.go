@@ -146,7 +146,7 @@ func TestALongConversationKeepsWorking(t *testing.T) {
 
 	for i := 0; i < 15; i++ {
 		h.deliver(message(alice, aliceDM, "how is it now?"))
-		if got := h.lastText(); got != "Here is what it said." {
+		if got := h.lastAnswer(); got != "Here is what it said." {
 			t.Fatalf("message %d was answered %q", i+1, got)
 		}
 	}
@@ -285,7 +285,7 @@ func TestTheMessageAfterALongResultIsAnswered(t *testing.T) {
 	h.deliver(message(alice, aliceDM, "how is it?"))
 	h.deliver(message(alice, aliceDM, "and now?"))
 
-	if got := h.lastText(); got != "second answer" {
+	if got := h.lastAnswer(); got != "second answer" {
 		t.Fatalf("the second message was answered %q", got)
 	}
 	second := fm.raw(-1)

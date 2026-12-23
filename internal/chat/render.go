@@ -106,6 +106,7 @@ type reportView struct {
 		Text string `json:"text"`
 	} `json:"needs_attention"`
 	NotableChanges []struct {
+		Kind string `json:"kind"`
 		Text string `json:"text"`
 	} `json:"notable_changes"`
 	SuggestedActions []struct {
@@ -159,10 +160,9 @@ func renderReport(result any) htmlText {
 			items = append(items, f.Text)
 		}
 		section(&h, "⚠️ "+bold("Needs attention"), items)
-	} else if len(r.Warnings) == 0 {
-		// A warning is something report could not look at.
+	} else {
 		h.line()
-		h.line("✅ ", bold("Nothing needs attention"))
+		h.line(nothingFound(r))
 	}
 	if !r.IsBaseline {
 		section(&h, "🔄 "+bold("Changed"+r.since()), changeItems(r))
@@ -182,6 +182,19 @@ func renderReport(result any) htmlText {
 		h.line("⚠️ ", italic("Warning: "+w))
 	}
 	return h.String()
+}
+
+// nothingFound says that nothing needs attention, or that something could not
+// be looked at or compared, which is not the same.
+func nothingFound(r reportView) htmlText {
+	whole := len(r.Warnings) == 0
+	for _, c := range r.NotableChanges {
+		whole = whole && c.Kind != "skipped"
+	}
+	if !whole {
+		return "❔ " + bold("Nothing found, but not everything could be checked")
+	}
+	return "✅ " + bold("Nothing needs attention")
 }
 
 func changeItems(r reportView) []string {

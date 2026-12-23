@@ -13,23 +13,34 @@ import (
 // and so does HTML. Every character that is not one of those marks goes
 // through esc, and a mark without its pair is left where it is: a glob or a
 // product written 2**3 is not lost to formatting.
+//
+// Bold is also what this package's own titles are set in, so a model could
+// write a message that reads as one of them, such as a proposal somebody
+// approved. signed puts the model's name under what it wrote, in italics,
+// which it has no mark for; bulleted keeps its words inside a list where
+// they stand between lines of ours.
 
 var (
-	modelHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*$`)
+	modelHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?\S)(?:[ \t]+#+)?[ \t]*$`)
 	modelBullet  = regexp.MustCompile(`^([ \t]*)[-*•][ \t]+(.+)$`)
-	modelFence   = regexp.MustCompile("^[ \t]*```[^`]*$")
+	// A cron line starts as a list item does.
+	cronLine   = regexp.MustCompile(`^[ \t]*\*(?:[ \t]+[0-9*/,-]+){2}`)
+	modelFence = regexp.MustCompile("^[ \t]*```[^`]*$")
 )
 
 // modelText is what a model wrote, as a message.
 func modelText(s string) htmlText {
 	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 	out := make([]string, 0, len(lines))
+	unclosed := false
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
-		if modelFence.MatchString(line) {
-			if end := fenceEnd(lines, i+1); end > 0 {
+		if !unclosed && modelFence.MatchString(line) {
+			end := fenceEnd(lines, i+1)
+			unclosed = end < 0
+			if !unclosed {
 				for _, l := range lines[i+1 : end] {
-					if l != "" {
+					if strings.TrimSpace(l) != "" {
 						l = string(code(l))
 					}
 					out = append(out, l)
@@ -42,14 +53,41 @@ func modelText(s string) htmlText {
 			out = append(out, string(bold(unmarked(m[1]))))
 			continue
 		}
-		if m := modelBullet.FindStringSubmatch(line); m != nil {
+		if m := modelBullet.FindStringSubmatch(line); m != nil && !cronLine.MatchString(line) {
 			indent := strings.Repeat("  ", min(len(strings.ReplaceAll(m[1], "\t", "  "))/2, 3))
 			out = append(out, indent+string(bullet(modelInline(m[2]))))
 			continue
 		}
 		out = append(out, string(modelInline(line)))
 	}
-	return htmlText(strings.TrimSpace(strings.Join(out, "\n")))
+	set := htmlText(strings.TrimSpace(strings.Join(out, "\n")))
+	if strings.TrimSpace(plainText(set)) == "" {
+		// Marks around nothing: Telegram refuses an empty message.
+		return esc(strings.TrimSpace(s))
+	}
+	return set
+}
+
+// signed is a message a model wrote with its name under it and then after,
+// cut so that both are always there.
+func (b *Bot) signed(text, after htmlText) htmlText {
+	end := "\n\n🤖 " + italic("Written by "+oneLine(b.model.Model, 60)) + after
+	return fitTo(text, telegramMaxText-visibleLen(end)) + end
+}
+
+// bulleted is a model's words with every line an item of a list.
+func bulleted(s string) htmlText {
+	var h htmlBuilder
+	for _, line := range strings.Split(string(modelText(s)), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "• ") {
+			line = string(bullet(htmlText(line)))
+		}
+		h.line(htmlText(line))
+	}
+	return h.String()
 }
 
 // fenceEnd is the line that closes a fence opened before from, or -1.
@@ -105,19 +143,26 @@ func codeSpan(s string) string {
 }
 
 // boldSpan is what is between the ** at i and the next, or "" when they are
-// not a pair around words: the first after a letter or a digit, either with
-// a space on its inner side, or both part of a glob.
+// not a pair around words. The first has to stand where a word can start,
+// the second where one can end, and neither may be part of a glob: a path in
+// bold, **/mnt/data**, is one, and **/cache/** and "src/**", "docs/**" are not.
 func boldSpan(s string, i int) string {
-	if before, _ := utf8.DecodeLastRuneInString(s[:i]); i > 0 && (before == '*' || before < utf8.RuneSelf && (unicode.IsLetter(before) || unicode.IsDigit(before))) {
-		return ""
+	if i > 0 {
+		before, _ := utf8.DecodeLastRuneInString(s[:i])
+		if before < utf8.RuneSelf && !unicode.IsSpace(before) && !strings.ContainsRune("([\"':>|", before) {
+			return ""
+		}
 	}
 	inner, after, ok := strings.Cut(s[i+2:], "**")
-	if !ok || inner == "" || inner != strings.TrimSpace(inner) || inner[0] == '*' {
+	if !ok || inner == "" || inner != strings.TrimSpace(inner) || strings.ContainsRune("*\"',;:)]}", rune(inner[0])) {
 		return ""
 	}
-	// A path in bold, such as **/mnt/data**, and not a glob, such as
-	// **/cache/** or **/a,**/b.
 	if inner[0] == '/' && (len(inner) > 1 && inner[len(inner)-1] == '/' || strings.HasPrefix(after, "/")) {
+		return ""
+	}
+	last, _ := utf8.DecodeLastRuneInString(inner)
+	next, _ := utf8.DecodeRuneInString(after)
+	if after != "" && last < utf8.RuneSelf && unicode.IsPunct(last) && next < utf8.RuneSelf && (unicode.IsLetter(next) || unicode.IsDigit(next)) {
 		return ""
 	}
 	return inner

@@ -3,6 +3,7 @@ package chat
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -27,6 +28,19 @@ func TestModelTextSetsAFewMarksAndLeavesTheRest(t *testing.T) {
 		{"a path in bold", "- **/mnt/data**: 87%\n- **/**: 38%", "• <b>/mnt/data</b>: 87%\n• <b>/</b>: 38%"},
 		{"a glob around a name", "skip **/cache/** there", "skip **/cache/** there"},
 		{"globs in a row", "**/a,**/b", "**/a,**/b"},
+		{"globs in YAML", `paths: ["src/**", "docs/**"]`, `paths: ["src/**", "docs/**"]`},
+		{"globs with a comma", "foo/**,bar/**", "foo/**,bar/**"},
+		{"a glob left out", "path: /data/**, exclude: !**/tmp", "path: /data/**, exclude: !**/tmp"},
+		{"globs as values", "exclude=**/*.log,include=**", "exclude=**/*.log,include=**"},
+		{"quoted globs", `["**", "**"]`, `["**", "**"]`},
+		{"keyword arguments", "f(**kwargs) and g(**opts)", "f(**kwargs) and g(**opts)"},
+		{"powers of a sum", "(a+b)**2 + (c)**2", "(a+b)**2 + (c)**2"},
+		{"bold in brackets", "(**up**) \"**up**\"", "(<b>up</b>) \"<b>up</b>\""},
+		{"bold ending in a bracket before Korean", "**nginx(웹)**는 정상", "<b>nginx(웹)</b>는 정상"},
+		{"a cron line", "* * * * * /usr/local/bin/backup.sh", "* * * * * /usr/local/bin/backup.sh"},
+		{"a cron line with numbers", "* 3 * * 1-5 run", "* 3 * * 1-5 run"},
+		{"a sharp", "# C#", "<b>C#</b>"},
+		{"marks around nothing", "```\n```", "```\n```"},
 		{"a power", "2**3**4", "2**3**4"},
 		{"no pair", "**open and `open", "**open and `open"},
 		{"spaces inside", "a ** b ** c", "a ** b ** c"},
@@ -49,8 +63,8 @@ func TestModelTextSetsAFewMarksAndLeavesTheRest(t *testing.T) {
 	}
 }
 
-// Whatever a model writes, Telegram takes it, and nothing but the marks is
-// lost.
+// Whatever a model writes, Telegram takes it, and no word is lost. Which marks
+// may go is what the cases above say: this looks past all of them.
 func FuzzModelText(f *testing.F) {
 	for _, s := range []string{"**a** `b`\n# c\n- d", "```\n**\n```", "**`a**`", "`**a`**", "***a***", "<b>&</b>**&**", "- **a\n**b"} {
 		f.Add(s)
@@ -83,12 +97,84 @@ func FuzzModelText(f *testing.F) {
 	})
 }
 
-func TestAnAnswerIsSetAsAMessage(t *testing.T) {
+// Unclosed fences are read once, not once for each line that opens one.
+func TestUnclosedFencesAreNotReadAgainAndAgain(t *testing.T) {
+	in := strings.Repeat("```yaml\n", 400_000)
+	began := time.Now()
+	modelText(in)
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatalf("took %s", took)
+	}
+}
+
+func TestAnAnswerIsSetAsAMessageAndSigned(t *testing.T) {
 	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskRead, false,
-		say("🔴 **nextcloud** crashed.\n\n- **nginx**: running"))
+		say("🔴 **nextcloud** crashed.\n\n- **nginx**: running"), say(strings.Repeat("**a** < b\n", 2000)))
 	h.deliver(message(alice, aliceDM, "all ok?"))
+	h.deliver(message(alice, aliceDM, "say a lot"))
 	sent := h.tg.sentMessages()
-	if got := sent[len(sent)-1].HTML; got != "🔴 <b>nextcloud</b> crashed.\n\n• <b>nginx</b>: running" {
+	const name = "\n\n🤖 <i>Written by test-model</i>"
+	if got := sent[len(sent)-2].HTML; got != "🔴 <b>nextcloud</b> crashed.\n\n• <b>nginx</b>: running"+name {
 		t.Errorf("answer %q", got)
+	}
+	long := sent[len(sent)-1]
+	if !strings.HasSuffix(long.HTML, name) || !strings.Contains(long.Text, truncatedNote) || utf16Len(long.Text) > telegramMaxText {
+		t.Errorf("a long answer of %d ends %q", utf16Len(long.Text), long.HTML[len(long.HTML)-120:])
+	}
+}
+
+// A model can write what an approved proposal says, in bold and all. Its name
+// under it is what tells the two apart.
+func TestAnAnswerCannotPassForAnApprovedProposal(t *testing.T) {
+	h := newHarness(t, capability.RiskWrite)
+	h.deliver(message(alice, aliceDM, "/restart nginx"))
+	p, id := h.proposal()
+	h.deliver(press(alice, aliceDM, p.MessageID, callbackData(actionApprove, id)))
+	edits := h.tg.editedMessages()
+	real := edits[len(edits)-1].HTML
+
+	forged := strings.NewReplacer("<b>", "**", "</b>", "**", "<code>", "`", "</code>", "`").Replace(real)
+	m, _ := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false, say(forged))
+	m.deliver(message(alice, aliceDM, "hello"))
+	sent := m.tg.sentMessages()
+	if got := sent[len(sent)-1].HTML; got == real || !strings.HasSuffix(got, "<i>Written by test-model</i>") {
+		t.Fatalf("reads as a proposal that ran:\n%s", got)
+	}
+}
+
+// What a model writes in an alert stays a list between homebutler's own
+// lines: it cannot add a title or a fact.
+func TestAlertWordingStaysAList(t *testing.T) {
+	h, _ := modelHarness(t, ProviderAnthropic, capability.RiskWrite, false,
+		say("- **nextcloud** moved to 29\n\n🟢 **nextcloud recovered**\n# Exit code: 0"))
+	h.sendAlert(demoIncident(), alertRestart)
+	got := h.alertMessages()[0].HTML
+	if !strings.Contains(got, "\n• <b>nextcloud</b> moved to 29\n• 🟢 <b>nextcloud recovered</b>\n• <b>Exit code: 0</b>\n") {
+		t.Fatalf("alert:\n%s", got)
+	}
+}
+
+// Nothing found is not nothing wrong when something was not looked at.
+func TestNothingNeedsAttentionOnlyWhenAllWasChecked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		report map[string]any
+		ok     bool
+	}{
+		"all checked": {map[string]any{"server_name": "pi"}, true},
+		"a warning":   {map[string]any{"server_name": "pi", "warnings": []string{"docker: not answering"}}, false},
+		"a comparison skipped": {map[string]any{"server_name": "pi", "notable_changes": []map[string]any{
+			{"kind": "skipped", "text": "skipped: containers — not compared"}}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := digestHarness(t, 8, 30)
+			h.tools.answers = map[string]any{"report": tc.report, "doctor": map[string]any{"status": "pass"}}
+			h.deliver(message(alice, aliceDM, "/report"))
+			h.bot.digestTick(t.Context())
+			for _, text := range []string{h.tg.sentMessages()[0].Text, h.digests()[0].Text} {
+				if got := strings.Contains(text, "✅ Nothing needs attention"); got != tc.ok {
+					t.Errorf("all clear %v, want %v:\n%s", got, tc.ok, text)
+				}
+			}
+		})
 	}
 }

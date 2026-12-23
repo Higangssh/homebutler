@@ -25,7 +25,7 @@ func TestAModelAnswersWithWhatAReadReturned(t *testing.T) {
 
 		h.deliver(message(alice, aliceDM, "how is the server doing?"))
 
-		if got := h.lastText(); got != "homelab-server is up; CPU at 23.5%." {
+		if got := h.lastAnswer(); got != "homelab-server is up; CPU at 23.5%." {
 			t.Fatalf("answer %q", got)
 		}
 		runs := h.tools.executed()
