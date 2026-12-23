@@ -333,6 +333,8 @@ func (l *lookahead) images(ctx context.Context, ask bool) {
 		from, digests := cameFrom(origin, ref, c.Image, store)
 		if slices.Contains(origin.RepoTags, kept) {
 			s.OldImage = kept // as an earlier look said to call it
+		} else if named && ref.Pinned() {
+			s.OldImage = c.Config.Image // it says which image, wherever that came from
 		} else if named && from == fromItsRegistry {
 			s.OldImage = nameOf(c.Config.Image) + "@" + digests[0]
 		}
@@ -340,6 +342,8 @@ func (l *lookahead) images(ctx context.Context, ask bool) {
 		case originErr != nil || !known:
 			s.Why = "docker did not say where its image came from"
 			l.once(FindNotLooked, false, s.Name, "", "docker did not say where the image of %s came from, so there may be no name to go back to it by", s.Name)
+		case named && ref.Pinned():
+			s.NewImage = PinnedImage
 		case !named || from == fromHere:
 			s.NewImage = LocalImage
 			if s.OldImage == "" {
@@ -350,8 +354,6 @@ func (l *lookahead) images(ctx context.Context, ask bool) {
 			if s.OldImage == "" {
 				l.once(FindNotLooked, false, s.Name, keep, "this docker does not say whether the image of %s was pulled or built here. If it was built, a registry does not have it. The command gives it a name to go back to either way", s.Name)
 			}
-		case ref.Pinned():
-			s.NewImage = PinnedImage
 		case !ask:
 			s.Why = "the registry was not asked"
 		default:
@@ -521,7 +523,7 @@ func (l *lookahead) data() {
 				if backup.SystemFile(k.source) {
 					continue // the host's own, such as /etc/localtime
 				}
-				if within("/var/lib/docker", k.source) {
+				if within("/var/lib/docker", k.source) || k.source == "/var/lib/docker/volumes" {
 					l.once(FindOtherMount, true, c.service(), "Leave it out of the backup with --exclude "+util.ShellQuote(k.source)+", and see what the app writes there",
 						"%s can write to %s, which holds far more than its data. A backup of that is no way back", c.service(), k.source)
 					continue
@@ -707,6 +709,14 @@ func plain(project, folder string, files []string) bool {
 		if filepath.Dir(f) != filepath.Clean(folder) || i > 1 ||
 			i == 0 && base != "compose" && base != "docker-compose" || i == 1 && base != "compose.override" && base != "docker-compose.override" {
 			return false
+		}
+	}
+	if len(files) == 1 {
+		// It would read this one too, which the project was started without.
+		for _, name := range []string{"compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml"} {
+			if _, err := os.Lstat(filepath.Join(folder, name)); err == nil {
+				return false
+			}
 		}
 	}
 	return true

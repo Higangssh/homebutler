@@ -212,6 +212,9 @@ func TestWhatStandsInTheWay(t *testing.T) {
 		"the whole disk": {func(m *machine) {
 			m.set("Mounts", []map[string]any{{"Type": "bind", "Source": "/", "Destination": "/host", "RW": true}})
 		}, Gaps, FindOtherMount},
+		"the folder of every volume": {func(m *machine) {
+			m.set("Mounts", []map[string]any{{"Type": "bind", "Source": "/var/lib/docker/volumes", "Destination": "/v", "RW": true}})
+		}, Gaps, FindOtherMount},
 		"a database of another project": {func(m *machine) {
 			on := map[string]any{"Networks": map[string]any{"db": map[string]any{}, "bridge": map[string]any{}}}
 			m.set("NetworkSettings", on)
@@ -366,7 +369,26 @@ func TestAnImageNobodyKnowsIsNotAskedAbout(t *testing.T) {
 	}
 }
 
+func TestAPinnedImageIsItsOwnWayBack(t *testing.T) {
+	m := newMachine(t)
+	m.store = docker.StoreContainerd
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	m.set("Config/Image", "ghcr.io/paper/web@"+digest)
+	if o := m.look(t); o.WayBack != WithBackup || o.Services[0].NewImage != PinnedImage || o.Services[0].OldImage != "ghcr.io/paper/web@"+digest {
+		t.Errorf("%+v", o)
+	}
+}
+
 func TestHowComposeHasToBeCalled(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "paper")
+	_ = os.Mkdir(dir, 0o700)
+	one := []string{filepath.Join(dir, "compose.yaml")}
+	if !plain("paper", dir, one) {
+		t.Error("one file of the usual name needs nothing more")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "compose.override.yaml"), nil, 0o600); err != nil || plain("paper", dir, one) {
+		t.Error("an override that it was started without would be read", err)
+	}
 	for want, files := range map[bool][]string{
 		true:  {"/srv/paper/docker-compose.yml", "/srv/paper/docker-compose.override.yml"},
 		false: {"/srv/paper/compose.yaml", "/srv/paper/compose.prod.yaml"},

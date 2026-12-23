@@ -354,7 +354,7 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 
 	copies := planCopies(containers)
 	if opts.Project != "" {
-		if err := leaveToOthers(ctx, containers, copies); err != nil {
+		if err := leaveToOthers(ctx, projects[0], containers, copies); err != nil {
 			return nil, nil, err
 		}
 	}

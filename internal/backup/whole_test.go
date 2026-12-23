@@ -95,8 +95,8 @@ func composeDocker(t *testing.T, configFiles map[string]string, containers ...co
 		}
 	}
 	every := ""
-	for i := range containers {
-		every += fmt.Sprintf("c%d\n", i)
+	for i, c := range containers {
+		every += fmt.Sprintf("c%d|%s\n", i, c.project)
 	}
 	write("ps---all", every, 0o644) // of no project in particular
 	write("ps-q", strings.Join(allUp, "\n")+"\n", 0o644)
@@ -1061,8 +1061,44 @@ func TestAProjectLeavesOutWhatItOnlyReadsOfAnother(t *testing.T) {
 	if got := remaining(t, filepath.Join(dir, "volumes")); len(got) != 2 || slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "photos") }) {
 		t.Errorf("holds %v", got)
 	}
-	if len(res.LeftOut) != 1 || res.LeftOut[0].Target != "photos_db" || !strings.Contains(res.LeftOut[0].Reason, "db writes to it") {
+	if len(res.LeftOut) != 1 || res.LeftOut[0].Target != "photos_db" || !strings.Contains(res.LeftOut[0].Reason, "db of project photos writes to it") {
 		t.Errorf("left out %+v", res.LeftOut)
+	}
+}
+
+func TestAProjectKeepsWhatIsItsOwn(t *testing.T) {
+	root := t.TempDir()
+	stack, media := filepath.Join(root, "stacks", "site"), filepath.Join(root, "media")
+	writeFile(t, filepath.Join(stack, "compose.yaml"), "#")
+	writeFile(t, filepath.Join(stack, "conf", "Caddyfile"), "x")
+	writeFile(t, filepath.Join(media, "photos", "db"), "x")
+	volumes := composeDocker(t, map[string]string{"site": filepath.Join(stack, "compose.yaml")},
+		composeContainer{project: "site", service: "web", running: true, readOnly: []string{"certs", filepath.Join(stack, "conf"), media},
+			mounts: []Mount{volume("certs", "/certs"), bind(filepath.Join(stack, "conf"), "/conf"), bind(media, "/media")}},
+		composeContainer{project: "site", service: "certbot", oneOff: true, mounts: []Mount{volume("certs", "/certs")}},
+		composeContainer{project: "dockge", service: "dockge", running: true, mounts: []Mount{bind(filepath.Join(root, "stacks"), "/stacks")}},
+		composeContainer{project: "photos", service: "db", running: true, mounts: []Mount{bind(filepath.Join(media, "photos"), "/data")}})
+	writeFile(t, filepath.Join(volumes, "certs", "key"), "1")
+	for _, opts := range []Options{{Project: "site"}, {Project: "site", Service: "web"}} {
+		res, err := Run(t.TempDir(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// media is the only one of the three that holds another app's data.
+		if res.Volumes != 2 || len(res.LeftOut) != 1 || res.LeftOut[0].Target != media {
+			t.Errorf("%+v holds %d, left out %+v", opts, res.Volumes, res.LeftOut)
+		}
+		if slices.ContainsFunc(res.Paused, func(p PausedContainer) bool { return strings.Contains(p.Container, "photos") }) {
+			t.Errorf("%+v paused another app: %+v", opts, res.Paused)
+		}
+	}
+}
+
+func TestWhatIsUnderUsrLocalIsData(t *testing.T) {
+	for p, want := range map[string]bool{"/usr/local/docker/paper/data": false, "/usr/share/zoneinfo": true, "/lib/modules": true, "/etc/localtime": true} {
+		if systemFile(p) != want {
+			t.Errorf("%s: want %v", p, want)
+		}
 	}
 }
 
