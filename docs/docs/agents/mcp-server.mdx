@@ -188,7 +188,7 @@ printf '%s\n' \
 The first response names the server, and the second lists the tools:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"homebutler","version":"1.18.0"},"instructions":"Manages a home server. …"}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"homebutler","version":"1.19.0"},"instructions":"Manages a home server. …"}}
 ```
 
 `instructions` is a short text that clients such as Claude Code and Codex give their model: call `report` first, run a `destructive` tool only when you asked for it, and don't go around a refusal with a shell. It's advice, not a limit. For a limit, use [`--max-risk`](/agents/read-only-mode) or [phone approval](/agents/phone-approval).

@@ -7,9 +7,19 @@ description: What changed in each homebutler release from 1.0.0 on, in summary, 
 
 What changed in each release, newest first. The [full changelog](https://github.com/Higangssh/homebutler/blob/main/CHANGELOG.md) in the repository covers every release since 0.1 in detail. To update, see [Upgrading](/running/upgrading).
 
+## 1.19.0
+
+December 24, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+
+- **[`homebutler update <project> --check`](/apps/compose-updates) looks at any Docker Compose app before you update it yourself**: which images are new, what the old ones are called, and what would be in the way of going back, such as data outside a volume.
+- **[`--since-backup`](/apps/compose-updates#look-again-afterwards) looks again after the update**, whoever did it. It compares the app with its newest backup from before, and says when it came up on another volume or folder, or doesn't run. Finding nothing is no proof that all is well: it can't see what is in the data. It needs a backup made by 1.19.0 or newer.
+- **[`homebutler backup --project <name>`](/cli/backup) backs up one Compose app**, so that taking it back leaves the others alone.
+- Agents get the same as the [`update_check`](/mcp/docker#update_check) tool, which only reads, and as `project` of `backup_create`.
+- **`backup` pauses an app with data in a folder under `/usr/local`** while it copies it. It copied that data while the app wrote to it, without a warning. See [Upgrading](/running/upgrading).
+
 ## 1.18.0
 
-December 23, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+December 23, 2026 · <Badge tone="warning">Check when upgrading</Badge>
 
 - **[`homebutler update <app> --revert`](/apps/install-apps#go-back-after-an-update-that-worked) goes back from an update that worked**, to the old version and the data from before it. On its own it changes nothing: it says what would leave the app and prints the command that goes back. What the app wrote since is kept in a folder. The next `update` leaves that version alone, and `--retry` brings it.
 - **[`doctor`](/changes/doctor) names a container that keeps [data outside a volume](/apps/docker#data-outside-a-volume)**, which a new container in its place would start without. `docker inspect` says where the data is. `doctor --strict` can exit `1` for it where it exited `0`. See [Upgrading](/running/upgrading).
