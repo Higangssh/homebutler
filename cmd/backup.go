@@ -31,7 +31,9 @@ longer than --max-pause is copied while the apps go on writing, and named in a
 warning; --no-pause copies everything like that.
 
 Use --project to back up one Compose project. A restore of that archive leaves
-every other app alone. Use --service to backup a specific service only.
+every other app alone, unless it shares a volume or a folder with this one. It
+goes to projects/<name> in the backup folder, and retention deletes none of it.
+Use --service to backup a specific service only.
 Use --to to specify a custom backup destination.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := loadConfig(); err != nil {
@@ -51,6 +53,12 @@ Use --to to specify a custom backup destination.`,
 			backupDir := backupTo
 			if backupDir == "" {
 				backupDir = cfg.ResolveBackupDir()
+				if project != "" {
+					var err error
+					if backupDir, err = backup.ProjectFolder(backupDir, project); err != nil {
+						return err
+					}
+				}
 			}
 
 			ctx, stop := untilInterrupted()

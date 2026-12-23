@@ -811,6 +811,7 @@ system.StatusDoc.os:string
 system.StatusDoc.schema_version:int
 system.StatusDoc.time:string
 system.StatusDoc.uptime:string
+update.Outlooks.projects.compose?:string
 update.Outlooks.projects.data.services:[]string
 update.Outlooks.projects.data.source:string
 update.Outlooks.projects.data.type:string

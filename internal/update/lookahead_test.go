@@ -24,6 +24,7 @@ type machine struct {
 	hub     map[string]string // the digest of each reference
 	risk    map[string]docker.InspectResult
 	hashes  string // docker compose config --hash
+	images  string // docker compose config --images
 	store   string
 	ran     []string
 	asked   []string
@@ -55,6 +56,7 @@ func newMachine(t *testing.T) *machine {
 		hub:     map[string]string{"ghcr.io/paper/web:latest": newer},
 		risk:    map[string]docker.InspectResult{},
 		hashes:  "web h1\n",
+		images:  "ghcr.io/paper/web:latest\n",
 		store:   docker.StoreClassic,
 	}
 	oldRun, oldOrigins, oldStore, oldResolve, oldInspect := runDocker, imageOrigins, imageStore, resolve, inspectOne
@@ -81,6 +83,8 @@ func newMachine(t *testing.T) *machine {
 				return "", errors.New("exit status 15: SEKRET is not a valid value")
 			}
 			return m.hashes, nil
+		case strings.HasSuffix(line, "config --images"):
+			return m.images, nil
 		}
 		return "", fmt.Errorf("LookAhead ran docker %s", line)
 	}
@@ -111,6 +115,20 @@ func (m *machine) set(path string, v any) {
 
 func (m *machine) label(name, v string) {
 	m.boxes[0]["Config"].(map[string]any)["Labels"].(map[string]string)["com.docker.compose."+name] = v
+}
+
+// like is another container of the same service.
+func (m *machine) like(id, name, image string) map[string]any {
+	raw, _ := json.Marshal(m.boxes[0])
+	var b map[string]any
+	_ = json.Unmarshal(raw, &b)
+	labels := map[string]string{}
+	for k, v := range b["Config"].(map[string]any)["Labels"].(map[string]any) {
+		labels[k] = v.(string)
+	}
+	b["Id"], b["Name"], b["Image"] = id, name, image
+	b["Config"].(map[string]any)["Labels"] = labels
+	return b
 }
 
 func (m *machine) look(t *testing.T) Outlook {
@@ -167,8 +185,39 @@ func TestWhatStandsInTheWay(t *testing.T) {
 		"docker diff refused": {func(m *machine) {
 			m.risk["paper-web-1"] = docker.InspectResult{DataAtRiskError: "docker diff: forbidden"}
 		}, NotKnown, FindNotLooked},
-		"built here":           {func(m *machine) { m.origins["sha256:01d"] = docker.ImageOrigin{} }, Gaps, FindNoOldImage},
-		"built here, says so":  {func(m *machine) { m.origins["sha256:01d"] = docker.ImageOrigin{Known: true, Built: true} }, Gaps, FindNoOldImage},
+		"built here":          {func(m *machine) { m.origins["sha256:01d"] = docker.ImageOrigin{} }, Gaps, FindNoOldImage},
+		"built here, says so": {func(m *machine) { m.origins["sha256:01d"] = docker.ImageOrigin{Known: true, Built: true} }, Gaps, FindNoOldImage},
+		"pulled under another name": {func(m *machine) {
+			m.origins["sha256:01d"] = docker.ImageOrigin{Known: true, PulledFrom: []string{"docker.io/someone/web"}, RepoDigests: []string{"ghcr.io/paper/web@" + runs}}
+		}, Gaps, FindNoOldImage},
+		"a store that does not tell a pull from a build": {func(m *machine) { m.store = docker.StoreContainerd }, NotKnown, FindNotLooked},
+		"podman":                   {func(m *machine) { m.store = "" }, NotKnown, FindNotLooked},
+		"not passed its check yet": {func(m *machine) { m.set("State/Health", map[string]any{"Status": "starting"}) }, NotKnown, FindNotLooked},
+		"caught between two crashes": {func(m *machine) {
+			m.set("RestartCount", 5)
+			m.set("State/StartedAt", time.Now().Add(-10*time.Second))
+		}, Gaps, FindNotWorking},
+		"the second replica was built here": {func(m *machine) {
+			m.origins["sha256:02"] = docker.ImageOrigin{}
+			m.boxes = append(m.boxes, m.like("5", "/paper-web-2", "sha256:02"))
+		}, Gaps, FindNoOldImage},
+		"started by another Compose":                  {func(m *machine) { m.label("version", "2.40.0") }, WithBackup, FindFileNotRead},
+		"started by another Compose and edited since": {func(m *machine) { m.label("version", "2.40.0"); m.images = "ghcr.io/paper/web:2\n" }, Gaps, FindFileChanged},
+		"a service that is not in the file":           {func(m *machine) { m.hashes = "website h1\n" }, WithBackup, FindFileNotRead},
+		"started from two folders": {func(m *machine) {
+			b := m.like("5", "/paper-web-2", "sha256:01d")
+			b["Config"].(map[string]any)["Labels"].(map[string]string)["com.docker.compose.project.working_dir"] = "/elsewhere"
+			m.boxes = append(m.boxes, b)
+		}, WithBackup, FindFileNotRead},
+		"the whole disk": {func(m *machine) {
+			m.set("Mounts", []map[string]any{{"Type": "bind", "Source": "/", "Destination": "/host", "RW": true}})
+		}, Gaps, FindOtherMount},
+		"a database of another project": {func(m *machine) {
+			on := map[string]any{"Networks": map[string]any{"db": map[string]any{}, "bridge": map[string]any{}}}
+			m.set("NetworkSettings", on)
+			m.boxes = append(m.boxes, map[string]any{"Id": "6", "Name": "/shared-db", "Image": "sha256:8", "State": map[string]any{"Status": "running"},
+				"Config": map[string]any{"Image": "postgres:16", "Labels": map[string]string{"com.docker.compose.project": "dbs"}}, "NetworkSettings": on})
+		}, WithBackup, FindDatabaseElse},
 		"no word of the image": {func(m *machine) { m.origins = nil }, NotKnown, FindNotLooked},
 		"crash loop":           {func(m *machine) { m.set("State/Status", "restarting") }, Gaps, FindNotWorking},
 		"unhealthy":            {func(m *machine) { m.set("State/Health", map[string]any{"Status": "unhealthy"}) }, Gaps, FindNotWorking},
@@ -211,12 +260,19 @@ func TestWhatStandsInTheWay(t *testing.T) {
 func TestWhatIsNoFinding(t *testing.T) {
 	for name, do := range map[string]func(*machine){
 		"a job that is done": func(m *machine) {
-			job := map[string]any{"Id": "3", "Name": "/paper-init-1", "Image": "sha256:01d", "State": map[string]any{"Status": "exited", "ExitCode": 0},
-				"Config": map[string]any{"Image": "ghcr.io/paper/web:latest", "Labels": map[string]string{"com.docker.compose.project": "paper", "com.docker.compose.service": "init",
-					"com.docker.compose.project.config_files": m.boxes[0]["Config"].(map[string]any)["Labels"].(map[string]string)["com.docker.compose.project.config_files"]}}}
+			job := m.like("3", "/paper-init-1", "sha256:01d")
+			job["State"] = map[string]any{"Status": "exited", "ExitCode": 0}
 			m.boxes = append(m.boxes, job)
 		},
-		"another version of Compose": func(m *machine) { m.label("version", "2.40.0"); m.hashes = "web h2\n" },
+		"the host's own files": func(m *machine) {
+			m.set("Mounts", []map[string]any{{"Type": "bind", "Source": "/etc/localtime", "RW": true}, {"Type": "bind", "Source": "/nonexistent/docker.sock", "RW": true}})
+		},
+		"restarted long ago": func(m *machine) { m.set("RestartCount", 5); m.set("State/StartedAt", time.Now().Add(-time.Hour)) },
+		"a database on the default bridge": func(m *machine) {
+			on := map[string]any{"Networks": map[string]any{"bridge": map[string]any{}}}
+			m.set("NetworkSettings", on)
+			m.boxes = append(m.boxes, map[string]any{"Id": "6", "Name": "/db", "State": map[string]any{"Status": "running"}, "Config": map[string]any{"Image": "postgres:16", "Labels": map[string]string{}}, "NetworkSettings": on})
+		},
 		"a read-only mount": func(m *machine) {
 			m.set("Mounts", []map[string]any{{"Type": "cluster", "Name": "c", "Destination": "/c"}, {"Type": "tmpfs", "RW": true}})
 		},
@@ -276,10 +332,54 @@ func TestANameThatIsNoProject(t *testing.T) {
 func TestTagsWithoutAMajorVersion(t *testing.T) {
 	for image, want := range map[string]string{
 		"postgres": "PostgreSQL", "docker.io/library/postgres:alpine": "PostgreSQL", "mariadb:lts": "MariaDB", "localhost:5000/mongo:latest": "MongoDB",
+		"postgres:alpine3.22": "PostgreSQL", "mysql:lts-oraclelinux9": "MySQL", "tensorchord/postgres:latest-pg16": "",
 		"postgres:16-alpine": "", "mysql:8": "", "postgres@" + runs: "", "nginx:latest": "", "tensorchord/pgvector:pg16": "",
 	} {
 		if got := databaseWithoutMajor(image); got != want {
 			t.Errorf("%s: %q, want %q", image, got, want)
 		}
+	}
+}
+
+// The name an earlier look said to give closes the gap, and is what to go back to.
+func TestAKeptNameIsAWayBack(t *testing.T) {
+	m := newMachine(t)
+	m.origins["sha256:01d"] = docker.ImageOrigin{Known: true, Built: true}
+	kept := keepName("paper", "web")
+	if o := m.look(t); !strings.HasSuffix(o.Findings[0].Next, " "+kept) {
+		t.Fatalf("%+v", o.Findings)
+	}
+	m.origins["sha256:01d"] = docker.ImageOrigin{Known: true, Built: true, RepoTags: []string{"web:latest", kept}}
+	if o := m.look(t); o.WayBack != WithBackup || o.Services[0].OldImage != kept || o.Services[0].NewImage != LocalImage {
+		t.Errorf("%+v", o)
+	}
+	if _, err := registry.ParseReference(keepName("a_-", "My.Web_")); err != nil || keepName("a", "web") == keepName("b", "web") || keepName("a-b", "c") == keepName("a", "b-c") {
+		t.Errorf("%s, %v", keepName("a_-", "My.Web_"), err)
+	}
+}
+
+func TestAnImageNobodyKnowsIsNotAskedAbout(t *testing.T) {
+	m := newMachine(t)
+	m.store = docker.StoreContainerd
+	if s := m.look(t).Services[0]; s.OldImage != "" || s.NewImage != ImageNotKnown || len(m.asked) != 0 {
+		t.Errorf("%+v, asked %v", s, m.asked)
+	}
+}
+
+func TestHowComposeHasToBeCalled(t *testing.T) {
+	for want, files := range map[bool][]string{
+		true:  {"/srv/paper/docker-compose.yml", "/srv/paper/docker-compose.override.yml"},
+		false: {"/srv/paper/compose.yaml", "/srv/paper/compose.prod.yaml"},
+	} {
+		if plain("paper", "/srv/paper", files) != want {
+			t.Errorf("%v: want %v", files, want)
+		}
+	}
+	if plain("docs", "/srv/paper", []string{"/srv/paper/compose.yaml"}) {
+		t.Error("another project name needs -p")
+	}
+	m := newMachine(t) // its folder is not called paper
+	if o := m.look(t); !strings.HasPrefix(o.Compose, "docker compose -p paper --project-directory ") {
+		t.Errorf("%q", o.Compose)
 	}
 }

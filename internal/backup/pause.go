@@ -342,6 +342,9 @@ func (mc *mountCopy) dataPlace() (place, bool) {
 	return dataPlace(mc.mount)
 }
 
+// SystemFile is systemFile, for a check of what an app writes.
+func SystemFile(p string) bool { return systemFile(p) }
+
 // systemFile is a path that containers get to see the host's settings and not
 // to keep anything in. Many mount /etc/localtime without :ro, and that must not
 // make every one of them a writer to the same data.

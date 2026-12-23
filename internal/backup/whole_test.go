@@ -94,6 +94,11 @@ func composeDocker(t *testing.T, configFiles map[string]string, containers ...co
 			allUp = append(allUp, strings.Split(line, "|")[1])
 		}
 	}
+	every := ""
+	for i := range containers {
+		every += fmt.Sprintf("c%d\n", i)
+	}
+	write("ps---all", every, 0o644) // of no project in particular
 	write("ps-q", strings.Join(allUp, "\n")+"\n", 0o644)
 	for project := range ids {
 		write("ps-"+project, strings.Join(up[project], "\n")+"\n", 0o644)
@@ -1035,6 +1040,51 @@ func TestReasonLine(t *testing.T) {
 	} {
 		if got := reasonLine(tt.in); got != tt.want {
 			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
+// What another app writes to would be put back over its live data.
+func TestAProjectLeavesOutWhatItOnlyReadsOfAnother(t *testing.T) {
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "paper", service: "web", running: true, readOnly: []string{"photos_db", "paper_conf"},
+			mounts: []Mount{volume("paper_db", "/data"), volume("photos_db", "/photos"), volume("paper_conf", "/conf")}},
+		composeContainer{project: "photos", service: "db", mounts: []Mount{volume("photos_db", "/data")}})
+	for _, v := range []string{"paper_db", "photos_db", "paper_conf"} {
+		writeFile(t, filepath.Join(volumes, v, "row"), "1")
+	}
+	res, err := Run(t.TempDir(), Options{Project: "paper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := unpack(t, res.Archive)
+	if got := remaining(t, filepath.Join(dir, "volumes")); len(got) != 2 || slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "photos") }) {
+		t.Errorf("holds %v", got)
+	}
+	if len(res.LeftOut) != 1 || res.LeftOut[0].Target != "photos_db" || !strings.Contains(res.LeftOut[0].Reason, "db writes to it") {
+		t.Errorf("left out %+v", res.LeftOut)
+	}
+}
+
+func TestABackupOfOneProjectPrunesNothing(t *testing.T) {
+	volumes := composeDocker(t, nil, composeContainer{project: "paper", service: "db", running: true, mounts: []Mount{volume("paper_db", "/data")}})
+	writeFile(t, filepath.Join(volumes, "paper_db", "row"), "1")
+	dir := t.TempDir()
+	keep := RetentionConfig{MaxArchives: 1}
+	if _, err := Run(dir, Options{Retention: keep}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	res, err := Run(dir, Options{Project: "paper", Retention: keep})
+	if err != nil || res.Pruned != nil {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if list, _ := List(dir); len(list) != 2 {
+		t.Errorf("%d archives left, want both", len(list))
+	}
+	for _, bad := range []string{"", "..", "../x", "a/b", "-x", "A"} {
+		if f, err := ProjectFolder(dir, bad); err == nil {
+			t.Errorf("%q goes to %s", bad, f)
 		}
 	}
 }

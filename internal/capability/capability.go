@@ -911,7 +911,7 @@ var Registry = []Capability{
 				Type: "object",
 				Properties: map[string]Property{
 					"service": {Type: "string", Description: "Specific service to back up (optional)"},
-					"project": {Type: "string", Description: "Compose project to back up (optional). Use it before an update: a restore of that archive puts back this project and no other"},
+					"project": {Type: "string", Description: "Compose project to back up (optional). Use it before an update: a restore of that archive puts back this project and no other, unless they share a volume or a folder. Without to it goes to a folder of its own, which backup_list does not show, so keep archive from the answer"},
 					"to":      {Type: "string", Description: "Custom backup destination directory (optional)"},
 					"server":  {Type: "string", Description: "Remote server name from config (optional, runs locally if omitted)"},
 					"exclude": {

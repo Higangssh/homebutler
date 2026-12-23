@@ -942,6 +942,12 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		backupDir := stringArg(args, "to")
 		if backupDir == "" {
 			backupDir = s.cfg.ResolveBackupDir()
+			if project := stringArg(args, "project"); project != "" {
+				var err error
+				if backupDir, err = backup.ProjectFolder(backupDir, project); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return recordedAs(s.begin(name, args), func() (any, error) {
 			return backup.Run(backupDir, backup.Options{

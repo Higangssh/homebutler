@@ -27,9 +27,9 @@ Data it writes, to copy before the update
   volume paper_data  (app)
 
 Before the update, keep the lines above that say what runs now, and make a backup of this project alone:
-  homebutler backup --project paper --to <folder>
+  homebutler backup --project paper
 How to update and how to go back: https://docs.homebutler.dev/apps/compose-updates
-Nothing was changed. Files an app keeps outside a volume can be missed; only databases are looked for there.
+Nothing was changed. Not looked for: plain files outside a volume, and data in a database or a service of another project or machine.
 ```
 
 It asks Docker and the image's registry, pulls nothing and changes nothing. The name is the Compose project, which is the folder's name unless you set another. Without a name it looks at every project and asks no registry:
@@ -45,33 +45,37 @@ homebutler update --check
 These stand in the way of going back, and the project is marked ⚠️:
 
 - **Data outside a named volume or a folder.** [Move it](/apps/docker#data-outside-a-volume) first.
-- **An image that was built or loaded on this machine.** No registry has it, so give it a second name with the `docker tag` command that is printed.
-- **An app that doesn't run as it should now.** After the update nobody could tell what broke it.
+- **An image that didn't come from a registry under its name**, such as one that was built here. Run the `docker tag` command that is printed, and check again: `runs now` is then the name it was given.
+- **An app that doesn't run as it should now**, or that keeps restarting. After the update nobody could tell what broke it.
 - **An edit in the Compose file that isn't applied yet.** The update would bring it in too.
+- **A folder that holds far more than the app's data**, such as `/`. A backup of that is no way back.
 
 These are only good to know:
 
 - **No health check.** Docker then calls the new version running whether it works or not. Open the app and look.
 - **A database whose tag names no version**, such as `postgres:alpine`. The pull can bring the next major version, which may not open the data of the old one.
 - **Data that another app writes to as well.** Going back takes back what that one wrote, too.
-- **A Compose file that can't be read here**, as with Portainer, which keeps it in its own container. Edits weren't looked for then. Update the app in that tool.
+- **A database of another project on the same network.** If the app keeps data there, back that project up as well.
+- **A Compose file that can't be read here**, as with Portainer, which keeps it in its own container. Edits weren't looked for then. Update the app in that tool. The same is said, without that advice, when another version of Docker Compose started the app.
 
-❔ means that Docker didn't answer about something. Run it again when the machine is less busy.
+❔ means that something isn't known: Docker didn't answer in time, the app was started a moment ago, or this Docker doesn't say where an image came from. Each finding says which. Settle it before you go on.
 
-It can't see everything. Plain files that an app keeps outside a volume are missed, and a ✅ says that nothing was found, not that the new version will work.
+It can't see everything. Plain files that an app keeps outside a volume are missed, and so is data on another machine, such as a database server. A ✅ says that nothing was found, not that the new version will work.
 
 ## Update, with a way back
 
-Do this in the folder of the Compose file.
+Do this in the folder of the Compose file. When the check prints a longer `docker compose` command for the project, with `-p` or `-f`, use that one for every `docker compose` below. Without it you would start a second project, or leave out a file.
 
 1. Keep the `runs now` lines from the check.
-2. Back up this project and no other, to a folder of its own:
+2. Back up this project and no other:
 
    ```bash
-   homebutler backup --project paper --to ~/before-update
+   homebutler backup --project paper
    ```
 
-   Read the output: it says if anything was left out. `--project` matters. A restore puts back everything the archive holds, so with a backup of all your apps it would take the others back as well.
+   The archive goes to `projects/paper` in your backup folder. Keep its name. `--project` matters: a restore puts back everything the archive holds, so with a backup of all your apps it would take the others back as well.
+
+   Don't go on when the output warns that data was copied while the app was running, or lists a volume or folder of this app as left out. For the first, run `docker compose stop` and back up again.
 
 3. Update:
 
@@ -105,15 +109,23 @@ What the app wrote since the backup is not in it afterwards. The restore keeps t
 3. Put the data back:
 
    ```bash
-   homebutler restore ~/before-update/backup_2026-12-23_123902.979.tar.gz
+   homebutler restore ~/.homebutler/backups/projects/paper/backup_2026-12-23_123902.979.tar.gz
    ```
 
-   A folder of the host is only written to when you name it, with [`--allow-bind`](/backups/backup-and-restore). The restore says which ones it left alone.
+   For every `folder` line of the check, add [`--allow-bind`](/backups/backup-and-restore) with that folder. The restore writes to no folder of the host that you don't name:
+
+   ```bash
+   homebutler restore <archive> --allow-bind /srv/paper/data
+   ```
+
+   Go on when it says `Restore complete`, or when everything it names as not restored is data that this app only reads. Otherwise the old version would start on data the new one has already changed.
 
 4. Start the old version:
 
    ```bash
    docker compose up -d
    ```
+
+For an image that was built here, put the name from `docker tag` there, and take out `build:`.
 
 An image that is named by its digest never updates. Put the tag back once there is a release you want.

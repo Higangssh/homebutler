@@ -166,6 +166,8 @@ type ImageOrigin struct {
 	// and never equals a registry manifest digest there, so these are what a
 	// registry's answer is compared against.
 	RepoDigests []string
+	// RepoTags are the names the image has on this machine now.
+	RepoTags []string
 	// Known is true when docker reports how the image arrived, which it does
 	// from its containerd image store. Without it, an image with no
 	// RepoDigests is the only sign of one built here.
@@ -248,6 +250,7 @@ func parseImageOrigins(raw string) map[string]ImageOrigin {
 		var img struct {
 			ID          string   `json:"Id"`
 			RepoDigests []string `json:"RepoDigests"`
+			RepoTags    []string `json:"RepoTags"`
 			Identity    *struct {
 				Pull []struct {
 					Repository string `json:"Repository"`
@@ -261,7 +264,7 @@ func parseImageOrigins(raw string) map[string]ImageOrigin {
 		if json.Unmarshal([]byte(strings.TrimSpace(line)), &img) != nil || !isHex(strings.TrimPrefix(img.ID, "sha256:")) {
 			continue
 		}
-		origin := ImageOrigin{RepoDigests: img.RepoDigests}
+		origin := ImageOrigin{RepoDigests: img.RepoDigests, RepoTags: img.RepoTags}
 		if img.Descriptor != nil {
 			origin.MediaType = img.Descriptor.MediaType
 		}

@@ -203,19 +203,29 @@ rather than trusting this list.
 
 `install_update` is for apps homebutler installed. For any other Compose project,
 call `update_check` with its name before you or the operator pull or recreate
-anything, and tell the operator what it says. When `way_back` is `gaps`, stop and
-settle those findings first. When the operator then asks for the update:
+anything, and tell the operator what it says. When `way_back` is `gaps` or
+`unknown`, stop and settle those findings first. It does not see plain files
+outside a volume, or data in a database of another project or machine: ask the
+operator about those. When the operator then asks for the update:
 
-1. Write down `old_image` of every service.
-2. `backup_create` with `project`, and `to` a folder of its own. Read `left_out`
-   and `warnings`. A backup without `project` holds every app, and a restore of it
-   takes them all back.
-3. `docker compose pull`, then `docker compose up -d`, in its folder.
+1. Write down `old_image` of every service, `compose` if it is there, and every
+   `bind` in `data`.
+2. `backup_create` with `project`, and keep `archive` from the answer. Without
+   `project` it holds every app, and a restore takes them all back. Stop and ask
+   when `warnings` is not empty or `left_out` names data of this app.
+3. In its folder: `docker compose pull`, then `docker compose up -d`. When
+   `compose` was there, use it in place of `docker compose`, here and below.
 4. Ask the operator to look at the app. Running is not working.
 
 Going back loses what was written since, so ask first. The order matters:
-`docker compose down` without `-v`, `old_image` into the compose file,
-`homebutler restore` of that archive, `docker compose up -d`.
+
+1. `docker compose down`, never with `-v`.
+2. Put `old_image` into the compose file, for every service that was updated.
+3. `homebutler restore <archive>`, with `--allow-bind <folder>` for each `bind`.
+   Go on when it says `Restore complete`, or when all it names as not restored
+   is data this app only reads. Otherwise the old version starts on data the new
+   one has changed.
+4. `docker compose up -d`.
 
 ### Replacing a container by hand
 

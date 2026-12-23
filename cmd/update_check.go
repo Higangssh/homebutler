@@ -84,18 +84,19 @@ func outlookText(o update.Outlook) string {
 	line("%s %s: %s.", outlookMark(o), o.Project, outlookVerdict(o))
 
 	line("\nImages")
-	another := false
+	another, unknown := false, false
 	for _, s := range o.Services {
 		says := map[update.NewImage]string{
 			update.AnotherImage: "the registry has another image",
 			update.SameImage:    "the registry has the same image",
 			update.PinnedImage:  "pinned by digest, so a pull brings nothing",
-			update.LocalImage:   "built or loaded here, so there is nothing to pull",
+			update.LocalImage:   "not from a registry under that name, so there is nothing to pull",
 		}[s.NewImage]
 		if says == "" {
 			says = "not known: " + s.Why
 		}
 		another = another || s.NewImage == update.AnotherImage
+		unknown = unknown || s.NewImage == update.ImageNotKnown
 		line("  %s  %s", s.Name, s.Image)
 		line("    %s", says)
 		if s.OldImage != "" && s.NewImage != update.PinnedImage && s.NewImage != update.SameImage {
@@ -131,13 +132,19 @@ func outlookText(o update.Outlook) string {
 		line("homebutler installed this one: homebutler update %s copies the data and goes back by itself when the new version does not work.", util.ShellQuote(o.Project))
 	case o.WayBack == update.Gaps:
 		line("See to what is in the way, then run this again.")
-	case !another:
+	case !another && !unknown:
 		line("Nothing newer was found to update to.")
 	default:
+		if !another {
+			line("Whether there is a newer image is not known.")
+		}
 		line("Before the update, keep the lines above that say what runs now, and make a backup of this project alone:")
-		line("  homebutler backup --project %s --to <folder>", o.Project)
+		line("  homebutler backup --project %s", o.Project)
+		if o.Compose != "" {
+			line("This project needs more than plain docker compose:\n  %s", o.Compose)
+		}
 		line("How to update and how to go back: https://docs.homebutler.dev/apps/compose-updates")
 	}
-	line("Nothing was changed. Files an app keeps outside a volume can be missed; only databases are looked for there.")
+	line("Nothing was changed. Not looked for: plain files outside a volume, and data in a database or a service of another project or machine.")
 	return b.String()
 }

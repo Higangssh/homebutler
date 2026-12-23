@@ -18,8 +18,8 @@ Error: No such image: sha256:ddd4
 `
 	got := parseImageOrigins(raw)
 	want := map[string]ImageOrigin{
-		"sha256:7772": {RepoDigests: []string{"alpine@sha256:7772"}, Known: true, PulledFrom: []string{"docker.io/library/alpine"}, MediaType: "application/vnd.docker.distribution.manifest.list.v2+json"},
-		"sha256:d614": {RepoDigests: []string{"hb412-local@sha256:d614"}, Known: true, Built: true},
+		"sha256:7772": {RepoDigests: []string{"alpine@sha256:7772"}, RepoTags: []string{"alpine:3.20"}, Known: true, PulledFrom: []string{"docker.io/library/alpine"}, MediaType: "application/vnd.docker.distribution.manifest.list.v2+json"},
+		"sha256:d614": {RepoDigests: []string{"hb412-local@sha256:d614"}, RepoTags: []string{"hb412-local:dev"}, Known: true, Built: true},
 		"sha256:aaa1": {RepoDigests: []string{"nginx@sha256:1111", "ghcr.io/x/nginx@sha256:2222"}},
 		"sha256:bbb2": {RepoDigests: []string{}},
 	}

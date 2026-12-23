@@ -121,6 +121,13 @@ func TestUpdateCheckText(t *testing.T) {
 	if list := outlooksText([]update.Outlook{paper, {Project: "zed", WayBack: update.Gaps, Findings: bad.Findings}}); strings.Index(list, "zed") > strings.Index(list, "paper") || strings.Contains(list, "no health check") {
 		t.Errorf("%s", list)
 	}
+	unasked := paper
+	unasked.Compose = "docker compose -p paper -f /srv/x.yaml"
+	unasked.Services = []update.OutlookService{{Name: "web", Image: "x", NewImage: update.ImageNotKnown, Why: "ghcr.io could not be asked: rate limiting"}, {Name: "db", Image: "y", NewImage: update.SameImage}}
+	text = outlookText(unasked)
+	if strings.Contains(text, "Nothing newer") || !strings.Contains(text, "is not known.") || !strings.Contains(text, "homebutler backup --project paper\n") || !strings.Contains(text, "  docker compose -p paper -f /srv/x.yaml\n") {
+		t.Errorf("%s", text)
+	}
 	installed := paper
 	installed.Installed = true
 	if text := outlookText(installed); !strings.Contains(text, "homebutler update paper copies the data") {

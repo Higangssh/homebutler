@@ -352,15 +352,16 @@ Says what would be in the way of taking back an update of a Compose project, how
 | `projects.project` | string | Compose project name. |
 | `projects.folder` | string, optional | The folder it was started from, as Docker recorded it. |
 | `projects.files` | array of strings | Its Compose files. With a tool such as Portainer they are paths inside that tool's container. |
+| `projects.compose` | string, optional | How to call Docker Compose for this project, with its `-p`, `-f` and `--env-file`. Left out when plain `docker compose` in `folder` does. |
 | `projects.installed` | boolean | `homebutler install` put it here, so `install_update` updates it and goes back. |
 | `projects.way_back` | string | `with_backup`: a backup from before the update holds all the data that was found. `gaps`: something is in the way. `unknown`: Docker didn't say enough. |
 | `projects.services` | array of objects | One entry a container: `name` of the service, `container` and `image`. |
-| `projects.services.new_image` | string | `another`: the registry has another image under that tag. `same`, `pinned` by digest, `local` when it was built or loaded here, or `unknown`. |
+| `projects.services.new_image` | string | `another`: the registry has another image under that tag. `same`, `pinned` by digest, `local` when it didn't come from a registry under that name, or `unknown`. |
 | `projects.services.why` | string, optional | Why it is `unknown`. |
-| `projects.services.old_image` | string, optional | What the container runs now, by digest. Keep it: the tag moves on. |
+| `projects.services.old_image` | string, optional | What the container runs now, by digest, or by the name `docker tag` gave it. Keep it: the tag moves on. |
 | `projects.data` | array of objects | What the project writes to: `type`, which is `volume` or `bind`, `source` and `services`. |
 | `projects.findings` | array of objects | What to know before the update. `[]` when there is nothing. |
-| `projects.findings.kind` | string | `data_left`, `data_shared`, `data_not_saved`, `no_old_image`, `not_working`, `file_changed`, `file_not_read`, `major_version`, `no_health` or `not_looked`. |
+| `projects.findings.kind` | string | `data_left`, `data_shared`, `data_not_saved`, `no_old_image`, `not_working`, `file_changed`, `file_not_read`, `major_version`, `no_health`, `database_elsewhere` or `not_looked`. |
 | `projects.findings.gap` | boolean | It is in the way of going back. |
 | `projects.findings.service` | string, optional | The service it is about. |
 | `projects.findings.text` | string | What was found. |

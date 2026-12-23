@@ -170,7 +170,7 @@ func copyOrder(containers []container, copies map[string]*mountCopy) []*mountCop
 	listed := make(map[*mountCopy]bool, len(copies))
 	for _, c := range containers {
 		for _, m := range c.Mounts {
-			if mc := copies[mountKey(m)]; !listed[mc] && !mc.mount.Excluded {
+			if mc := copies[mountKey(m)]; !listed[mc] && !mc.mount.Excluded && mc.leftOut == "" {
 				listed[mc] = true
 				order = append(order, mc)
 			}
