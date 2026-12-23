@@ -430,7 +430,7 @@ Returns what homebutler itself did on this machine, newest first: over MCP, in t
 | `actions.id` | string | Identifies the action. A `report` change it made carries it as `origin.action_id`. |
 | `actions.started_at` | string | When it began, in RFC 3339 format, UTC. |
 | `actions.ended_at` | string, optional | When it returned. Left out for an `unfinished` action. |
-| `actions.tool` | string | The MCP tool's name, whichever way the action was asked for. An alert rule also has `systemd_restart`, `pm2_restart` and `exec`. |
+| `actions.tool` | string | The MCP tool's name, whichever way the action was asked for. An alert rule also has `systemd_restart`, `pm2_restart` and `exec`, and `homebutler update --revert` has `update_revert`. |
 | `actions.target` | string, optional | What it acted on. |
 | `actions.args` | object, optional | The arguments known to be safe to write down, as strings. |
 | `actions.via` | string | `mcp`, `chat`, `dashboard`, `cli` or `rule`. |

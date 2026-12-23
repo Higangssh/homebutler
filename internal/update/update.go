@@ -552,7 +552,9 @@ func (e *engine) startOld(cause error) {
 // had. A signal does not stop it.
 func (e *engine) rollBack(cause error) {
 	ctx := context.Background()
-	if e.rec.FailedAt.IsZero() { // or this run finishes what another began
+	// It is there when this run finishes what another began. An app that worked
+	// is in use until it is stopped.
+	if e.rec.FailedAt.IsZero() && !e.rec.Reverted {
 		e.rec.FailedAt = time.Now()
 	}
 	e.rec.because(cause)
@@ -572,6 +574,9 @@ func (e *engine) rollBack(cause error) {
 	if err := e.stop(ctx); err != nil {
 		fail("The new version could not be stopped", err)
 		return
+	}
+	if e.rec.FailedAt.IsZero() {
+		e.rec.FailedAt = time.Now()
 	}
 	if err := e.save(RollingBack); err != nil {
 		fail("The new version was stopped, and nothing was put back yet", err)
@@ -635,7 +640,12 @@ func (e *engine) recover(ctx context.Context) {
 		cause = was.cause()
 	}
 	say := func(what string) {
-		e.res.Recovered = fmt.Sprintf("The update of %s had not ended (%s). %s", was.StartedAt.Format(time.DateTime), was.State, what)
+		what = " " + what
+		if was.Reverted {
+			e.res.Recovered = fmt.Sprintf("Going back from the update of %s had not ended (%s).%s", was.StartedAt.Format(time.DateTime), was.State, what)
+			return
+		}
+		e.res.Recovered = fmt.Sprintf("The update of %s had not ended (%s).%s", was.StartedAt.Format(time.DateTime), was.State, what)
 	}
 	// It ends by itself when the update that started it is gone, but not at once.
 	_, _ = e.docker(bg, quick, "rm", "-f", e.helperName())
@@ -685,6 +695,15 @@ func (e *engine) recover(ctx context.Context) {
 		say(e.takeUp(ctx, all, up, cause))
 		return
 	case RollingBack:
+		if e.notBegun(all, up) {
+			e.rec.Reverted, e.rec.Reason, e.rec.StoppedAt = false, "", time.Time{}
+			outcome := e.takeUp(ctx, all, up, cause)
+			if e.res.Status == Updated {
+				outcome = fmt.Sprintf("The app had not been stopped and was in use since, so nothing was put back. To go back, run %s --revert %s", e.again(), e.rec.ID)
+			}
+			say(outcome)
+			return
+		}
 		e.rollBack(cause)
 		say("The rollback was finished.")
 		return

@@ -63,8 +63,8 @@ func TestEveryActionIsRecorded(t *testing.T) {
 		}
 	}
 	for name := range tools {
-		if !registered[name] && !slices.Contains([]string{ToolSystemdRestart, ToolPM2Restart, ToolExec}, name) {
-			t.Errorf("%s is recorded and is neither a capability nor a rule's own action", name)
+		if !registered[name] && !slices.Contains([]string{ToolSystemdRestart, ToolPM2Restart, ToolExec, ToolUpdateRevert}, name) {
+			t.Errorf("%s is recorded and is neither a capability nor an action without a tool", name)
 		}
 	}
 }

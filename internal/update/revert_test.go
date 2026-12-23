@@ -55,7 +55,7 @@ func TestGoingBackFromAnUpdateThatWorked(t *testing.T) {
 	if res.DownSeconds < 1 || res.DownSeconds > 5 || !res.FailedAt.After(res.SnapshotAt) {
 		t.Errorf("away for %d s, lost %v to %v", res.DownSeconds, res.SnapshotAt, res.FailedAt)
 	}
-	if again := w.update(Options{Revert: id}); again.Status != Refused || w.boxes[0].Image != oldID {
+	if again := w.update(Options{Revert: id}); again.Status != Refused || !strings.Contains(again.Reason, "already") || !strings.Contains(again.Next, res.Kept) || w.boxes[0].Image != oldID {
 		t.Errorf("a second time: %+v", again)
 	}
 }
@@ -116,16 +116,41 @@ func TestAKilledRevertIsFinishedByTheNextRun(t *testing.T) {
 			w.updateKilled(at*7%17+1, Options{})
 		}
 		_, cut := install.UnfinishedUpdate(appName)
+		used := len(w.boxes) == 1 && w.boxes[0].Image == newID && w.boxes[0].running()
+		if used {
+			w.write("data/new", "written after the kill")
+		}
 		if cut {
-			if res := w.update(Options{Revert: id}); res.Status != Refused {
-				t.Errorf("killed at %d: a second --revert says %+v", at, res)
+			if res := w.update(Options{Revert: AskRevert}); res.Status != Refused {
+				t.Errorf("killed at %d: %+v", at, res)
 			}
 		}
-		res := w.update(Options{})
+		opts := Options{}
+		if at%2 == 0 {
+			opts.Revert = id // asked again
+		}
+		res := w.update(opts)
+		if opts.Revert != "" && res.Status == Refused { // a run between put it off, or it had ended
+			opts.Revert = ""
+			res = w.update(opts)
+		}
 		w.settled(t, res)
-		// Killed before anything was written down, it is as if it was not asked.
-		if back := w.boxes[0].Image == oldID; cut && (!back || res.Status != RolledBack || !res.Reverted) || !back && res.Status != Unchanged {
-			t.Errorf("killed at %d: %+v\n%s", at, res, strings.Join(w.log, "\n"))
+		back := w.boxes[0].Image == oldID
+		switch {
+		case opts.Revert != "" && !back, opts.Revert == "" && back == used:
+			t.Errorf("killed at %d, in use %v: %+v\n%s", at, used, res, strings.Join(w.log, "\n"))
+		case back && cut && (res.Status != RolledBack || !res.Reverted || !strings.Contains(res.Recovered, "Going back")):
+			t.Errorf("killed at %d: %+v", at, res)
+		case !back: // the app was in use, and what it wrote is for the owner to give up
+			if cut && (res.Status != Updated || at%3 != 0 && !strings.Contains(res.Recovered, "nothing was put back")) {
+				t.Errorf("killed at %d: %+v", at, res)
+			}
+			if data, _ := os.ReadFile(filepath.Join(w.dir, "data", "new")); string(data) != "written after the kill" {
+				t.Errorf("killed at %d: what was written since is gone", at)
+			}
+			if res := w.update(Options{Revert: id}); res.Status != RolledBack {
+				t.Errorf("killed at %d, and asked again after that: %+v", at, res)
+			}
 		}
 		if since, _ := filepath.Glob(filepath.Join(w.dir, ".update", "*", failedDir, "data", "new")); w.boxes[0].Image == oldID && len(since) != 1 {
 			t.Errorf("killed at %d: what was written since is in %v", at, since)
@@ -195,6 +220,7 @@ func TestAnAppThatIsDownGoesBack(t *testing.T) {
 	for name, down := range map[string]func(w *world){
 		"exited":     func(w *world) { w.boxes[0].State.Status = "exited" },
 		"taken down": func(w *world) { w.boxes = nil },
+		"data gone":  func(w *world) { w.boxes[0].State.Status = "exited"; os.RemoveAll(filepath.Join(w.dir, "data")) },
 		"pruned":     func(w *world) { w.pruneAll() },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -206,5 +232,42 @@ func TestAnAppThatIsDownGoesBack(t *testing.T) {
 				t.Errorf("result = %+v", res)
 			}
 		})
+	}
+}
+
+// The old version is back on its data and cannot start. That one is to be seen
+// to, and is not a new question.
+func TestARevertThatFailsIsFinishedByEitherCommand(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		w, id := updated(t)
+		w.noPort = true
+		if res := w.update(Options{Revert: id}); res.Status != RollbackFailed {
+			t.Fatalf("result = %+v", res)
+		}
+		if res := w.update(Options{Revert: AskRevert}); res.Status != Refused || !strings.Contains(res.Next, "homebutler update vaultwarden first") {
+			t.Errorf("result = %+v", res)
+		}
+		w.noPort = false
+		opts := Options{}
+		if again {
+			opts.Revert = id
+		}
+		res := w.update(opts)
+		w.settled(t, res)
+		if res.Status != RolledBack || !res.Reverted {
+			t.Errorf("asked again %v: %+v", again, res)
+		}
+	}
+}
+
+func TestWhatRanIsRejectedToo(t *testing.T) {
+	w, id := updated(t)
+	w.boxes[0].Image = "sha256:3f0" // pulled by hand since
+	w.hub[imgName] = "sha256:3f0"
+	if res := w.update(Options{Revert: id}); res.Status != RolledBack {
+		t.Fatalf("result = %+v", res)
+	}
+	if res := w.update(Options{}); res.Status != NotUpdated || !strings.Contains(res.Reason, "went back from") {
+		t.Errorf("result = %+v", res)
 	}
 }

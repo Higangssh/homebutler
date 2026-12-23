@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/deliberate"
@@ -78,12 +79,30 @@ func (e *engine) refuseRejected() error {
 func (e *engine) revert(ctx context.Context, last record) {
 	back := e.again() + " --revert"
 	byHand := "To go back by hand, see https://docs.homebutler.dev/apps/install-apps#go-back-by-hand"
-	if last.State != "" && !last.Finished {
+	open := last.State != "" && (!last.Finished || last.State == string(RollbackFailed))
+	if open && last.Reverted && last.ID == e.opts.Revert {
+		// Asked again for what was cut off.
+		e.begin()
+		e.rec, e.recovering = last, true
+		e.recover(ctx)
+		return
+	}
+	if open {
 		e.refuse(advise(fmt.Errorf("the update of %s did not end (%s)", last.StartedAt.Local().Format(time.DateTime), last.State),
 			"Run %s first: it sees to that one", e.again()))
 		return
 	}
 	good := last.good()
+	if good == nil && last.Reverted {
+		e.rec = last
+		next := "Nothing is left to do"
+		if exists(e.path(failedDir)) {
+			next += ". What it wrote after the update is in " + e.path(failedDir)
+		}
+		e.refuse(advise(fmt.Errorf("%s went back from that update already, on %s", e.app, last.At.Local().Format(time.DateTime)),
+			"%s", next))
+		return
+	}
 	if good == nil {
 		e.refuse(advise(fmt.Errorf("homebutler has no note of an update of %s that it could undo", e.app), "%s", byHand))
 		return
@@ -129,10 +148,14 @@ func (e *engine) revert(ctx context.Context, last record) {
 	// From here it is a rollback like any other, and one that is cut off is
 	// finished by the next run.
 	now := time.Now()
-	e.rec.Finished, e.rec.Reverted, e.rec.StoppedAt, e.rec.FailedAt = false, true, now, now
+	e.rec.Finished, e.rec.Reverted, e.rec.StoppedAt = false, true, now
 	for _, s := range e.rec.Services {
 		if s.NewImage != s.OldImage {
 			e.rec.Rejected = append(e.rec.Rejected, rejected{s.Name, s.NewImage, s.NewDigest, now})
+		}
+		// Somebody may have pulled another one since.
+		if c := of(e.found, s); c != nil && c.Image != s.NewImage && c.Image != s.OldImage {
+			e.rec.Rejected = append(e.rec.Rejected, rejected{s.Name, c.Image, e.digest(c.Image, s.Image), now})
 		}
 	}
 	cause := errors.New(errReverted)
@@ -146,6 +169,21 @@ func (e *engine) revert(ctx context.Context, last record) {
 		deliberate.Hold(c.Name, "update", c.State.StartedAt)
 	}
 	e.rollBack(cause)
+}
+
+// notBegun reports whether going back was cut off before it took the app down.
+// It has been in use since then, so nobody said yet that what was written in
+// that time may go.
+func (e *engine) notBegun(all []container, up bool) bool {
+	if !e.rec.Reverted || e.opts.Undo || e.opts.Revert != "" || !up || e.runs(all, oldImage) {
+		return false
+	}
+	for _, u := range e.rec.Units {
+		if !exists(filepath.Join(e.path(snapshotDir), u)) {
+			return false
+		}
+	}
+	return true
 }
 
 // canRevert returns why the app cannot go back from e.rec, having changed
@@ -197,10 +235,19 @@ func (e *engine) sameApp(ctx context.Context) error {
 	}
 	changed := len(p.Services) != len(e.rec.Services)
 	var mounts []mount
+	var missing []string
 	for _, s := range e.rec.Services {
 		now, ok := p.Services[s.Name]
 		changed = changed || !ok || now.Image != s.Image
 		for _, v := range now.Volumes {
+			// Data that is gone is a reason to go back, and no other data.
+			source := hostPath(v.Source)
+			rel, err := filepath.Rel(e.dir, withoutLinks(source))
+			if v.Type == "bind" && !v.ReadOnly && err == nil && filepath.IsLocal(rel) && !exists(source) {
+				unit, _, _ := strings.Cut(rel, "/")
+				missing = append(missing, unit)
+				continue
+			}
 			mounts = append(mounts, mount{Type: v.Type, Name: v.Source, Source: v.Source, Destination: v.Target, RW: !v.ReadOnly})
 		}
 	}
@@ -208,8 +255,23 @@ func (e *engine) sameApp(ctx context.Context) error {
 	if err != nil {
 		return errors.New(err.Error()) // its advice is for an update
 	}
+	units = append(units, missing...)
+	slices.Sort(units)
+	units = slices.Compact(units)
 	if changed || !slices.Equal(units, e.rec.Units) {
 		return errors.New("docker-compose.yml names other images or other data than it did at the update")
 	}
 	return nil
+}
+
+// withoutLinks resolves the links in as much of a path as is there.
+func withoutLinks(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	dir := filepath.Dir(path)
+	if dir == path {
+		return path
+	}
+	return filepath.Join(withoutLinks(dir), filepath.Base(path))
 }

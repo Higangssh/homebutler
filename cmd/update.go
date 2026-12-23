@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/update"
 	"github.com/spf13/cobra"
 )
@@ -83,6 +84,9 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 			if dryRun && undo {
 				return errors.New("--undo changes the app, so it cannot be a --dry-run")
 			}
+			if revert == "" && cmd.Flags().Changed("revert") {
+				return errors.New("--revert= names no update. Leave the = out to see what going back would do")
+			}
 			if revert != "" && (dryRun || undo || retry || wait != 0) {
 				return errors.New("--revert goes with no other flag of update. Without the name of an update it changes nothing")
 			}
@@ -97,11 +101,13 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 			done := func(bool) {}
 			if !dryRun {
 				opts.Step = updateProgress(os.Stderr)
-				did := map[string]any{"app": app}
-				if revert != "" {
-					did["revert"] = revert
+				opts.Begin = func() {
+					if revert != "" {
+						done = beginAction(ledger.ToolUpdateRevert, map[string]any{"app": app, "update": revert})
+						return
+					}
+					done = beginAction("install_update", map[string]any{"app": app})
 				}
-				opts.Begin = func() { done = beginAction("install_update", did) }
 			}
 			fmt.Fprintf(os.Stderr, "Checking %s...\n", app)
 			result := updateApp(context.Background(), app, opts)
@@ -119,7 +125,7 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Ask the registry whether there is another image, and pull and change nothing")
 	cmd.Flags().BoolVar(&undo, "undo", false, "Put the old version and its data back after an update that was cut off")
-	cmd.Flags().StringVar(&revert, "revert", "", "Go back from an update that worked, named as the output of --revert alone says")
+	cmd.Flags().StringVar(&revert, "revert", "", "Go back from an `update` that worked, by the name that --revert alone tells")
 	cmd.Flags().Lookup("revert").NoOptDefVal = update.AskRevert
 	cmd.Flags().BoolVar(&retry, "retry", false, "Update to the version you went back from, too")
 	cmd.Flags().DurationVar(&wait, "wait", 0, "How long the new version may take before it answers, such as 15m for a large database to migrate (default: 90s or 4m, by app)")

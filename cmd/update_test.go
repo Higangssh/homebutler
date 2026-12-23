@@ -179,11 +179,15 @@ func TestGoingBackAsACommand(t *testing.T) {
 	if out, code, opts := runUpdate(t, update.Result{Status: update.Refused, Reason: "why", Next: "do"}, "web", "--revert"); code != 2 || opts.Revert != update.AskRevert || strings.Contains(out, "not updated") {
 		t.Errorf("exit %d, %+v\n%s", code, opts, out)
 	}
+	h, err := ledger.Read(0)
+	if err != nil || len(h.Actions) == 0 || h.Actions[0].Tool != ledger.ToolUpdateRevert || h.Actions[0].Target != "web" || h.Actions[0].Args["update"] != id || h.Actions[0].Result != ledger.ResultOK {
+		t.Errorf("recorded %+v, %v", h.Actions, err)
+	}
 	// A cut-off one that an ordinary run finished was not asked for by that run.
 	if _, code, _ := runUpdate(t, back, "web"); code != 4 {
 		t.Errorf("exit %d", code)
 	}
-	for _, args := range [][]string{{"web", "--revert", "--undo"}, {"web", "--revert", "--dry-run"}, {"web", "--retry", "--dry-run"}, {"web", id}, {"web", "--revert", "other"}} {
+	for _, args := range [][]string{{"web", "--revert", "--undo"}, {"web", "--revert", "--dry-run"}, {"web", "--retry", "--dry-run"}, {"web", id}, {"web", "--revert", "other"}, {"web", "--revert="}} {
 		if _, code, opts := runUpdate(t, back, args...); code != 1 || opts.Step != nil {
 			t.Errorf("%v: exit %d", args, code)
 		}

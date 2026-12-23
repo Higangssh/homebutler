@@ -251,6 +251,7 @@ On its own it changes nothing. It says from when the data would be, and prints t
 - **The same version isn't brought again.** `homebutler update` and its dry run say that the newest version is the one you went back from, and wait for another release. `--retry` updates to it all the same.
 - **It works when the app is down,** since that can be why you go back.
 - **It's refused** when the copy of the data is gone, when `docker-compose.yml` names another image or other folders than at the update, or when another container uses the data. Other changes to that file stay, and the old version starts with them.
+- **If it's cut off,** run either command again. When the app had not been stopped yet, a plain `homebutler update` puts nothing back, because the app may have been in use since. The `--revert` command with the name goes on with it.
 - **It's for a person.** The [`install_update`](/mcp/install#install_update) tool can't do it, because an agent can't know what you wrote since.
 
 An update by 1.17.0 or earlier can be undone this way too, unless `homebutler update` ran again since and found nothing newer.
