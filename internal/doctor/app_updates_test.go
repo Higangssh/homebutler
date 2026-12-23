@@ -132,3 +132,13 @@ func TestImageUpdateOfAnInstalledAppNamesTheCommand(t *testing.T) {
 		t.Fatalf("%+v", r.Findings)
 	}
 }
+
+// A state the update writes and doctor does not know would read as a broken
+// note.
+func TestDoctorKnowsEveryStateAnUpdateCanBeCutOffIn(t *testing.T) {
+	for _, s := range []update.State{update.Prepared, update.Stopping, update.Snapshotting, update.Switching, update.Checking, update.Reverting, update.RollingBack} {
+		if cutOffAt[string(s)] == "" {
+			t.Errorf("nothing is said about %s", s)
+		}
+	}
+}

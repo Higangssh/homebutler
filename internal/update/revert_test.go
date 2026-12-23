@@ -115,9 +115,9 @@ func TestAKilledRevertIsFinishedByTheNextRun(t *testing.T) {
 		if at%3 == 0 {
 			w.updateKilled(at*7%17+1, Options{})
 		}
-		_, cut := install.UnfinishedUpdate(appName)
-		used := len(w.boxes) == 1 && w.boxes[0].Image == newID && w.boxes[0].running()
-		if used {
+		n, cut := install.UnfinishedUpdate(appName)
+		used := !cut || State(n.State) == Reverting
+		if used && w.boxes[0].Image == newID {
 			w.write("data/new", "written after the kill")
 		}
 		if cut {
@@ -137,12 +137,12 @@ func TestAKilledRevertIsFinishedByTheNextRun(t *testing.T) {
 		w.settled(t, res)
 		back := w.boxes[0].Image == oldID
 		switch {
-		case opts.Revert != "" && !back, opts.Revert == "" && back == used:
+		case opts.Revert != "" && !back, opts.Revert == "" && cut && back == used:
 			t.Errorf("killed at %d, in use %v: %+v\n%s", at, used, res, strings.Join(w.log, "\n"))
 		case back && cut && (res.Status != RolledBack || !res.Reverted || !strings.Contains(res.Recovered, "Going back")):
 			t.Errorf("killed at %d: %+v", at, res)
 		case !back: // the app was in use, and what it wrote is for the owner to give up
-			if cut && (res.Status != Updated || at%3 != 0 && !strings.Contains(res.Recovered, "nothing was put back")) {
+			if cut && (res.Status != Updated || !strings.Contains(res.Recovered, "Nothing was put back")) {
 				t.Errorf("killed at %d: %+v", at, res)
 			}
 			if data, _ := os.ReadFile(filepath.Join(w.dir, "data", "new")); string(data) != "written after the kill" {
@@ -269,5 +269,68 @@ func TestWhatRanIsRejectedToo(t *testing.T) {
 	}
 	if res := w.update(Options{}); res.Status != NotUpdated || !strings.Contains(res.Reason, "went back from") {
 		t.Errorf("result = %+v", res)
+	}
+}
+
+// Cut off before the note says that the app was stopped.
+func reverting(t *testing.T) (w *world, id string) {
+	t.Helper()
+	w, id = updated(t)
+	func() {
+		defer func() { _ = recover() }()
+		w.update(Options{Revert: id, Step: func(State) { panic(killed{}) }})
+	}()
+	if n, _ := install.UnfinishedUpdate(appName); State(n.State) != Reverting {
+		t.Fatalf("cut off while %q", n.State)
+	}
+	w.write("data/new", "written after")
+	return w, id
+}
+
+func TestGoingBackThatWasCutOffEarlyLeavesAWorkingApp(t *testing.T) {
+	for name, c := range map[string]struct {
+		since func(w *world, id string)
+		says  string
+	}{
+		"in use":                   {func(*world, string) {}, "--revert"},
+		"down since":               {func(w *world, _ string) { w.boxes[0].State.Status = "exited" }, "--revert"},
+		"the copy is gone":         {func(w *world, id string) { os.RemoveAll(filepath.Join(w.dir, ".update", id, snapshotDir)) }, "is gone"},
+		"asked again, and no copy": {func(w *world, id string) { os.RemoveAll(filepath.Join(w.dir, ".update", id, snapshotDir)) }, "is gone"},
+	} {
+		w, id := reverting(t)
+		c.since(w, id)
+		opts := Options{}
+		if strings.HasPrefix(name, "asked") {
+			opts.Revert = id
+		}
+		w.log = nil
+		res := w.update(opts)
+		w.settled(t, res)
+		data, _ := os.ReadFile(filepath.Join(w.dir, "data", "new"))
+		if res.Status != Updated || res.Running != New || !strings.Contains(res.Recovered, c.says) || string(data) != "written after" || strings.Contains(strings.Join(w.log, "\n"), "compose stop") {
+			t.Errorf("%s: %+v, %q\n%s", name, res, data, strings.Join(w.log, "\n"))
+		}
+	}
+}
+
+// The new version does not answer: homebutler leaves it, and either way back
+// that it was told of works.
+func TestGoingBackThatWasCutOffEarlyFromAnAppThatFails(t *testing.T) {
+	for _, undo := range []bool{false, true} {
+		w, id := reverting(t)
+		w.broken = "silent"
+		res := w.update(Options{})
+		if res.Status != Refused || !strings.Contains(res.Next, "--revert "+id) {
+			t.Errorf("result = %+v", res)
+		}
+		opts := Options{Revert: id}
+		if undo {
+			opts = Options{Undo: true}
+		}
+		res = w.update(opts)
+		w.settled(t, res)
+		if res.Status != RolledBack || !res.Reverted || res.Interrupted || !strings.Contains(res.Next, "--retry") {
+			t.Errorf("undo %v: %+v", undo, res)
+		}
 	}
 }

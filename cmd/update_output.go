@@ -23,6 +23,10 @@ func updateText(r update.Result, opts update.Options) string {
 	case update.Unchanged:
 		line("✅ %s already runs the image its registry has.", r.App)
 	case update.Updated:
+		if r.Recovered != "" {
+			line("✅ %s runs the new version.", r.App)
+			break
+		}
 		line("✅ %s was updated.", r.App)
 	case update.Refused:
 		if r.Recovered != "" {

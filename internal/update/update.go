@@ -694,16 +694,15 @@ func (e *engine) recover(ctx context.Context) {
 		}
 		say(e.takeUp(ctx, all, up, cause))
 		return
-	case RollingBack:
-		if e.notBegun(all, up) {
-			e.rec.Reverted, e.rec.Reason, e.rec.StoppedAt = false, "", time.Time{}
-			outcome := e.takeUp(ctx, all, up, cause)
-			if e.res.Status == Updated {
-				outcome = fmt.Sprintf("The app had not been stopped and was in use since, so nothing was put back. To go back, run %s --revert %s", e.again(), e.rec.ID)
-			}
-			say(outcome)
+	case Reverting:
+		if (e.opts.Undo || e.opts.Revert != "") && e.lost() == "" {
+			e.rollBack(cause)
+			say("It was finished.")
 			return
 		}
+		say(e.putOff(ctx, all, up, cause))
+		return
+	case RollingBack:
 		e.rollBack(cause)
 		say("The rollback was finished.")
 		return
@@ -769,13 +768,20 @@ func (e *engine) takeUp(ctx context.Context, all []container, up bool, cause err
 		e.startOld(cause)
 		return "The old version was running on the data."
 	}
-	err := e.save(Checking)
+	reverting := e.rec.state() == Reverting
+	var err error
+	if !reverting {
+		err = e.save(Checking)
+	}
 	if err == nil {
 		err = e.check(ctx, e.limit(true), steadyNew, nil)
 	}
 	var late *lateError
 	switch {
 	case err == nil:
+		if reverting {
+			e.rec.Reverted, e.rec.Reason, e.rec.StoppedAt = false, "", time.Time{}
+		}
 		e.finish(Updated, nil)
 		return "It was finished."
 	case errors.Is(err, errInterrupted):
@@ -788,8 +794,12 @@ func (e *engine) takeUp(ctx context.Context, all []container, up bool, cause err
 
 // leave ends this run with the app, its data and the note as they are.
 func (e *engine) leave(why error, then string) (outcome string) {
-	e.refuse(advise(why, "%s. That looks at it again. To go back to the old version instead, run %s --undo: the data from %s comes back, and what was written since is kept, but is not in the app any more",
-		then, e.again(), e.rec.SnapshotAt.Local().Format(time.DateTime)))
+	back := e.again() + " --undo"
+	if e.rec.state() == Reverting {
+		back = e.again() + " --revert " + e.rec.ID
+	}
+	e.refuse(advise(why, "%s. That looks at it again. To go back to the old version instead, run %s: the data from %s comes back, and what was written since is kept, but is not in the app any more",
+		then, back, e.rec.SnapshotAt.Local().Format(time.DateTime)))
 	for _, s := range e.rec.Services {
 		deliberate.Release(s.Container)
 	}

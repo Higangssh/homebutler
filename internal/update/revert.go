@@ -145,8 +145,8 @@ func (e *engine) revert(ctx context.Context, last record) {
 		return
 	}
 
-	// From here it is a rollback like any other, and one that is cut off is
-	// finished by the next run.
+	// Once the app is stopped it is a rollback like any other. One that was cut
+	// off before that is not gone on with unasked: see putOff.
 	now := time.Now()
 	e.rec.Finished, e.rec.Reverted, e.rec.StoppedAt = false, true, now
 	for _, s := range e.rec.Services {
@@ -160,8 +160,7 @@ func (e *engine) revert(ctx context.Context, last record) {
 	}
 	cause := errors.New(errReverted)
 	e.rec.because(cause)
-	e.keepLog(ctx, e.found)
-	if err := e.save(RollingBack); err != nil {
+	if err := e.save(Reverting); err != nil {
 		e.refuse(advise(err, "See to that, then run %s %s", back, e.rec.ID))
 		return
 	}
@@ -171,19 +170,19 @@ func (e *engine) revert(ctx context.Context, last record) {
 	e.rollBack(cause)
 }
 
-// notBegun reports whether going back was cut off before it took the app down.
-// It has been in use since then, so nobody said yet that what was written in
-// that time may go.
-func (e *engine) notBegun(all []container, up bool) bool {
-	if !e.rec.Reverted || e.opts.Undo || e.opts.Revert != "" || !up || e.runs(all, oldImage) {
-		return false
+// putOff is what a run does about going back that was cut off before the note
+// says that the app was stopped. It may have been in use ever since, and nobody
+// said that what was written in that time may go, so it stays with the new
+// version, which is started if it is down.
+func (e *engine) putOff(ctx context.Context, all []container, up bool, cause error) (outcome string) {
+	outcome = e.takeUp(ctx, all, up, cause)
+	if e.res.Status != Updated {
+		return outcome
 	}
-	for _, u := range e.rec.Units {
-		if !exists(filepath.Join(e.path(snapshotDir), u)) {
-			return false
-		}
+	if e.lost() != "" {
+		return "Nothing was put back: the copy of the data from before the update is gone, and the app stays as it is."
 	}
-	return true
+	return fmt.Sprintf("Nothing was put back, since the app may have been in use. To go back, run %s --revert %s", e.again(), e.rec.ID)
 }
 
 // canRevert returns why the app cannot go back from e.rec, having changed

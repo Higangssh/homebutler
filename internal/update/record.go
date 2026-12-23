@@ -25,6 +25,7 @@ const (
 	Snapshotting State = "snapshotting" // its data is being copied
 	Switching    State = "switching"    // the containers are being replaced; the snapshot is whole
 	Checking     State = "checking"     // the new version runs on the data
+	Reverting    State = "reverting"    // the owner goes back from it, and the app is being stopped
 	RollingBack  State = "rolling_back" // the new version is removed, then the data and image go back
 )
 
@@ -110,7 +111,7 @@ var (
 )
 
 func (r record) wellFormed() bool {
-	states := []State{Prepared, Stopping, Snapshotting, Switching, Checking, RollingBack}
+	states := []State{Prepared, Stopping, Snapshotting, Switching, Checking, Reverting, RollingBack}
 	for _, s := range Statuses() {
 		states = append(states, State(s))
 	}

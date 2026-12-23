@@ -532,7 +532,8 @@ var cutOffAt = map[string]string{
 	"snapshotting": "It had stopped the app to copy its data, and did not start it again. The data was not changed.",
 	"switching":    "It was starting the new version, which may have changed the data. The copy from before is kept.",
 	"checking":     "It had started the new version and not yet seen whether that works. The copy of the data from before is kept.",
-	"rolling_back": "The new version did not work, and the old one was being put back. The app may be down until that is finished.",
+	"reverting":    "Going back from it had been asked for, and nothing was put back yet. The app may be down until that is seen to.",
+	"rolling_back": "The old version was being put back. The app may be down until that is finished.",
 }
 
 // checkCutOffUpdates says which apps an update left half way. Nothing goes on

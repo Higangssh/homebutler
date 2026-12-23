@@ -168,6 +168,8 @@ func updateProgress(w io.Writer) func(update.State) {
 		switch s {
 		case update.Prepared:
 			line = "Pulling the image. The app runs until that is done"
+		case update.Reverting:
+			line = "Stopping it"
 		case update.Stopping:
 			line = "Stopping it"
 			if before != update.Prepared {
