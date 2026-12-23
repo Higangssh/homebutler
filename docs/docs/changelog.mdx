@@ -7,9 +7,24 @@ description: What changed in each homebutler release from 1.0.0 on, in summary, 
 
 What changed in each release, newest first. The [full changelog](https://github.com/Higangssh/homebutler/blob/main/CHANGELOG.md) in the repository covers every release since 0.1 in detail. To update, see [Upgrading](/running/upgrading).
 
-## 1.16.0
+## 1.17.0
 
 December 23, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+
+- **[Phone approval](/agents/phone-approval): `homebutler mcp` can ask you on Telegram before it changes anything.** The message shows the tool, every argument and the machine. Approve runs exactly that call, once, and a destructive one takes a second press. An `mcp.approval` block in the config turns it on, and without one nothing asks.
+- **`homebutler mcp --require-approval`** refuses every change when no such block was loaded.
+- **What it can't ask about, it doesn't run.** With a mistake in the block, a wrong bot token or no network, those calls are refused with the reason, and reads work. [`homebutler actions`](/cli/actions) says which actions you approved.
+- **`homebutler mcp` refuses every change when it can't look at `~/.config/homebutler/config.yaml`**, as in a sandbox, or when the config has an `mcp` key that isn't a usable block. See [Upgrading](/running/upgrading).
+- **Watchers and alert rules know what another user's `backup`, `restore` or `update` has paused or stopped**, on the same Docker. They took it for a crash, and a rule with `action: restart` could restart the app in the middle of the copy. Both sides have to be 1.17.0 or newer.
+- **An alert rule with `action: restart` leaves a paused container alone** and says how to resume it. A rule on `cpu`, `memory` or `disk` leaves alone what a backup, restore or update works on as well. When Docker doesn't say, it restarts nothing.
+- **A `backup` or `restore` by root is refused while the user who installed an app updates it**, and after an update that was cut off.
+- `backup`, `restore` and `update` start a small `alpine` container while they have an app paused or stopped, so that other users' watchers know.
+- `watch start`, `report`, `doctor` and `inventory` no longer list the helper containers of a backup, restore or update.
+- An MCP client that starts with `initialize` and sends a progress token no longer gets `invalid request metadata`.
+
+## 1.16.0
+
+December 23, 2026 · <Badge tone="warning">Check when upgrading</Badge>
 
 - **[`homebutler update`](/cli/update) updates an app `homebutler install` put on this machine.** It pulls the image, copies the data, starts the new version and waits until that answers its health check. When it doesn't work, the old image and the data from before both go back. `--dry-run` only looks, and [`--undo`](/apps/install-apps#if-an-update-was-cut-off) goes back after an update that was cut off. Agents get [`install_update`](/mcp/install#install_update), which is a dry run in [read-only mode](/agents/read-only-mode).
 - **`backup` [pauses the apps that write to the data](/backups/backup-and-restore#apps-are-paused-while-they-are-copied) while it copies it**, a minute at most, so a database is no longer archived damaged. What takes longer is copied while the app runs and named in a warning. `--no-pause` copies as before, and `--max-pause` allows more.
@@ -17,7 +32,7 @@ December 23, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning"
 - **`backup drill --all` names the services it didn't drill**, and an interrupted drill cleans up after itself.
 - **A backup archive is readable by its owner only.** A user who isn't root can back up apps whose files belong to another user, such as Gitea and Pi-hole.
 - **[One job at a time](/backups/backup-and-restore#one-job-at-a-time) runs on an installed app.** A second one is refused and names the first.
-- **Run `backup` as the user that runs `watch start` and the alert rules.** Under another user those take the pause for a container that is down, and a rule with `action: restart` can restart the app in the middle of the copy. The lock on an app holds only between commands of the same user as well. Releases after 1.16.0 [don't need this](/backups/backup-and-restore#apps-are-paused-while-they-are-copied).
+- **Run `backup` as the user that runs `watch start` and the alert rules.** Under another user those take the pause for a container that is down, and a rule with `action: restart` can restart the app in the middle of the copy. The lock on an app holds only between commands of the same user as well. 1.17.0 [doesn't need this](/backups/backup-and-restore#apps-are-paused-while-they-are-copied).
 - **[Homepage and Speedtest Tracker](/apps/install-apps#app-specific-notes) work after `homebutler install`.** Homepage answered `HTTP 400` at every address, and Speedtest Tracker never served its page. Install them again to fix one that is there.
 - **`watch` tells more of homebutler's own work from a crash.** An update or a restore is not an incident, [`watch check`](/monitoring/watch#check-once) knows what homebutler did in the last eight days, and a container that a killed restart or restore left down is reported.
 - `restore` and `backup drill` accept an archive with a named pipe in it, and `backup` warns about a device, which can't be restored.
