@@ -67,8 +67,9 @@ var lookWithin = 5 * time.Second
 
 var (
 	unnamedVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// passing is where programs keep what they can make again.
-	passing = regexp.MustCompile(`^/(tmp|run|proc|sys|dev|var/(tmp|run|cache|log))(/|$)|(?i)/\.?(cache|caches|logs?|tmp|temp)(/|$)|/node_modules/`)
+	// passing is where programs keep what they can make again. Plex, as homebutler
+	// installs it too, has a volume for the video it converts, /transcode.
+	passing = regexp.MustCompile(`^/(tmp|run|proc|sys|dev|var/(tmp|run|cache|log))(/|$)|(?i)/\.?(cache|caches|logs?|tmp|temp|transcodes?)(/|$)|/node_modules/`)
 	// database is a file that is one by its name, or that only the data folder
 	// of PostgreSQL, MySQL or MongoDB holds.
 	database = regexp.MustCompile(`(?i:\.(db|db3|sqlite|sqlite3|mdb|duckdb|rdb))$|/(PG_VERSION|ibdata1|WiredTiger)$`)

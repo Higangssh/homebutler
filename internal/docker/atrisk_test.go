@@ -35,7 +35,7 @@ func TestWhatANewContainerWouldNotHave(t *testing.T) {
 			diff: "A /pg/PG_VERSION\nA /pg/base\nA /my/ibdata1",
 			want: []DataAtRisk{{"/my/ibdata1", InContainer}, {"/pg/PG_VERSION", InContainer}}},
 		"a volume nobody named": {
-			mounts: []inspectMount{volume(id, "/data"), volume(id, "/cache"), volume("db", "/db"),
+			mounts: []inspectMount{volume(id, "/data"), volume(id, "/cache"), volume(id, "/transcode"), volume("db", "/db"),
 				{Type: "bind", Source: "/srv", Destination: "/srv", RW: true},
 				{Type: "volume", Name: id, Destination: "/ro"}},
 			want: []DataAtRisk{{"/data", InUnnamedVolume}}},
