@@ -39,7 +39,7 @@ func sharing(t *testing.T, holds ...SharedHold) (asked *int) {
 	t.Helper()
 	asked = new(int)
 	saved := SharedHolds
-	SharedHolds = func() []SharedHold { *asked++; return holds }
+	SharedHolds = func() ([]SharedHold, error) { *asked++; return holds, nil }
 	t.Cleanup(func() { SharedHolds = saved })
 	return asked
 }

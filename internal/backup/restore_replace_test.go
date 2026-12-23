@@ -29,7 +29,7 @@ func init() {
 	restoreLocks = os.TempDir()
 	startResumer = func([]string) (func(string), func()) { return func(string) {}, func() {} }
 	tellAll = func(context.Context, string, []string) (func(), error) { return func() {}, nil }
-	deliberate.SharedHolds = func() []deliberate.SharedHold { return nil }
+	deliberate.SharedHolds = func() ([]deliberate.SharedHold, error) { return nil, nil }
 	deliberate.Dir = func() (string, error) {
 		return filepath.Join(os.TempDir(), "homebutler-test-deliberate"), nil
 	}
@@ -570,8 +570,8 @@ func TestAContainerThatCannotBeStoppedStopsTheRestore(t *testing.T) {
 		},
 		"a homebutler backup is copying": func(c *fakeContainer, _ *fakeDocker) { // another user's
 			c.status = "paused"
-			deliberate.SharedHolds = func() []deliberate.SharedHold {
-				return []deliberate.SharedHold{{By: "backup", Containers: []string{c.name}}}
+			deliberate.SharedHolds = func() ([]deliberate.SharedHold, error) {
+				return []deliberate.SharedHold{{By: "backup", Containers: []string{c.name}}}, nil
 			}
 		},
 		"swarm service": func(c *fakeContainer, _ *fakeDocker) {

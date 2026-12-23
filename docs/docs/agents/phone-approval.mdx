@@ -12,7 +12,7 @@ This page shows how to make `homebutler mcp` ask you on Telegram before an agent
 </Warning>
 
 <Warning title="1.16.0 and earlier ignore these settings">
-  Phone approval is in the versions after 1.16.0. An earlier one runs changes without asking, and only `homebutler config validate` says that it doesn't know `mcp`. Check `homebutler version` for the homebutler your client starts, and keep `--require-approval` in its arguments: a version that can't ask doesn't start with it.
+  Phone approval came with 1.17.0. An earlier version runs changes without asking, and only `homebutler config validate` says that it doesn't know `mcp`. Check `homebutler version` for the homebutler your client starts, and keep `--require-approval` in its arguments: a version that can't ask doesn't start with it.
 </Warning>
 
 It is useful when the agent has homebutler's tools and no shell, and as a second look at what a well-meaning agent is about to do. The dashboard, the command line and alert rules don't ask, so don't give an agent the dashboard token. For a boundary that holds against an agent with a shell, see [Run homebutler as another user](#run-homebutler-as-another-user).
@@ -93,11 +93,11 @@ The message names the tool, every argument, what the tool does, the machine it r
 
 You approve the words on the screen, not the state of the machine. If the container is replaced by another one with the same name in between, the new one is restarted.
 
-A call that can't be shown whole and as it is gets refused instead of shortened: more than 512 bytes of arguments, or an argument that has the wrong type, isn't one of the tool's, starts with `-` or isn't plain ASCII. The refusal tells the agent which one.
+A call that can't be shown whole and as it is gets refused instead of shortened: more than 512 bytes of arguments, or an argument that has the wrong type, isn't one of the tool's, starts with `-` or isn't plain ASCII. The name of a server, a Proxmox endpoint or a wake target from your config can be in any script. The refusal tells the agent which one.
 
 ## What the agent is told
 
-Every answer to a call that needs you has the status in `_meta`, under `dev.homebutler/approval`, and a sentence for the model. Everything but `approved` has `isError` set to `true`.
+Every answer to a call that needs you has the status in `_meta`, under `dev.homebutler/approval`, and a sentence for the model. Everything but `approved` has `isError` set to `true`. A call that was refused for its arguments is a plain error without a status.
 
 | `status` | Meaning |
 | --- | --- |
