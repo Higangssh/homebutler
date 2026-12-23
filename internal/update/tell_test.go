@@ -42,7 +42,7 @@ func TestAnUpdateTellsEveryUserFromTheStopToTheEnd(t *testing.T) {
 		return func() { told = append(told, "over") }, nil
 	}
 	for at := 1; ; at++ {
-		if !w.updateKilled(at) {
+		if !w.updateKilled(at, Options{}) {
 			t.Fatal("never down when it was killed")
 		}
 		if len(w.boxes) == 1 && !w.boxes[0].running() {

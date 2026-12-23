@@ -56,7 +56,7 @@ var (
 //     ran.
 //   - new or replaced: an install_app of the app whose container it is, and the
 //     container was created while the install ran. For replaced, an
-//     install_update as well.
+//     install_update or update_revert as well.
 //   - gone: an install_uninstall or install_purge that found this very
 //     container there when it began, by ID. Either succeeds on an app whose
 //     container somebody else has already removed, and then finds none.
@@ -157,7 +157,7 @@ func candidatesFor(c Change, before, now docker.Container, acted []ledger.Record
 			match = namesContainer(a.Target, now) &&
 				(a.Tool == "docker_restart" && now.State == "running" || a.Tool == "docker_stop" && now.State == "exited")
 		case kindNew, kindReplaced:
-			match = (a.Tool == "install_app" || a.Tool == "install_update" && c.Kind == kindReplaced) && appContainer(a.Target) == c.Subject
+			match = (a.Tool == "install_app" || (a.Tool == "install_update" || a.Tool == ledger.ToolUpdateRevert) && c.Kind == kindReplaced) && appContainer(a.Target) == c.Subject
 		case kindGone:
 			match = before.ID != "" && slices.Contains(a.Containers, shortID(before.ID))
 		}

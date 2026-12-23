@@ -380,4 +380,7 @@ func (e *engine) dryRun(ctx context.Context) {
 			e.res.Status = Available
 		}
 	}
+	if err := e.refuseRejected(); e.res.Status == Available && err != nil {
+		e.refuse(err)
+	}
 }

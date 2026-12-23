@@ -30,7 +30,7 @@ promise — the golden file there fails the build when any of it moves.
 | **Argument enums** | Where a tool's input schema lists the words an argument accepts, as `watch_add`'s `kind` does |
 | **Snapshots an earlier release saved** | `report` compares against the newest file in `~/.homebutler/reports/snapshots/`, and one written by any release from 0.18.0 on is read and compared against. A key an older release wrote is not renamed or dropped. A snapshot that cannot be read makes a new baseline, with a warning that names the file |
 | **`doctor` exit codes** | Including under `--strict` |
-| **`update` exit codes** | `0` for `updated`, `unchanged` and `available`; `2` refused, `3` not updated, `4` rolled back, `5` the rollback failed. `1` is a command that was given wrongly |
+| **`update` exit codes** | `0` for `updated`, `unchanged` and `available`; `2` refused, `3` not updated, `4` rolled back, `5` the rollback failed. With `--revert`, `0` is that the old version is back. `1` is a command that was given wrongly |
 | **Documented config keys** | Everything in [configuration.md](configuration.md) keeps its name and meaning |
 | **HTTP routes and their protection** | The path, the method, and what the tier below asks the caller to bring. A route that quietly stops needing one is the change nobody sees |
 | **Which decision an absence waits on** | A capability the dashboard cannot reach records why. The sentence is prose and improves; the decision it names is frozen, so a tool quietly moving from "waiting on a rule" to "never" is a diff. Additive change after 1.0 is allowed — [the registry](../internal/capability/capability.go) is what says how much is still coming |

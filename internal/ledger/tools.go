@@ -10,6 +10,9 @@ const (
 	// ToolExec is a rule's own command. The command is never written, only
 	// the rule that names it: the text is the operator's and can hold a token.
 	ToolExec = "exec"
+	// ToolUpdateRevert is going back from an update that worked. It is for a
+	// person, so no MCP tool has its name.
+	ToolUpdateRevert = "update_revert"
 )
 
 type spec struct {
@@ -57,6 +60,7 @@ var tools = map[string]spec{
 	ToolSystemdRestart: {args: []string{"name"}, target: []string{"name"}},
 	ToolPM2Restart:     {args: []string{"name"}, target: []string{"name"}},
 	ToolExec:           {},
+	ToolUpdateRevert:   {args: []string{"app", "update"}, target: []string{"app"}},
 }
 
 // exempt is every write or destructive capability that is not recorded, with

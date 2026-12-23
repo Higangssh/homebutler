@@ -10,7 +10,7 @@ import (
 )
 
 // updateText is the result for a person. It begins with the state the app is in.
-func updateText(r update.Result, dryRun bool) string {
+func updateText(r update.Result, opts update.Options) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
@@ -23,10 +23,18 @@ func updateText(r update.Result, dryRun bool) string {
 	case update.Unchanged:
 		line("✅ %s already runs the image its registry has.", r.App)
 	case update.Updated:
+		if r.Recovered != "" {
+			line("✅ %s %s.", r.App, map[bool]string{true: "runs the new version", false: "works"}[r.Running == update.New])
+			break
+		}
 		line("✅ %s was updated.", r.App)
 	case update.Refused:
 		if r.Recovered != "" {
 			line("⚠️  %s needs you: that update is still to be finished or undone.%s", r.App, map[update.Version]string{update.None: " It is down."}[r.Running])
+			break
+		}
+		if opts.Revert != "" {
+			line("Nothing of %s was changed.", r.App)
 			break
 		}
 		line("%s was not updated, and nothing was changed.", r.App)
@@ -38,6 +46,10 @@ func updateText(r update.Result, dryRun bool) string {
 			update.Else: "homebutler could not see which version runs.",
 		}[r.Running])
 	case update.RolledBack:
+		if r.Reverted {
+			line("✅ %s went back to the version before the update, on the data from then.", r.App)
+			break
+		}
 		line("⚠️  %s was not updated. The old version runs again, on the data from before.", r.App)
 	case update.RollbackFailed:
 		line("❌ %s needs you. %s", r.App, map[update.Version]string{
@@ -47,7 +59,7 @@ func updateText(r update.Result, dryRun bool) string {
 			update.Else: "homebutler could not see which version runs.",
 		}[r.Running])
 	}
-	if r.Reason != "" {
+	if r.Reason != "" && !r.Reverted {
 		line("  Why:  %s", r.Reason)
 	}
 	if r.Next != "" {
@@ -91,6 +103,7 @@ func updateText(r update.Result, dryRun bool) string {
 		if r.Snapshot != "" {
 			line("  Its data from before the update is in %s", r.Snapshot)
 			line("  That takes %s and stays, like the old image, until the next update.", backup.FormatSize(r.SnapshotBytes))
+			line("  To go back to both, run homebutler update %s --revert. It says first what that would do.", r.App)
 		}
 	case update.NotUpdated, update.RolledBack:
 		if r.DownSeconds > 0 {
@@ -105,7 +118,7 @@ func updateText(r update.Result, dryRun bool) string {
 		line("    %s", r.Kept)
 	}
 	if len(r.EarlierKept) > 0 {
-		line("\n  Kept from updates that failed before, and yours to delete:")
+		line("\n  Kept from updates that were undone before, and yours to delete:")
 		for _, k := range r.EarlierKept {
 			line("    %s", k)
 		}
@@ -113,7 +126,7 @@ func updateText(r update.Result, dryRun bool) string {
 	for _, w := range r.Warnings {
 		line("\n⚠️  %s", w)
 	}
-	if dryRun && r.Status == update.Refused {
+	if opts.DryRun && r.Status == update.Refused {
 		line("\n  This was a dry run.")
 	}
 	return b.String()

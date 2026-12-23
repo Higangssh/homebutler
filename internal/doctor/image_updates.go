@@ -318,7 +318,7 @@ func checkImageUpdates(r *Result, cfg *config.Config, inv *inventory.Inventory, 
 		}
 		action, command := "Pull and recreate it when you choose to. doctor does not pull or restart anything.", ""
 		if app := installedAs(c.name); app != "" {
-			action = "See whether homebutler would update it. Without --dry-run it does, and puts the old version and its data back when the new one does not work. doctor does not pull or restart anything."
+			action = "See whether homebutler would update it. Without --dry-run it does, and puts the old version and its data back when the new one does not work, unless this is the version you went back from. doctor does not pull or restart anything."
 			command = "homebutler update " + app + " --dry-run"
 		}
 		r.add(SeverityInfo, "docker",

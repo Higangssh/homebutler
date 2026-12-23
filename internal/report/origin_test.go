@@ -68,6 +68,7 @@ func TestAChangeIsAttributedOnlyWhenTheActionReallyMadeIt(t *testing.T) {
 		"a restart of one never started": {list(web("created")), running, started(11), []ledger.Record{restart}, "r"},
 		"one that had ended long before": {stopped, running, docker.RunTimes{Finished: at(-50), Started: at(11)}, []ledger.Record{restart}, "r"},
 		"an install that made it":        {nil, list(kuma("aaaaaaaaaaaa")), created(11), []ledger.Record{acted("i", "install_app", "uptime-kuma", 10, 30)}, "i"},
+		"going back from an update":      {list(kuma("aaaaaaaaaaaa")), list(kuma("bbbbbbbbbbbb")), created(20), []ledger.Record{acted("u", "update_revert", "uptime-kuma", 10, 70)}, "u"},
 		"an update that replaced it":     {list(kuma("aaaaaaaaaaaa")), list(kuma("bbbbbbbbbbbb")), created(20), []ledger.Record{acted("u", "install_update", "uptime-kuma", 10, 70)}, "u"},
 		"an install that replaced it":    {list(kuma("aaaaaaaaaaaa")), list(kuma("bbbbbbbbbbbb")), created(11), []ledger.Record{acted("i", "install_app", "uptime-kuma", 10, 30)}, "i"},
 		"an uninstall that removed it":   {list(kuma("aaaaaaaaaaaa")), nil, docker.RunTimes{}, []ledger.Record{removing("u", 10, 12, "aaaaaaaaaaaa")}, "u"},

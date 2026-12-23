@@ -25,6 +25,7 @@ const (
 	Snapshotting State = "snapshotting" // its data is being copied
 	Switching    State = "switching"    // the containers are being replaced; the snapshot is whole
 	Checking     State = "checking"     // the new version runs on the data
+	Reverting    State = "reverting"    // the owner goes back from it, and the app is being stopped
 	RollingBack  State = "rolling_back" // the new version is removed, then the data and image go back
 )
 
@@ -51,6 +52,13 @@ type record struct {
 	Reason      string `json:"reason,omitempty"`
 	Interrupted bool   `json:"interrupted,omitempty"`
 	NotStarted  bool   `json:"not_started,omitempty"`
+	// Reverted says that the update worked and the owner went back from it.
+	Reverted bool `json:"reverted,omitempty"`
+	// LastGood is the note of the last update that worked, once a later run has
+	// written its own. It goes with the snapshot.
+	LastGood *record `json:"last_good,omitempty"`
+	// Rejected are the images the owner went back from, until an update works.
+	Rejected []rejected `json:"rejected,omitempty"`
 }
 
 // because notes the first cause: what failed after it was put right since.
@@ -103,12 +111,20 @@ var (
 )
 
 func (r record) wellFormed() bool {
-	states := []State{Prepared, Stopping, Snapshotting, Switching, Checking, RollingBack}
+	states := []State{Prepared, Stopping, Snapshotting, Switching, Checking, Reverting, RollingBack}
 	for _, s := range Statuses() {
 		states = append(states, State(s))
 	}
 	if !slices.Contains(states, r.state()) || !idForm.MatchString(r.ID) {
 		return false
+	}
+	if r.LastGood != nil && (r.LastGood.LastGood != nil || !r.LastGood.wellFormed()) {
+		return false
+	}
+	for _, no := range r.Rejected {
+		if !imageForm.MatchString(no.Image) || no.Digest != "" && !imageForm.MatchString(no.Digest) {
+			return false
+		}
 	}
 	for _, u := range r.Units {
 		if u == "" || u[0] == '.' || u != filepath.Base(u) {
@@ -146,6 +162,12 @@ func plainFolder(path string) error {
 	return err
 }
 
+// plainFolders is plainFolder for all that an update keeps.
+func (e *engine) plainFolders(id string) error {
+	j := fileJob{Dir: e.dir, ID: id}
+	return errors.Join(plainFolder(j.path()), plainFolder(j.path(copyingDir)), plainFolder(j.path(snapshotDir)), plainFolder(j.path(failedDir)))
+}
+
 func (e *engine) readRecord() (record, error) {
 	var r record
 	if err := plainFolder(filepath.Dir(e.notePath())); err != nil {
@@ -163,8 +185,7 @@ func (e *engine) readRecord() (record, error) {
 	}
 	if err == nil {
 		r.Reason = printable(r.Reason)
-		j := fileJob{Dir: e.dir, ID: r.ID}
-		err = errors.Join(plainFolder(j.path()), plainFolder(j.path(copyingDir)), plainFolder(j.path(snapshotDir)), plainFolder(j.path(failedDir)))
+		err = e.plainFolders(r.ID)
 	}
 	if err != nil {
 		return r, advise(fmt.Errorf("%s, which says how the last update went, cannot be read: %w", e.notePath(), err),

@@ -124,7 +124,7 @@ func TestTheUpdateIsSaidInWords(t *testing.T) {
 		"failed": {update.Result{Status: update.RollbackFailed, Running: update.None, Services: service, Reason: "why", Next: "do that"}, []string{"needs you. It is down.", "had  1.0", "do that"}, []string{"answers its health check"}},
 	} {
 		c.r.App = "web"
-		text := updateText(c.r, c.r.Status == update.Available)
+		text := updateText(c.r, update.Options{DryRun: c.r.Status == update.Available})
 		for _, s := range c.want {
 			if !strings.Contains(text, s) {
 				t.Errorf("%s does not say %q:\n%s", name, s, text)
@@ -163,5 +163,33 @@ func TestTheProgressSaysWhichWayItGoes(t *testing.T) {
 	}
 	if want := "Pulling the image. The app runs until that is done...\nStopping it...\nCopying its data...\nStarting the old version again...\n"; b.String() != want {
 		t.Errorf("%q", b.String())
+	}
+}
+
+func TestGoingBackAsACommand(t *testing.T) {
+	const id = "20261222-123241.865"
+	t.Setenv("HOME", t.TempDir())
+	back := update.Result{Status: update.RolledBack, Reverted: true, Running: update.Old, Next: "do"}
+	for _, args := range [][]string{{"web", "--revert", id}, {"web", "--revert=" + id}, {"--revert", "web", id}} {
+		out, code, opts := runUpdate(t, back, args...)
+		if code != 0 || opts.Revert != id || !strings.Contains(out, "✅ web went back") {
+			t.Errorf("%v: exit %d, %+v\n%s", args, code, opts, out)
+		}
+	}
+	if out, code, opts := runUpdate(t, update.Result{Status: update.Refused, Reason: "why", Next: "do"}, "web", "--revert"); code != 2 || opts.Revert != update.AskRevert || strings.Contains(out, "not updated") {
+		t.Errorf("exit %d, %+v\n%s", code, opts, out)
+	}
+	h, err := ledger.Read(0)
+	if err != nil || len(h.Actions) == 0 || h.Actions[0].Tool != ledger.ToolUpdateRevert || h.Actions[0].Target != "web" || h.Actions[0].Args["update"] != id || h.Actions[0].Result != ledger.ResultOK {
+		t.Errorf("recorded %+v, %v", h.Actions, err)
+	}
+	// A cut-off one that an ordinary run finished was not asked for by that run.
+	if _, code, _ := runUpdate(t, back, "web"); code != 4 {
+		t.Errorf("exit %d", code)
+	}
+	for _, args := range [][]string{{"web", "--revert", "--undo"}, {"web", "--revert", "--dry-run"}, {"web", "--retry", "--dry-run"}, {"web", id}, {"web", "--revert", "other"}, {"web", "--revert="}} {
+		if _, code, opts := runUpdate(t, back, args...); code != 1 || opts.Step != nil {
+			t.Errorf("%v: exit %d", args, code)
+		}
 	}
 }
