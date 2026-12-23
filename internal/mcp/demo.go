@@ -333,6 +333,9 @@ func (s *Server) executeDemoTool(name string, args map[string]any) (any, error) 
 		}
 		return demoUpdate(app, boolArg(args, "dry_run")), nil
 
+	case "update_check":
+		return demoOutlook(stringArg(args, "project"))
+
 	case "install_purge":
 		app := stringArg(args, "app")
 		if _, ok := install.Registry[app]; !ok {
@@ -362,6 +365,49 @@ func demoUpdate(app string, dryRun bool) update.Result {
 		r.Services[0].AfterVersion = "" // only the digest is known before a pull
 	}
 	return r
+}
+
+// demoOutlook is one project that can go back and one that cannot, of the
+// containers demoDocker lists.
+func demoOutlook(project string) (any, error) {
+	digest := func(two string) string { return "@sha256:" + strings.Repeat(two, 32) }
+	all := []update.Outlook{{
+		Project: "monitoring", Folder: "/srv/monitoring", Files: []string{"/srv/monitoring/compose.yaml"}, WayBack: update.WithBackup,
+		Services: []update.OutlookService{
+			{Name: "grafana", Container: "grafana", Image: "grafana/grafana:latest", NewImage: update.AnotherImage, OldImage: "grafana/grafana" + digest("3c")},
+			{Name: "prometheus", Container: "prometheus", Image: "prom/prometheus:latest", NewImage: update.SameImage, OldImage: "prom/prometheus" + digest("4d")},
+		},
+		Data: []update.OutlookData{
+			{Type: "volume", Source: "monitoring_grafana", Services: []string{"grafana"}},
+			{Type: "volume", Source: "monitoring_prometheus", Services: []string{"prometheus"}},
+		},
+		Findings: []update.OutlookFinding{{Kind: update.FindNoHealth, Next: "Open the app after the update and see for yourself",
+			Text: "none of its containers has a health check, so docker will call the new version running whether it works or not"}},
+	}, {
+		Project: "web", Folder: "/srv/web", Files: []string{"/srv/web/compose.yaml"}, WayBack: update.Gaps,
+		Services: []update.OutlookService{
+			{Name: "postgres", Container: "postgres", Image: "postgres:16", NewImage: update.AnotherImage, OldImage: "postgres" + digest("5e")},
+		},
+		Data: []update.OutlookData{},
+		Findings: []update.OutlookFinding{
+			{Kind: update.FindDataLeft, Gap: true, Service: "postgres", Next: "Move it into a named volume or a folder first: https://docs.homebutler.dev/apps/docker#data-outside-a-volume",
+				Text: "postgres keeps /var/lib/postgresql in a volume without a name, which a new container may not get"},
+		},
+	}}
+	if project == "" {
+		for i := range all {
+			for j := range all[i].Services {
+				all[i].Services[j].NewImage, all[i].Services[j].Why = update.ImageNotKnown, "the registry was not asked"
+			}
+		}
+		return update.Outlooks{Projects: all}, nil
+	}
+	for _, o := range all {
+		if o.Project == project {
+			return update.Outlooks{Projects: []update.Outlook{o}}, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: the demo has monitoring and web", update.ErrNoProject)
 }
 
 // demoDockerStats mirrors demoDocker's containers so the two tools do not

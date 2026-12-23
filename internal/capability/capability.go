@@ -553,6 +553,23 @@ var Registry = []Capability{
 		},
 	},
 	{
+		// It asks docker and, for one project, the registries. Nothing is pulled.
+		Risk:    RiskRead,
+		Targets: []TargetKind{TargetLocal, TargetServer},
+		HTTP:    HTTP{Absent: AbsentNoViewYet},
+		Tool: Definition{
+			Name:        "update_check",
+			Description: "Say what would be in the way of taking back an update of a Docker Compose project, however it was started, and change nothing. Call it before anyone pulls, recreates or updates one. way_back: with_backup, a backup taken first holds all the data that was found; gaps, the findings with gap true say what is in the way and next what to do; unknown, docker did not say enough. old_image names what a service runs now: keep it, because the tag moves on. data is what to copy first. Plain files outside a volume are missed, so with_backup is no promise. When installed is true, use install_update",
+			InputSchema: Schema{
+				Type: "object",
+				Properties: map[string]Property{
+					"project": {Type: "string", Description: "Compose project name (optional: without it every project is looked at, and no registry is asked)"},
+					"server":  {Type: "string", Description: "Remote server name from config (optional, runs locally if omitted)"},
+				},
+			},
+		},
+	},
+	{
 		Risk:    RiskWrite,
 		Erases:  ErasesNothing, // sends a magic packet and writes nothing
 		Targets: []TargetKind{TargetLocal},
@@ -894,6 +911,7 @@ var Registry = []Capability{
 				Type: "object",
 				Properties: map[string]Property{
 					"service": {Type: "string", Description: "Specific service to back up (optional)"},
+					"project": {Type: "string", Description: "Compose project to back up (optional). Use it before an update: a restore of that archive puts back this project and no other"},
 					"to":      {Type: "string", Description: "Custom backup destination directory (optional)"},
 					"server":  {Type: "string", Description: "Remote server name from config (optional, runs locally if omitted)"},
 					"exclude": {

@@ -1038,3 +1038,32 @@ func TestReasonLine(t *testing.T) {
 		}
 	}
 }
+
+// A restore puts back everything an archive holds, so one made to take back an
+// update of one app must not hold another, whatever its services are called.
+func TestOneProjectIsBackedUpAlone(t *testing.T) {
+	volumes := composeDocker(t, nil,
+		composeContainer{project: "paper", service: "db", running: true, mounts: []Mount{volume("paper_db", "/data")}},
+		composeContainer{project: "photos", service: "db", running: true, mounts: []Mount{volume("photos_db", "/data")}})
+	writeFile(t, filepath.Join(volumes, "paper_db", "row"), "1")
+	writeFile(t, filepath.Join(volumes, "photos_db", "row"), "2")
+
+	for _, opts := range []Options{{Project: "paper"}, {Project: "paper", Service: "db"}} {
+		res, err := Run(t.TempDir(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Services) != 1 || res.Volumes != 1 || len(res.LeftOut) != 0 {
+			t.Errorf("%+v holds %+v", opts, res)
+		}
+		dir, _ := unpack(t, res.Archive)
+		if got := remaining(t, filepath.Join(dir, "volumes")); len(got) != 1 || !strings.HasPrefix(got[0], "paper_db") {
+			t.Errorf("%+v holds %v", opts, got)
+		}
+	}
+	for want, opts := range map[string]Options{`no docker compose project is called "nosuch"`: {Project: "nosuch"}, `project "paper" has no service "web"`: {Project: "paper", Service: "web"}} {
+		if _, err := Run(t.TempDir(), opts); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v, want %s", opts, err, want)
+		}
+	}
+}

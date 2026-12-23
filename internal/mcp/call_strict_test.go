@@ -27,7 +27,7 @@ var askable = map[string]string{
 	"watch_add":              `{"container":"web","kind":"systemd","unit":"nginx","server":"pi"}`,
 	"watch_remove":           `{"container":"web","server":"pi"}`,
 	"notify_test":            `{"server":"pi"}`,
-	"backup_create":          `{"service":"web","to":"/backups","exclude":["/srv/media","/srv/a, b"],"no_pause":false,"server":"pi"}`,
+	"backup_create":          `{"service":"web","project":"paper","to":"/backups","exclude":["/srv/media","/srv/a, b"],"no_pause":false,"server":"pi"}`,
 	"backup_drill":           `{"app":"plex","all":false,"archive":"/backups/a.tar.gz","server":"pi"}`,
 	"backup_restore":         `{"archive":"/backups/a.tar.gz","service":"web","server":"pi"}`,
 	"install_app":            `{"app":"plex","port":8080}`,

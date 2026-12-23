@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/ledger"
@@ -27,7 +28,7 @@ const (
 var updateApp = update.Run
 
 func newUpdateCmd() *cobra.Command {
-	var dryRun, undo, retry bool
+	var dryRun, undo, retry, check bool
 	var revert string
 	var wait time.Duration
 
@@ -54,11 +55,15 @@ After an update that worked, --revert goes back from it. Without the name of the
 update it says what would leave the app, and the command that does it. A later
 update does not bring that version again, unless you say --retry.
 
+--check is for any Docker Compose project, however it was started. It says which
+images are new, which data to copy first and what would be in the way of going
+back, and changes nothing. Without a name it looks at every project.
+
 Exit status:
   0  updated, or there was nothing newer; with --dry-run, also when there is;
      with --revert, the old version runs on the data from before
   1  another error, such as a wrong flag
-  2  refused: the app was left as it was
+  2  refused: the app was left as it was; with --check, there is no such project
   3  not updated: it was given up before the new version started
   4  rolled back: the old version runs on the data from before
   5  the app needs you: the old version could not be brought back
@@ -67,12 +72,17 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 		Example: `  homebutler update vaultwarden --dry-run
   homebutler update vaultwarden
   homebutler update gitea --wait 15m
-  homebutler update vaultwarden --revert`,
+  homebutler update vaultwarden --revert
+  homebutler update --check
+  homebutler update paperless --check`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			// --revert may stand alone, so the name of an update that comes after
 			// it with a space is an argument of its own.
 			if len(args) == 2 && revert == update.AskRevert && update.IsUpdateID(args[1]) {
 				revert = args[1]
+				return nil
+			}
+			if check && len(args) == 0 {
 				return nil
 			}
 			if len(args) != 1 {
@@ -81,6 +91,14 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if check {
+				for _, other := range []string{"dry-run", "undo", "revert", "retry", "wait"} {
+					if cmd.Flags().Changed(other) {
+						return fmt.Errorf("--check changes nothing and goes with no other flag of update, such as --%s", other)
+					}
+				}
+				return runUpdateCheck(strings.Join(args, ""))
+			}
 			if dryRun && undo {
 				return errors.New("--undo changes the app, so it cannot be a --dry-run")
 			}
@@ -123,6 +141,7 @@ To upgrade homebutler itself, run homebutler upgrade.`,
 		},
 	}
 
+	cmd.Flags().BoolVar(&check, "check", false, "Say what an update of any Compose project would need to be taken back, and change nothing")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Ask the registry whether there is another image, and pull and change nothing")
 	cmd.Flags().BoolVar(&undo, "undo", false, "Put the old version and its data back after an update that was cut off")
 	cmd.Flags().StringVar(&revert, "revert", "", "Go back from an `update` that worked, by the name that --revert alone tells")

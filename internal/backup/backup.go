@@ -67,6 +67,10 @@ type ServiceInfo struct {
 type Options struct {
 	// Service backs up only the named service when set.
 	Service string
+	// Project backs up only the named Compose project when set. A restore of the
+	// whole archive then leaves every other app alone, which --service does not
+	// promise: two projects can each have a service called db.
+	Project string
 	// Exclude lists host paths whose bind mounts are left out.
 	Exclude   []string
 	Retention RetentionConfig
@@ -244,6 +248,12 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 	if len(projects) == 0 {
 		return nil, nil, fmt.Errorf("no docker compose projects found")
 	}
+	if opts.Project != "" {
+		projects = slices.DeleteFunc(projects, func(p ComposeProject) bool { return p.Name != opts.Project })
+		if len(projects) == 0 {
+			return nil, nil, fmt.Errorf("no docker compose project is called %q", opts.Project)
+		}
+	}
 
 	// Create timestamped backup directory.
 	name := "backup_" + time.Now().Format(archiveStampLayout)
@@ -316,6 +326,9 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 
 	if len(containers) == 0 {
 		if service != "" {
+			if opts.Project != "" {
+				return nil, nil, fmt.Errorf("project %q has no service %q", opts.Project, service)
+			}
 			return nil, nil, fmt.Errorf("service %q not found in any compose project", service)
 		}
 		return nil, nil, fmt.Errorf("no services found to back up")
