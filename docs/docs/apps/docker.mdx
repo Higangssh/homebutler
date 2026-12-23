@@ -91,7 +91,7 @@ It looks for two things:
 - **An unnamed volume.** Docker makes one when the image asks for a volume and you gave none. Its name is 64 letters and digits. `docker rm` leaves it on disk, and a new container started with `docker run` gets an empty one. Compose attaches it again on `up`, but not after a `down`.
 - **A database file made in the container itself**, such as `.db` or `.sqlite`, or the data folder of PostgreSQL, MySQL or MongoDB. `docker rm` deletes it.
 
-Pid files, caches, logs and files the image brought aren't reported. Neither are plain files an app wrote, so finding nothing is no promise: `docker diff <container>` lists everything that changed.
+Pid files, caches, logs, a media server's converted video and files the image brought aren't reported. Neither are plain files an app wrote, so finding nothing is no promise: `docker diff <container>` lists everything that changed.
 
 To move the data, copy it into a named volume while the old container still exists. The copy has to keep the owner of every file, or the app can't write to it, so don't use `docker cp` to a folder. This is for Grafana, whose data is in `/var/lib/grafana`:
 

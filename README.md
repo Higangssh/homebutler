@@ -174,9 +174,9 @@ homebutler report --json
 ## What else it does
 
 - **Install apps** — deploy Uptime Kuma, Jellyfin, Pi-hole, Gitea, Portainer, and more with one command
-- **Update them with a way back** — `update` copies an app's data first, and puts the old version and that data back when the new one does not work
+- **Update them with a way back** — `update` copies an app's data first, and puts the old version and that data back when the new one does not work, or later, when you say `--revert`
 - **Map your server** — see containers, exposed ports, system ports, and service topology
-- **Run a doctor check** — diagnose resource pressure, stopped containers, image tags their registry has moved, public ports, backup hygiene, notifications, report baseline readiness, configured Proxmox endpoint reachability, expiring certificates, and pending security updates or reboots
+- **Run a doctor check** — diagnose resource pressure, stopped containers, containers whose data a new one would start without, image tags their registry has moved, public ports, backup hygiene, notifications, report baseline readiness, configured Proxmox endpoint reachability, expiring certificates, and pending security updates or reboots
 - **Catch crashes** — save logs before/after Docker, systemd, or PM2 restarts and detect flapping loops
 - **Ask from Telegram** — `/report`, `/changes`, `/doctor` and `/status` in a private chat with the bot that sends your alerts, for the user IDs you list, or plain questions answered by a model you choose (Anthropic, OpenAI, or a local one such as Ollama) from homebutler's own tools; with `max_risk: write` a restart is proposed with Approve and Decline and runs only when you approve it, a hosted model is never sent container logs, and every request goes to an audit log ([docs](https://docs.homebutler.dev/monitoring/chat))
 - **Verify backups** — boot backups in isolated containers before you trust them; a restore keeps the data it replaced until you delete it
@@ -206,7 +206,7 @@ caller filters on it without reading the title:
 | Category | What it is about |
 | --- | --- |
 | `system` | CPU, memory, disk, pending updates, a pending reboot |
-| `docker` | containers that are stopped or unhealthy, an app update that was cut off, or a container whose tag names a different image upstream |
+| `docker` | containers that are stopped or unhealthy, an app update that was cut off, a container with data outside a named volume, or a container whose tag names a different image upstream |
 | `exposure` | ports listening on every interface, certificates near or past expiry |
 | `backup` | backups missing, stale, never drilled, or growing without a retention limit |
 | `report` | whether there is a baseline to compare against |
