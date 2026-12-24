@@ -134,3 +134,38 @@ func TestUpdateCheckText(t *testing.T) {
 		t.Errorf("%s", text)
 	}
 }
+
+// Too early to tell is the most common reason, a minute after a backup, and the
+// list has to say so: its headline alone read like a fault of docker.
+func TestUpdateCheckSaysWhatIsNotKnown(t *testing.T) {
+	early := paper
+	early.WayBack = update.NotKnown
+	early.Findings = []update.OutlookFinding{
+		{Kind: update.FindNotLooked, Text: "container paper-web-1 was started or paused a moment ago", Next: "Look again in a minute"},
+		{Kind: update.FindNoHealth, Text: "no health check"},
+	}
+	list := outlooksText([]update.Outlook{early})
+	if !strings.Contains(list, "\n     container paper-web-1 was started or paused a moment ago. Look again in a minute\n") || strings.Contains(list, "no health check") || strings.Contains(list, "docker did not say enough") {
+		t.Errorf("%s", list)
+	}
+	early.WayBack = update.Gaps
+	if list := outlooksText([]update.Outlook{early}); strings.Contains(list, "a moment ago") {
+		t.Errorf("beside a gap it only distracts:\n%s", list)
+	}
+}
+
+// Only the tags in use are compared. A person whose tag names a version is told
+// that, and how to make the way back before changing it.
+func TestUpdateCheckDoesNotCallAnOldVersionTheNewest(t *testing.T) {
+	fixed := paper
+	fixed.Services = []update.OutlookService{{Name: "web", Image: "vaultwarden/server:1.32.0-alpine", NewImage: update.SameImage, OldImage: "vaultwarden/server@sha256:aa"}}
+	text := outlookText(fixed)
+	for _, want := range []string{"under another tag was not looked for", "homebutler backup --project paper\n", "homebutler update paper --check --since-backup", "runs now: vaultwarden/server@sha256:aa"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Nothing newer") {
+		t.Errorf("%s", text)
+	}
+}

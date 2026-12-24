@@ -81,7 +81,7 @@ Do this in the folder of the Compose file. When the check prints a longer `docke
 
    Don't go on when the output warns that data was copied while the app was running, or lists a volume or folder of this app as left out. For the first, run `docker compose stop` and back up again.
 
-3. Update:
+3. If the `image:` line names a version, such as `1.32.0`, change it to the new one now. A pull alone brings nothing then, and the check doesn't look for other versions: it compares only the tag you have. Then update:
 
    ```bash
    docker compose pull
@@ -171,6 +171,8 @@ What the app wrote since the backup is not in it afterwards. The restore keeps t
    ```bash
    homebutler restore <archive> --allow-bind /srv/paper/data
    ```
+
+   From 1.20.0, a restore without the flag ends with this command, with your folders in it.
 
    Go on when it says `Restore complete`, or when everything it names as not restored is data that this app only reads. Otherwise the old version would start on data the new one has already changed.
 
