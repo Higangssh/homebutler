@@ -221,7 +221,7 @@ func maybeRouteRemote(cmd *cobra.Command) (bool, error) {
 			if recordedCommands[commandPath(cmd)] {
 				server = server.WithOrigin(ledger.CLIOrigin().Encode())
 			}
-			return true, passThrough(server, remoteArgs)
+			return true, passThrough(server, commandPath(cmd), remoteArgs)
 		}
 	}
 	return false, nil
@@ -233,16 +233,16 @@ var remoteRunSplit = remote.RunSplit
 
 // passThrough runs args on server and prints what it printed, each stream to
 // its own, so `--server` gives what running the command there gives.
-func passThrough(server *config.ServerConfig, args []string) error {
-	return passThroughTo(os.Stdout, os.Stderr, server, args)
+func passThrough(server *config.ServerConfig, command string, args []string) error {
+	return passThroughTo(os.Stdout, os.Stderr, server, command, args)
 }
 
-func passThroughTo(stdout, stderr io.Writer, server *config.ServerConfig, args []string) error {
+func passThroughTo(stdout, stderr io.Writer, server *config.ServerConfig, command string, args []string) error {
 	out, errOut, err := remoteRunSplit(server, args...)
 	if err == nil {
 		_, _ = stdout.Write(out)
 		_, _ = stderr.Write(errOut)
-		noteWhoseCommands(stderr, server, args, out)
+		noteWhoseCommands(stderr, server, command, out)
 		return nil
 	}
 	// A command that printed something and then exited non-zero, such as a
@@ -262,7 +262,7 @@ func passThroughTo(stdout, stderr io.Writer, server *config.ServerConfig, args [
 		_, _ = stdout.Write(exit.Stdout)
 		before, reason := remote.SplitReason(exit.Stderr)
 		_, _ = stderr.Write(before)
-		noteWhoseCommands(stderr, server, args, exit.Stdout)
+		noteWhoseCommands(stderr, server, command, exit.Stdout)
 		if reason != "" {
 			return fmt.Errorf("[%s] %s", server.Name, reason)
 		}
@@ -275,8 +275,8 @@ func passThroughTo(stdout, stderr io.Writer, server *config.ServerConfig, args [
 // server. It wrote them for itself and does not know what this machine calls
 // it, so pasted here they act on this machine. Adding --server to each would be
 // wrong too: watch install and others refuse it.
-func noteWhoseCommands(stderr io.Writer, server *config.ServerConfig, args []string, printed []byte) {
-	if !slices.Contains(args, "doctor") && !slices.Contains(args, "report") || jsonOutput || !bytes.Contains(printed, []byte("homebutler ")) {
+func noteWhoseCommands(stderr io.Writer, server *config.ServerConfig, command string, printed []byte) {
+	if command != "doctor" && command != "report" || jsonOutput || !bytes.Contains(printed, []byte("homebutler ")) {
 		return
 	}
 	_, _ = fmt.Fprintf(stderr, "The commands above are for %s: run them there, or here with --server %s where they take it.\n", server.Name, server.Name)
