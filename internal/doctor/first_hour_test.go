@@ -1,11 +1,13 @@
 package doctor
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/inventory"
+	"github.com/Higangssh/homebutler/internal/notify"
 	"github.com/Higangssh/homebutler/internal/ports"
 )
 
@@ -75,5 +77,38 @@ func TestAnUnreadableAcceptedPortHidesNothing(t *testing.T) {
 		if !strings.Contains(got[0].Detail, "Not read in doctor.accepted_ports") {
 			t.Errorf("%q: doctor does not say it was not read: %q", entry, got[0].Detail)
 		}
+	}
+}
+
+// notify test can only fail until there is a channel, so it is not the next step.
+func TestAMissingChannelSaysWhereToAddOne(t *testing.T) {
+	r := &Result{}
+	checkNotifications(r, &config.Config{Path: "/etc/hb.yaml"})
+	got := findingsFor(r, "notifications")
+	if len(got) != 1 || got[0].Command != "" || got[0].Tool != "" {
+		t.Fatalf("got %+v", got)
+	}
+	for _, want := range []string{"/etc/hb.yaml", "ntfy", "https://docs.homebutler.dev/monitoring/notifications"} {
+		if !strings.Contains(got[0].Action, want) {
+			t.Errorf("the action does not name %s: %q", want, got[0].Action)
+		}
+	}
+
+	// No file yet: the place homebutler reads first.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOMEBUTLER_CONFIG", "")
+	r = &Result{}
+	checkNotifications(r, &config.Config{})
+	if want := filepath.Join(home, ".config", "homebutler", "config.yaml"); !strings.Contains(r.Findings[0].Action, want) {
+		t.Errorf("the action does not name %s: %q", want, r.Findings[0].Action)
+	}
+
+	// A channel that is there and half written.
+	r = &Result{}
+	checkNotifications(r, &config.Config{Path: "/etc/hb.yaml", Notify: notify.ProviderConfig{Telegram: &notify.TelegramConfig{BotToken: "1:a"}}})
+	if got := findingsFor(r, "notifications"); len(got) != 1 || got[0].Command != "homebutler config validate" {
+		t.Errorf("got %+v", got)
 	}
 }

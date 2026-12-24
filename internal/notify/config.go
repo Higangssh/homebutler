@@ -1,5 +1,10 @@
 package notify
 
+import (
+	"fmt"
+	"strings"
+)
+
 type Channel string
 
 const (
@@ -194,6 +199,20 @@ func (pc *ProviderConfig) PresentChannels() []Channel {
 		}
 	}
 	return channels
+}
+
+// WhyNone says why no channel can be sent to, and what to do in file, the config
+// file. It is for a config whose EnabledChannels is empty: a test of nothing
+// used to end like one that worked, or in an error that left out where to go.
+func (pc *ProviderConfig) WhyNone(file string) string {
+	if present := pc.PresentChannels(); len(present) > 0 {
+		names := make([]string, len(present))
+		for i, c := range present {
+			names[i] = string(c)
+		}
+		return fmt.Sprintf("no notification channel is complete: %s in %s lacks a required key; homebutler config validate names it", strings.Join(names, ", "), file)
+	}
+	return fmt.Sprintf("no notification channel is configured; add one under notify: in %s. The keys for each: https://docs.homebutler.dev/monitoring/notifications", file)
 }
 
 func (pc *ProviderConfig) IsEmpty() bool {

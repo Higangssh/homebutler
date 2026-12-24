@@ -38,12 +38,12 @@ Sending test notification...
   ✅ webhook: sent
 ```
 
-With no notify settings at all, the command is an error.
+With no notify settings at all, the command is an error. The text is from 1.20.0.
 
 ```bash
 homebutler notify test --config /home/you/min.yaml
 ```
 
 ```text
-error: no notification config found; configure notify in config.yaml or use --alerts-config for legacy alerts.yaml
+error: no notification channel is configured; add one under notify: in /home/you/min.yaml. The keys for each: https://docs.homebutler.dev/monitoring/notifications
 ```

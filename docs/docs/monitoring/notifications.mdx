@@ -9,7 +9,7 @@ homebutler sends alerts and watch incidents to the channels in the `notify` sect
 
 ## Configure channels
 
-Add a block under `notify:` for each channel. A channel with a missing required key stays disabled, and `homebutler config validate` names the key. The config file holds secrets, so homebutler refuses to load it unless only your account can read it (`chmod 600`).
+Add a block under `notify:` in `~/.config/homebutler/config.yaml` for each channel, and create the file when there is none. `homebutler config validate` prints which file is read, if you keep it elsewhere. A channel with a missing required key stays disabled, and `homebutler config validate` names the key. The config file holds secrets, so homebutler refuses to load it unless only your account can read it (`chmod 600`).
 
 ```yaml
 notify:
@@ -70,7 +70,7 @@ Sending test notification...
 error: 1 provider(s) failed
 ```
 
-With `--json`, the command returns an array with `channel`, `sent` and, on failure, `error`. A config with no channels fails with `error: no notification config found; configure notify in config.yaml or use --alerts-config for legacy alerts.yaml`. `homebutler alerts test-notify` does the same and is kept for older setups.
+With `--json`, the command returns an array with `channel`, `sent` and, on failure, `error`. A config with no channels is an error that names the file to add one to, and so is one whose only channel lacks a required key. An older setup with its channels in `alerts.yaml` takes `--alerts-config <path>`. `homebutler alerts test-notify` does the same and is kept for older setups.
 
 ### What each channel receives
 

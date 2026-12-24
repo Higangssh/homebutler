@@ -1229,9 +1229,9 @@ func checkWatchNotifications(r *Result, cfg *config.Config, dir string) {
 	if !notify.Enabled {
 		r.add(SeverityWarn, "notifications",
 			"Notifications are configured and switched off for watch",
-			"A channel is set up and reachable, but watch.notify.enabled is false, so an incident is written "+
+			"A channel is set up, but watch.notify.enabled is false, so an incident is written "+
 				"to disk and printed to the terminal and nothing is sent anywhere.",
-			"Turn it on if you want to hear about incidents away from this machine.",
+			"Set enabled: true under watch: notify: in "+cfg.File()+" if you want to hear about incidents away from this machine. notify test shows whether the channel works.",
 			"homebutler notify test")
 		return
 	}
@@ -1387,10 +1387,22 @@ func defaultInstalledDashboard() InstalledDashboard {
 	return InstalledDashboard{Installed: true, Unit: path, Host: host, Port: port, Addressed: ok}
 }
 
+// checkNotifications has no command for a config without a channel. It used to
+// be notify test, which then can only fail.
 func checkNotifications(r *Result, cfg *config.Config) {
-	if cfg == nil || len(cfg.Notify.EnabledChannels()) == 0 {
-		r.add(SeverityWarn, "notifications", "No notification channel configured", "If something crashes, homebutler can only report it locally.", "Configure Telegram, Slack, Discord, or webhook notifications if you want alerts away from the terminal.", "homebutler notify test")
+	const title, alone = "No notification channel configured", "If something crashes, homebutler can only report it locally."
+	if cfg != nil && len(cfg.Notify.EnabledChannels()) > 0 {
+		return
 	}
+	if cfg != nil && !cfg.Notify.IsEmpty() {
+		r.add(SeverityWarn, "notifications", title,
+			"notify in "+cfg.File()+" has a channel without all its required keys, so nothing is sent through it. "+alone,
+			"Add the key that config validate names.", "homebutler config validate")
+		return
+	}
+	r.add(SeverityWarn, "notifications", title, alone,
+		"Add Telegram, Slack, Discord, ntfy, Gotify or a webhook under notify: in "+cfg.File()+
+			", then try it with homebutler notify test. The keys for each: https://docs.homebutler.dev/monitoring/notifications", "")
 }
 
 func checkReportBaseline(r *Result, snapshotDir string) {

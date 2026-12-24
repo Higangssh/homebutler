@@ -931,8 +931,11 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 	case "actions_history":
 		return ledger.Read(intArg(args, "limit", ledger.DefaultLimit))
 	case "notify_test":
-		if s.cfg == nil || s.cfg.Notify.IsEmpty() {
+		if s.cfg == nil {
 			return nil, fmt.Errorf("no notification channel is configured")
+		}
+		if len(s.cfg.Notify.EnabledChannels()) == 0 {
+			return nil, errors.New(s.cfg.Notify.WhyNone(s.cfg.File()))
 		}
 		rules, err := alerts.FromConfigRules(nil, s.cfg.Notify)
 		if err != nil {

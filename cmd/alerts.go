@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -183,13 +184,17 @@ This command remains for backward compatibility.`,
 			if err != nil {
 				return err
 			}
-			if rulesCfg == nil {
-				return fmt.Errorf("no notification config found; configure notify in config.yaml or use --alerts-config for legacy alerts.yaml")
+			var notifyCfg *alerts.NotifyConfig
+			if rulesCfg != nil {
+				notifyCfg = alerts.ResolveNotifyConfig(rulesCfg)
 			}
-
-			notifyCfg := alerts.ResolveNotifyConfig(rulesCfg)
-			if notifyCfg == nil {
-				return fmt.Errorf("no notification providers configured")
+			if len(notifyCfg.EnabledChannels()) == 0 {
+				if notifyCfg != nil && cfg.Notify.IsEmpty() {
+					// The incomplete channel is in a legacy alerts file, which
+					// config validate does not read.
+					return fmt.Errorf("the alerts file has a notification channel without all its required keys")
+				}
+				return errors.New(notifyCfg.WhyNone(cfg.File()))
 			}
 
 			event := alerts.TestEvent()

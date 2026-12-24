@@ -233,7 +233,7 @@ The MCP `doctor` tool takes the same threshold as `backup_max_age_hours`, an int
 | Finding | Severity | Fires when |
 | --- | --- | --- |
 | `No report baseline yet` (`report`) | `warn` | `~/.homebutler/reports/snapshots/` has no snapshot. |
-| `No notification channel configured` (`notifications`) | `warn` | `notify` has no channel with all of its required keys. |
+| `No notification channel configured` (`notifications`) | `warn` | `notify` has no channel with all of its required keys. The action names the config file. |
 | `Notifications are configured and switched off for watch` (`notifications`) | `warn` | A channel exists, the watch list is not empty, and `watch.notify.enabled` is `false`. |
 | `Watch notifications are on` (`notifications`) | `pass` | `watch.notify.enabled` is `true`, a notification channel is configured and the watch list is not empty. The detail says what `notify_on` sends. |
 | `N target(s) on the watch list and no service installed to check them` (`watch`) | `warn` | Targets exist and no [`watch install`](/monitoring/watch#run-watch-as-a-service) unit is installed. |
