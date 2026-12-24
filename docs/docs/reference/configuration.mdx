@@ -127,7 +127,7 @@ A list of machines. See [Multi-server](/running/multi-server) for how homebutler
 | --- | --- | --- | --- |
 | `name` | string | none, required | Name used by `--server`, `deploy`, `trust` and the dashboard. Must be unique. |
 | `host` | string | none | Address or hostname. Required unless `local: true`. |
-| `local` | boolean | `false` | The machine homebutler runs on. |
+| `local` | boolean | `false` | The machine homebutler runs on. From 1.20.0, its `name` is what notifications and chat messages call it. |
 | `user` | string | `root` | SSH user. |
 | `port` | integer | `22` | SSH port, 1 to 65535. |
 | `auth` | string | `key` | `key` or `password`. |

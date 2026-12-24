@@ -2,7 +2,9 @@ package notify
 
 import (
 	"fmt"
+	"os"
 	"strings"
+	"unicode"
 )
 
 type Channel string
@@ -68,6 +70,34 @@ type ProviderConfig struct {
 	Webhook  *WebhookConfig  `yaml:"webhook,omitempty" json:"webhook,omitempty"`
 	Ntfy     *NtfyConfig     `yaml:"ntfy,omitempty" json:"ntfy,omitempty"`
 	Gotify   *GotifyConfig   `yaml:"gotify,omitempty" json:"gotify,omitempty"`
+
+	// host is what messages call this machine. It is not a setting of notify:
+	// the config that holds this block says it with SetHost.
+	host string
+}
+
+// SetHost says what messages call this machine. Without it they use the
+// hostname, which in a container is the container's ID.
+func (pc *ProviderConfig) SetHost(name string) { pc.host = name }
+
+// hostName is the name on one short line: ntfy sends it in a header, which a
+// line break in would lose the message.
+func (pc *ProviderConfig) hostName() string {
+	name := pc.host
+	if strings.TrimSpace(name) == "" {
+		name, _ = os.Hostname()
+	}
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.Fields(name), " ")
+	if r := []rune(name); len(r) > 60 {
+		name = string(r[:60])
+	}
+	return name
 }
 
 // provider is everything the rest of the package needs to know about one

@@ -775,6 +775,7 @@ func parse(data []byte, path string, refuseOpenPermissions bool) (*Config, error
 	cfg.Watch.Notify.Normalize()
 	cfg.Watch.Retention.Normalize()
 
+	cfg.Notify.SetHost(cfg.LocalName())
 	cfg.Path = path
 	for i := range cfg.Servers {
 		cfg.Servers[i].configPath = path
@@ -815,6 +816,29 @@ func PermissionProblem(path string, cfg *Config) (os.FileMode, bool) {
 	}
 	perm := info.Mode().Perm()
 	return perm, perm&0o077 != 0
+}
+
+// LocalName is what the config calls the machine homebutler runs on: the name
+// of its local: true server, or "" when it names none.
+func (c *Config) LocalName() string {
+	if c == nil {
+		return ""
+	}
+	for _, s := range c.Servers {
+		if s.Local {
+			return s.Name
+		}
+	}
+	return ""
+}
+
+// HostLabel is LocalName, or the hostname where there is none.
+func (c *Config) HostLabel() string {
+	if name := c.LocalName(); name != "" {
+		return name
+	}
+	name, _ := os.Hostname()
+	return name
 }
 
 // FindServer returns the server config by name, or nil if not found.

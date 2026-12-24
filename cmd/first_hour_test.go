@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,5 +42,38 @@ func TestNotifyTestWithNothingToSendThroughSaysWhereToGo(t *testing.T) {
 				t.Errorf("got %v", err)
 			}
 		})
+	}
+}
+
+// The name goes from the config file to every place that sends.
+func TestNotificationsUseTheNameOfTheLocalServer(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Header.Get("Title") }))
+	defer srv.Close()
+	const servers = "servers:\n  - name: nas\n    host: 10.0.0.2\n  - name: homelab\n    local: true\n"
+	channel := "notify:\n  ntfy:\n    url: " + srv.URL + "\n    topic: x\n"
+	send := func(args ...string) string {
+		got = ""
+		cmd := newNotifyTestCmd()
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	withConfig(t, servers+channel)
+	if send(); got != "homebutler on homelab: test-notification triggered" {
+		t.Errorf("title = %q", got)
+	}
+
+	// The channel in a legacy alerts file, which lists no servers.
+	path := withConfig(t, servers)
+	legacy := filepath.Join(filepath.Dir(path), "alerts.yaml")
+	if err := os.WriteFile(legacy, []byte("rules: []\n"+channel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if send("--alerts-config", legacy); got != "homebutler on homelab: test-notification triggered" {
+		t.Errorf("legacy title = %q", got)
 	}
 }

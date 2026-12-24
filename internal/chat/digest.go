@@ -259,7 +259,11 @@ func (b *Bot) digestText(ctx context.Context, since, slot time.Time, first bool)
 	if first {
 		window = "the last 24 hours"
 	}
-	head := "📋 " + bold("Daily digest") + "\n" + italic(slot.Format("Mon 2 Jan 15:04")+" · "+window)
+	title := "Daily digest"
+	if b.host != "" {
+		title += ": " + b.host
+	}
+	head := "📋 " + bold(title) + "\n" + italic(slot.Format("Mon 2 Jan 15:04")+" · "+window)
 	structured := digestStructured(report, reportErr, doctor, doctorErr, incidents, historyErr)
 	if b.llm == nil {
 		return head + "\n\n" + structured

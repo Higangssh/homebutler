@@ -288,8 +288,13 @@ func loadRulesFile(path string) (*alerts.AlertsConfig, error) {
 	if err != nil {
 		return nil, &rulesFileError{path: path, err: err}
 	}
+	nameHost(rules)
 	return rules, nil
 }
+
+// nameHost gives the channels of a legacy alerts file, which knows no servers,
+// the name config.yaml has for this machine.
+func nameHost(rules *alerts.AlertsConfig) { rules.Notify.SetHost(cfg.LocalName()) }
 
 func runAlertsWatch(intervalStr, alertsConfigPath string) error {
 	interval, err := time.ParseDuration(intervalStr)
@@ -316,6 +321,10 @@ func runAlertsWatch(intervalStr, alertsConfigPath string) error {
 				}
 			}
 		}
+	}
+
+	if rulesCfg != nil {
+		nameHost(rulesCfg)
 	}
 
 	// If we have rules, run self-healing watch
