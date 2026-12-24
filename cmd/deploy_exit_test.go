@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/remote"
+	"github.com/Higangssh/homebutler/internal/service"
 	"github.com/spf13/cobra"
 )
 
@@ -197,5 +199,54 @@ func TestUpgradeFromADevBuildIsNotAFailure(t *testing.T) {
 	}
 	if len(report.Results) != 3 || report.Results[0].Target != "local" || report.Results[0].Status != "skipped" {
 		t.Errorf("report = %+v", report)
+	}
+}
+
+// After an upgrade the dashboard and watch went on as the old version, and
+// nothing said so.
+func TestUpgradeSaysWhatStillRunsTheOldVersion(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SUDO_USER", "")
+	upgraded := func(name string) remote.UpgradeResult { return remote.UpgradeResult{Target: name, Status: "upgraded"} }
+	current := remote.UpgradeResult{Target: "nas", Status: "up-to-date"}
+
+	if got := restartReminder([]remote.UpgradeResult{{Target: "local", Status: "up-to-date"}, current}); got != "" {
+		t.Errorf("nothing was upgraded: %q", got)
+	}
+	got := restartReminder([]remote.UpgradeResult{upgraded("local"), current, upgraded("rpi5")})
+	if !strings.Contains(got, "the way you started it") || !strings.Contains(got, "on rpi5,") || strings.Contains(got, "nas") {
+		t.Errorf("%s", got)
+	}
+
+	kind, err := service.Detect()
+	if err != nil {
+		t.Skip(err)
+	}
+	if err := service.Write(service.UnitPath(kind, home, service.Serve("", 0)), "unit"); err != nil {
+		t.Fatal(err)
+	}
+	got = restartReminder([]remote.UpgradeResult{upgraded("local")})
+	if !strings.Contains(got, strings.Join(service.RestartCommand(kind, service.Serve("", 0)), " ")) || strings.Contains(got, "watch.service") || strings.Contains(got, "homebutler.watch") {
+		t.Errorf("%s", got)
+	}
+	if got := restartReminder([]remote.UpgradeResult{{Target: "local", Status: "up-to-date"}, upgraded("rpi5")}); strings.Contains(got, "dev.homebutler.serve") {
+		t.Errorf("this machine was not upgraded:\n%s", got)
+	}
+
+	// On standard error, so --json stays one document.
+	fakeUpgrade(t, &remote.UpgradeResult{Target: "local", Status: "upgraded"}, map[string]*remote.UpgradeResult{"nas": &current, "rpi5": &current})
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	out, runErr := runFleetCmd(t, newUpgradeCmd(), false, "", true)
+	os.Stderr = saved
+	_ = w.Close()
+	said, _ := io.ReadAll(r)
+	if runErr != nil || !json.Valid([]byte(out)) || !strings.Contains(string(said), "still the old version") {
+		t.Errorf("%v\n%s\n%s", runErr, out, said)
 	}
 }

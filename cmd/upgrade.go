@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Higangssh/homebutler/internal/remote"
+	"github.com/Higangssh/homebutler/internal/service"
 	"github.com/Higangssh/homebutler/internal/util"
 	"github.com/spf13/cobra"
 )
@@ -95,6 +96,7 @@ func newUpgradeCmd() *cobra.Command {
 				fmt.Fprint(os.Stderr, p)
 			}
 			fmt.Fprint(os.Stderr, "\n")
+			fmt.Fprint(os.Stderr, restartReminder(report.Results))
 
 			if jsonOutput {
 				enc := json.NewEncoder(os.Stdout)
@@ -111,6 +113,62 @@ func newUpgradeCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&localOnly, "local", false, "Upgrade only the local binary (skip remote servers)")
 
 	return cmd
+}
+
+// restartReminder says what an upgrade does not reach: a process keeps the
+// binary it started from, so a watch or a dashboard went on answering as the
+// old version after "✓ v1.18.0 → v1.19.0". The first result is this machine's.
+// It is "" when nothing was upgraded.
+func restartReminder(results []remote.UpgradeResult) string {
+	var here bool
+	var servers []string
+	for i, r := range results {
+		switch {
+		case r.Status != "upgraded":
+		case i == 0:
+			here = true
+		default:
+			servers = append(servers, r.Target)
+		}
+	}
+	if !here && len(servers) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\nA homebutler that was already running (watch, serve, chat, mcp) is still the old version. Restart it:\n")
+	if here {
+		commands := installedServiceRestarts()
+		for _, command := range commands {
+			fmt.Fprintf(&b, "  %s\n", command)
+		}
+		if len(commands) == 0 {
+			b.WriteString("  on this machine, the way you started it\n")
+		}
+	}
+	if len(servers) > 0 {
+		// Not looked for over there: a unit belongs to a user, who need not be
+		// the one upgrade signs in as.
+		fmt.Fprintf(&b, "  on %s, on the server itself\n", strings.Join(servers, ", "))
+	}
+	return b.String()
+}
+
+// installedServiceRestarts is the restart command of each service homebutler
+// installed for this user. Under sudo there is no telling: the units belong to
+// the user behind it.
+func installedServiceRestarts() []string {
+	kind, err := service.Detect()
+	if err != nil || os.Getuid() == 0 && os.Getenv("SUDO_USER") != "" {
+		return nil
+	}
+	var commands []string
+	for _, unit := range []service.Unit{service.Watch, service.Serve("", 0)} {
+		if installed, _ := service.InstalledUnit(unit); installed {
+			commands = append(commands, strings.Join(service.RestartCommand(kind, unit), " "))
+		}
+	}
+	return commands
 }
 
 func printUpgradeStatus(r *remote.UpgradeResult) {
