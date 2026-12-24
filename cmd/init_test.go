@@ -192,7 +192,7 @@ func TestInitSaysWhetherTheLoginWorks(t *testing.T) {
 	const add = "\ny\nnas\n10.0.0.2\n\n\npassword\nhunter2\n"
 	refused := &remote.Error{Class: remote.ClassAuthentication, Err: errors.New("[nas] SSH connection failed (10.0.0.2:22): unable to authenticate\n  → Config: /nowhere")}
 	unknown := &remote.Error{Class: remote.ClassHostKey, Err: errors.New("[nas] this host is not in ~/.ssh/known_hosts\n  → homebutler trust nas")}
-	changed := &remote.Error{Class: remote.ClassHostKey, Err: errors.New("[nas] KEY CHANGED\n  → homebutler trust nas --reset")}
+	changed := &remote.Error{Class: remote.ClassHostKey, Mismatch: true, Err: errors.New("[nas] KEY CHANGED")}
 	for _, c := range []struct {
 		name, version string
 		err           error
@@ -203,7 +203,7 @@ func TestInitSaysWhetherTheLoginWorks(t *testing.T) {
 		{"no homebutler", "", nil, []string{"not on that server yet", "    homebutler deploy --server nas\n"}, "Could not"},
 		{"refused", "", refused, []string{"Could not sign in: [nas] SSH connection failed (10.0.0.2:22): unable to authenticate\n"}, "/nowhere"},
 		{"not trusted", "", unknown, []string{"was not checked", "    homebutler trust nas\n", "    homebutler status --server nas\n"}, "Could not"},
-		{"key changed", "", changed, []string{"was not checked", "    homebutler trust nas --reset\n"}, "Could not"},
+		{"key changed", "", changed, []string{"was not checked", "KEY CHANGED", "nas: its host key could not be matched", "Find out why before you run `homebutler trust nas --reset`"}, "First, for"},
 	} {
 		w := newWizard(t)
 		var asked config.ServerConfig
@@ -271,6 +271,34 @@ func TestInitLetsAFailedEntryBeCorrected(t *testing.T) {
 			}
 		case nas == nil || nas.SSHPort() != c.port || nas.User != "pi" || nas.KeyFile != "~/k" || nas.Host != "10.0.0.2":
 			t.Errorf("%s: %+v", c.name, nas)
+		}
+	}
+}
+
+// A host key that is not the recorded one may be somebody in the middle. The
+// entry passed as fine, and the closing list had the command that accepts it.
+func TestInitDoesNotPassAChangedHostKeyOn(t *testing.T) {
+	for _, c := range []struct {
+		choice string
+		kept   bool
+	}{{"2\n", true}, {"3\n", false}} {
+		w := newWizard(t)
+		w.terminal = true
+		w.login = func(*config.ServerConfig) (string, error) {
+			return "", &remote.Error{Class: remote.ClassHostKey, Mismatch: true, Err: errors.New("[my nas] KEY CHANGED\n  → homebutler trust my nas --reset")}
+		}
+		out, err := w.run(t, "\ny\nmy nas\n10.0.0.2\n\n\nkey\n~/k\n"+c.choice+"n\ny\n")
+		if err != nil || !strings.Contains(out, "[3] Leave it out") {
+			t.Errorf("%q: %v\n%s", c.choice, err, out)
+			continue
+		}
+		cfg, err := config.Load(w.path())
+		if err != nil || (cfg.FindServer("my nas") != nil) != c.kept {
+			t.Errorf("%q: %+v, %v", c.choice, cfg, err)
+		}
+		_, closing, _ := strings.Cut(out, "Config saved")
+		if strings.Contains(closing, "Find out why") != c.kept || strings.Contains(closing, "First, for") {
+			t.Errorf("%q ends with:\n%s", c.choice, closing)
 		}
 	}
 }

@@ -27,6 +27,7 @@ From 1.20.0, the wizard signs in with the user and the key or password you enter
 - `Signed in, and homebutler 1.20.0 is there`: the server is ready.
 - `Signed in. homebutler is not on that server yet.`: run [`homebutler deploy --server <name>`](/cli/deploy) after saving.
 - `The login was not checked`: the host key has to be trusted first. homebutler doesn't send a password to a host you haven't trusted, so after saving run [`homebutler trust <name>`](/cli/trust), then a command such as `homebutler status --server <name>`. With a key, a host seen for the first time is recorded in `~/.ssh/known_hosts` instead, as on [any first connection](/running/multi-server#trust-host-keys).
+- `The login was not checked`, with `SSH HOST KEY CHANGED`: the server's host key isn't the one recorded for it. Find out why before you go on, because somebody else may be answering at that address. You can enter the server again, keep it or leave it out, as after a failed login.
 - `Could not sign in`, with the reason: enter the server again with your last answers as the defaults, keep it as it is, or leave it out. When the answers come from a pipe, the entry is kept.
 
 For the config file, see [Configuration](/reference/configuration). To start from scratch, see [Quickstart](/quickstart).

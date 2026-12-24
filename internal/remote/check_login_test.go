@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	gossh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 // The setup wizard asks this before it says that a server is ready. It used to
@@ -65,5 +66,27 @@ func TestARefusedKeyOnANewHostIsNotAHostKeyProblem(t *testing.T) {
 	_, err = CheckLogin(s.cfg)
 	if Classify(err) != ClassAuthentication || strings.Contains(err.Error(), "homebutler trust") {
 		t.Errorf("classed %q: %v", Classify(err), err)
+	}
+}
+
+// Only a host nothing is recorded for is one to trust as the next step.
+func TestAChangedHostKeyIsToldFromANewHost(t *testing.T) {
+	server := startRecordingSSHServer(t)
+	addr := knownhosts.Normalize(server.addr)
+	nas := keyAuthAt(t, server.addr)
+	nas.AuthMode, nas.Password, nas.KeyFile = "password", "secret", ""
+	for _, c := range []struct {
+		name, known string
+		mismatch    bool
+	}{
+		{"changed", entry(addr, newHostKey(t)) + "\n", true},
+		{"pinned by DSA", addr + " ssh-dss " + dsaKey + "\n", true},
+		{"new", entry("192.0.2.1", newHostKey(t)) + "\n", false},
+	} {
+		writeKnownHosts(t, isolatedHome(t), c.known)
+		_, err := CheckLogin(nas)
+		if Classify(err) != ClassHostKey || IsHostKeyMismatch(err) != c.mismatch {
+			t.Errorf("%s: classed %q, mismatch %v: %v", c.name, Classify(err), IsHostKeyMismatch(err), err)
+		}
 	}
 }

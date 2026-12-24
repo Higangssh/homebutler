@@ -187,18 +187,19 @@ func runInit() error {
 	// Enter means yes only right after somebody chose to add servers. With yes
 	// as the default every time, pressing Enter through the wizard led to an
 	// empty "Name:" that nothing but Ctrl+C got out of.
-	var first []string // what the new servers need before they answer
+	var first todo // what the new servers need before they answer
 	for add := askedToAdd; p.yesNo("  Add a remote server?", add); {
 		add = false
 		fmt.Println()
 
-		server, commands := addRemoteServer(p, home)
+		server, needs := addRemoteServer(p, home)
 		if p.err != nil {
 			return p.err
 		}
 		if server != nil {
 			cfg.Servers = append(cfg.Servers, *server)
-			first = append(first, commands...)
+			first.commands = append(first.commands, needs.commands...)
+			first.warnings = append(first.warnings, needs.warnings...)
 			fmt.Printf("  ✅ Added remote: %s (%s@%s)\n", server.Name, server.SSHUser(), server.Host)
 		}
 		fmt.Println()
@@ -268,9 +269,13 @@ func runInit() error {
 		fmt.Printf("  Other commands use this file only with --config %s.\n", util.ShellQuote(cfgPath))
 		fmt.Println()
 	}
-	if len(first) > 0 {
+	for _, warning := range first.warnings {
+		fmt.Printf("  ⚠️  %s\n", warning)
+		fmt.Println()
+	}
+	if len(first.commands) > 0 {
 		fmt.Println("  First, for the servers you added:")
-		for _, command := range first {
+		for _, command := range first.commands {
 			fmt.Printf("    homebutler %s\n", command)
 		}
 		fmt.Println()
@@ -407,33 +412,37 @@ var nextSteps = []struct {
 	},
 }
 
+// todo is what a new server needs once the config is saved before it answers:
+// commands to run as they stand, and warnings, which are for the person to look
+// into and not to copy.
+type todo struct{ commands, warnings []string }
+
 // addRemoteServer asks for one server and tries to sign in to it, until the
-// person keeps the entry or leaves it out, which is nil. commands is what has
-// to be run once the config is saved before the server answers.
-func addRemoteServer(p *prompter, home string) (server *config.ServerConfig, commands []string) {
+// person keeps the entry or leaves it out, which is nil.
+func addRemoteServer(p *prompter, home string) (server *config.ServerConfig, needs todo) {
 	entry := &config.ServerConfig{}
 	for {
 		entry = promptRemoteServer(p, home, entry)
 		if p.err != nil || entry == nil {
-			return nil, nil
+			return nil, todo{}
 		}
-		commands, ok := testLogin(entry)
+		needs, ok := testLogin(entry)
 		// A script gets the reason and keeps the entry, as it always has: a
 		// question it does not expect would take the answer to the next one.
 		if ok || !p.terminal {
-			return entry, commands
+			return entry, needs
 		}
 		fmt.Println("    [1] Enter it again (default)")
 		fmt.Println("    [2] Keep it as it is")
 		fmt.Println("    [3] Leave it out")
 		switch p.withDefault("  Choice", "1") {
 		case "2":
-			return entry, commands
+			return entry, needs
 		case "3":
-			return nil, nil
+			return nil, todo{}
 		}
 		if p.err != nil {
-			return nil, nil
+			return nil, todo{}
 		}
 		fmt.Println()
 	}
@@ -445,8 +454,9 @@ func addRemoteServer(p *prompter, home string) (server *config.ServerConfig, com
 const loginWait = 20 * time.Second
 
 // testLogin signs in to server and says what came of it. ok is false when the
-// entry cannot work as it is.
-func testLogin(server *config.ServerConfig) (commands []string, ok bool) {
+// entry cannot work as it is, or should not be used before somebody has looked
+// into it.
+func testLogin(server *config.ServerConfig) (needs todo, ok bool) {
 	fmt.Println("  🔌 Testing the login...")
 	type result struct {
 		version string
@@ -468,25 +478,26 @@ func testLogin(server *config.ServerConfig) (commands []string, ok bool) {
 	switch {
 	case got.err == nil && got.version != "":
 		fmt.Printf("  ✅ Signed in, and homebutler %s is there\n", got.version)
-		return nil, true
+		return todo{}, true
 	case got.err == nil:
 		fmt.Println("  ✅ Signed in. homebutler is not on that server yet.")
-		return []string{"deploy --server " + name}, true
+		return todo{commands: []string{"deploy --server " + name}}, true
 	case remote.Classify(got.err) == remote.ClassHostKey:
 		// Nothing was sent, so nothing is known about the entry. Trusting the
 		// host is for the person to do, with the fingerprint in front of them.
 		fmt.Println("  ⚠️  The login was not checked:")
 		fmt.Println("  " + strings.ReplaceAll(got.err.Error(), "\n", "\n  "))
-		trust := "trust " + name
-		if strings.Contains(got.err.Error(), trust+" --reset") {
-			trust += " --reset"
+		if remote.IsHostKeyMismatch(got.err) {
+			// Somebody else may be answering at that address. In a list of
+			// steps to run, trust --reset would read as the way to go on.
+			return todo{warnings: []string{server.Name + ": its host key could not be matched with the one recorded for it. Find out why before you run `homebutler trust " + name + " --reset`"}}, false
 		}
-		return []string{trust, "status --server " + name}, true
+		return todo{commands: []string{"trust " + name, "status --server " + name}}, true
 	default:
 		// The lines after the first say to look in a config that is not saved.
 		reason, _, _ := strings.Cut(got.err.Error(), "\n")
 		fmt.Printf("  ❌ Could not sign in: %s\n", reason)
-		return nil, false
+		return todo{}, false
 	}
 }
 

@@ -34,6 +34,10 @@ const (
 type Error struct {
 	Class FailureClass
 	Err   error
+	// Mismatch is a host key that could not be matched with the one recorded
+	// for the host, as opposed to a host nothing is recorded for. Trusting it
+	// is not a step to hand somebody without the warning.
+	Mismatch bool
 }
 
 func (e *Error) Error() string { return e.Err.Error() }
@@ -41,6 +45,17 @@ func (e *Error) Unwrap() error { return e.Err }
 
 func classified(class FailureClass, format string, args ...any) error {
 	return &Error{Class: class, Err: fmt.Errorf(format, args...)}
+}
+
+func hostKeyMismatch(format string, args ...any) error {
+	return &Error{Class: ClassHostKey, Err: fmt.Errorf(format, args...), Mismatch: true}
+}
+
+// IsHostKeyMismatch reports whether err is a host key other than the one
+// recorded for the host.
+func IsHostKeyMismatch(err error) bool {
+	var re *Error
+	return errors.As(err, &re) && re.Mismatch
 }
 
 // Classify reports the class of err, or ClassUnreachable when it carries none.
