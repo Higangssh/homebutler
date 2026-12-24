@@ -551,6 +551,11 @@ Refusals are printed, and appear in `--json` under `refused`. The first line and
 the `status` field say how much came back: `complete`, `partial` or `none`. A
 restore that was refused everything exits non-zero.
 
+From 1.20.0 the output ends with one command that restores the refused folders as
+well, `finish_command` in `--json` and over MCP. A path that is no app's folder is
+named apart and is not in it: the system's own folders, a whole home folder, a
+hidden one such as `~/.ssh`, or a path that a link leads elsewhere.
+
 Over MCP and in the dashboard there is no way to name an allowed path, so only
 the data folders of installed apps are restored there. Other bind mounts are
 refused.

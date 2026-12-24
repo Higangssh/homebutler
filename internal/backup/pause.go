@@ -31,6 +31,9 @@ import (
 type PausedContainer struct {
 	Container string  `json:"container"`
 	Seconds   float64 `json:"seconds"`
+	// HealthCheck is that docker checks its health. It does not while the
+	// container is paused, and calls it unhealthy until the next check passes.
+	HealthCheck bool `json:"health_check,omitempty"`
 }
 
 // stall is how long a copy may write nothing while containers wait for it.
@@ -195,7 +198,7 @@ func (s *still) resume() {
 			}
 			continue
 		}
-		s.spent = append(s.spent, PausedContainer{Container: h.Name, Seconds: math.Round(done[i].took.Seconds()*10) / 10})
+		s.spent = append(s.spent, PausedContainer{Container: h.Name, Seconds: math.Round(done[i].took.Seconds()*10) / 10, HealthCheck: h.checked})
 	}
 	s.held = nil
 	s.saved()

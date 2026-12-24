@@ -65,7 +65,8 @@ it. "approved on" says how a person approved an action before it ran, never
 who: with an mcp.approval block in the config, homebutler mcp asks on Telegram
 first. On an action another homebutler sent here with --server it is that
 server's own claim. "unfinished" is an action with no end recorded: it is still
-running, its process was killed, or its end could not be written.
+running, its process was killed, or its end could not be written. "ok (partial)" is a
+restore that was refused some of what is in the archive.
 
 A change that is not listed proves nothing about who made it. An agent with a
 shell can run docker itself, and homebutler may have made it without an entry
@@ -105,7 +106,7 @@ func printActions(w io.Writer, h ledger.History) error {
 		fmt.Fprintln(tw, "TIME\tACTION\tTARGET\tRESULT\tVIA")
 		for _, a := range h.Actions {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-				a.StartedAt.Local().Format("2006-01-02 15:04:05"), a.Tool, shownTarget(a.Target), a.Result, a.Who())
+				a.StartedAt.Local().Format("2006-01-02 15:04:05"), a.Tool, shownTarget(a.Target), a.Outcome(), a.Who())
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -139,6 +140,6 @@ func summarizeActions(data []byte) (string, error) {
 	if last.Target != "" {
 		what += " " + shownTarget(last.Target)
 	}
-	return fmt.Sprintf("%s | last %s, %s, via %s at %s", count(*h.Total, "action"), what, last.Result, last.Who(),
+	return fmt.Sprintf("%s | last %s, %s, via %s at %s", count(*h.Total, "action"), what, last.Outcome(), last.Who(),
 		last.StartedAt.Local().Format("2006-01-02 15:04:05")), nil
 }

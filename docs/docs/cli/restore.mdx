@@ -15,6 +15,8 @@ Each mount is replaced by what the archive holds. Containers that use it are sto
 
 Bind mounts are restored only to host paths that you list with `--allow-bind`, because the paths come from the archive. The data folders of apps you installed with [`homebutler install`](/cli/install) need no flag. A mount that is refused is reported. The command exits `0` when at least one mount was restored, and non-zero when every mount was refused or when the restore failed.
 
+From 1.20.0, the output ends with one command that restores the refused folders as well. A path that isn't an app's folder, such as `/etc` or `~/.ssh`, is named apart and isn't in that command. See [Restore bind mounts](/backups/backup-and-restore#restore-bind-mounts).
+
 For restore steps and checks, see [Backup and restore](/backups/backup-and-restore).
 
 | Argument | Description |
@@ -27,11 +29,11 @@ For restore steps and checks, see [Backup and restore](/backups/backup-and-resto
 | --- | --- | --- | --- |
 | `--allow-bind` | string, repeatable | - | Host path a bind mount may be restored to. Repeat for several paths. Without it, bind mounts in the archive are refused, except the data folders of apps homebutler installed here. |
 | `--no-keep` | boolean | `false` | Delete the replaced data once every mount is in place, instead of keeping it. Use it when a volume is too big to copy to Docker's own disk. |
-| `--service` | string | - | Restore this service only. |
+| `--service` | string | - | Restore this service only. The name is the service name in the Compose file, not the project's. From 1.20.0, a name that isn't in the archive is answered with the ones that are. |
 
 ## Examples
 
-Restore an archive whose service has a bind mount. The bind mount is refused and the output names the flag that allows it.
+Restore an archive whose service has a bind mount. The bind mount is refused and the output ends with the command that restores it too.
 
 ```bash
 homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz
@@ -41,18 +43,24 @@ homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz
 Partly restored from: /home/you/backups/backup_2026-10-25_111638.976.tar.gz
   Services: uptime-kuma, media
   Volumes:  1
+  Refused:  1, see the end
   Stopped for the swap: uptime-kuma
   Started again:        uptime-kuma
 
-⚠️  Refused 1 mount(s) the archive asked for:
-  /srv/media (bind, service media)
-    → bind target /srv/media was not permitted; pass --allow-bind /srv/media to restore it
-
   The data that was replaced is kept. When the app works, delete it with:
     docker volume rm uptime-kuma_data.before-restore-20261025-111702-9d1e
+
+⚠️  NOT RESTORED: 1 folder. Nothing there was changed.
+    /srv/media (service media)
+
+  A restore writes to a folder of this machine only when you allow it, because the archive chose the path.
+  If these are your apps' folders, finish the restore with this one command. Run it before the apps
+  are used, because it also restores again what came back just now:
+
+    homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz --allow-bind /srv/media
 ```
 
-Name the path to restore it as well.
+Run that command to restore it as well.
 
 ```bash
 homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz --allow-bind /srv/media
@@ -109,7 +117,7 @@ homebutler restore /home/you/backups/backup_2026-10-25_111638.976.tar.gz --servi
 }
 ```
 
-`status` is `complete`, `partial` or `none`. The fields are described in the [`backup_restore`](/mcp/backup#backup_restore) reference.
+`status` is `complete`, `partial` or `none`. From 1.20.0, `finish_command` is the command the text output ends with. The fields are described in the [`backup_restore`](/mcp/backup#backup_restore) reference.
 
 A missing archive is an error.
 

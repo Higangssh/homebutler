@@ -374,7 +374,9 @@ backup.BackupResult.left_out?.target:string
 backup.BackupResult.left_out?.type:string
 backup.BackupResult.left_out?:[]LeftOut
 backup.BackupResult.leftover_folders?:[]string
+backup.BackupResult.needs_allow_bind?:[]string
 backup.BackupResult.paused?.container:string
+backup.BackupResult.paused?.health_check?:bool
 backup.BackupResult.paused?.seconds:float64
 backup.BackupResult.paused?:[]PausedContainer
 backup.BackupResult.pruned?.freed_bytes?:int64
@@ -411,11 +413,13 @@ backup.ListEntry.name:string
 backup.ListEntry.path:string
 backup.ListEntry.size:string
 backup.RestoreResult.archive:string
+backup.RestoreResult.finish_command?:string
 backup.RestoreResult.kept?.earlier?:bool
 backup.RestoreResult.kept?.path?:string
 backup.RestoreResult.kept?.target:string
 backup.RestoreResult.kept?.volume?:string
 backup.RestoreResult.kept?:[]KeptData
+backup.RestoreResult.refused?.needs_allow_bind?:bool
 backup.RestoreResult.refused?.reason:string
 backup.RestoreResult.refused?.service:string
 backup.RestoreResult.refused?.target:string
@@ -524,6 +528,7 @@ ledger.History.actions.args?:map[string]string
 ledger.History.actions.claimed_client?:string
 ledger.History.actions.ended_at?:?Time
 ledger.History.actions.id:string
+ledger.History.actions.partial?:bool
 ledger.History.actions.remote?:bool
 ledger.History.actions.result:string
 ledger.History.actions.rule?:string

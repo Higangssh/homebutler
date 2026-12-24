@@ -20,6 +20,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/notify"
+	"github.com/Higangssh/homebutler/internal/testhome"
 	"github.com/Higangssh/homebutler/internal/update"
 )
 
@@ -265,6 +266,24 @@ func TestARestoreThatRestoredNothingIsAFailedAction(t *testing.T) {
 		t.Fatalf("want a restore with everything refused, got %+v, %v", result, err)
 	}
 	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultFailed {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The answer over MCP has the same command as the output of the CLI, because it
+// is the agent that has to pass it on, and the record says that it was a part.
+func TestARestoreOverMCPGivesTheCommandThatFinishesIt(t *testing.T) {
+	s := harmless(t)
+	archive, refused := testhome.PartialArchive(t)
+	result, err := s.executeTool("backup_restore", map[string]any{"archive": archive})
+	r, ok := result.(*backup.RestoreResult)
+	if err != nil || !ok || !r.Partial() {
+		t.Fatalf("want a restore of a part, got %+v, %v", result, err)
+	}
+	if want := "homebutler restore " + archive + " --allow-bind " + refused; strings.TrimPrefix(r.FinishCommand, "sudo ") != want || !r.Refused[0].NeedsAllowBind {
+		t.Errorf("%+v, want the command %q", r, want)
+	}
+	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultOK || !got[0].Partial {
 		t.Errorf("%+v", got)
 	}
 }

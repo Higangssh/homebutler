@@ -150,7 +150,7 @@ func (r *restorer) noteStopped(users ...dataUser) {
 		Archive: filepath.Base(r.archive),
 		Service: r.opts.Service,
 		NoKeep:  r.opts.NoKeep,
-		Sudo:    os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "",
+		Sudo:    withSudo(),
 		At:      time.Now().Format(time.RFC3339),
 	}
 	for _, path := range r.opts.AllowBind {

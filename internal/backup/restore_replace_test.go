@@ -46,6 +46,7 @@ type fakeContainer struct {
 	autoRemove       bool
 	network          string
 	labels           map[string]string
+	healthCheck      bool
 
 	published, address, alias string
 }
@@ -136,9 +137,13 @@ func (f *fakeDocker) exec(_ context.Context, _ io.Reader, args ...string) (strin
 		out := []map[string]any{}
 		for _, id := range args[3:] {
 			if c := f.find(id); c != nil {
+				state := map[string]any{"Status": c.status, "StartedAt": c.started}
+				if c.healthCheck {
+					state["Health"] = map[string]any{"Status": "healthy"}
+				}
 				out = append(out, map[string]any{
 					"Id": c.id, "Name": "/" + c.name, "Mounts": c.mounts,
-					"State":      map[string]any{"Status": c.status, "StartedAt": c.started},
+					"State":      state,
 					"Config":     map[string]any{"Labels": c.labels},
 					"HostConfig": map[string]any{"AutoRemove": c.autoRemove, "NetworkMode": c.network},
 					"NetworkSettings": map[string]any{
@@ -722,8 +727,8 @@ func TestOnlyTheAppsOwnFolderIsPermittedByItself(t *testing.T) {
 	s := newSite(t, map[string]map[string]string{"app/data": {"f": "1", "sub/g": "1"}}, "app/data")
 	data := s.path("app/data")
 	allowed := func(target string, folders ...string) bool {
-		_, reason := refuseMount(Mount{Type: "bind", Source: target}, RestoreOptions{AppData: folders})
-		return reason == ""
+		_, err := refuseMount(Mount{Type: "bind", Source: target}, RestoreOptions{AppData: folders})
+		return err == nil
 	}
 	if !allowed(data, data) {
 		t.Error("the app's own data folder was refused")

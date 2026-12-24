@@ -4191,6 +4191,11 @@ components:
           items:
             $ref: '#/components/schemas/PausedContainer'
           description: The containers that stood still while their data was copied. Absent when none did.
+        needs_allow_bind:
+          type: array
+          items:
+            type: string
+          description: From 1.20.0. The host paths in the archive that a restore writes to only when they are named with `--allow-bind` on the command line. Absent when there are none.
         pruned:
           $ref: '#/components/schemas/PruneResult'
     PausedContainer:
@@ -4205,6 +4210,9 @@ components:
         seconds:
           type: number
           description: For how long it was paused.
+        health_check:
+          type: boolean
+          description: From 1.20.0. True when Docker checks its health, and so can call it unhealthy until the next check. Absent otherwise.
     BackupLeftOut:
       type: object
       required:
@@ -4496,6 +4504,12 @@ components:
               reason:
                 type: string
                 description: Why it was refused.
+              needs_allow_bind:
+                type: boolean
+                description: From 1.20.0. True when `finish_command` restores it. Absent for one that was refused for another reason or is no place where an app keeps its data.
+        finish_command:
+          type: string
+          description: From 1.20.0. The command that restores the refused folders as well, to be run on the machine. Absent when there is nothing it could add.
     InstallApp:
       type: object
       required:

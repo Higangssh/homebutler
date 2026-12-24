@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Higangssh/homebutler/internal/alerts"
@@ -85,6 +86,13 @@ func output(data any, jsonOut bool) error {
 				each = append(each, fmt.Sprintf("%s for %.1fs", p.Container, p.Seconds))
 			}
 			fmt.Printf("  Paused:   %s\n", strings.Join(each, ", "))
+			if slices.ContainsFunc(v.Paused, func(p backup.PausedContainer) bool { return p.HealthCheck }) {
+				fmt.Println("            Docker can call a container that was paused unhealthy until its next health check, a minute or so. That passes by itself.")
+			}
+		}
+		// Said now, because a restore is run on a day nobody reads the manual.
+		if n := len(v.NeedsAllowBind); n > 0 {
+			fmt.Printf("  Folders:  %d among them. A restore puts a folder back only where you allow it, and prints the command for that\n", n)
 		}
 		if p := v.Pruned; p != nil && len(p.Removed) > 0 {
 			// Named individually. Deleting a backup can be deleting the last

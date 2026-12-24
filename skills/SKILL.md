@@ -258,7 +258,12 @@ machine.
 
 It stops the containers that use the data and starts them again, so the app is
 down for a moment. Read `status` before saying it worked: `partial` and `none`
-mean mounts are listed in `refused`. `kept` says where the replaced data is;
+mean mounts are listed in `refused`. Most home Compose files keep data in
+folders, so this is common, and the app is not back yet. `finish_command`, from
+1.20.0, restores those folders too. Show it to the user and ask whether the paths
+in it are their apps' folders: the archive chose them. A refused mount without
+`needs_allow_bind` is not in that command, and its `reason` says why; never add an
+`--allow-bind` for one yourself. `kept` says where the replaced data is;
 leave deleting it to the user, and do not add `--no-keep`, which deletes it,
 unless they ask for that.
 
