@@ -202,7 +202,7 @@ func RemoteUpgrade(server *config.ServerConfig, latestVersion string) *UpgradeRe
 	}
 
 	// Upload new binary
-	if err := scpUpload(client, data, installPath, 0755); err != nil {
+	if err := replaceBinary(client, data, installPath); err != nil {
 		result.Status = "error"
 		result.Message = fmt.Sprintf("upload: %v", err)
 		// deploy installs through sudo where the account has it, so since
