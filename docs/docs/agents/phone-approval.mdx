@@ -51,7 +51,7 @@ You need Telegram on your phone, and a bot that nothing else uses.
     homebutler config validate
     ```
 
-    `config validate` shows `asks on Telegram before write and destructive tools` next to `mcp`.
+    `config validate` shows `asks on Telegram before write and destructive tools` next to `mcp`, followed by `the bot was not tried` from 1.20.0. It checks the file only: it doesn't ask Telegram whether the token works, or whether you pressed **Start**. The [trial below](#try-it-without-touching-anything) does.
   </Step>
   <Step title="Add --require-approval and restart the client">
     Add `--require-approval` to the server's arguments, as [shown below](#refuse-when-approval-isnt-set-up). Without it, a config that isn't found, or a block in the wrong place in it, means that nobody is asked.
@@ -60,7 +60,9 @@ You need Telegram on your phone, and a bot that nothing else uses.
   </Step>
 </Steps>
 
-To try it without touching anything, add `--demo` to the server's arguments and ask the agent for a restart of `nginx`. The question on your phone is real and says `Demo: nothing real will change.` It is written to the same records, and one you don't approve counts toward [the pause](#what-you-see-on-your-phone).
+### Try it without touching anything
+
+Add `--demo` to the server's arguments, restart the client, and ask the agent for a restart of `nginx`. Nothing before this step shows whether the bot can reach you. The question on your phone is real and says `Demo: nothing real will change.` It is written to the same records, and one you don't approve counts toward [the pause](#what-you-see-on-your-phone).
 
 When approval is on, the server prints one line to its standard error, which most clients keep in a log:
 

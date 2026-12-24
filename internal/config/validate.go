@@ -594,15 +594,18 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 		return line
 
 	case "mcp":
+		// This reads the file and asks nobody, and the line alone read as a
+		// bot that works.
+		const untried = " · the bot was not tried"
 		switch {
 		case len(cfg.MCPProblems()) > 0: // also of a block that is not read
 			return "has a problem · homebutler mcp refuses to change anything"
 		case !present:
 			return "not set"
 		case cfg.MCP.Approval.Risk() == capability.RiskDestructive:
-			return "asks on Telegram before destructive tools"
+			return "asks on Telegram before destructive tools" + untried
 		}
-		return "asks on Telegram before write and destructive tools"
+		return "asks on Telegram before write and destructive tools" + untried
 
 	case "doctor":
 		u := cfg.Doctor.ImageUpdates
