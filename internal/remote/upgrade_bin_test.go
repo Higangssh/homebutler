@@ -20,8 +20,9 @@ import (
 	"github.com/Higangssh/homebutler/internal/config"
 )
 
-// binServer is a server whose commands run in a real shell with a home of its
-// own, and a GitHub that has release 9.9.9 for it.
+// binServer is a server whose commands run for real with a home of its own,
+// and a GitHub that has release 9.9.9 for it. The login shell there is not a
+// POSIX one: see loginWords.
 type binServer struct {
 	home string
 	cfg  *config.ServerConfig
@@ -48,7 +49,22 @@ func newBinServerReleasing(t *testing.T, bin, release string) binServer {
 	}
 	home := t.TempDir()
 	server := startTestSSHServerIO(t, func(cmd string, stdin io.Reader, stdout, stderr io.Writer) uint32 {
-		c := exec.CommandContext(t.Context(), "/bin/sh", "-c", cmd)
+		if strings.Contains(cmd, "test -w /usr/local/bin") {
+			return 1 // deploy would go on to install into the one of this machine
+		}
+		words, err := loginWords(cmd, home)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 127
+		}
+		c := exec.CommandContext(t.Context(), words[0], words[1:]...)
+		c.Path = words[0]
+		for _, dir := range []string{home + "/path", "/usr/bin", "/bin"} {
+			if _, err := os.Stat(dir + "/" + words[0]); err == nil {
+				c.Path, c.Err = dir+"/"+words[0], nil
+				break
+			}
+		}
 		c.Env = []string{"HOME=" + home, "PATH=" + home + "/path:/usr/bin:/bin"}
 		c.Dir = home
 		c.Stdout, c.Stderr = stdout, stderr
@@ -100,6 +116,59 @@ func newBinServerReleasing(t *testing.T, bin, release string) binServer {
 	return binServer{home: home, cfg: &config.ServerConfig{
 		Name: "pi", Host: host, Port: port, User: "tester", AuthMode: "password", Password: "secret", BinPath: bin,
 	}}
+}
+
+// loginWords is cmd as the login shell on the server reads it. It takes what
+// sh, fish and tcsh read alike, which is one command of quoted words, and
+// refuses the rest: fish has no `p=x` and no `while …; do`, tcsh no
+// `2>/dev/null` and no `export`, and between single quotes fish reads \\ and \'
+// as one character where the others read two.
+func loginWords(cmd, home string) ([]string, error) {
+	refuse := func(what string) ([]string, error) {
+		return nil, fmt.Errorf("login shell: unsupported use of %s in: %s", what, cmd)
+	}
+	words, word, in := []string{}, "", false
+	for i := 0; i < len(cmd); i++ {
+		switch c := cmd[i]; c {
+		case ' ':
+			if in {
+				words, word, in = append(words, word), "", false
+			}
+		case '\'':
+			end := strings.IndexByte(cmd[i+1:], '\'')
+			if end < 0 {
+				return refuse("a quote")
+			}
+			quoted := cmd[i+1 : i+1+end]
+			if strings.Contains(quoted, `\\`) || strings.HasSuffix(quoted, `\`) {
+				return refuse("a backslash between quotes")
+			}
+			word, in, i = word+quoted, true, i+1+end
+		case '\\':
+			i++
+			if i == len(cmd) {
+				return refuse("a backslash")
+			}
+			word, in = word+cmd[i:i+1], true
+		case '"':
+			rest, ok := strings.CutPrefix(cmd[i:], `"$HOME"`)
+			if !ok {
+				return refuse("double quotes")
+			}
+			word, in, i = word+home, true, len(cmd)-len(rest)-1
+		case '=', ';', '&', '|', '<', '>', '(', ')', '{', '}', '$', '`', '*', '?', '~', '#', '!', '\n':
+			return refuse(string(c))
+		default:
+			word, in = word+string(c), true
+		}
+	}
+	if in {
+		words = append(words, word)
+	}
+	if len(words) == 0 {
+		return refuse("nothing")
+	}
+	return words, nil
 }
 
 func (s binServer) write(t *testing.T, path, content string) {
@@ -298,6 +367,58 @@ func TestUpgradeReplacesWhatALinkPointsAt(t *testing.T) {
 	}
 	if names := s.names(t, "Cellar/1.0 x"); names != "homebutler" {
 		t.Errorf("left behind: %s", names)
+	}
+}
+
+// ~/bin is a link to ~/data/bin, and the link in it says ../opt. That is
+// ~/data/opt on the server and ~/opt when the name alone is read, so the new
+// binary went to a folder that need not be on the same disk, or was not there.
+func TestUpgradeFollowsARelativeLinkInALinkedFolder(t *testing.T) {
+	for _, decoy := range []bool{false, true} {
+		s := busyServer(t, "data/opt/homebutler")
+		s.cfg.BinPath = "~/bin/homebutler"
+		if err := os.MkdirAll(filepath.Join(s.home, "data/bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if decoy {
+			if err := os.Mkdir(filepath.Join(s.home, "opt"), 0o555); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for link, to := range map[string]string{"bin": "data/bin", "data/bin/homebutler": "../opt/homebutler"} {
+			if err := os.Symlink(to, filepath.Join(s.home, link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := RemoteUpgrade(s.cfg, "9.9.9"); got.Status != "upgraded" {
+			t.Errorf("a folder at the wrong place %v: %+v", decoy, got)
+		}
+		if s.read(t, "data/opt/homebutler") != printsVersion("9.9.9") || s.names(t, "data/opt") != "homebutler" || s.names(t, "data/bin") != "homebutler" {
+			t.Errorf("a folder at the wrong place %v: %s", decoy, s.names(t, "data/opt"))
+		}
+	}
+}
+
+// An answer that is not one was reported as "is on the server: <nil>".
+func TestAnAnswerThatIsNoneIsShown(t *testing.T) {
+	server := startTestSSHServer(t, func(cmd string) (string, uint32) {
+		if strings.HasPrefix(cmd, "p=") || strings.Contains(cmd, "mktemp") || strings.HasPrefix(cmd, "printf") {
+			return "Welcome!\n", 0
+		}
+		return "", 1
+	})
+	defer server.cleanup()
+	client := dialTestSSHClient(t, server.addr)
+	defer func() { _ = client.Close() }()
+	_, _, home := detectInstallDir(client)
+	for what, err := range map[string]error{
+		"beside it": install(client, nil, "/x/homebutler", false),
+		"sudo":      install(client, nil, "/x/homebutler", true),
+		"home":      home,
+	} {
+		if err == nil || !strings.Contains(err.Error(), `answered "Welcome!"`) || strings.Contains(err.Error(), "nil") {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }
 

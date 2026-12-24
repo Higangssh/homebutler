@@ -144,7 +144,7 @@ func detectInstallDir(client *ssh.Client) (dir string, viaSudo bool, err error) 
 	// Fallback: ~/.local/bin
 	home, err := runOutput(client, `printf %s "$HOME"`)
 	if err != nil || !strings.HasPrefix(home, "/") {
-		return "", false, fmt.Errorf("could not read the remote home directory (got %q): %v", home, err)
+		return "", false, fmt.Errorf("could not read the remote home directory: %w", unexpected(home, err))
 	}
 	dir = home + "/.local/bin"
 	quoted, err := quotePath(dir)
@@ -167,7 +167,7 @@ func install(client *ssh.Client, data []byte, target string, viaSudo bool) error
 	}
 	tmp, err := runOutput(client, "mktemp")
 	if err != nil || !strings.HasPrefix(tmp, "/") {
-		return fmt.Errorf("create a temporary file for the sudo install (got %q): %v", tmp, err)
+		return fmt.Errorf("create a temporary file for the sudo install: %w", unexpected(tmp, err))
 	}
 	qtmp, err := quotePath(tmp)
 	if err != nil {
@@ -209,9 +209,8 @@ func replaceBinary(client *ssh.Client, data []byte, target string) error {
 		return err
 	}
 
-	out, err := runCombined(client, "LC_ALL=C mktemp "+qdir+"/.homebutler-XXXXXX")
-	// The last line, because a shell may print a locale warning before it.
-	tmp := strings.TrimSpace(string(out))
+	tmp, err := runOutput(client, "LC_ALL=C mktemp "+qdir+"/.homebutler-XXXXXX")
+	// The last line, because a shell may print a greeting before it.
 	tmp = tmp[strings.LastIndex(tmp, "\n")+1:]
 	if err != nil || path.Dir(tmp) != dir {
 		// A file that can be written in a folder that cannot leaves only
@@ -223,7 +222,7 @@ func replaceBinary(client *ssh.Client, data []byte, target string) error {
 			}
 			return err
 		}
-		return fmt.Errorf("create a temporary file in %s: %v%s", dir, err, reason(out))
+		return fmt.Errorf("create a temporary file in %s: %w", dir, unexpected(tmp, err))
 	}
 	qtmp, err := quotePath(tmp)
 	if err != nil {
@@ -254,24 +253,26 @@ func replaceBinary(client *ssh.Client, data []byte, target string) error {
 }
 
 // remoteSymlinkTarget follows the links at file on the server to the first name
-// that is not one, which need not exist. By hand, because readlink -f is not
-// on every system.
+// that is not one, which need not exist, in the folder as it is without links.
+// The server has to say which folder that is: where ~/bin leads to ~/data/bin,
+// ~/bin/../opt is ~/data/opt, and reading the name alone gives ~/opt. By hand,
+// because readlink -f is not on every system.
 func remoteSymlinkTarget(client *ssh.Client, file string) (string, error) {
 	quoted, err := quotePath(file)
 	if err != nil {
 		return "", err
 	}
 	// The x keeps a line break or a space at the end of the name.
-	out, err := runOutput(client, "p="+quoted+`; n=0
-while [ -L "$p" ]; do
-  n=$((n+1)); [ $n -le 40 ] || exit 1
-  l=$(readlink "$p") || exit 1
-  case $l in /*) p=$l ;; *) p=$(dirname "$p")/$l ;; esac
-done
-printf '%sx' "$p"`)
+	out, err := runOutput(client, "p="+quoted+`; n=0; `+
+		`while [ -L "$p" ]; do `+
+		`n=$((n+1)); [ $n -le 40 ] || { echo "too many links" >&2; exit 1; }; `+
+		`l=$(readlink "$p") || exit 1; `+
+		`case $l in /*) p=$l ;; *) p=$(dirname "$p")/$l ;; esac; `+
+		`done; `+
+		`cd -P "$(dirname "$p")" >/dev/null && printf '%s/%sx' "$PWD" "${p##*/}"`)
 	resolved := strings.TrimSuffix(out, "x")
-	if err != nil || resolved == out || resolved == "" {
-		return "", fmt.Errorf("find the file %s is on the server: %v", file, err)
+	if err != nil || resolved == out || !strings.HasPrefix(resolved, "/") {
+		return "", fmt.Errorf("find the file %s is on the server: %w", file, unexpected(out, err))
 	}
 	if strings.Contains(resolved, "\n") {
 		// It would end the header that names the file to scp.
@@ -443,18 +444,33 @@ func runSession(client *ssh.Client, cmd string) error {
 		return err
 	}
 	defer session.Close()
-	return session.Run(cmd)
+	return session.Run(inShell(cmd))
 }
 
-// runOutput runs cmd and returns its stdout, trimmed.
+// runOutput runs cmd and returns its stdout, trimmed. The error says what it
+// printed on stderr.
 func runOutput(client *ssh.Client, cmd string) (string, error) {
 	session, err := client.NewSession()
 	if err != nil {
 		return "", err
 	}
 	defer session.Close()
-	out, err := session.Output(cmd)
+	var stderr bytes.Buffer
+	session.Stderr = &stderr
+	out, err := session.Output(inShell(cmd))
+	if err != nil {
+		err = fmt.Errorf("%w%s", err, reason(stderr.Bytes()))
+	}
 	return strings.TrimSpace(string(out)), err
+}
+
+// unexpected is why an answer from the server cannot be used: err, or when
+// the command did not fail, what it printed.
+func unexpected(out string, err error) error {
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("the server answered %q", out)
 }
 
 // runCombined runs cmd and returns everything it printed.
@@ -464,7 +480,7 @@ func runCombined(client *ssh.Client, cmd string) ([]byte, error) {
 		return nil, err
 	}
 	defer session.Close()
-	return session.CombinedOutput(cmd)
+	return session.CombinedOutput(inShell(cmd))
 }
 
 // reason turns what a remote command printed into the tail of an error. scp

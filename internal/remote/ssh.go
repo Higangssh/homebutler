@@ -71,7 +71,7 @@ func RunSplit(server *config.ServerConfig, args ...string) (stdout, stderr []byt
 	var outBuf, errBuf bytes.Buffer
 	session.Stdout = &outBuf
 	session.Stderr = &errBuf
-	if err := session.Run(cmd); err != nil {
+	if err := session.Run(inShell(cmd)); err != nil {
 		// The reason is on stderr. Only when there is none is stdout the
 		// best account of what happened.
 		reason := errBuf.Bytes()

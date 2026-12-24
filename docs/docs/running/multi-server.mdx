@@ -136,6 +136,8 @@ deploying to edge (127.0.0.1)...
 2. `/usr/local/bin` through `sudo -n`, when the user has passwordless sudo.
 3. `~/.local/bin` on the server. In this case `deploy` appends `export PATH="$PATH:<dir>"` to each of `~/.profile`, `~/.bashrc` and `~/.zshrc` that exists.
 
+The login shell of the SSH user can be any that runs `sh`. From 1.20.0 that includes tcsh, and commands run through fish find programs in the server's own `PATH`, such as Docker. Before, they said that `docker is not installed`.
+
 The upload uses `scp -t` on the server, so the server needs an `scp` program. On a minimal Alpine system, that is the `openssh-client-common` package.
 
 Every remote command adds `~/.local/bin`, `~/bin`, `~/go/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/local/sbin` and `/snap/bin` to `PATH` before it runs `homebutler`, so a binary in any of those is found without editing shell files. If the binary lives elsewhere, set `bin:` on the server entry.
