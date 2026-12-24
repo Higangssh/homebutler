@@ -11,7 +11,23 @@ Asks questions and writes the config file, with the local machine and any remote
 homebutler init [flags]
 ```
 
-The wizard detects the local machine, offers to add remote servers over SSH and tests each connection, shows a summary, and saves `~/.config/homebutler/config.yaml` with mode `0600`. With an existing config it asks whether to add servers, start fresh, or cancel. An [`mcp` block](/agents/phone-approval) in it is kept in every case, and a file that holds one and doesn't load is not written over.
+The wizard detects the local machine, offers to add remote servers over SSH and tests each one, shows a summary, and saves `~/.config/homebutler/config.yaml` with mode `0600`. One machine needs no config, so you can skip the wizard until you add a server. With an existing config it asks whether to add servers, start fresh, or cancel. An [`mcp` block](/agents/phone-approval) in it is kept in every case, and a file that holds one and doesn't load is not written over.
+
+From 1.20.0:
+
+- **The file:** the wizard reads and writes the config that `--config` or `$HOMEBUTLER_CONFIG` names. Before, it always used the default one.
+- **Adding servers** keeps the rest of the file: comments, alert rules, notification channels and keys that homebutler doesn't know. Starting fresh, or replacing a file that doesn't load, first copies the old one to `config.yaml.bak-<date>-<time>` beside it.
+- **No more servers:** `Add a remote server?` defaults to no, and an empty name goes back to that question. Ctrl+D leaves without saving.
+- **The password** you type isn't shown.
+
+### The login test
+
+From 1.20.0, the wizard signs in with the user and the key or password you entered, and reads the version of homebutler on that server. It changes nothing there. Before, `connected!` only meant that something answered at the port. It prints one of these:
+
+- `Signed in, and homebutler 1.20.0 is there`: the server is ready.
+- `Signed in. homebutler is not on that server yet.`: run [`homebutler deploy --server <name>`](/cli/deploy) after saving.
+- `The login was not checked`: the host key has to be trusted first. homebutler doesn't send a password to a host you haven't trusted, so after saving run [`homebutler trust <name>`](/cli/trust), then a command such as `homebutler status --server <name>`. With a key, a host seen for the first time is recorded in `~/.ssh/known_hosts` instead, as on [any first connection](/running/multi-server#trust-host-keys).
+- `Could not sign in`, with the reason: enter the server again with your last answers as the defaults, keep it as it is, or leave it out. When the answers come from a pipe, the entry is kept.
 
 For the config file, see [Configuration](/reference/configuration). To start from scratch, see [Quickstart](/quickstart).
 
@@ -36,7 +52,7 @@ printf '\nn\ny\n' | homebutler init
 
   🌐 Step 2: Remote Servers
 
-  Add a remote server? [Y/n]: 
+  Add a remote server? [y/N]: 
   📋 Summary
   ──────────
   • homelab (local)
