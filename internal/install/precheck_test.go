@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,7 +10,7 @@ import (
 )
 
 func TestATakenPortNamesWhoHasIt(t *testing.T) {
-	const hint = ".\n    Use --port <number> to pick a different port"
+	const hint = ".\n    Pick a different port: --port <number> on the command line, or the port argument of install_app"
 	for _, tt := range []struct{ name, process, ps, want string }{
 		{"free", "", "web\t0.0.0.0:8080->80/tcp", ""},
 		{"nobody can say", unknownProcess, "", "port 18441 is already in use by another process" + hint},
@@ -60,5 +61,25 @@ func TestAPortWithoutAProcessIsTaken(t *testing.T) {
 	}
 	if got := portInUseBy("18442"); got != "" {
 		t.Errorf("a free port: %q", got)
+	}
+}
+
+// Starting a daemon that runs is not what a user without the docker group needs.
+func TestAUserWithoutDockerIsNotToldToStartIt(t *testing.T) {
+	for _, tt := range []struct{ name, said, want, not string }{
+		{"no right to it", "Server:\nERROR: permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", "this user may not use Docker", "systemctl start"},
+		{"not running", "ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", "docker daemon is not running.\n    Try: sudo systemctl start docker", "may not use"},
+		{"neither", "context \"nas\": context not found", "docker did not answer: context \"nas\"", "systemctl start"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			withFakeDocker(t)
+			real := dockerCmd
+			t.Cleanup(func() { dockerCmd = real })
+			dockerCmd = func(...string) (string, error) { return tt.said, errors.New("exit status 1") }
+			got := strings.Join(PreCheck(Registry["uptime-kuma"], "18441"), "\n")
+			if !strings.Contains(got, tt.want) || strings.Contains(got, tt.not) {
+				t.Errorf("got %q", got)
+			}
+		})
 	}
 }

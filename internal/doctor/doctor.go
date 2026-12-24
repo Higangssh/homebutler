@@ -375,7 +375,9 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 
 func checkCollectionWarnings(r *Result, inv *inventory.Inventory) {
 	for _, w := range inv.Warnings {
-		r.add(SeverityWarn, "incomplete", "Doctor could not check everything", w, "Fix this first so doctor can give a complete answer.", "homebutler doctor")
+		// No command: running doctor again is what comes after the fix, and
+		// printed as the next step it sent people in a circle.
+		r.add(SeverityWarn, "incomplete", "Doctor could not check everything", w, "Fix this first, then run doctor again for a complete answer.", "")
 	}
 }
 

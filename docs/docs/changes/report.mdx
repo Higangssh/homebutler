@@ -193,13 +193,13 @@ A section whose collector didn't answer is reported as `skipped`, not compared. 
    skipped  containers           not compared — Docker did not answer
 ```
 
-The status section says the same, and a warning ends the report: `docker: docker daemon is not running: exit status 1`. In `--json`, the container counts are `null` and the failed collector is named:
+The status section says the same, and a warning ends the report: `docker: docker daemon is not running: Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?`. In `--json`, the container counts are `null` and the failed collector is named:
 
 ```json
 {
   "running_count": null,
   "stopped_count": null,
-  "warnings": ["docker: docker daemon is not running: exit status 1"],
+  "warnings": ["docker: docker daemon is not running: Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?"],
   "failed_collectors": ["docker"]
 }
 ```

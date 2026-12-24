@@ -257,10 +257,11 @@ When a collector fails, `doctor` adds an `incomplete` finding for each warning a
 
 ```text
 ⚠️ [incomplete] Doctor could not check everything
-   docker: docker daemon is not running: exit status 1
-   → Fix this first so doctor can give a complete answer.
-   $ homebutler doctor
+   docker: docker daemon is not running: Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?
+   → Fix this first, then run doctor again for a complete answer.
 ```
+
+From 1.20.0 the finding tells a daemon that isn't running from a user who [may not use Docker](/apps/docker#how-homebutler-finds-docker).
 
 ## Use doctor from a script
 

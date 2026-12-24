@@ -29,7 +29,7 @@ servers:
 | `name` | none, required | The name you pass to `--server`, `deploy` and `trust`. Names must be unique. |
 | `host` | none, required unless `local: true` | Address or hostname to connect to. |
 | `local` | `false` | Marks the machine homebutler runs on. Commands run directly, not over SSH. |
-| `user` | `root` | SSH user. |
+| `user` | `root` | SSH user. The commands that ask Docker, such as `docker`, `report`, `doctor` and `backup`, run as this user, so it needs [access to Docker](/apps/docker#how-homebutler-finds-docker) there. |
 | `port` | `22` | SSH port. |
 | `auth` | `key` | `key` or `password`. |
 | `key` | tries `~/.ssh/id_ed25519`, then `~/.ssh/id_rsa` | Path to the private key. A leading `~/` is expanded. |

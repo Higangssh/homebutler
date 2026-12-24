@@ -164,10 +164,18 @@ Every command calls the `docker` CLI, so homebutler talks to the same daemon you
 
 Docker Desktop on macOS needs no step of its own, because the `docker` CLI finds its socket through its own context. Podman works through the same `docker` command, for example when Podman provides one through its Docker compatibility package.
 
-When the daemon can't be reached, `list` and `stats` report it:
+When the daemon can't be reached, `list` and `stats` say so. From 1.20.0, Docker's own line follows:
 
 ```text
-error: docker daemon is not running: exit status 1
+error: docker daemon is not running: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?
 ```
 
-This is also what a wrong `DOCKER_HOST` produces. If the `docker` binary isn't on `PATH`, `list` and `stats` print `docker is not installed (binary not found in PATH)`.
+This is also what a wrong `DOCKER_HOST` produces. Any other failure reads `docker did not answer:` and Docker's line.
+
+When Docker runs and your user may not use it, the error says that instead, from 1.20.0:
+
+```text
+error: this user may not use Docker: permission denied while trying to connect to the docker API at unix:///var/run/docker.sock. The owner of this machine can allow it with: sudo usermod -aG docker sam (then sign in again). Being in that group amounts to root here
+```
+
+A member of the `docker` group can start a container that has the whole disk, so adding a user is the owner's decision, not a formality. If the `docker` binary isn't on `PATH`, `list` and `stats` print `docker is not installed (binary not found in PATH)`.

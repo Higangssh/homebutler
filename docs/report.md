@@ -233,7 +233,7 @@ printing the count that was never taken:
   "failed_collectors": ["docker"],
   "running_count": 0,
   "stopped_count": 0,
-  "warnings": ["docker: docker daemon is not running: exit status 1"]
+  "warnings": ["docker: docker daemon is not running: Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?"]
 }
 ```
 
