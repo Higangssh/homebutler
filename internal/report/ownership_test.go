@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Higangssh/homebutler/internal/docker"
@@ -195,5 +196,40 @@ func TestALoopingParentChainEnds(t *testing.T) {
 	))
 	if len(kept) != 2 || len(owned) != 0 {
 		t.Fatalf("a loop owns nothing, got kept=%d owned=%d", len(kept), len(owned))
+	}
+}
+
+// An agent's session ends and begins all day. What it starts homebutler with is
+// not something that happened to the machine.
+func TestTheMCPServerIsNotAChange(t *testing.T) {
+	host := func(command string) *inventory.Inventory {
+		list := []system.ProcessInfo{{PID: 700, PPID: 1, Name: "sshd", Command: "sshd: /usr/sbin/sshd -D"}}
+		if command != "" {
+			list = append(list,
+				system.ProcessInfo{PID: 900, PPID: 1, Name: "homebutler", Command: command},
+				system.ProcessInfo{PID: 901, PPID: 900, Name: "ssh", Command: "ssh nas homebutler report"})
+		}
+		return &inventory.Inventory{ServerName: "homelab", Processes: procs(list...)}
+	}
+	for command, want := range map[string]string{
+		"homebutler mcp": "",
+		"/usr/local/bin/homebutler --config /etc/hb.yaml mcp --max-risk read": "",
+		"homebutler --config=/etc/hb.yaml mcp":                                "",
+		"homebutler serve":                                                    "homebutler",
+		"homebutler watch start":                                              "homebutler",
+		"homebutler --config mcp serve":                                       "homebutler",
+	} {
+		none, there := fromDisk(t, buildSnapshot(host(""))), fromDisk(t, buildSnapshot(host(command)))
+		started := strings.Join(changeTargets(buildReport(buildSnapshot(host(command)), none)), ", ")
+		stopped := strings.Join(changeTargets(buildReport(buildSnapshot(host("")), there)), ", ")
+		if has := strings.Contains(started, "new homebutler"); has != (want != "") {
+			t.Errorf("%q started: %q", command, started)
+		}
+		if has := strings.Contains(stopped, "gone homebutler"); has != (want != "") {
+			t.Errorf("%q stopped: %q", command, stopped)
+		}
+		if want == "" && started+stopped != "" {
+			t.Errorf("%q: %q, %q", command, started, stopped)
+		}
 	}
 }
