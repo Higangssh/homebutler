@@ -112,7 +112,7 @@ func TestAReportThatWasSavedSaysThatItsChangesAreNotRepeated(t *testing.T) {
 	} {
 		r := buildReport(c.curr, c.prev)
 		r.SnapshotSaved = c.saved
-		if out := FormatHuman(r); strings.Contains(out, saved) != c.want || strings.Contains(out, "report --no-save") != c.want {
+		if out := FormatHuman(r); strings.Contains(out, saved) != c.want || strings.Contains(out, "add --no-save") != c.want {
 			t.Errorf("%s:\n%s", c.name, out)
 		}
 	}
