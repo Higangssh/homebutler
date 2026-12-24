@@ -157,7 +157,10 @@ func newServeInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Register the dashboard with the host's service supervisor",
-		Long: `Write a service unit so the dashboard survives logout and reboot.
+		Long: `Write a service unit so the dashboard goes on without a terminal.
+
+On Linux it stops at logout, and does not start at boot, until lingering is on:
+loginctl enable-linger $USER. On macOS it runs while you are signed in.
 
 Like watch install, this is a user-level unit — a systemd user unit on Linux, a
 launchd agent on macOS — because the config it reads lives in the invoking
@@ -215,9 +218,7 @@ Undo with: homebutler serve uninstall`,
 				return err
 			}
 			if err := service.Run(service.StartCommand(kind, path, unit)); err != nil {
-				// The unit is written; only activation failed. Say both, so the
-				// operator knows what to remove and what to run by hand.
-				return fmt.Errorf("wrote %s but could not start it: %w", path, err)
+				return startFailed(path, err)
 			}
 
 			out := cmd.OutOrStdout()
@@ -282,6 +283,7 @@ func newServeInstalledCmd() *cobra.Command {
 				return err
 			}
 			installed := service.Installed(path)
+			unit := service.Serve("", 0)
 
 			// The address comes out of the unit the supervisor actually reads,
 			// so this cannot report a port that nothing is listening on.
@@ -300,6 +302,7 @@ func newServeInstalledCmd() *cobra.Command {
 					"kind":      string(kind),
 					"path":      path,
 					"address":   address,
+					"running":   runningValue(installed, unit),
 				}, true)
 			}
 
@@ -310,11 +313,12 @@ func newServeInstalledCmd() *cobra.Command {
 				return nil
 			}
 			fmt.Fprintf(out, "Installed: %s (%s)\n", path, kind)
-			if address != "" {
-				fmt.Fprintf(out, "Serving:   %s\n", address)
-			} else {
-				fmt.Fprintf(out, "Serving:   unknown — %s does not state an address\n", path)
+			if address == "" {
+				address = fmt.Sprintf("unknown — %s does not state an address", path)
 			}
+			// Not "Serving": a unit that never started states one too.
+			fmt.Fprintf(out, "Address:   %s\n", address)
+			fmt.Fprintf(out, "Running:   %s\n", runningWord(unit))
 			return nil
 		},
 	}

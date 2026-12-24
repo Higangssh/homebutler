@@ -40,7 +40,7 @@ servers:
 | `name` | none, required | The name you pass to `--server`, `deploy` and `trust`. Names must be unique. |
 | `host` | none, required unless `local: true` | Address or hostname to connect to. |
 | `local` | `false` | Marks the machine homebutler runs on. Commands run directly, not over SSH. |
-| `user` | `root` | SSH user. Set it: see below the table. |
+| `user` | `root` | SSH user. Set it: see below the table. The commands that ask Docker, such as `docker`, `report`, `doctor` and `backup`, run as this user, so it needs [access to Docker](/apps/docker#how-homebutler-finds-docker) there. |
 | `port` | `22` | SSH port. |
 | `auth` | `key` | `key` or `password`. |
 | `key` | tries `~/.ssh/id_ed25519`, then `~/.ssh/id_rsa` | Path to the private key. A leading `~/` is expanded. |
@@ -272,6 +272,8 @@ homebutler report --server edge
 ```
 
 On this server Docker isn't installed and the `ss` program is missing, so the report names the collectors that didn't answer instead of guessing.
+
+The commands `doctor` and `report` suggest are written by the server for itself. Pasted on this machine as they are, they act on this machine, so from 1.20.0 a line on stderr says which server they are for. Run them there, or add `--server`.
 
 ## Keep versions level
 

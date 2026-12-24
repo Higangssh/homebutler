@@ -29,7 +29,12 @@ func event(status string) Event {
 // by a user, listed by nothing, and never sent to. That is the failure #177 is
 // about, one provider later.
 func TestEveryProviderFieldHasATableEntry(t *testing.T) {
-	fields := reflect.TypeOf(ProviderConfig{}).NumField()
+	fields := 0
+	for _, f := range reflect.VisibleFields(reflect.TypeOf(ProviderConfig{})) {
+		if f.IsExported() { // host is not a channel
+			fields++
+		}
+	}
 	if fields != len(providers) {
 		t.Fatalf("ProviderConfig has %d channels and the table has %d; add the new one to providers", fields, len(providers))
 	}

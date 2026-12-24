@@ -124,6 +124,9 @@ func (b *Bot) proposalText(p *approval) htmlText {
 	h.line()
 	h.line(codeLines(showArgs(p.call.Args)))
 	h.line()
+	if server, _ := p.call.Args["server"].(string); b.host != "" && server == "" {
+		h.line("🖥 ", bold("Runs on:"), esc(" "+b.host))
+	}
 	h.line(riskMark(p.call.Risk), bold("Risk:"), esc(" "+string(p.call.Risk)))
 	who := p.asker
 	if who == "" {

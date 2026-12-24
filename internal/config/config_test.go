@@ -862,3 +862,26 @@ func TestParseBackupBlockFromYAML(t *testing.T) {
 		t.Error("a configured retention should not read as unconfigured")
 	}
 }
+
+// A sentence that says where to write a setting named the default file while
+// the command read the one it was given.
+func TestFileIsTheOneAskedForAlsoWhenItIsMissing(t *testing.T) {
+	isolateResolution(t)
+	missing := filepath.Join(t.TempDir(), "new.yaml")
+	for name, load := range map[string]func(string) (*Config, error){"LoadResolved": LoadResolved, "LoadForDiagnosis": LoadForDiagnosis} {
+		cfg, err := load(missing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.File() != missing || cfg.Path != "" {
+			t.Errorf("%s: File = %q, Path = %q, want %q and none", name, cfg.File(), cfg.Path, missing)
+		}
+	}
+	t.Setenv("HOMEBUTLER_CONFIG", missing)
+	if cfg, err := LoadResolved(""); err != nil || cfg.File() != missing {
+		t.Errorf("from the environment: %q, %v", cfg.File(), err)
+	}
+	if got := (&Config{Path: "homebutler.yaml"}).File(); !filepath.IsAbs(got) {
+		t.Errorf("File = %q, and nobody who reads that knows from where", got)
+	}
+}

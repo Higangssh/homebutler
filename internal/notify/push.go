@@ -17,19 +17,23 @@ import (
 // Gotify wants {title, message, priority} with an application token.
 
 // pushTitle is the one line a phone shows before it is unlocked, so it names
-// what happened and to what, and nothing else.
+// what happened, to what and on which machine, and nothing else.
 func pushTitle(event Event) string {
+	from := "homebutler"
+	if event.Host != "" {
+		from += " on " + event.Host
+	}
 	if event.Title != "" {
-		return "homebutler: " + event.Title
+		return from + ": " + event.Title
 	}
 	name := event.Name
 	if name == "" {
 		name = event.Source
 	}
 	if name == "" {
-		return "homebutler"
+		return from
 	}
-	return fmt.Sprintf("homebutler: %s %s", name, event.Status)
+	return fmt.Sprintf("%s: %s %s", from, name, event.Status)
 }
 
 // pushBody is what is read after unlocking: the detail, and what homebutler did

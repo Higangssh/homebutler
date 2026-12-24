@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -234,6 +235,9 @@ type CollectFuncs struct {
 	// and where it is. Injected so the check is testable without a systemd or
 	// launchd on the machine running the tests.
 	WatchServiceFn func() (bool, string)
+	// WatchRunningFn reports whether that unit runs, and whether the
+	// supervisor could be asked.
+	WatchRunningFn func() (running, known bool)
 	// ServeServiceFn reports the installed dashboard, for the same reason.
 	ServeServiceFn func() InstalledDashboard
 	// CertProbeFn reads one endpoint's certificate. Injected so expiry and
@@ -260,6 +264,8 @@ type InstalledDashboard struct {
 	// written by hand, or by a version that did not put them there, is one
 	// this check cannot judge rather than one it should judge as loopback.
 	Addressed bool
+	// Running is nil when the supervisor could not be asked.
+	Running *bool
 }
 
 // DefaultCollectFuncs returns real doctor data sources.
@@ -346,7 +352,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkUpdates(r, fns.UpdatesFn())
 	checkContainers(r, inv)
 	checkCutOffPauses(r, inv)
-	checkPublicPorts(r, inv.Ports)
+	checkPublicPorts(r, cfg, inv.Ports)
 	checkBackups(r, cfg, fns.BackupListFn, opts)
 	inspect := inspectOnce(fns.InspectFn)
 	checkDockerSocketMounts(r, inv, inspect)
@@ -355,7 +361,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkCutOffUpdates(r, inv)
 	checkProxmoxTrust(r, cfg)
 	checkIncidentRetention(r, cfg, fns.WatchDir)
-	checkWatching(r, fns.WatchDir, fns.WatchServiceFn)
+	checkWatching(r, inv, fns.WatchDir, fns.WatchServiceFn, fns.WatchRunningFn)
 	checkWatchNotifications(r, cfg, fns.WatchDir)
 	checkConfigPermissions(r, cfg)
 	checkApproval(r, cfg)
@@ -376,7 +382,9 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 
 func checkCollectionWarnings(r *Result, inv *inventory.Inventory) {
 	for _, w := range inv.Warnings {
-		r.add(SeverityWarn, "incomplete", "Doctor could not check everything", w, "Fix this first so doctor can give a complete answer.", "homebutler doctor")
+		// No command: running doctor again is what comes after the fix, and
+		// printed as the next step it sent people in a circle.
+		r.add(SeverityWarn, "incomplete", "Doctor could not check everything", w, "Fix this first, then run doctor again for a complete answer.", "")
 	}
 }
 
@@ -428,27 +436,97 @@ func checkContainers(r *Result, inv *inventory.Inventory) {
 	r.add(SeverityWarn, "docker", fmt.Sprintf("%d container(s) are stopped", len(stopped)), strings.Join(stopped, ", "), "Check the logs before restarting; some stopped containers may be intentional.", command)
 }
 
-func checkPublicPorts(r *Result, pp []ports.PortInfo) {
-	var exposed []string
-	seen := map[string]bool{}
-	for _, p := range pp {
-		if !ports.IsPublicBind(p.Address) {
+// checkPublicPorts warns about what listens on every interface and is not in
+// doctor.accepted_ports.
+//
+// An accepted port is still named, with what answers on it: the entry accepts a
+// number, and which program is behind it can change later. report compares and does
+// not read this list, but it cannot always say so: run as root it sees docker-proxy
+// behind every published port, before and after, and has only the container lines.
+func checkPublicPorts(r *Result, cfg *config.Config, pp []ports.PortInfo) {
+	var settings config.DoctorConfig
+	if cfg != nil {
+		settings = cfg.Doctor
+	}
+	accepted, unread := settings.Accepted()
+
+	var exposed, meant []string
+	first := ""
+	for port, listeners := range ports.Public(pp) {
+		label := strings.TrimSpace(port + " " + answeredBy(listeners))
+		if accepted[port] {
+			meant = append(meant, label)
 			continue
 		}
-		label := strings.TrimSpace(fmt.Sprintf("%s/%s %s", p.Port, p.Protocol, p.Process))
-		if label == "/" || label == "" {
-			label = p.Port
+		exposed = append(exposed, label)
+		if first == "" || port < first {
+			first = port
 		}
-		if !seen[label] {
-			exposed = append(exposed, label)
-			seen[label] = true
-		}
-	}
-	if len(exposed) == 0 {
-		return
 	}
 	sort.Strings(exposed)
-	r.add(SeverityWarn, "exposure", fmt.Sprintf("%d port(s) are listening on all interfaces", len(exposed)), strings.Join(exposed, ", "), "Make sure each one is intentional and protected by firewall, reverse proxy, or login where needed.", "homebutler inventory scan")
+	sort.Strings(meant)
+
+	var detail []string
+	if len(exposed) > 0 {
+		detail = append(detail, strings.Join(exposed, ", ")+".")
+	}
+	if len(meant) > 0 {
+		detail = append(detail, "Accepted in doctor.accepted_ports: "+strings.Join(meant, ", ")+".")
+	}
+	for _, err := range unread {
+		detail = append(detail, "Not read in doctor.accepted_ports, so nothing is accepted by it: "+err.Error()+".")
+	}
+
+	if len(exposed) == 0 {
+		if len(meant) > 0 {
+			r.add(SeverityPass, "exposure", fmt.Sprintf("%d port(s) listen on all interfaces, all accepted", len(meant)), strings.Join(detail, " "), "", "")
+		}
+		return
+	}
+	// The whole value, because a key named without its form gets written in
+	// another one, and a second accepted_ports: beside the first is a file that
+	// does not load.
+	var list []string
+	for _, entry := range settings.AcceptedPorts {
+		if port, err := config.AcceptedPort(entry); err == nil && !slices.Contains(list, port) {
+			list = append(list, port)
+		}
+	}
+	value := "[" + strings.Join(append(list, first), ", ") + "]"
+	accept := fmt.Sprintf("write accepted_ports: %s under doctor: in %s", value, cfg.File())
+	if len(settings.AcceptedPorts) > 0 {
+		accept = fmt.Sprintf("change accepted_ports under doctor: in %s to %s", cfg.File(), value)
+	}
+
+	title := fmt.Sprintf("%d port(s) are listening on all interfaces", len(exposed))
+	if len(meant) > 0 {
+		title += fmt.Sprintf(", besides %d accepted", len(meant))
+	}
+	r.add(SeverityWarn, "exposure", title, strings.Join(detail, " "),
+		"Make sure each one is intentional and protected by firewall, reverse proxy, or login where needed. "+
+			fmt.Sprintf("If %s is meant to be open, %s, and doctor no longer warns about it.", first, accept),
+		"homebutler inventory scan")
+}
+
+// answeredBy names everything behind one port. The process is named beside the
+// container: for a published port it is Docker's own, but the container is
+// matched by port number, and a program of its own could be there.
+func answeredBy(listeners []ports.PortInfo) string {
+	var names []string
+	for _, p := range listeners {
+		name := p.Process
+		if p.Container != "" {
+			name = p.Container
+			if p.Process != "" {
+				name += " through " + p.Process
+			}
+		}
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return strings.Join(names, " and ")
 }
 
 func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.ListEntry, error), opts Options) {
@@ -1105,13 +1183,15 @@ func checkIncidentRetention(r *Result, cfg *config.Config, dir string) {
 // nothing to compare a report against. It is also the only place a user finds
 // out that `watch install` exists.
 //
-// It checks whether a unit is installed, not whether it is running. A stopped
-// unit is a state this cannot see, and claiming otherwise would be worse than
-// saying less — asking systemd or launchd on every doctor run is a side
-// effect this command should not grow quietly.
-func checkWatching(r *Result, dir string, installedFn func() (bool, string)) {
+// With a unit installed it asks the supervisor whether that runs. It used to
+// answer about the file alone, and passed a service that had never started as
+// one that watches. Asking is one read, as watch list does.
+func checkWatching(r *Result, inv *inventory.Inventory, dir string, installedFn func() (bool, string), runningFn func() (running, known bool)) {
 	if installedFn == nil {
 		installedFn = func() (bool, string) { return service.InstalledUnit(service.Watch) }
+	}
+	if runningFn == nil {
+		runningFn = func() (bool, bool) { return service.RunningHere(service.Watch) }
 	}
 	if dir == "" {
 		d, err := watch.WatchDir()
@@ -1126,11 +1206,55 @@ func checkWatching(r *Result, dir string, installedFn func() (bool, string)) {
 		return
 	}
 
+	// Not a warning: a target may be named before its container is created. But
+	// a typo is on the list for good and watched by nothing.
+	if inv != nil && !inv.CollectorFailed(inventory.CollectorDocker) {
+		missing, byID := watch.ByName(targets, inv.Containers)
+		if len(missing) > 0 {
+			remove := "<name>"
+			if len(missing) == 1 {
+				remove = missing[0].Target
+			}
+			names := make([]string, len(missing))
+			for i, m := range missing {
+				names[i] = m.String()
+			}
+			r.add(SeverityInfo, "watch",
+				fmt.Sprintf("%d target(s) on the watch list have no container here", len(missing)),
+				strings.Join(names, ", ")+". Nothing is watched for such a target until a container has the name.",
+				"Check the spelling with homebutler docker list, and take a wrong one off with homebutler watch remove "+remove+".", "")
+		}
+		if len(byID) > 0 {
+			ids := make([]string, len(byID))
+			for i, u := range byID {
+				ids[i] = u.String() + " is " + u.IDOf
+			}
+			r.add(SeverityInfo, "watch",
+				fmt.Sprintf("%d target(s) on the watch list are container IDs, which watch start does not follow", len(byID)),
+				strings.Join(ids, ", ")+". watch check reads an ID. watch start and the installed service follow names, and a container that is created again has a new ID.",
+				fmt.Sprintf("Add the name instead: homebutler watch add --kind docker %s, then homebutler watch remove %s.", byID[0].IDOf, byID[0].Target), "")
+		}
+	}
+
 	installed, where := installedFn()
 	if installed {
-		r.add(SeverityPass, "watch",
-			fmt.Sprintf("%d target(s) watched by an installed service", len(targets)),
-			"Unit: "+where, "", "")
+		switch running, known := runningFn(); {
+		case running:
+			r.add(SeverityPass, "watch",
+				fmt.Sprintf("%d target(s) watched by an installed service", len(targets)),
+				"It is running. Unit: "+where, "", "")
+		case known:
+			r.add(SeverityWarn, "watch",
+				fmt.Sprintf("%d target(s) on the watch list and the installed service is not running", len(targets)),
+				"Unit: "+where+". A watch run any other way, such as by hand or under tmux, is not seen here.",
+				"Install it again, which also starts it. If it stops again, its log says why.",
+				"homebutler watch install --force")
+		default:
+			r.add(SeverityInfo, "watch",
+				fmt.Sprintf("%d target(s) on the watch list, and it is not known whether the installed service runs", len(targets)),
+				"Unit: "+where+". The supervisor could not be asked, as happens from cron or after su or sudo.",
+				"Run doctor from a normal login of this user to find out.", "")
+		}
 		return
 	}
 
@@ -1138,7 +1262,7 @@ func checkWatching(r *Result, dir string, installedFn func() (bool, string)) {
 		fmt.Sprintf("%d target(s) on the watch list and no service installed to check them", len(targets)),
 		"This checks only for homebutler's own user service (a systemd user unit or a launchd agent). "+
 			"A watch run any other way, by hand, under tmux, as a system unit or in a container, is not seen here, and may not come back after a reboot.",
-		"Install the watch service so monitoring survives logout and reboot.",
+		"Install the watch service so monitoring goes on without a terminal.",
 		"homebutler watch install")
 }
 
@@ -1173,9 +1297,9 @@ func checkWatchNotifications(r *Result, cfg *config.Config, dir string) {
 	if !notify.Enabled {
 		r.add(SeverityWarn, "notifications",
 			"Notifications are configured and switched off for watch",
-			"A channel is set up and reachable, but watch.notify.enabled is false, so an incident is written "+
+			"A channel is set up, but watch.notify.enabled is false, so an incident is written "+
 				"to disk and printed to the terminal and nothing is sent anywhere.",
-			"Turn it on if you want to hear about incidents away from this machine.",
+			"Set enabled: true under watch: notify: in "+cfg.File()+" if you want to hear about incidents away from this machine. notify test shows whether the channel works.",
 			"homebutler notify test")
 		return
 	}
@@ -1245,10 +1369,9 @@ func checkApproval(r *Result, cfg *config.Config) {
 // rather than start refusing, and from outside it is indistinguishable from a
 // dashboard that was always read-only.
 //
-// What it deliberately does not do is ask whether the service is up. That
-// would mean opening a socket, and doctor is the command people run when
-// something is already wrong — the same reason checkWatching answers about
-// the unit file rather than about systemd.
+// Whether the service is up is the supervisor's word, as in checkWatching. It
+// does not open a socket to the dashboard: doctor is the command people run
+// when something is already wrong.
 func checkDashboard(r *Result, cfg *config.Config, serveFn func() InstalledDashboard) {
 	if serveFn == nil {
 		serveFn = defaultInstalledDashboard
@@ -1279,15 +1402,27 @@ func checkDashboard(r *Result, cfg *config.Config, serveFn func() InstalledDashb
 	if token == "" && !loopbackHost(dashboard.Host) {
 		r.add(SeverityFail, "exposure",
 			"The installed dashboard answers the network with no token",
-			fmt.Sprintf("It is running on %s and %s has no web.token, so anyone who can reach this machine gets the dashboard. serve install refuses this, which means the token was removed after it was installed.", address, configPathFor(cfg)),
+			fmt.Sprintf("It binds %s and %s has no web.token, so anyone who can reach this machine gets the dashboard. serve install refuses this, which means the token was removed after it was installed.", address, configPathFor(cfg)),
 			"Set web.token, or reinstall it on 127.0.0.1 — which one is right depends on whether it is meant to be reachable.",
 			"homebutler serve install --host 127.0.0.1 --force")
+		return
+	}
+
+	if dashboard.Running != nil && !*dashboard.Running {
+		// Info, not a warning: nothing depends on a dashboard being up, and
+		// stopping one on purpose leaves it installed.
+		r.add(SeverityInfo, "exposure",
+			"Dashboard installed on "+address+" and not running",
+			"Unit: "+dashboard.Unit, "Start it when you want it, or remove it with homebutler serve uninstall.", "")
 		return
 	}
 
 	detail := "Reachable only from this machine."
 	if !loopbackHost(dashboard.Host) {
 		detail = "Reachable from the network, and web.token is set."
+	}
+	if dashboard.Running == nil {
+		detail += " Whether it is running could not be asked."
 	}
 	r.add(SeverityPass, "exposure",
 		"Dashboard installed on "+address, detail, "", "")
@@ -1328,13 +1463,29 @@ func defaultInstalledDashboard() InstalledDashboard {
 		return InstalledDashboard{Installed: true, Unit: path}
 	}
 	host, port, ok := service.Address(service.UnitArgs(kind, string(content)))
-	return InstalledDashboard{Installed: true, Unit: path, Host: host, Port: port, Addressed: ok}
+	d := InstalledDashboard{Installed: true, Unit: path, Host: host, Port: port, Addressed: ok}
+	if running, known := service.RunningHere(unit); known {
+		d.Running = &running
+	}
+	return d
 }
 
+// checkNotifications has no command for a config without a channel. It used to
+// be notify test, which then can only fail.
 func checkNotifications(r *Result, cfg *config.Config) {
-	if cfg == nil || len(cfg.Notify.EnabledChannels()) == 0 {
-		r.add(SeverityWarn, "notifications", "No notification channel configured", "If something crashes, homebutler can only report it locally.", "Configure Telegram, Slack, Discord, or webhook notifications if you want alerts away from the terminal.", "homebutler notify test")
+	const title, alone = "No notification channel configured", "If something crashes, homebutler can only report it locally."
+	if cfg != nil && len(cfg.Notify.EnabledChannels()) > 0 {
+		return
 	}
+	if cfg != nil && !cfg.Notify.IsEmpty() {
+		r.add(SeverityWarn, "notifications", title,
+			"notify in "+cfg.File()+" has a channel without all its required keys, so nothing is sent through it. "+alone,
+			"Add the key that config validate names.", "homebutler config validate")
+		return
+	}
+	r.add(SeverityWarn, "notifications", title, alone,
+		"Add Telegram, Slack, Discord, ntfy, Gotify or a webhook under notify: in "+cfg.File()+
+			", then try it with homebutler notify test. The keys for each: https://docs.homebutler.dev/monitoring/notifications", "")
 }
 
 func checkReportBaseline(r *Result, snapshotDir string) {

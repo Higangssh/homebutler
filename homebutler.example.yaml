@@ -38,6 +38,12 @@ proxmox:
 # certificates:
 #   - home.example.com:443
 
+# Ports that are meant to listen on all interfaces, so doctor warns only about
+# the others. A bare 8080 means 8080/tcp.
+# doctor:
+#   accepted_ports:
+#     - 8080/tcp
+
 # Wake-on-LAN targets
 wake:
   # - name: desktop

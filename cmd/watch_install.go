@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/Higangssh/homebutler/internal/service"
 	"github.com/Higangssh/homebutler/internal/watch"
@@ -14,7 +15,10 @@ func newWatchInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Register watch with the host's service supervisor",
-		Long: `Write a service unit so monitoring survives logout and reboot.
+		Long: `Write a service unit so monitoring goes on without a terminal.
+
+On Linux it stops at logout, and does not start at boot, until lingering is on:
+loginctl enable-linger $USER. On macOS it runs while you are signed in.
 
 homebutler does not run a daemon of its own. This hands the monitoring loop to
 whatever the host already supervises with: a systemd user unit on Linux, a
@@ -56,9 +60,7 @@ logged-in session, so a LaunchDaemon would poll a daemon that is not there.`,
 
 			start := service.StartCommand(kind, path, service.Watch)
 			if err := service.Run(start); err != nil {
-				// The unit is written; only activation failed. Say both, so the
-				// operator knows what to remove and what to run by hand.
-				return fmt.Errorf("wrote %s but could not start it: %w", path, err)
+				return startFailed(path, err)
 			}
 
 			out := cmd.OutOrStdout()
@@ -78,6 +80,42 @@ logged-in session, so a LaunchDaemon would poll a daemon that is not there.`,
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing unit")
 	return cmd
+}
+
+// startFailed is for a unit that is written and did not start. It says both, so
+// the operator knows what is there and how to go on: a second install refuses
+// the file this one left.
+func startFailed(path string, err error) error {
+	hint := ""
+	if strings.Contains(err.Error(), "onnect to bus") || strings.Contains(err.Error(), "user scope bus") {
+		hint = "\n  → systemd has no session of this user here. Sign in as this user directly, over SSH or at the console, not through su or sudo"
+	}
+	return fmt.Errorf("wrote %s but could not start it: %w%s\n  → it is installed and not running; once that is put right, run the same command with --force", path, err, hint)
+}
+
+// serviceRunning is service.RunningHere, swapped by tests.
+var serviceRunning = service.RunningHere
+
+// runningWord and runningValue say whether an installed unit runs, in text and
+// in JSON, where null is that the supervisor could not be asked.
+func runningWord(u service.Unit) string {
+	switch running, known := serviceRunning(u); {
+	case running:
+		return "yes"
+	case known:
+		return "no"
+	}
+	return "unknown, the supervisor could not be asked"
+}
+
+func runningValue(installed bool, u service.Unit) any {
+	if !installed {
+		return false
+	}
+	if running, known := serviceRunning(u); known {
+		return running
+	}
+	return nil
 }
 
 func newWatchUninstallCmd() *cobra.Command {
@@ -133,11 +171,15 @@ func newWatchStatusCmd() *cobra.Command {
 			path := service.UnitPath(kind, home, service.Watch)
 			plan := service.Plan{Kind: kind, Path: path, Start: service.StartCommand(kind, path, service.Watch)}
 			if jsonOutput {
-				return output(map[string]any{"installed": service.Installed(path), "plan": plan}, true)
+				return output(map[string]any{
+					"installed": service.Installed(path), "plan": plan,
+					"running": runningValue(service.Installed(path), service.Watch),
+				}, true)
 			}
 			out := cmd.OutOrStdout()
 			if service.Installed(path) {
 				fmt.Fprintf(out, "Installed: %s (%s)\n", path, kind)
+				fmt.Fprintf(out, "Running:   %s\n", runningWord(service.Watch))
 				return nil
 			}
 			fmt.Fprintf(out, "Not installed. %s would be written to %s\n", kind, path)

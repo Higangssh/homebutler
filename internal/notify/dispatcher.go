@@ -86,7 +86,7 @@ func (d *Dispatcher) resolveProviders(event Event) *ProviderConfig {
 		return d.Providers
 	}
 
-	filtered := &ProviderConfig{}
+	filtered := &ProviderConfig{host: d.Providers.host}
 	for _, ch := range event.Channels {
 		for _, p := range providers {
 			if p.channel == ch {

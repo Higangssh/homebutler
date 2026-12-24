@@ -567,7 +567,12 @@ func PreCheck(app App, port string) []string {
 	}
 
 	// Check docker daemon is running
-	if _, err := dockerCmd("info"); err != nil {
+	if out, err := dockerCmd("info"); err != nil {
+		why := docker.Unavailable(out, err)
+		if !errors.Is(why, docker.ErrNotRunning) {
+			// Starting a daemon that is up would not help.
+			return append(issues, why.Error())
+		}
 		issues = append(issues, "docker daemon is not running.\n"+
 			"    Try: sudo systemctl start docker   (Linux)\n"+
 			"         colima start                   (macOS)")
@@ -592,7 +597,7 @@ func PreCheck(app App, port string) []string {
 			by = fmt.Sprintf("container %q", container)
 		}
 		issues = append(issues, fmt.Sprintf("port %s is already in use by %s.\n"+
-			"    Use --port <number> to pick a different port", port, by))
+			"    Pick a different port: --port <number> on the command line, or the port argument of install_app", port, by))
 	}
 
 	// DNS apps: check port 53 and mutual conflict

@@ -290,7 +290,8 @@ homebutler watch tui
 `watch` is a restart tracker: it records incidents, captures the logs from the
 moment a container went down, and notifies. `watch install` hands that loop to
 the machine's own supervisor — a systemd user unit or a launchd agent — so it
-keeps running after logout. That is the one part of homebutler that stays
+needs no terminal. On Linux it still stops at logout until
+`loginctl enable-linger $USER` was run once. That is the one part of homebutler that stays
 running, and it runs where the operator installed it, not on the machines it
 watches. It is not a live dashboard — that is
 `watch tui`, and it is for a person rather than an agent.

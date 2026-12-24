@@ -218,3 +218,22 @@ func TestNotifyIncident_ProxmoxRespectsNotifyOff(t *testing.T) {
 		t.Errorf("notifications = %d, want 0 when notify_on is off", called)
 	}
 }
+
+// category=unknown reason=... is for a program. The webhook documents it, so it
+// stays there, and a person is told the reason.
+func TestAPersonIsToldTheReasonInWords(t *testing.T) {
+	called := 0
+	wn := makeTestNotifier(NotifySettings{Enabled: true, OnIncident: true}, &called)
+	var sent notify.Event
+	wn.Dispatcher.SetSendFunc(func(_ *notify.ProviderConfig, ev notify.Event) []error { sent = ev; return nil })
+	crash := Analyze(CrashInfo{ExitCode: 137})
+	if err := wn.NotifyIncident(baseIncident("web", time.Now()), FlappingResult{}, &crash, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Details != "category=unknown reason=SIGKILL, not reported as OOM-killed" {
+		t.Errorf("the webhook's details changed: %q", sent.Details)
+	}
+	if sent.Plain != "SIGKILL, not reported as OOM-killed" {
+		t.Errorf("a person reads %q", sent.Plain)
+	}
+}

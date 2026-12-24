@@ -1,7 +1,6 @@
 package update
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"strings"
@@ -9,10 +8,6 @@ import (
 
 	"golang.org/x/sys/unix"
 )
-
-// cloneFile is left to io.Copy here: copy_file_range shares the blocks where the
-// filesystem can.
-func cloneFile(string, string) error { return errors.ErrUnsupported }
 
 func timesOf(st *syscall.Stat_t) (atime, mtime unix.Timespec) {
 	return unix.Timespec(st.Atim), unix.Timespec(st.Mtim)

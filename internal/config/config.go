@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"os"
@@ -37,6 +38,10 @@ type Config struct {
 	// listed here.
 	Certificates []string     `yaml:"certificates,omitempty"`
 	Doctor       DoctorConfig `yaml:"doctor,omitempty"`
+
+	// wanted is the file that was chosen, kept when there is none there yet and
+	// Path is empty. See File.
+	wanted string
 }
 
 // CertificateEndpoint splits one entry of the certificates list into the name
@@ -106,6 +111,70 @@ func MetadataIP(ip net.IP) bool {
 // DoctorConfig holds settings for checks doctor runs.
 type DoctorConfig struct {
 	ImageUpdates ImageUpdatesConfig `yaml:"image_updates,omitempty"`
+	// AcceptedPorts lists ports that are meant to listen on every interface,
+	// such as "8080/tcp", so doctor warns only about the others.
+	AcceptedPorts PortList `yaml:"accepted_ports,omitempty"`
+}
+
+// PortList is a list of ports that may also be written as the one port it
+// holds. As a plain list, `accepted_ports: 8080/tcp` did not load, and with it
+// no command did, the watch service included.
+type PortList []string
+
+func (l *PortList) UnmarshalYAML(node *yaml.Node) error {
+	entries := []*yaml.Node{node}
+	if node.Kind == yaml.SequenceNode {
+		entries = node.Content
+	}
+	out := make(PortList, 0, len(entries))
+	for _, e := range entries {
+		if e.Kind == yaml.AliasNode {
+			e = e.Alias
+		}
+		if e.Kind != yaml.ScalarNode {
+			return fmt.Errorf("line %d: doctor.accepted_ports takes ports, one per entry; write\n  accepted_ports: [8080/tcp, 443/tcp]", e.Line)
+		}
+		out = append(out, e.Value)
+	}
+	*l = out
+	return nil
+}
+
+// AcceptedPort reads one entry of doctor.accepted_ports as port and protocol,
+// such as "8080/tcp". A bare number means TCP, as it does in a Compose ports:
+// line. UDP is refused rather than taken: doctor does not look at UDP ports,
+// and an entry that can never match would read as one that does something.
+func AcceptedPort(entry string) (string, error) {
+	number, protocol, given := strings.Cut(strings.TrimSpace(entry), "/")
+	if given && !strings.EqualFold(protocol, "tcp") {
+		if strings.EqualFold(protocol, "udp") {
+			return "", fmt.Errorf("%q is a UDP port, and doctor looks only at TCP ports", entry)
+		}
+		return "", fmt.Errorf("%q is not a port such as 8080 or 8080/tcp", entry)
+	}
+	n, err := strconv.Atoi(number)
+	if err != nil || strconv.Itoa(n) != number {
+		return "", fmt.Errorf("%q is not a port such as 8080 or 8080/tcp", entry)
+	}
+	if n < 1 || n > 65535 {
+		return "", fmt.Errorf("%q is not between 1 and 65535", entry)
+	}
+	return number + "/tcp", nil
+}
+
+// Accepted is accepted_ports as port and protocol. The errors are the entries
+// that could not be read, which accept nothing.
+func (c DoctorConfig) Accepted() (accepted map[string]bool, unread []error) {
+	accepted = map[string]bool{}
+	for _, entry := range c.AcceptedPorts {
+		port, err := AcceptedPort(entry)
+		if err != nil {
+			unread = append(unread, err)
+			continue
+		}
+		accepted[port] = true
+	}
+	return accepted, unread
 }
 
 // ImageUpdatesConfig controls the doctor check that asks registries, from the
@@ -613,6 +682,32 @@ func Resolve(explicit string) string {
 	return path
 }
 
+// File is the file to write a setting in, for a sentence that tells someone to:
+// the one c was read from, or the one that was asked for and is not there yet,
+// and with neither the one homebutler would read, or
+// ~/.config/homebutler/config.yaml where nothing exists yet. It is absolute: an
+// agent does not know which folder homebutler was started in.
+func (c *Config) File() string {
+	path := ""
+	if c != nil {
+		path = cmp.Or(c.Path, c.wanted)
+	}
+	if path == "" {
+		path = Resolve("")
+	}
+	if path != "" {
+		if abs, err := filepath.Abs(path); err == nil {
+			return abs
+		}
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "~/.config/homebutler/config.yaml"
+	}
+	return filepath.Join(home, ".config", "homebutler", "config.yaml")
+}
+
 // newDefaultConfig returns the config Load starts from before a file is
 // applied. Validate uses it too, so both see the same baseline.
 func newDefaultConfig() *Config {
@@ -647,7 +742,7 @@ func loadResolved(explicit string, refuseOpenPermissions bool) (*Config, error) 
 	if err != nil {
 		return nil, err
 	}
-	cfg.Source = source
+	cfg.Source, cfg.wanted = source, path
 	cfg.addUnseenMCP()
 	return cfg, nil
 }
@@ -718,6 +813,7 @@ func parse(data []byte, path string, refuseOpenPermissions bool) (*Config, error
 	cfg.Watch.Notify.Normalize()
 	cfg.Watch.Retention.Normalize()
 
+	cfg.Notify.SetHost(cfg.LocalName())
 	cfg.Path = path
 	for i := range cfg.Servers {
 		cfg.Servers[i].configPath = path
@@ -758,6 +854,29 @@ func PermissionProblem(path string, cfg *Config) (os.FileMode, bool) {
 	}
 	perm := info.Mode().Perm()
 	return perm, perm&0o077 != 0
+}
+
+// LocalName is what the config calls the machine homebutler runs on: the name
+// of its local: true server, or "" when it names none.
+func (c *Config) LocalName() string {
+	if c == nil {
+		return ""
+	}
+	for _, s := range c.Servers {
+		if s.Local {
+			return s.Name
+		}
+	}
+	return ""
+}
+
+// HostLabel is LocalName, or the hostname where there is none.
+func (c *Config) HostLabel() string {
+	if name := c.LocalName(); name != "" {
+		return name
+	}
+	name, _ := os.Hostname()
+	return name
 }
 
 // FindServer returns the server config by name, or nil if not found.

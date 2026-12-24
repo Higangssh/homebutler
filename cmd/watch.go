@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,6 +160,7 @@ Examples:
 			}
 			// What watch_add answers with, because the MCP server forwards a
 			// call naming a server to this command and hands back what it prints.
+			warnMissing([]watch.Target{{Container: name, Kind: kind, Unit: unit}})
 			if jsonOutput {
 				return output(watch.WatchAddResult{Container: name, Kind: kind, Added: added}, true)
 			}
@@ -178,6 +180,49 @@ Examples:
 	cmd.Flags().StringVar(&kind, "kind", "docker", "Target kind: docker, systemd, or pm2")
 	cmd.Flags().StringVar(&unit, "unit", "", "Actual container, unit, or app name when it differs from the name given (default: the name)")
 	return cmd
+}
+
+// warnMissing says on stderr which Docker targets have no container, and which
+// are the ID of one. A typo on the watch list was counted as a target everywhere
+// and watched by nothing. It says nothing when docker cannot be asked.
+func warnMissing(targets []watch.Target) {
+	if !slices.ContainsFunc(targets, func(t watch.Target) bool { return t.EffectiveKind() == watch.KindDocker }) {
+		return
+	}
+	containers, err := docker.List()
+	if err != nil {
+		return
+	}
+	missing, byID := watch.ByName(targets, containers)
+	for _, u := range byID {
+		fmt.Fprintf(os.Stderr, "warning: %s is the ID of container %s; watch check reads it, but watch start follows names. Add %s instead, and take this one off with: homebutler watch remove %s\n",
+			u.Unit, u.IDOf, u.IDOf, u.Target)
+	}
+	if len(missing) == 0 {
+		return
+	}
+	names := make([]string, len(missing))
+	for i, m := range missing {
+		names[i] = m.Unit
+		if m.Unit != m.Target {
+			names[i] += " (" + m.Target + " on the watch list)"
+		}
+	}
+	here := make([]string, 0, len(containers))
+	for _, c := range containers {
+		here = append(here, c.Name)
+	}
+	slices.Sort(here)
+	const most = 10
+	if len(here) > most {
+		here = append(here[:most:most], fmt.Sprintf("+%d", len(here)-most))
+	}
+	said := "There are no containers here."
+	if len(here) > 0 {
+		said = "Containers here: " + strings.Join(here, ", ") + "."
+	}
+	fmt.Fprintf(os.Stderr, "warning: no container named %s here now; nothing is watched under that name until there is one. %s\n",
+		strings.Join(names, " or "), said)
 }
 
 func newWatchListCmd() *cobra.Command {
@@ -434,6 +479,9 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 			fmt.Printf("Starting monitors (polling interval=%s). Press Ctrl+C to stop.\n", dur)
 			fmt.Printf("  Docker targets: %d, Systemd targets: %d, PM2 targets: %d\n",
 				len(dockerTargets), len(systemdTargets), len(pm2Targets))
+			// Beside the monitors: a docker that hangs must not keep them
+			// from starting.
+			go warnMissing(dockerTargets)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

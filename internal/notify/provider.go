@@ -20,6 +20,7 @@ type WebhookPayload struct {
 	ActionTaken  string `json:"action_taken"`
 	ActionResult string `json:"action_result"`
 	Timestamp    string `json:"timestamp"`
+	Host         string `json:"host,omitempty"`
 }
 
 var httpClient = &http.Client{Timeout: 10 * time.Second}
@@ -53,6 +54,10 @@ func SendAll(cfg *ProviderConfig, event Event) []error {
 		return nil
 	}
 
+	if event.Host == "" {
+		event.Host = cfg.hostName()
+	}
+
 	var errs []error
 	for _, p := range providers {
 		if !p.enabled(cfg) {
@@ -75,13 +80,24 @@ const (
 	PriorityHigh
 )
 
-// priorityFor maps an event to how loudly it should arrive. A trigger is the
-// thing someone wants to be woken by; a recovery is not.
+// priorityFor maps an event to how loudly it should arrive. A rule that
+// tripped, a threshold that is critical and a target in a restart loop are what
+// someone wants to be woken by; a recovery is not. Only the first was here, and
+// it is what notify test sends, so the test was louder than a full disk.
 func priorityFor(event Event) Priority {
-	if event.Status == "triggered" {
+	switch event.Status {
+	case "triggered", "critical", "flapping":
 		return PriorityHigh
 	}
 	return PriorityDefault
+}
+
+// onHost goes before what happened, for someone with more than one machine.
+func onHost(event Event) string {
+	if event.Host == "" {
+		return ""
+	}
+	return event.Host + ": "
 }
 
 // htmlEscaper escapes what Telegram's HTML parse mode gives meaning to. A
@@ -101,27 +117,27 @@ func statusIcon(status string) string {
 	return "⚠️"
 }
 
-// heading is the event's one-line title: Title when it has one, otherwise
-// its name and status.
+// heading is the event's one-line title: the machine, then Title when it has
+// one, otherwise its name and status.
 func heading(event Event) string {
 	if event.Title != "" {
-		return event.Title
+		return onHost(event) + event.Title
 	}
-	return event.Name + " " + event.Status
+	return onHost(event) + event.Name + " " + event.Status
 }
 
 func buildTelegramText(event Event) string {
 	esc := htmlEscaper.Replace
 	var lines []string
 	if event.Title != "" {
-		lines = append(lines, statusIcon(event.Status)+" <b>"+esc(event.Title)+"</b>")
+		lines = append(lines, statusIcon(event.Status)+" <b>"+esc(heading(event))+"</b>")
 	} else {
-		lines = append(lines, fmt.Sprintf("%s <b>%s</b> %s", statusIcon(event.Status), esc(event.Name), esc(event.Status)))
+		lines = append(lines, fmt.Sprintf("%s <b>%s</b> %s", statusIcon(event.Status), esc(onHost(event)+event.Name), esc(event.Status)))
 	}
 	// With a title, the detail is the terminal's line for the same thing,
 	// padded for columns: the title already says it.
-	if event.Details != "" && event.Title == "" {
-		lines = append(lines, esc(event.Details))
+	if d := chatDetails(event); d != "" {
+		lines = append(lines, esc(d))
 	}
 	// Only what was done: an event that did nothing has no Action line,
 	// rather than an empty one.
@@ -227,6 +243,7 @@ func sendWebhook(cfg *WebhookConfig, event Event) error {
 		ActionTaken:  event.Action,
 		ActionResult: event.Result,
 		Timestamp:    event.Time.Format("2006-01-02 15:04:05"),
+		Host:         event.Host,
 	}
 
 	return postJSON(cfg.URL, payload)
@@ -325,12 +342,12 @@ func Test(cfg *ProviderConfig, event Event) []TestResult {
 }
 
 func slackText(event Event) string {
-	lines := []string{fmt.Sprintf("*%s* %s", event.Name, event.Status)}
+	lines := []string{fmt.Sprintf("*%s* %s", onHost(event)+event.Name, event.Status)}
 	if event.Title != "" {
-		lines[0] = statusIcon(event.Status) + " *" + event.Title + "*"
+		lines[0] = statusIcon(event.Status) + " *" + heading(event) + "*"
 	}
-	if event.Details != "" && event.Title == "" {
-		lines = append(lines, event.Details)
+	if d := chatDetails(event); d != "" {
+		lines = append(lines, d)
 	}
 	if a := actionLine(event); a != "" {
 		lines = append(lines, "> "+a)
@@ -358,6 +375,9 @@ func discordFields(event Event) []map[string]interface{} {
 func chatDetails(event Event) string {
 	if event.Title != "" {
 		return ""
+	}
+	if event.Plain != "" {
+		return event.Plain
 	}
 	return event.Details
 }
