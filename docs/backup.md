@@ -602,11 +602,11 @@ Combine with cron for automated backups:
 
 ```bash
 # Every day at 3 AM
-0 3 * * * homebutler backup --to /mnt/nas/backups/
-
-# Weekly on Sunday at 2 AM, keep only the latest
-0 2 * * 0 homebutler backup --to /mnt/nas/weekly/
+0 3 * * * /usr/local/bin/homebutler backup
 ```
+
+Use the path `command -v homebutler` prints: cron starts commands with a short
+`PATH`.
 
 A backup on a schedule and nothing checking it is the arrangement that fails
 quietly, so drill on a schedule too. A failed drill exits non-zero, which is
@@ -614,9 +614,16 @@ what makes the `||` below fire:
 
 ```bash
 # Back up at 3, then prove it comes back
-0 3 * * * homebutler backup --to /mnt/nas/backups/
-30 3 * * * homebutler backup drill --all || homebutler notify test
+0 3 * * * /usr/local/bin/homebutler backup && /usr/local/bin/homebutler backup drill --all || echo "homebutler: backup or drill failed"
 ```
+
+Replace the `echo` with a command that reaches you, such as `mail` or a `curl`
+to a webhook. Not `homebutler notify test`: it sends a fixed test message that
+says nothing about a backup.
+
+To back up to another disk, set `backup.dir` in the config rather than passing
+`--to`. The drill reads the newest archive in the configured folder, so one
+written with `--to` is never drilled.
 
 ## JSON Output
 

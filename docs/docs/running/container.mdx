@@ -49,7 +49,9 @@ volumes:
   homebutler-state:
 ```
 
-Set `HOMEBUTLER_TOKEN` in the environment or in a `.env` file next to the compose file. Open `http://localhost:8080` and paste the token when the dashboard asks for it.
+`-p 8080:8080` publishes the dashboard on every interface of the machine, behind the token and over plain HTTP. To reach it only from that machine, use `-p 127.0.0.1:8080:8080`. Your SSH folder is mounted read-only, so that the hub can sign in with your key.
+
+For the compose file, set `HOMEBUTLER_TOKEN` in the environment or in a `.env` file next to the compose file. Open `http://localhost:8080` and paste the token when the dashboard asks for it.
 
 ### What each mount holds
 
@@ -69,10 +71,11 @@ The hub reads `/config/config.yaml` and reaches each server over SSH. Paths and 
 servers:
   - name: edge
     host: 192.168.1.20
-    user: root
+    user: butler
     key: ~/.ssh/id_ed25519
 ```
 
+- **The user:** any user your key can sign in as. Without `user`, homebutler signs in as root. For the container cards, that user has to be allowed to use Docker on the server.
 - **Key paths:** inside the container `~` is `/root`, so `key: ~/.ssh/id_ed25519` reads the key from the mounted `/root/.ssh`. A path that only exists on the host isn't found.
 - **Addresses:** `127.0.0.1` is the container itself. Give each server an address the container can reach, such as its LAN address. To reach a server that listens only on the Docker host's loopback, start the hub with `--network host` instead of `-p 8080:8080`, on Linux.
 

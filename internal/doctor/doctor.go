@@ -293,8 +293,9 @@ func openProxmoxEndpoint(endpoint config.ProxmoxConfig) (*proxmox.Client, error)
 //
 // A caller filtering on `category == "backup"` needs to know what else can
 // arrive, and a vocabulary nobody wrote down is a set of strings that grows.
-// The README documents these in the same shape as report's eight kinds, and
-// TestCategoriesMatchTheReadme reads that table rather than a copy kept here.
+// docs/docs/changes/doctor.mdx documents these in the same shape as report's
+// eight kinds, and TestCategoriesMatchTheDocs reads that table rather than a
+// copy kept here.
 func Categories() []string {
 	return []string{
 		"backup", "config", "docker", "exposure", "incomplete",

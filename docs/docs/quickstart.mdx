@@ -5,7 +5,7 @@ description: Install homebutler, take a baseline snapshot, and read a report of 
 
 # Quickstart
 
-This page takes you from installing homebutler to a report that names what changed on your server. You need a Linux, macOS or Windows machine; the commands on this page are for Linux and macOS. Container features need the `docker` CLI on that machine.
+This page takes you from installing homebutler to a report that names what changed on your server. You need a Linux, macOS or Windows machine; the commands on this page are for Linux and macOS. Container features need the `docker` CLI on that machine, and a user that is allowed to use Docker.
 
 <Steps>
   <Step title="Install homebutler">
@@ -28,7 +28,7 @@ This page takes you from installing homebutler to a report that names what chang
        Disk /: 1 / 19 GB (7%)
     ```
 
-    homebutler works without a config file. It uses built-in defaults until you run `homebutler init`.
+    homebutler works without a config file. It uses built-in defaults. `homebutler init` writes one when you want to add more servers.
   </Step>
   <Step title="Take a baseline">
     ```bash
@@ -63,6 +63,8 @@ This page takes you from installing homebutler to a report that names what chang
     Each change line has three columns: the kind of change, what it happened to, and what happened. [Report](/changes/report) lists the eight kinds.
 
     <Check>The header names the snapshot the report compared against.</Check>
+
+    To get a report without asking, let cron run it [every morning](/changes/report#every-morning).
   </Step>
   <Step title="Run a health check">
     ```bash
@@ -94,5 +96,11 @@ This page takes you from installing homebutler to a report that names what chang
   </Card>
   <Card title="Watch for crashes" icon="bolt" href="/monitoring/watch">
     Capture the logs around a restart and detect restart loops.
+  </Card>
+  <Card title="Hear about it on your phone" icon="info" href="/monitoring/notifications#get-one-message-on-your-phone">
+    Send one test message with ntfy or Telegram, then keep watch running.
+  </Card>
+  <Card title="Remove it again" icon="warning" href="/installation#uninstall">
+    What homebutler leaves on a machine, and how to take it off.
   </Card>
 </CardGroup>

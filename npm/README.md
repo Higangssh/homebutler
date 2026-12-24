@@ -1,62 +1,50 @@
-# homebutler-mcp
+# homebutler
 
-MCP server for HomeButler, which remembers what a server looked like last time and tells an agent what changed as typed JSON — every tool classed read, write or destructive.
+An MCP server that tells your AI agent what changed on your home server since it last looked, as typed JSON. It also reads status, Docker, ports and backups, and every tool is classed read, write or destructive.
 
-This is an npm wrapper for [homebutler](https://github.com/Higangssh/homebutler). It downloads the correct binary for your platform automatically.
+This package downloads the [homebutler](https://github.com/Higangssh/homebutler) binary for your system and starts its MCP server. It needs Node.js 16 or later.
 
-## Quick Setup
+## Set it up
 
-Add to your MCP client config (Claude Code, Cursor, Claude Desktop, ChatGPT Desktop):
-
-```json
-{
-  "mcpServers": {
-    "homebutler": {
-      "command": "npx",
-      "args": ["-y", "homebutler-mcp"]
-    }
-  }
-}
-```
-
-That's it. No manual installation needed.
-
-## Try Without Real Servers
+Add this to your MCP client's config (Claude Desktop, Claude Code, Cursor and others). It can only look:
 
 ```json
 {
   "mcpServers": {
     "homebutler": {
       "command": "npx",
-      "args": ["-y", "homebutler-mcp", "--demo"]
+      "args": ["-y", "homebutler@latest", "--max-risk", "read"]
     }
   }
 }
 ```
 
-Demo mode returns realistic fake data — perfect for trying it out.
+Change `read` to `write` or `destructive` to allow more. Without `--max-risk`, the agent gets every tool, restoring backups and deleting apps included. [What read mode covers](https://docs.homebutler.dev/agents/read-only-mode)
 
-## Available Tools
+In read mode `report` saves no snapshot, so the agent has nothing to compare with until something else saves one. This package does not install the `homebutler` command. To run `homebutler report` yourself or from cron, [install it](https://docs.homebutler.dev/installation).
 
-| Tool | Description |
-|---|---|
-| `system_status` | CPU, memory, disk, uptime |
-| `docker_list` | List containers |
-| `docker_restart` | Restart a container |
-| `docker_stop` | Stop a container |
-| `docker_logs` | Container log output |
-| `wake` | Wake-on-LAN magic packet |
-| `open_ports` | Open ports with process info |
-| `network_scan` | Discover LAN devices |
-| `alerts` | Resource threshold alerts |
+## Try it without a server
 
-All tools support an optional `server` parameter for multi-server management via SSH.
+```json
+{
+  "mcpServers": {
+    "homebutler": {
+      "command": "npx",
+      "args": ["-y", "homebutler@latest", "--demo"]
+    }
+  }
+}
+```
+
+The demo answers with made-up data.
 
 ## Links
 
-- [GitHub](https://github.com/Higangssh/homebutler)
-- [Full documentation](https://github.com/Higangssh/homebutler#mcp-server)
-- [Report issues](https://github.com/Higangssh/homebutler/issues)
+- [Setup for each client](https://docs.homebutler.dev/agents/mcp-server)
+- [Every tool](https://docs.homebutler.dev/mcp)
+- [Source](https://github.com/Higangssh/homebutler), [questions](https://github.com/Higangssh/homebutler/discussions) and [bugs](https://github.com/Higangssh/homebutler/issues)
+
+The package used to be called `homebutler-mcp`. That name stopped at 0.7.3: if your config has it, change it to `homebutler@latest`.
 
 ## License
 

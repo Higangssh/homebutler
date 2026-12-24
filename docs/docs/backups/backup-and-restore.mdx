@@ -7,6 +7,22 @@ description: Back up the volumes, bind mounts, compose files and .env files of y
 
 `homebutler backup` writes the data of your Docker Compose services, running or stopped, into one `.tar.gz` archive, and `homebutler restore` writes it back. You need the `docker` CLI with the Compose plugin, and at least one Compose project.
 
+## In short
+
+```bash
+homebutler backup                                          # one archive of every Compose project
+homebutler backup list                                     # the archives, and when they were made
+homebutler backup drill --all                              # does the newest one come back?
+homebutler restore <archive> --allow-bind /srv/app/data    # put it back, folder included
+```
+
+Two things surprise people:
+
+- **Apps stand still while their data is copied,** for a minute at most, and don't answer meanwhile. Docker can call one `unhealthy` for up to a minute after. See [Apps are paused while they are copied](#apps-are-paused-while-they-are-copied).
+- **A folder of the host comes back only when you name it** with `--allow-bind`. Without it, `restore` puts back the volumes, refuses the folders and says so. The data of an app from `homebutler install` needs no `--allow-bind`. See [Restore bind mounts](#restore-bind-mounts).
+
+What was there before a restore is [kept until you delete it](#what-restore-changes). To run all this at night, see [Scheduled backups](/backups/scheduled).
+
 ## Back up
 
 `homebutler backup` looks at every Compose project (the ones `docker compose ls --all` shows, stopped ones included) and records each container's mounts. A mount that several containers share is copied once. Containers left by `docker compose run` are not included. A container started with a plain `docker run` is not part of a Compose project and is not backed up.

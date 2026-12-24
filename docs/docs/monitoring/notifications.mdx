@@ -7,6 +7,84 @@ description: Send homebutler alerts and watch incidents to Telegram, Slack, Disc
 
 homebutler sends alerts and watch incidents to the channels in the `notify` section of your config. This page lists the keys each channel takes, shows the exact request each one receives, and explains the `watch.notify` settings that decide which incidents are sent. Channels are optional, and every one you configure receives every message.
 
+## Get one message on your phone
+
+ntfy is the shortest way, because it needs no account and no bot.
+
+<Steps>
+  <Step title="Subscribe to a topic">
+    Install the [ntfy app](https://ntfy.sh) on your phone and subscribe to a topic. A topic is a name you make up. Anyone who knows it can read what you send to it, so make it long and random:
+
+    ```bash
+    echo "homebutler-$(openssl rand -hex 8)"
+    ```
+  </Step>
+  <Step title="Put it in the config">
+    In `~/.config/homebutler/config.yaml`. If you have no such file yet, make the folder with `mkdir -p ~/.config/homebutler` and put only this in the file. If the file already has a `notify` or `watch` key, add these lines under it, because the same key twice is an error:
+
+    ```yaml
+    notify:
+      ntfy:
+        url: https://ntfy.sh
+        topic: <topic>
+    watch:
+      notify:
+        enabled: true
+    ```
+
+    The topic counts as a secret, so homebutler refuses the file while others can read it:
+
+    ```bash
+    chmod 600 ~/.config/homebutler/config.yaml
+    ```
+  </Step>
+  <Step title="Send a message">
+    ```bash
+    homebutler notify test
+    ```
+
+    <Check>The command prints `✅ ntfy: sent`, and the message is on your phone.</Check>
+  </Step>
+  <Step title="Keep something running that has news">
+    `notify test` proves the channel. Alerts come from `homebutler watch start`, which has to keep running. Name what to watch and hand it to the system:
+
+    ```bash
+    homebutler watch add --kind docker <container>
+    homebutler watch install
+    ```
+
+    On Linux, run `loginctl enable-linger $USER` too, with `sudo` if that is refused. Without it, `watch` stops when you log out and doesn't start after a reboot until you sign in again. On macOS it runs while you are signed in.
+
+    If it was installed before you added the channel, run `homebutler watch install --force`, because `watch` reads the config when it starts.
+  </Step>
+</Steps>
+
+What arrives then:
+
+- **CPU, memory and disk over their [thresholds](/monitoring/alerts),** and every container on the machine that stops. One that is stopped already is reported once, when `watch` starts. This needs a channel and a running `watch`.
+- **Restart loops of what is on the watch list.** This also needs `watch.notify.enabled: true`. A single restart is recorded and not sent, unless you set [`notify_on: all`](#choose-which-incidents-watch-sends).
+
+This is for the machine `watch` runs on. For another server, [set it up there](/running/multi-server#alerts-are-per-machine).
+
+### Telegram instead
+
+1. In Telegram, open a chat with `@BotFather`, send `/newbot`, and answer its two questions. It sends you the bot's token.
+2. Open the new bot and press **Start**. A bot can't write to somebody who hasn't done that.
+3. Open `https://api.telegram.org/bot<bot-token>/getUpdates` in a browser and read the number at `message.chat.id`.
+4. Put this in the config instead of the lines for ntfy, the `watch` part included:
+
+```yaml
+notify:
+  telegram:
+    bot_token: "<bot-token>"
+    chat_id: "<chat-id>"
+watch:
+  notify:
+    enabled: true
+```
+
+Then go on above with `chmod 600` and `homebutler notify test`, which prints `✅ telegram: sent`. To use both channels, put `ntfy:` and `telegram:` under one `notify:`.
+
 ## Configure channels
 
 Add a block under `notify:` for each channel. A channel with a missing required key stays disabled, and `homebutler config validate` names the key. The config file holds secrets, so homebutler refuses to load it unless only your account can read it (`chmod 600`).

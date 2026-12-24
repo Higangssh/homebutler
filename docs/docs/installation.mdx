@@ -48,13 +48,19 @@ The npm package downloads the Go binary and publishes one command, `homebutler-m
 
 ## Release archive
 
-To install a specific version, or into a folder of your choice, download the archive for your system from the [releases page](https://github.com/Higangssh/homebutler/releases): `homebutler_<version>_<os>_<arch>.tar.gz`, or `.zip` for Windows, where `<os>` is `linux`, `darwin` or `windows` and `<arch>` is `amd64` or `arm64`. For example, for 1.19.0 on a 64-bit Intel or AMD Linux machine:
+To install a specific version, or into a folder of your choice, download the archive for your system from the [releases page](https://github.com/Higangssh/homebutler/releases): `homebutler_<version>_<os>_<arch>.tar.gz`, or `.zip` for Windows, where `<os>` is `linux`, `darwin` or `windows` and `<arch>` is `amd64` or `arm64`. `uname -m` prints `x86_64` for `amd64`, and `aarch64` or `arm64` for `arm64`. For example, for 1.19.0 on a 64-bit Intel or AMD Linux machine:
 
 ```bash
 curl -fsSLO https://github.com/Higangssh/homebutler/releases/download/v1.19.0/homebutler_1.19.0_linux_amd64.tar.gz
 tar -xzf homebutler_1.19.0_linux_amd64.tar.gz homebutler
 mkdir -p ~/.local/bin
 install -m 755 homebutler ~/.local/bin/homebutler
+```
+
+If your shell then says `command not found`, `~/.local/bin` isn't on your `PATH` yet. Run this, and add the line to your shell's startup file if a new login doesn't find `homebutler` either:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 The archive holds `homebutler`, `README.md`, `CHANGELOG.md` and `LICENSE`. Each release also has `checksums.txt` with the SHA-256 of every file.
@@ -72,8 +78,14 @@ docker run -d --name homebutler -p 8080:8080 \
   -v ~/.config/homebutler:/config \
   -v homebutler-state:/root/.homebutler \
   -v ~/.ssh:/root/.ssh:ro \
-  ghcr.io/higangssh/homebutler:latest \
-  serve --host 0.0.0.0 --port 8080 --token "$(openssl rand -hex 16)"
+  -e HOMEBUTLER_TOKEN="$(openssl rand -hex 16)" \
+  ghcr.io/higangssh/homebutler:latest
+```
+
+The dashboard asks for the token. This prints it:
+
+```bash
+docker exec homebutler printenv HOMEBUTLER_TOKEN
 ```
 
 The image runs the web dashboard and reaches your machines over SSH. A container can't see the machine it runs on, so the image is for watching other machines. See [Run in a container](/running/container).
@@ -100,12 +112,43 @@ homebutler 1.19.0 (built 2026-12-23T16:44:24Z, go1.26.12)
 
 ## Uninstall
 
-```bash
-rm "$(which homebutler)"
-rm -rf ~/.config/homebutler ~/.homebutler
-```
+Take off what still runs first, while the binary is there.
 
-The second command deletes your config, report snapshots, watch incidents, the record of [actions](/cli/actions), backups, and the data of every app you installed with `homebutler install`. Skip it to keep them.
+<Steps>
+  <Step title="Remove the services, if you installed them">
+    ```bash
+    homebutler watch uninstall
+    homebutler serve uninstall
+    ```
+
+    Each says `no unit installed` when there is none. That is fine. Remove the lines you added to your crontab too.
+  </Step>
+  <Step title="Decide about the apps homebutler installed">
+    The apps from [`homebutler install`](/apps/install-apps) go on running in Docker without homebutler, and keep their data in `~/.homebutler/apps/`. `ls ~/.homebutler/apps` lists them.
+
+    - To keep one, leave `~/.homebutler` where it is.
+    - To stop one and keep its data, run `homebutler install uninstall <app>`.
+    - To delete one with its data, run `homebutler install purge <app>`.
+  </Step>
+  <Step title="Remove the binary">
+    | Installed with | Remove with |
+    | --- | --- |
+    | Homebrew | `brew uninstall homebutler` |
+    | Install script, release archive, Go | `rm "$(command -v homebutler)"`, with `sudo` when it is in `/usr/local/bin` |
+    | npm | `npm uninstall -g homebutler` |
+    | Container | `docker rm -f homebutler`, and `docker volume rm homebutler-state` for its snapshots |
+    | Claude Desktop extension | **Settings → Extensions** in Claude Desktop |
+  </Step>
+  <Step title="Delete its files, if you want them gone">
+    ```bash
+    rm -rf ~/.config/homebutler ~/.homebutler
+    ```
+
+    This deletes your config, report snapshots, watch incidents, the record of [actions](/cli/actions), backups, and the data of every app you installed with `homebutler install`. Files that an app wrote as another user need `sudo`.
+  </Step>
+</Steps>
+
+On each server you deployed to, do the same. Where `deploy` or the install script put the binary in `~/.local/bin`, it added a line such as `export PATH="$PATH:$HOME/.local/bin"` to `~/.profile`, `~/.bashrc` and `~/.zshrc`. Delete it if nothing else is in that folder. The servers' host keys stay in `~/.ssh/known_hosts` on the machine that reached them.
 
 <Warning title="Backups live under ~/.homebutler">
   Unless `backup_dir` points elsewhere, `~/.homebutler/backups/` holds your backup archives. Move them before you delete the folder.

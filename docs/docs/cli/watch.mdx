@@ -188,7 +188,7 @@ warning: the watch list could not be read, so targets watched under a unit or by
 
 ## `watch install`
 
-Registers `watch start` with the host so monitoring survives logout and reboot.
+Registers `watch start` with the host so monitoring survives logout and reboot. On Linux, that needs lingering: run `loginctl enable-linger $USER` once, or the unit stops when you log out and doesn't start after a reboot until you sign in again. On macOS, it runs while you are signed in.
 
 ```bash
 homebutler watch install [flags]
