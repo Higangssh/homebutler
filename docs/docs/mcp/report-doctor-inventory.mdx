@@ -286,7 +286,7 @@ The response, shortened to three of the twelve findings (the others are not part
       "category": "watch",
       "title": "1 target(s) on the watch list and no service installed to check them",
       "detail": "This checks only for homebutler's own user service (a systemd user unit or a launchd agent). A watch run any other way, by hand, under tmux, as a system unit or in a container, is not seen here, and may not come back after a reboot.",
-      "action": "Install the watch service so monitoring survives logout and reboot.",
+      "action": "Install the watch service so monitoring goes on without a terminal.",
       "command": "homebutler watch install",
       "runner": "cli"
     },

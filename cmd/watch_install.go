@@ -15,7 +15,10 @@ func newWatchInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Register watch with the host's service supervisor",
-		Long: `Write a service unit so monitoring survives logout and reboot.
+		Long: `Write a service unit so monitoring goes on without a terminal.
+
+On Linux it stops at logout, and does not start at boot, until lingering is on:
+loginctl enable-linger $USER. On macOS it runs while you are signed in.
 
 homebutler does not run a daemon of its own. This hands the monitoring loop to
 whatever the host already supervises with: a systemd user unit on Linux, a
