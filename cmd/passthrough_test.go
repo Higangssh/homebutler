@@ -131,3 +131,33 @@ func TestServerWithNoReasonSaysOnlyTheStatus(t *testing.T) {
 		t.Fatalf("error = %v, want [pi] exited with status 3", err)
 	}
 }
+
+// doctor and report print commands to run, written by the server for itself.
+// Pasted on this machine without --server they act on this machine.
+func TestCommandsPrintedByAServerSayWhoseTheyAre(t *testing.T) {
+	savedJSON := jsonOutput
+	t.Cleanup(func() { jsonOutput = savedJSON })
+	for _, tt := range []struct {
+		printed, command string
+		json, want       bool
+	}{
+		{"[backup] No backups found\n   $ homebutler backup\n", "doctor", false, true},
+		{"→ Check why web is not running: homebutler docker logs web\n", "report", false, true},
+		{"No significant changes\n", "report", false, false},
+		{`{"command":"homebutler backup"}`, "doctor", true, false},
+		{"homebutler x\n", "docker", false, false},
+	} {
+		jsonOutput = tt.json
+		answeringServer(t, tt.printed, "", nil)
+		var out, errOut bytes.Buffer
+		if err := passThroughTo(&out, &errOut, &config.ServerConfig{Name: "nas"}, []string{tt.command}); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != tt.printed {
+			t.Errorf("stdout changed: %q", out.String())
+		}
+		if got := strings.Contains(errOut.String(), "are for nas"); got != tt.want {
+			t.Errorf("%s, json %v: stderr = %q", tt.command, tt.json, errOut.String())
+		}
+	}
+}

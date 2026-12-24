@@ -35,7 +35,7 @@ A report that only compares counts sees the same number of containers before and
 ## What it does
 
 - **Reports what changed.** [`report`](/changes/report) compares the server with the last snapshot and labels each change with one of eight kinds, such as `replaced`, `port` or `gone`.
-- **Diagnoses common problems.** [`doctor`](/changes/doctor) checks disk and memory pressure, stopped containers, ports open on every interface, and backups that are missing or never tested. Each finding names the command to run next.
+- **Diagnoses common problems.** [`doctor`](/changes/doctor) checks disk and memory pressure, stopped containers, ports open on every interface, and backups that are missing or never tested. Each finding that needs action says what to do next.
 - **Catches crashes.** [`watch`](/monitoring/watch) saves the logs from before and after a restart, classifies the cause (OOM, panic, segfault), and detects restart loops.
 - **Proves backups restore.** [`backup drill`](/backups/drill) boots an archive as a second copy of the app and requires an HTTP health check to pass.
 - **Installs apps.** [`install`](/apps/install-apps) deploys 15 self-hosted apps, such as Uptime Kuma, Jellyfin, and Pi-hole, with a generated `docker-compose.yml`, and [`update`](/apps/install-apps#update-an-app) updates one and puts the old version and its data back when the new one doesn't work.

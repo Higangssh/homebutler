@@ -127,6 +127,14 @@ The server runs an older binary that predates the command. Run `homebutler upgra
 
 The command ran on the server, but the server lacks a program the command needs. `report` marks those parts `skipped` and names the collectors in `failed_collectors`. Install Docker, or the package that provides `ss`, on the server. `homebutler docker list --server edge` fails with `error: [edge] remote command failed: Process exited with status 1`, and a line `→ Output: error: docker is not installed (binary not found in PATH)`.
 
+### `this user may not use Docker`
+
+```text
+error: this user may not use Docker: permission denied while trying to connect to the docker API at unix:///var/run/docker.sock.
+```
+
+Docker runs, and the user homebutler runs as is not allowed to talk to it. With `--server` that is the server's `user`. The message ends with the command that adds the user to the `docker` group. A member of that group can take over the machine, so [decide that first](/apps/docker#how-homebutler-finds-docker). Before 1.20.0 the message was `docker daemon is not running: exit status 1`, which sent people to restart a Docker that was fine.
+
 ### `deploy`, `upgrade` or an `--all` command fails on one server
 
 `deploy`, `upgrade` and every command run with `--all` try every server and print each result, then exit `1` if any failed. The message names them, such as `deploy failed on 1 of 2 servers: edge` or `status failed on 1 of 2 servers: edge`. For the detail, read the server's `❌` line, the `status` of each entry in the JSON that `deploy` prints, the `status` in `upgrade --json`, or the `error` entry in `--all --json`.

@@ -1,11 +1,11 @@
 ---
 title: Doctor
-description: Run homebutler doctor for a read-only health check of resources, containers, image updates, ports, backups, watch and notifications, with a severity, a category and the next command on every finding.
+description: Run homebutler doctor for a read-only health check of resources, containers, image updates, ports, backups, watch and notifications, with a severity, a category and the next step on every finding.
 ---
 
 # Doctor
 
-`homebutler doctor` checks the machine for the problems that usually hurt a self-hosted server and prints one finding per problem. Each finding has a severity, a category, an explanation, and the command to run next. The check is read-only: it changes nothing on the machine except the cache of registry answers described under [Image updates](#image-updates).
+`homebutler doctor` checks the machine for the problems that usually hurt a self-hosted server and prints one finding per problem. Each finding has a severity, a category, an explanation, and the next step: a command where one helps, and otherwise what to do. The check is read-only: it changes nothing on the machine except the cache of registry answers described under [Image updates](#image-updates).
 
 ```bash
 homebutler doctor

@@ -242,6 +242,7 @@ func passThroughTo(stdout, stderr io.Writer, server *config.ServerConfig, args [
 	if err == nil {
 		_, _ = stdout.Write(out)
 		_, _ = stderr.Write(errOut)
+		noteWhoseCommands(stderr, server, args, out)
 		return nil
 	}
 	// A command that printed something and then exited non-zero, such as a
@@ -261,12 +262,24 @@ func passThroughTo(stdout, stderr io.Writer, server *config.ServerConfig, args [
 		_, _ = stdout.Write(exit.Stdout)
 		before, reason := remote.SplitReason(exit.Stderr)
 		_, _ = stderr.Write(before)
+		noteWhoseCommands(stderr, server, args, exit.Stdout)
 		if reason != "" {
 			return fmt.Errorf("[%s] %s", server.Name, reason)
 		}
 		return fmt.Errorf("[%s] exited with status %d", server.Name, exit.Status)
 	}
 	return err
+}
+
+// noteWhoseCommands says that the commands doctor and report printed are for
+// server. It wrote them for itself and does not know what this machine calls
+// it, so pasted here they act on this machine. Adding --server to each would be
+// wrong too: watch install and others refuse it.
+func noteWhoseCommands(stderr io.Writer, server *config.ServerConfig, args []string, printed []byte) {
+	if !slices.Contains(args, "doctor") && !slices.Contains(args, "report") || jsonOutput || !bytes.Contains(printed, []byte("homebutler ")) {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "The commands above are for %s: run them there, or here with --server %s where they take it.\n", server.Name, server.Name)
 }
 
 // forwardedArgs is the command line a server is sent to run cmd: args without
