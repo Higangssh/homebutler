@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"os"
@@ -37,6 +38,10 @@ type Config struct {
 	// listed here.
 	Certificates []string     `yaml:"certificates,omitempty"`
 	Doctor       DoctorConfig `yaml:"doctor,omitempty"`
+
+	// wanted is the file that was chosen, kept when there is none there yet and
+	// Path is empty. See File.
+	wanted string
 }
 
 // CertificateEndpoint splits one entry of the certificates list into the name
@@ -654,13 +659,22 @@ func Resolve(explicit string) string {
 }
 
 // File is the file to write a setting in, for a sentence that tells someone to:
-// the one c was read from, and with none the one homebutler would read, or
-// ~/.config/homebutler/config.yaml where nothing exists yet.
+// the one c was read from, or the one that was asked for and is not there yet,
+// and with neither the one homebutler would read, or
+// ~/.config/homebutler/config.yaml where nothing exists yet. It is absolute: an
+// agent does not know which folder homebutler was started in.
 func (c *Config) File() string {
-	if c != nil && c.Path != "" {
-		return c.Path
+	path := ""
+	if c != nil {
+		path = cmp.Or(c.Path, c.wanted)
 	}
-	if path := Resolve(""); path != "" {
+	if path == "" {
+		path = Resolve("")
+	}
+	if path != "" {
+		if abs, err := filepath.Abs(path); err == nil {
+			return abs
+		}
 		return path
 	}
 	home, err := os.UserHomeDir()
@@ -704,7 +718,7 @@ func loadResolved(explicit string, refuseOpenPermissions bool) (*Config, error) 
 	if err != nil {
 		return nil, err
 	}
-	cfg.Source = source
+	cfg.Source, cfg.wanted = source, path
 	cfg.addUnseenMCP()
 	return cfg, nil
 }

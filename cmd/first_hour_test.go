@@ -51,6 +51,21 @@ func TestNotifyTestWithNothingToSendThroughSaysWhereToGo(t *testing.T) {
 	}
 }
 
+// --config names a file that is still to be written. The message named the
+// default one, and what was added there was never read.
+func TestNotifyTestNamesTheConfigFileThatWasAskedFor(t *testing.T) {
+	path := withConfig(t, "")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newNotifyTestCmd()
+	cmd.SetArgs(nil)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "under notify: in "+path+".") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // The name goes from the config file to every place that sends.
 func TestNotificationsUseTheNameOfTheLocalServer(t *testing.T) {
 	var got string
