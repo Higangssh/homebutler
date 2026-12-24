@@ -13,6 +13,7 @@
 <p align="center">
   <a href="https://homebutler.dev">Website</a> ·
   <a href="https://docs.homebutler.dev">Docs</a> ·
+  <a href="https://github.com/Higangssh/homebutler/discussions">Discussions</a> ·
   <a href="https://github.com/Higangssh/homebutler/releases">Releases</a>
 </p>
 
@@ -1131,6 +1132,11 @@ Nothing above this is homebutler's business: an MCP client, a chat bot, a cron l
 person at a terminal all reach the same answer.
 
 **No ports opened by default.** CLI and MCP use stdin/stdout only. The web dashboard is opt-in (`homebutler serve`, binds `127.0.0.1`).
+
+## Questions and ideas
+
+Ask in [Discussions](https://github.com/Higangssh/homebutler/discussions), and tell us there what you run and what you miss. If
+homebutler did something wrong, [open an issue](https://github.com/Higangssh/homebutler/issues).
 
 ## Contributing
 
