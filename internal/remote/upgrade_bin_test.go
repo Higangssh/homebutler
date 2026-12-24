@@ -3,6 +3,7 @@ package remote
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -491,6 +492,32 @@ func TestDeployReplacesABinaryThatIsRunning(t *testing.T) {
 	}
 	if s.read(t, "bin/homebutler") != printsVersion("9.9.9") || s.names(t, "bin") != "homebutler" {
 		t.Errorf("through sudo: %s", s.names(t, "bin"))
+	}
+}
+
+// deploy replaces a homebutler that is running and said nothing about the old
+// version going on, which it can only do where there was one.
+func TestDeployKnowsWhetherItReplacedAHomebutler(t *testing.T) {
+	s := busyServer(t, ".local/bin/homebutler")
+	s.cfg.BinPath = ""
+	local := filepath.Join(t.TempDir(), "homebutler")
+	if err := os.WriteFile(local, []byte(printsVersion("9.9.9")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, replaced := range []bool{true, false} {
+		got, err := Deploy(s.cfg, local, "")
+		if err != nil || got.Status != "ok" || got.Replaced != replaced {
+			t.Fatalf("replaced %v: %+v, %v", replaced, got, err)
+		}
+		if s.read(t, ".local/bin/homebutler") != printsVersion("9.9.9") {
+			t.Error("not deployed")
+		}
+		if out, _ := json.Marshal(got); strings.Contains(strings.ToLower(string(out)), `replaced":`) {
+			t.Errorf("the JSON has a new field: %s", out)
+		}
+		if err := os.Remove(filepath.Join(s.home, ".local/bin/homebutler")); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

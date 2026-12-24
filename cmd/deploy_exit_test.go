@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -236,17 +237,90 @@ func TestUpgradeSaysWhatStillRunsTheOldVersion(t *testing.T) {
 
 	// On standard error, so --json stays one document.
 	fakeUpgrade(t, &remote.UpgradeResult{Target: "local", Status: "upgraded"}, map[string]*remote.UpgradeResult{"nas": &current, "rpi5": &current})
+	var out string
+	var runErr error
+	said := onStderr(t, func() { out, runErr = runFleetCmd(t, newUpgradeCmd(), false, "", true) })
+	if runErr != nil || !json.Valid([]byte(out)) || !strings.Contains(said, "still the old version") {
+		t.Errorf("%v\n%s\n%s", runErr, out, said)
+	}
+}
+
+// onStderr is what run prints on standard error.
+func onStderr(t *testing.T, run func()) string {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	saved := os.Stderr
 	os.Stderr = w
-	out, runErr := runFleetCmd(t, newUpgradeCmd(), false, "", true)
+	run()
 	os.Stderr = saved
 	_ = w.Close()
-	said, _ := io.ReadAll(r)
-	if runErr != nil || !json.Valid([]byte(out)) || !strings.Contains(string(said), "still the old version") {
-		t.Errorf("%v\n%s\n%s", runErr, out, said)
+	said, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(said)
+}
+
+// sudo is how upgrade itself says to replace a binary root owns, and then the
+// reminder said to restart "the way you started it" to somebody who had run
+// `watch install` and never started anything.
+func TestUpgradeUnderSudoFindsTheServicesOfTheUserBehindIt(t *testing.T) {
+	kind, err := service.Detect()
+	if err != nil {
+		t.Skip(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", t.TempDir()) // root's
+	oldSudo, oldLookup := sudoUser, lookupUser
+	t.Cleanup(func() { sudoUser, lookupUser = oldSudo, oldLookup })
+	sudoUser = func() string { return "robin" }
+	lookupUser = func(name string) (*user.User, error) {
+		if name != "robin" {
+			t.Errorf("looked up %q", name)
+		}
+		return &user.User{Uid: "4711", HomeDir: home}, nil
+	}
+	results := []remote.UpgradeResult{{Target: "local", Status: "upgraded"}}
+
+	if got := restartReminder(results); !strings.Contains(got, "the way you started it") || strings.Contains(got, "robin") {
+		t.Errorf("no service: %s", got)
+	}
+	if err := service.Write(service.UnitPath(kind, home, service.Watch), "unit"); err != nil {
+		t.Fatal(err)
+	}
+	want := "  as robin, without sudo: " + strings.Join(service.RestartCommandFor(kind, service.Watch, "4711"), " ") + "\n"
+	if got := restartReminder(results); !strings.Contains(got, want) || strings.Contains(got, "the way you started it") || strings.Contains(got, "homebutler.serve") {
+		t.Errorf("no %q in\n%s", want, got)
+	}
+	lookupUser = func(string) (*user.User, error) { return nil, errors.New("no such user") }
+	if got := restartReminder(results); !strings.Contains(got, "as robin, without sudo: the services that `homebutler watch install`") {
+		t.Errorf("home unknown: %s", got)
+	}
+}
+
+// deploy reported success over a watch that went on as the old version.
+func TestDeploySaysWhatStillRunsTheOldVersion(t *testing.T) {
+	status, replaced := "ok", true
+	fakeDeploy(t, func(s *config.ServerConfig, _, _ string) (*remote.DeployResult, error) {
+		return &remote.DeployResult{Server: s.Name, Status: status, Replaced: replaced && s.Name == "rpi5"}, nil
+	})
+	var out string
+	deploy := func() string {
+		return onStderr(t, func() { out, _ = runFleetCmd(t, newDeployCmd(), true, "", false) })
+	}
+	if said := deploy(); !strings.Contains(said, "still the old version. Restart it:\n  on rpi5, on the server itself\n") || !json.Valid([]byte(out)) {
+		t.Errorf("%s\n%s", said, out)
+	}
+	replaced = false
+	if said := deploy(); strings.Contains(said, "old version") {
+		t.Errorf("a first install: %s", said)
+	}
+	// What does not run there is not something to restart into.
+	status, replaced = "error", true
+	if said := deploy(); strings.Contains(said, "old version") {
+		t.Errorf("a failed one: %s", said)
 	}
 }

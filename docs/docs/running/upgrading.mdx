@@ -46,7 +46,7 @@ Each result has a `status` of `upgraded`, `up-to-date`, `skipped` or `error`. Ev
 
 ### Restart what was running
 
-A homebutler that was already running keeps the old version until it is restarted: the `watch` and `serve` services, a `watch start`, `serve` or `chat` you started by hand, and the MCP server an AI client started. From 1.20.0, `upgrade` ends with the commands for the services installed on this machine and the names of the servers it upgraded.
+A homebutler that was already running keeps the old version until it is restarted: the `watch` and `serve` services, a `watch start`, `serve` or `chat` you started by hand, and the MCP server an AI client started. From 1.20.0, `upgrade` ends with the commands for the services you installed on this machine and the names of the servers it upgraded. After `sudo homebutler upgrade` it names your services too: run those commands as yourself, without `sudo`. Services that other users of the machine installed aren't listed. `deploy` names the servers where it replaced a homebutler.
 
 On Linux:
 

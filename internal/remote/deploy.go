@@ -26,6 +26,9 @@ type DeployResult struct {
 	Source  string `json:"source"` // "github" or "local"
 	Status  string `json:"status"` // "ok" or "error"
 	Message string `json:"message,omitempty"`
+	// Replaced is whether there was a homebutler at that path before, which may
+	// still be running.
+	Replaced bool `json:"-"`
 }
 
 // Deploy installs homebutler on a remote server.
@@ -66,6 +69,11 @@ func Deploy(server *config.ServerConfig, localBin, releaseVersion string) (*Depl
 		return nil, fmt.Errorf("detect install dir on %s: %w", server.Name, err)
 	}
 	target := installDir + "/homebutler"
+	quoted, err := quotePath(target)
+	if err != nil {
+		return nil, err
+	}
+	result.Replaced = runSession(client, "test -e "+quoted) == nil
 
 	if localBin != "" {
 		// Air-gapped: copy local file
@@ -92,10 +100,6 @@ func Deploy(server *config.ServerConfig, localBin, releaseVersion string) (*Depl
 	// Verify the binary that was just written, by its path. Going through
 	// PATH would run whichever homebutler came first, which on a machine
 	// that already had one is not necessarily this one.
-	quoted, err := quotePath(target)
-	if err != nil {
-		return nil, err
-	}
 	if err := runSession(client, quoted+" version"); err != nil {
 		result.Status = "error"
 		result.Message = "uploaded but verification failed: " + err.Error()

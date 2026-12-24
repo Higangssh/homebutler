@@ -128,6 +128,8 @@ deploying to edge (127.0.0.1)...
 
 `deploy` also prints a JSON array on standard output, one object per server with `server`, `arch`, `source` (`github` or `local`), `status` (`ok` or `error`) and `message`. Every server is tried. If any fails, the command then exits `1` and names them, such as `deploy failed on 1 of 2 servers: edge`.
 
+From 1.20.0, `deploy` can replace a homebutler that is running on the server. That one keeps the old version until you [restart it](/running/upgrading#restart-what-was-running), and `deploy` ends with the names of the servers where it replaced one.
+
 ### Where the binary goes
 
 `deploy` installs to the first place that works:
