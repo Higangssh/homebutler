@@ -21,12 +21,14 @@ Homebrew works on macOS and Linux and puts `homebutler` on your `PATH`.
 curl -fsSL https://raw.githubusercontent.com/Higangssh/homebutler/main/install.sh | sh
 ```
 
-The script runs on Linux and macOS. It detects your OS and architecture, downloads the latest release from GitHub, and installs the binary to the first location it can write to:
+The script runs on Linux and macOS. It detects your OS and architecture, downloads the latest release from GitHub, checks the archive against the SHA-256 in the release's `checksums.txt`, and installs the binary to the first location it can write to:
 
 1. `/usr/local/bin`
 2. `/usr/local/bin` with `sudo`
 3. `/opt/homebrew/bin`
 4. `~/.local/bin`
+
+When the checksum is wrong or can't be checked, because `checksums.txt` can't be downloaded or the system has neither `sha256sum` nor `shasum`, the script stops and installs nothing.
 
 If it falls back to `~/.local/bin`, it adds that folder to `PATH` in each of `~/.profile`, `~/.bashrc` and `~/.zshrc` that exists.
 
