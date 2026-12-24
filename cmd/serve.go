@@ -157,7 +157,10 @@ func newServeInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Register the dashboard with the host's service supervisor",
-		Long: `Write a service unit so the dashboard survives logout and reboot.
+		Long: `Write a service unit so the dashboard goes on without a terminal.
+
+On Linux it stops at logout, and does not start at boot, until lingering is on:
+loginctl enable-linger $USER. On macOS it runs while you are signed in.
 
 Like watch install, this is a user-level unit — a systemd user unit on Linux, a
 launchd agent on macOS — because the config it reads lives in the invoking

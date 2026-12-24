@@ -147,15 +147,16 @@ func (c *copier) copy(from, to string) error {
 }
 
 // contents copies a file, and leaves out what was never written to it.
+//
+// It reads and writes on APFS too. A clone would take no time and no space there,
+// but now and then, on a busy disk, the clone of a file that had just been written
+// held a piece of some other file where the original reads as zeros.
 func (c *copier) contents(from, to string, size int64) error {
 	src, err := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	if cloneFile(from, to) == nil {
-		return nil
-	}
 	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

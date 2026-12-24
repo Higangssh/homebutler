@@ -1262,7 +1262,7 @@ func checkWatching(r *Result, inv *inventory.Inventory, dir string, installedFn 
 		fmt.Sprintf("%d target(s) on the watch list and no service installed to check them", len(targets)),
 		"This checks only for homebutler's own user service (a systemd user unit or a launchd agent). "+
 			"A watch run any other way, by hand, under tmux, as a system unit or in a container, is not seen here, and may not come back after a reboot.",
-		"Install the watch service so monitoring survives logout and reboot.",
+		"Install the watch service so monitoring goes on without a terminal.",
 		"homebutler watch install")
 }
 
