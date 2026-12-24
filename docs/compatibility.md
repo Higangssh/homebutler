@@ -25,7 +25,7 @@ promise — the golden file there fails the build when any of it moves.
 | **Proxmox reads** | `proxmox_status`, `proxmox_guests`, `proxmox_node`, `proxmox_tasks` and `proxmox_task_status` freeze their key names and types like every other tool. Each one decodes the Proxmox API into a struct of ours and writes that struct's keys, so the key set is ours even where a name is Proxmox's (`pveversion`, `loadavg`). What follows Proxmox is the values and what they mean: the format of the `pveversion` string, the units of `loadavg`. If Proxmox stops sending a field, the field comes back empty and keeps its name. A count or a flag it did not send is left out rather than written as `0` or `false`. The one exception is a task's `pid`, `pstart` and `starttime`, which are also left out when they are `0`, because no real task has pid 0 or started at the epoch. The guest actions take their `vmid`, `node` and `type` from `proxmox_status`'s `resources.guests` or from `proxmox_guests`, which is why these shapes cannot be left open |
 | **The `kind` vocabulary** | The eight words a change can carry, and what each means |
 | **The `runner` vocabulary** | `mcp`, `cli`, `shell` |
-| **The `category` vocabulary** | The eleven words a `doctor` finding can carry, documented in the README |
+| **The `category` vocabulary** | The eleven words a `doctor` finding can carry, [documented on its page](https://docs.homebutler.dev/changes/doctor#categories) |
 | **Result vocabularies** | The words a result's `status` or `severity` can hold: `doctor` and `config_validate` severities, the `alerts` levels, the install outcomes, how an `install_update` ended and which version it left running, how much a `backup_restore` brought back, the `watch` kinds, the `category` and `confidence` of a `watch` incident's crash analysis, the status of a docker, wake or Proxmox guest action, `where` data at risk is, the Proxmox guest action names, the `via`, `approved_by` and `result` of a recorded action, and the `status` that `homebutler mcp` puts in `_meta` under `dev.homebutler/approval` when a call needs the owner's approval. A new word is additive; a word removed or renamed is not |
 | **Argument enums** | Where a tool's input schema lists the words an argument accepts, as `watch_add`'s `kind` does |
 | **Snapshots an earlier release saved** | `report` compares against the newest file in `~/.homebutler/reports/snapshots/`, and one written by any release from 0.18.0 on is read and compared against. A key an older release wrote is not renamed or dropped. A snapshot that cannot be read makes a new baseline, with a warning that names the file |
@@ -170,8 +170,9 @@ here.
 A mechanism running is not the same as a mechanism being enough, and the ways
 this one has been wrong are worth writing down rather than discovering twice.
 
-- **Descriptions.** The `category` test reads the README table for its
-  *words*, and nothing reads the column next to them. That column claimed
+- **Descriptions.** The `category` test reads the table on the Doctor page for
+  its *words*, and nothing reads the column next to them. In the README, where
+  that table used to be, it claimed
   `doctor` reported backups "never drilled" — a finding that does not exist —
   for as long as it took someone to check. Generating the prose from the code
   would close it and also make the document a copy of the code, which is the
