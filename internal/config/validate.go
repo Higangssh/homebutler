@@ -552,10 +552,14 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 		return s
 
 	case "backup", "backup_dir":
+		dir := cfg.ResolveBackupDir()
 		if cfg.Backup.Dir == "" && cfg.BackupDir == "" {
-			return cfg.ResolveBackupDir() + " (default)"
+			dir += " (default)"
 		}
-		return cfg.ResolveBackupDir()
+		if name == "backup_dir" {
+			return dir // the older key for the folder alone
+		}
+		return dir + " · " + retentionSummary(cfg.Backup.Retention)
 
 	case "certificates":
 		if len(cfg.Certificates) == 0 {
@@ -1060,6 +1064,25 @@ func (r *ValidationResult) checkCertificates(cfg *Config) {
 				"Write host:port, such as home.example.com:443. A bare host means port 443.")
 		}
 	}
+}
+
+// retentionSummary says which backups are kept.
+func retentionSummary(ret backup.RetentionConfig) string {
+	size, err := backup.ParseByteSize(ret.MaxBytes)
+	if err != nil {
+		return "deletes nothing until max_bytes is a size"
+	}
+	var limits []string
+	if ret.MaxArchives > 0 {
+		limits = append(limits, "keeps "+plural(ret.MaxArchives, "archive"))
+	}
+	if size > 0 {
+		limits = append(limits, "at most "+backup.FormatSize(size))
+	}
+	if len(limits) == 0 {
+		return "keeps every archive"
+	}
+	return strings.Join(limits, " · ")
 }
 
 // checkBackupRetention catches a size that will not parse, here rather than at

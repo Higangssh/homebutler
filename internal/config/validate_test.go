@@ -976,3 +976,25 @@ func TestValidateShowsIgnoredContainersAndFlagsAnEmptyName(t *testing.T) {
 		t.Errorf("want the empty name flagged and ignore accepted as a key: empty=%v unknown=%v %+v", empty, unknown, r.Findings)
 	}
 }
+
+// The number that was just set is read back, as it is for alerts and watch.
+func TestTheBackupLineSaysWhatIsKept(t *testing.T) {
+	isolateResolution(t)
+	for _, c := range []struct{ config, want string }{
+		{"backup:\n  dir: /b\n", "/b · keeps every archive"},
+		{"backup:\n  dir: /b\n  retention:\n    max_archives: 7\n", "/b · keeps 7 archives"},
+		{"backup:\n  dir: /b\n  retention:\n    max_archives: 1\n    max_bytes: 20GB\n", "/b · keeps 1 archive · at most 20.0 GB"},
+		{"backup:\n  dir: /b\n  retention:\n    max_archives: 7\n    max_bytes: lots\n", "/b · deletes nothing until max_bytes is a size"},
+	} {
+		sections := map[string]string{}
+		for _, s := range Validate(writeConfig(t, c.config)).Sections {
+			sections[s.Name] = s.Summary
+		}
+		if sections["backup"] != c.want {
+			t.Errorf("%q: backup = %q, want %q", c.config, sections["backup"], c.want)
+		}
+		if strings.Contains(sections["backup_dir"], "archive") {
+			t.Errorf("said twice: %q", sections["backup_dir"])
+		}
+	}
+}
