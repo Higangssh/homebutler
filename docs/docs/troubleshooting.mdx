@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: Fix the errors homebutler prints when connecting to servers, deploying and upgrading, serving the dashboard, reading the config, and installing apps.
+description: Fix the errors homebutler prints when connecting to servers, deploying and upgrading, serving the dashboard, starting the MCP server, reading the config, and installing apps.
 ---
 
 # Troubleshooting
@@ -137,7 +137,7 @@ The command ran on the server, but the server lacks a program the command needs.
 error: install runs on this machine only; --server is not supported
 ```
 
-The command can't reach another server. Run it without the flag, on the machine it should act on. [Multi-server](/running/multi-server) lists the commands that take `--server` and `--all`.
+The command can't reach another server. Run it without the flag, on the machine it should act on. [Multi-server](/running/multi-server) lists the commands that take `--server` and `--all`. `watch` and `notify test` are among those that don't, because [alerts are per machine](/running/multi-server#alerts-are-per-machine).
 
 ### `does not run with --all`
 
@@ -200,6 +200,48 @@ error: refusing to install a dashboard on 0.0.0.0 with no token: it would answer
 ```
 
 `serve install` won't register a public, unauthenticated dashboard. Set `web.token` or install on `127.0.0.1`. When a unit already exists, the error is `<path> already exists; pass --force to overwrite it`.
+
+## MCP clients
+
+### The client shows homebutler as failed
+
+The client started homebutler and it ended at once. Most clients keep the reason in a log. To see it yourself, run the command from the client's config by hand, with the [three requests a client sends](/agents/mcp-server#check-the-connection) on its input:
+
+- **`command not found`, or the client says `ENOENT`:** the client has another `PATH` than your terminal. Put the full path that `command -v homebutler` prints in `command`.
+- **`permissions are too open`:** the config holds a secret and others can read it. Run the `chmod 600` from the message. See [`permissions are too open`](#permissions-are-too-open).
+- **`--max-risk must be read, write or destructive`:** another word is in the arguments. The server doesn't start instead of guessing.
+- **`homebutler binary not found after install`, with `npx`:** the package couldn't download the binary from GitHub. [Install homebutler](/installation) and use the binary route.
+- **Nothing is printed and it waits:** it works. `homebutler mcp` waits for a client on its input. Press Ctrl+C, and restart the client.
+
+With `ssh` as the command, see [Your agent is on another machine](/agents/mcp-server#your-agent-is-on-another-machine).
+
+### `docker is not installed`, and it is
+
+The client started homebutler with a `PATH` that `docker` isn't on, as an app opened from the desktop often does. Give it one in the client's config, with the folder that `command -v docker` prints:
+
+```json
+{
+  "mcpServers": {
+    "homebutler": {
+      "command": "/opt/homebrew/bin/homebutler",
+      "args": ["mcp", "--max-risk", "read"],
+      "env": { "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" }
+    }
+  }
+}
+```
+
+### `tool "..." is not available`
+
+```text
+tool "docker_restart" is not available: this server was started with --max-risk read, and docker_restart is classed write
+```
+
+That is the limit you set. To allow more, change `--max-risk` in the client's config and restart the client. See [Read-only mode](/agents/read-only-mode).
+
+### Every report is a first look
+
+A server started with `--max-risk read`, or with [phone approval](/agents/phone-approval#what-asks) as it is by default, saves no snapshot, so with none saved elsewhere it has nothing to compare with. Run `homebutler report` once, or let cron run it [every morning](/changes/report#every-morning).
 
 ## Configuration
 

@@ -5,9 +5,9 @@ description: "Connect Claude Code, Claude Desktop, Cursor, or another MCP client
 
 # MCP server
 
-This page connects an MCP client to homebutler so an agent can call its [47 typed tools](/mcp) instead of running shell commands. You need Node.js 16 or later for the `npx` route, or homebutler [installed](/installation) for the binary route.
+This page connects an MCP client to homebutler so an agent can call its [48 typed tools](/mcp) instead of running shell commands. You need Node.js 16 or later for the `npx` route, or homebutler [installed](/installation) for the binary route.
 
-`homebutler mcp` speaks JSON-RPC over stdin and stdout. It opens no network port, so only the client that started it can talk to it. It reads your [config file](/reference/configuration) at startup and runs each tool on the machine where it was started, or on a remote server when the call names one.
+`homebutler mcp` speaks JSON-RPC over stdin and stdout. It opens no network port, so only the client that started it can talk to it. It reads your [config file](/reference/configuration) at startup and runs each tool on the machine where it was started, or on a remote server when the call names one. When the agent and the server are two machines, see [Your agent is on another machine](#your-agent-is-on-another-machine).
 
 ## Choose how the client starts homebutler
 
@@ -52,13 +52,15 @@ On Windows it sets no `PATH` and uses the one Claude Desktop has, so `ssh.exe` a
 
 All clients read the same server definition, including ChatGPT Desktop, Windsurf, and any other MCP client that starts a stdio server. Replace `command` and `args` with the binary route if you installed homebutler.
 
+The configs below can only look. Change `read` to `write` or `destructive` to allow more, or leave out `--max-risk`, which offers every tool. In read mode `report` saves no snapshot, so run `homebutler report` yourself or [from cron](/changes/report#every-morning), or it has nothing to compare with. See [Read-only mode](/agents/read-only-mode).
+
 <Tabs>
 <TabItem value="claude-code" label="Claude Code">
 
 Run this in your project folder to write a project-scoped entry to `.mcp.json`:
 
 ```bash
-claude mcp add --scope project homebutler -- npx -y homebutler@latest
+claude mcp add --scope project homebutler -- npx -y homebutler@latest --max-risk read
 ```
 
 Or create `.mcp.json` yourself:
@@ -68,13 +70,13 @@ Or create `.mcp.json` yourself:
   "mcpServers": {
     "homebutler": {
       "command": "npx",
-      "args": ["-y", "homebutler@latest"]
+      "args": ["-y", "homebutler@latest", "--max-risk", "read"]
     }
   }
 }
 ```
 
-For an installed binary, run `claude mcp add --scope project homebutler -- homebutler mcp`. Without `--scope`, the entry is local to you and the current project. To offer only the read tools, add `--max-risk read` at the end of either command, or to the end of `args` in `.mcp.json`: `["-y", "homebutler@latest", "--max-risk", "read"]` for `npx`, or `["mcp", "--max-risk", "read"]` with `"command": "homebutler"`. See [Read-only mode](/agents/read-only-mode).
+For an installed binary, run `claude mcp add --scope project homebutler -- homebutler mcp --max-risk read`, or use `"command": "homebutler"` with `["mcp", "--max-risk", "read"]` in `.mcp.json`. Without `--scope`, the entry is local to you and the current project.
 
 </TabItem>
 <TabItem value="claude-desktop" label="Claude Desktop">
@@ -86,7 +88,7 @@ Open **Settings**, select **Developer**, and select **Edit Config**. The file is
   "mcpServers": {
     "homebutler": {
       "command": "homebutler",
-      "args": ["mcp"]
+      "args": ["mcp", "--max-risk", "read"]
     }
   }
 }
@@ -104,7 +106,7 @@ Create `.cursor/mcp.json` in the project, or `~/.cursor/mcp.json` for every proj
   "mcpServers": {
     "homebutler": {
       "command": "npx",
-      "args": ["-y", "homebutler@latest"]
+      "args": ["-y", "homebutler@latest", "--max-risk", "read"]
     }
   }
 }
@@ -118,7 +120,7 @@ Add the server to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.homebutler]
 command = "homebutler"
-args = ["mcp"]
+args = ["mcp", "--max-risk", "read"]
 tool_timeout_sec = 600
 ```
 
@@ -127,10 +129,49 @@ Codex stops waiting for a tool after 60 seconds unless `tool_timeout_sec` says o
 </TabItem>
 <TabItem value="other" label="Other clients">
 
-Any client that starts a stdio MCP server needs the same three things: a command, its arguments, and optionally environment variables. Use `homebutler` with `["mcp"]`, or `npx` with `["-y", "homebutler@latest"]`.
+Any client that starts a stdio MCP server needs the same three things: a command, its arguments, and optionally environment variables. Use `homebutler` with `["mcp", "--max-risk", "read"]`, or `npx` with `["-y", "homebutler@latest", "--max-risk", "read"]`.
 
 </TabItem>
 </Tabs>
+
+## Your agent is on another machine
+
+An agent on your laptop can work with a homebutler on a server. Nothing has to listen on the network for it: SSH is enough.
+
+### One server
+
+Make `ssh` the client's command, so that homebutler runs on the server:
+
+```json
+{
+  "mcpServers": {
+    "homebutler": {
+      "command": "ssh",
+      "args": ["-T", "you@server", "/usr/local/bin/homebutler", "mcp", "--max-risk", "read"]
+    }
+  }
+}
+```
+
+Every tool then runs on the server, with the server's config and the rights of the user you sign in as. The laptop needs no homebutler. Try the connection in a terminal first:
+
+```bash
+ssh -T you@server /usr/local/bin/homebutler version
+```
+
+It has to print the version without asking anything, because the client can't answer a question:
+
+- **It asks for a password or a passphrase:** set up [a key](/running/multi-server#add-servers-to-the-config), and load it into your SSH agent if it has a passphrase.
+- **It asks whether to trust the host:** compare the fingerprint, answer `yes`, and run it again.
+- **`command not found` or `No such file or directory`:** give the full path that `command -v homebutler` prints on the server. A command sent over SSH often runs without `~/.local/bin` and Homebrew on its `PATH`.
+
+`--max-risk` limits what comes through homebutler. Whoever can use that SSH key can still run anything else on the server. For a key that can start homebutler and nothing more, see [Run homebutler as another user](/agents/phone-approval#run-homebutler-as-another-user).
+
+### Several servers
+
+Install homebutler on the laptop, add the servers under `servers:` in its config, and use one of the client configs above. homebutler has to be on each server too. See [Multi-server](/running/multi-server).
+
+The agent then names the server in each call, in the `server` argument. A call without it reads the laptop, so say which machine you mean. The `install_*` tools, `network_scan`, `wake` and the `proxmox_*` tools take no `server`: see [Run a tool on another server](/mcp#run-a-tool-on-another-server).
 
 ## Choose the config file
 

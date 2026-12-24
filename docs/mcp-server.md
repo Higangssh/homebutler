@@ -97,11 +97,16 @@ Add to your MCP client config:
   "mcpServers": {
     "homebutler": {
       "command": "npx",
-      "args": ["-y", "homebutler@latest"]
+      "args": ["-y", "homebutler@latest", "--max-risk", "read"]
     }
   }
 }
 ```
+
+This one can only look. Change `read` to `write` or `destructive` to allow
+more, or leave `--max-risk` out, which offers every tool. In read mode `report`
+saves no snapshot, so run `homebutler report` yourself or from cron, or it has
+nothing to compare with.
 
 Add this to `.mcp.json` (Claude Code / Cursor) or your MCP client config (Claude Desktop / ChatGPT Desktop).
 
@@ -111,7 +116,7 @@ Add this to `.mcp.json` (Claude Code / Cursor) or your MCP client config (Claude
   "mcpServers": {
     "homebutler": {
       "command": "homebutler",
-      "args": ["mcp"]
+      "args": ["mcp", "--max-risk", "read"]
     }
   }
 }
