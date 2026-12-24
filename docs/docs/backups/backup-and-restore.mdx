@@ -23,10 +23,10 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
   Volumes:  2
   Size:     2.1 KB
   Paused:   notes-app-notes-1 for 0.3s
-  Folders:  1 among them. A restore puts a folder back only where you allow it, and prints the command for that
+  On host:  1 (folders and files outside Docker). A restore writes to one only when you allow it with --allow-bind, and names the ones it left out
 ```
 
-`Paused` names the containers that [stood still while their data was copied](#apps-are-paused-while-they-are-copied). `Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except the ones that were left out. `Folders`, from 1.20.0, counts the ones on the host's own disk that a restore [writes to only when you allow it](#restore-bind-mounts). The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
+`Paused` names the containers that [stood still while their data was copied](#apps-are-paused-while-they-are-copied). `Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except the ones that were left out. `On host`, from 1.20.0, counts the folders and single files outside Docker that a restore [writes to only when you allow it](#restore-bind-mounts). The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
 
 | Flag | Value | What it does |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
 
 Without `--service`, `backup` covers every service in every project.
 
-With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), from 1.20.0 `needs_allow_bind` with the folders a restore has to be allowed to write to, and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, a container could not be paused, copying took longer than an app may be paused, or something that wasn't paused changed files while they were copied. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
+With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), from 1.20.0 `needs_allow_bind` with the folders and files a restore has to be allowed to write to, and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, a container could not be paused, copying took longer than an app may be paused, or something that wasn't paused changed files while they were copied. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
 
 ### Apps are paused while they are copied
 

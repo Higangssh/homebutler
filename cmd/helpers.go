@@ -92,7 +92,7 @@ func output(data any, jsonOut bool) error {
 		}
 		// Said now, because a restore is run on a day nobody reads the manual.
 		if n := len(v.NeedsAllowBind); n > 0 {
-			fmt.Printf("  Folders:  %d among them. A restore puts a folder back only where you allow it, and prints the command for that\n", n)
+			fmt.Printf("  On host:  %d (folders and files outside Docker). A restore writes to one only when you allow it with --allow-bind, and names the ones it left out\n", n)
 		}
 		if p := v.Pruned; p != nil && len(p.Removed) > 0 {
 			// Named individually. Deleting a backup can be deleting the last

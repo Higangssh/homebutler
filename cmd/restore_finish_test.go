@@ -153,10 +153,10 @@ func TestABackupSaysThatFoldersNeedLeaveOnARestore(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, config, "")
 	out, err := oneApp(t, config, "backup", "--to", t.TempDir())
-	if err != nil || strings.Count(out, "A restore puts a folder back only where you allow it") != 1 {
+	if err != nil || strings.Count(out, "On host:  1 (folders and files outside Docker). A restore writes to one only when you allow it with --allow-bind") != 1 {
 		t.Errorf("%v\n%s", err, out)
 	}
-	if out := captureOutput(t, &backup.BackupResult{Paused: []backup.PausedContainer{{Container: "a"}}}, false); strings.Contains(out, "Folders:") || strings.Contains(out, "unhealthy") {
+	if out := captureOutput(t, &backup.BackupResult{Paused: []backup.PausedContainer{{Container: "a"}}}, false); strings.Contains(out, "On host:") || strings.Contains(out, "unhealthy") {
 		t.Errorf("said without a reason:\n%s", out)
 	}
 	if out := captureOutput(t, &backup.BackupResult{Paused: []backup.PausedContainer{{Container: "a"}, {Container: "b", HealthCheck: true}}}, false); !strings.Contains(out, "unhealthy until its next health check") {
