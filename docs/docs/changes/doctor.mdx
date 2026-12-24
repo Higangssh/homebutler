@@ -241,7 +241,8 @@ The MCP `doctor` tool takes the same threshold as `backup_max_age_hours`, an int
 | `N target(s) watched by an installed service` (`watch`) | `pass` | A unit is installed and runs. |
 | `N target(s) on the watch list and the installed service is not running` (`watch`) | `warn` | A unit is installed, and systemd or launchd says it doesn't run. From 1.20.0. |
 | `N target(s) on the watch list, and it is not known whether the installed service runs` (`watch`) | `info` | A unit is installed, and systemd could not be asked, as from cron or after `su`. From 1.20.0. |
-| `N target(s) on the watch list have no container here` (`watch`) | `info` | No container has the name of a Docker target, running or not. The detail lists the names. From 1.20.0. |
+| `N target(s) on the watch list have no container here` (`watch`) | `info` | No container has the name of a Docker target, running or not. The detail lists the targets as `watch list` shows them, with the container's name where `--unit` gave another. From 1.20.0. |
+| `N target(s) on the watch list are container IDs, which watch start does not follow` (`watch`) | `info` | A Docker target is the ID of a container that is here. `watch check` reads it, but `watch start` and the installed service go by name. From 1.20.0. |
 | `N of M incidents kept` (`watch`) | `warn` | The incident count reaches 80% of `watch.retention.max_incidents`. |
 
 The `watch` check looks for the unit file and, from 1.20.0, asks systemd or launchd whether the service runs. Before that, a service that had never started was a `pass`.

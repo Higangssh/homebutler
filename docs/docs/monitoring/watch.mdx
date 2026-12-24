@@ -45,6 +45,8 @@ A Docker target may be added before its container exists. From 1.20.0, `watch ad
 warning: no container named app2 here now; nothing is watched under that name until there is one. Containers here: app, db.
 ```
 
+A container's ID works for `watch check` only: `watch start` goes by name, and a container that is created again has a new ID. From 1.20.0 the warning says so and gives the name to add instead.
+
 `watch list` shows each target, its kind, when it was added, its restart count, and when it was last checked. Add `--json` for the same data as JSON.
 
 ```text

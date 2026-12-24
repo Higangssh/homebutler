@@ -154,6 +154,28 @@ func TestWatchAddSaysThatNoContainerHasTheName(t *testing.T) {
 	}
 }
 
+// What watch remove takes is the name on the list, not the container's.
+func TestWatchAddSaysWhichTargetNamesNoContainer(t *testing.T) {
+	const ps = `[ "$1" = ps ] && printf '7dd5950d5811\trob-web\tnginx\tUp 1 hour\trunning\t\n'`
+	for name, tt := range map[string]struct {
+		args []string
+		want string
+	}{
+		"a unit of another name": {[]string{"blog", "--unit", "rob-web1"},
+			"warning: no container named rob-web1 (blog on the watch list) here now; nothing is watched under that name until there is one. Containers here: rob-web.\n"},
+		"an ID": {[]string{"7dd5950d5811"},
+			"warning: 7dd5950d5811 is the ID of container rob-web; watch check reads it, but watch start follows names. Add rob-web instead, and take this one off with: homebutler watch remove 7dd5950d5811\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			withConfig(t, "")
+			fakeDocker(t, ps)
+			if said := stderrOf(t, func() { runWatchJSON(t, newWatchAddCmd(), append(tt.args, "--kind", "docker")...) }); said != tt.want {
+				t.Errorf("stderr = %q, want %q", said, tt.want)
+			}
+		})
+	}
+}
+
 // Both commands read a unit file, and a file does not run.
 func TestInstalledSaysWhetherTheServiceRuns(t *testing.T) {
 	kind, err := service.Detect()

@@ -182,9 +182,9 @@ Examples:
 	return cmd
 }
 
-// warnMissing says on stderr which Docker targets have no container. A typo on
-// the watch list was counted as a target everywhere and watched by nothing. It
-// says nothing when docker cannot be asked.
+// warnMissing says on stderr which Docker targets have no container, and which
+// are the ID of one. A typo on the watch list was counted as a target everywhere
+// and watched by nothing. It says nothing when docker cannot be asked.
 func warnMissing(targets []watch.Target) {
 	if !slices.ContainsFunc(targets, func(t watch.Target) bool { return t.EffectiveKind() == watch.KindDocker }) {
 		return
@@ -193,9 +193,20 @@ func warnMissing(targets []watch.Target) {
 	if err != nil {
 		return
 	}
-	missing := watch.Missing(targets, containers)
+	missing, byID := watch.ByName(targets, containers)
+	for _, u := range byID {
+		fmt.Fprintf(os.Stderr, "warning: %s is the ID of container %s; watch check reads it, but watch start follows names. Add %s instead, and take this one off with: homebutler watch remove %s\n",
+			u.Unit, u.IDOf, u.IDOf, u.Target)
+	}
 	if len(missing) == 0 {
 		return
+	}
+	names := make([]string, len(missing))
+	for i, m := range missing {
+		names[i] = m.Unit
+		if m.Unit != m.Target {
+			names[i] += " (" + m.Target + " on the watch list)"
+		}
 	}
 	here := make([]string, 0, len(containers))
 	for _, c := range containers {
@@ -211,7 +222,7 @@ func warnMissing(targets []watch.Target) {
 		said = "Containers here: " + strings.Join(here, ", ") + "."
 	}
 	fmt.Fprintf(os.Stderr, "warning: no container named %s here now; nothing is watched under that name until there is one. %s\n",
-		strings.Join(missing, " or "), said)
+		strings.Join(names, " or "), said)
 }
 
 func newWatchListCmd() *cobra.Command {

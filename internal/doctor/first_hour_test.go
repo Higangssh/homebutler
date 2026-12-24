@@ -168,20 +168,52 @@ func TestATargetWithoutAContainerIsNamed(t *testing.T) {
 		watch.Target{Container: "rob-web", AddedAt: time.Now()},
 		watch.Target{Container: "rob-web2", AddedAt: time.Now()},
 		watch.Target{Container: "db", Unit: "app-db-1", AddedAt: time.Now()},
+		watch.Target{Container: "blog", Unit: "rob-web1", AddedAt: time.Now()},
 		watch.Target{Container: "cron.service", Kind: watch.KindSystemd, AddedAt: time.Now()})
-	inv := &inventory.Inventory{Containers: []docker.Container{{Name: "rob-web", State: "running"}, {Name: "app-db-1", State: "exited"}}}
+	inv := &inventory.Inventory{Containers: []docker.Container{{ID: "7dd5950d5811", Name: "rob-web", State: "running"}, {ID: "7da000000000", Name: "app-db-1", State: "exited"}}}
 	check := func() []Finding {
 		r := &Result{}
 		checkWatching(r, inv, dir, func() (bool, string) { return true, "/u" }, func() (bool, bool) { return true, true })
 		return findingsFor(r, "watch")
 	}
 	got := check()
-	if len(got) != 2 || got[0].Severity != SeverityInfo || !strings.HasPrefix(got[0].Detail, "rob-web2.") {
+	if len(got) != 2 || got[0].Severity != SeverityInfo || !strings.HasPrefix(got[0].Detail, "rob-web2, blog (container rob-web1).") {
 		t.Errorf("got %+v", got)
 	}
 	// Nobody knows which containers there are.
 	inv.Failed = []string{inventory.CollectorDocker}
 	if got := check(); len(got) != 1 {
 		t.Errorf("with docker down: %+v", got)
+	}
+}
+
+// watch check inspects an ID, so saying that no container is there was wrong.
+// watch start does not see it, so saying nothing would be too.
+func TestATargetThatIsAContainerIDIsToldFromATypo(t *testing.T) {
+	inv := &inventory.Inventory{Containers: []docker.Container{{ID: "7dd5950d5811", Name: "web"}, {ID: "7da000000000", Name: "db"}}}
+	full := "7dd5950d5811" + strings.Repeat("0a", 26)
+	for id, byID := range map[string]bool{
+		"7dd5950d5811": true, "7dd": true, full: true,
+		"7d": false, "7dd5950d5812": false, "7dd-web": false, "7DD": false, // docker finds none, or two
+	} {
+		dir := watchDirWith(t, watch.Target{Container: id, AddedAt: time.Now()})
+		r := &Result{}
+		checkWatching(r, inv, dir, func() (bool, string) { return true, "/u" }, func() (bool, bool) { return true, true })
+		got := findingsFor(r, "watch")
+		if len(got) != 2 || got[0].Severity != SeverityInfo {
+			t.Errorf("%s: %+v", id, got)
+			continue
+		}
+		title, action := "1 target(s) on the watch list have no container here", "homebutler watch remove "+id+"."
+		if byID {
+			title = "1 target(s) on the watch list are container IDs, which watch start does not follow"
+			action = "homebutler watch add --kind docker web, then " + action
+			if !strings.HasPrefix(got[0].Detail, id+" is web. ") {
+				t.Errorf("%s: detail = %q", id, got[0].Detail)
+			}
+		}
+		if got[0].Title != title || !strings.HasSuffix(got[0].Action, action) {
+			t.Errorf("%s: %+v", id, got[0])
+		}
 	}
 }

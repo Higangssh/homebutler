@@ -1207,11 +1207,30 @@ func checkWatching(r *Result, inv *inventory.Inventory, dir string, installedFn 
 	// Not a warning: a target may be named before its container is created. But
 	// a typo is on the list for good and watched by nothing.
 	if inv != nil && !inv.CollectorFailed(inventory.CollectorDocker) {
-		if missing := watch.Missing(targets, inv.Containers); len(missing) > 0 {
+		missing, byID := watch.ByName(targets, inv.Containers)
+		if len(missing) > 0 {
+			remove := "<name>"
+			if len(missing) == 1 {
+				remove = missing[0].Target
+			}
+			names := make([]string, len(missing))
+			for i, m := range missing {
+				names[i] = m.String()
+			}
 			r.add(SeverityInfo, "watch",
 				fmt.Sprintf("%d target(s) on the watch list have no container here", len(missing)),
-				strings.Join(missing, ", ")+". Nothing is watched under such a name until a container has it.",
-				"Check the spelling with homebutler docker list, and take a wrong one off with homebutler watch remove <name>.", "")
+				strings.Join(names, ", ")+". Nothing is watched for such a target until a container has the name.",
+				"Check the spelling with homebutler docker list, and take a wrong one off with homebutler watch remove "+remove+".", "")
+		}
+		if len(byID) > 0 {
+			ids := make([]string, len(byID))
+			for i, u := range byID {
+				ids[i] = u.String() + " is " + u.IDOf
+			}
+			r.add(SeverityInfo, "watch",
+				fmt.Sprintf("%d target(s) on the watch list are container IDs, which watch start does not follow", len(byID)),
+				strings.Join(ids, ", ")+". watch check reads an ID. watch start and the installed service follow names, and a container that is created again has a new ID.",
+				fmt.Sprintf("Add the name instead: homebutler watch add --kind docker %s, then homebutler watch remove %s.", byID[0].IDOf, byID[0].Target), "")
 		}
 	}
 
