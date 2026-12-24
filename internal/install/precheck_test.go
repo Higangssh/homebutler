@@ -41,6 +41,24 @@ func TestATakenPortNamesWhoHasIt(t *testing.T) {
 	}
 }
 
+// The API reference and the MCP page show this answer.
+func TestTheDocsShowTheTakenPortHintThatIsSent(t *testing.T) {
+	withFakeDocker(t)
+	withMockInstalled(t, map[string]installedApp{})
+	withMockPortCheck(t, func(string) string { return "nginx (PID 456)" })
+	_, hint, _ := strings.Cut(PreCheck(Registry["uptime-kuma"], "18441")[0], "\n")
+	hint = strings.TrimSpace(hint)
+	for _, page := range []string{"../../docs/openapi/homebutler.yaml", "../../docs/docs/mcp/install.mdx"} {
+		data, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hint == "" || !strings.Contains(string(data), hint) {
+			t.Errorf("%s does not have %q", page, hint)
+		}
+	}
+}
+
 // ss shows an ordinary user that a port is taken and not by whom.
 func TestAPortWithoutAProcessIsTaken(t *testing.T) {
 	if runtime.GOOS == "windows" {
