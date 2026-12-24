@@ -29,8 +29,8 @@ is mechanical:
   that exits by design (an init or migration step others wait on with
   `service_completed_successfully`) makes a healthy install read
   `<service> exited`. Do that work in the main service's entrypoint, or as a
-  setup step the README tells people to run, instead
-- README app list updated
+  setup step the docs tell people to run, instead
+- The app list in `docs/docs/apps/install-apps.mdx` updated
 
 We do not debate whether an app belongs in a homelab. If the checklist passes,
 it goes in.
@@ -257,5 +257,6 @@ titled "Skill V120.EHnt" since.
 
 - One feature/fix per PR
 - Include tests for new functionality
-- Update README if adding user-facing features
+- Update the pages under `docs/docs` if adding user-facing features, and say
+  "From" with the version. The README stays short: it links there
 - Keep PRs small and focused

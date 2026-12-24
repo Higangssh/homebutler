@@ -735,7 +735,7 @@ func TestAWizardKeepsTheApproval(t *testing.T) {
 		args            []string
 	}{
 		"init":              {approvalBlock, "\nn\ny\n", []string{"init"}},
-		"init, add servers": {server + approvalBlock, "1\nn\ny\n", []string{"init"}},
+		"init, add servers": {server + approvalBlock, "1\ny\nnas\n127.0.0.1\n\n1\nkey\n/none\nn\ny\n", []string{"init"}},
 		"init, start fresh": {server + approvalBlock, "2\ny\n\nn\ny\n", []string{"init"}},
 		"alerts init":       {approvalBlock, "y\n", []string{"alerts", "init"}},
 	} {

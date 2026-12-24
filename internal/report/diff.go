@@ -51,10 +51,10 @@ func (c Change) line() ChangeLine {
 	}
 }
 
-// Kinds is every word that can appear as a change's kind. The README
-// documents these eight and promises an agent can branch on them; a ninth
-// added without a line in that table would be a promise quietly broken, which
-// is what TestKindsMatchTheReadme watches for.
+// Kinds is every word that can appear as a change's kind. The README and the
+// Report page document these eight and promise an agent can branch on them; a
+// ninth added without a line in those tables would be a promise quietly broken,
+// which is what TestKindsMatchTheDocs watches for.
 func Kinds() []string {
 	return []string{kindGone, kindNew, kindReplaced, kindImage, kindState, kindPort, kindDisk, kindSkipped}
 }

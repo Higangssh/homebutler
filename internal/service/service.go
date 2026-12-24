@@ -572,11 +572,17 @@ func indexByte(b []byte, c byte) int {
 // the service runs has no effect until it is restarted — and a user who is not
 // told that has a container they believe is watched and is not.
 func RestartCommand(kind Kind, u Unit) []string {
+	return RestartCommandFor(kind, u, strconv.Itoa(os.Getuid()))
+}
+
+// RestartCommandFor is RestartCommand as the user with this uid runs it, for a
+// unit that is not the one of whoever runs homebutler.
+func RestartCommandFor(kind Kind, u Unit, uid string) []string {
 	switch kind {
 	case Systemd:
 		return []string{"systemctl", "--user", "restart", u.Label + ".service"}
 	case Launchd:
-		return []string{"launchctl", "kickstart", "-k", "gui/" + fmt.Sprint(os.Getuid()) + "/" + u.Label}
+		return []string{"launchctl", "kickstart", "-k", "gui/" + uid + "/" + u.Label}
 	}
 	return nil
 }

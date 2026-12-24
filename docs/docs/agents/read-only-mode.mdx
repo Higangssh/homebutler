@@ -5,7 +5,7 @@ description: "Start the homebutler MCP server with --max-risk read so an agent c
 
 # Read-only mode
 
-This page shows how to start the MCP server so an agent can look at your servers but can't change anything through homebutler. Read-only mode offers 31 of the 47 [tools](/mcp): the 29 classed `read`, plus `report`, which runs without saving a snapshot, and `install_update`, which only looks.
+This page shows how to start the MCP server so an agent can look at your servers but can't change anything through homebutler. Read-only mode offers 32 of the 48 [tools](/mcp): the 30 classed `read`, plus `report`, which runs without saving a snapshot, and `install_update`, which only looks.
 
 ## Start the server in read-only mode
 
@@ -48,7 +48,7 @@ Add `--max-risk read` to the arguments in your [client config](/agents/mcp-serve
 error: --max-risk must be read, write or destructive, not "bogus"
 ```
 
-With `write`, the server offers 43 tools and leaves out four `destructive` ones: `backup_restore`, `docker_stop`, `install_purge` and `proxmox_guest_shutdown`. The fifth, `install_update`, is offered as a dry run only.
+With `write`, the server offers 44 tools and leaves out four `destructive` ones: `backup_restore`, `docker_stop`, `install_purge` and `proxmox_guest_shutdown`. The fifth, `install_update`, is offered as a dry run only.
 
 ## What the server offers and refuses
 
@@ -112,7 +112,7 @@ That is the response shortened to the fields that matter here. With no snapshot 
 }
 ```
 
-Take the baseline outside the agent, for example with `homebutler report` in a terminal or a cron job. See [Report](/changes/report).
+Take the baseline outside the agent, with `homebutler report` in a terminal or [a cron job](/changes/report#every-morning). `npx` and the Claude Desktop extension don't give you that command, so [install homebutler](/installation) first.
 
 ## Look for an update without making it
 

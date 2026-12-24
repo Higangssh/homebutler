@@ -83,3 +83,17 @@ func TestReasonKeepsWhatScpSaid(t *testing.T) {
 		t.Error("nothing printed should add nothing to the error")
 	}
 }
+
+// Every script reaches sh whole, through a login shell that reads \\ and \'
+// between single quotes as fish does.
+func TestInShellKeepsTheScript(t *testing.T) {
+	for _, script := range []string{`p=1; echo "$p"`, `echo 'it'\''s'`, `printf '%s' 'a\\b\' x`, `\'\\''\`, ""} {
+		words, err := loginWords(inShell(script), "/home/me")
+		if err != nil || len(words) != 3 || words[0] != "sh" || words[2] != script {
+			t.Errorf("%q arrives as %q, %v", script, words, err)
+		}
+		if got := scriptIn(inShell(script)); got != script {
+			t.Errorf("scriptIn: %q, want %q", got, script)
+		}
+	}
+}

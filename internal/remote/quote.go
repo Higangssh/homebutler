@@ -46,3 +46,13 @@ func quotePath(p string) (string, error) {
 func quoteLiteral(s string) string {
 	return util.ShellQuote(s)
 }
+
+// inShell is script as one command for sh. sshd hands a command to the login
+// shell of the user, which can be fish or tcsh: fish refuses the assignments
+// and loops of a POSIX shell, tcsh its redirections and export, and fish reads
+// a backslash between single quotes as an escape. So sh gets every script, and
+// the login shell only quoted text without one. A script is best kept on one
+// line, because tcsh ends a quote at the end of it.
+func inShell(script string) string {
+	return "sh -c '" + strings.NewReplacer(`'`, `'\''`, `\`, `'\\'`).Replace(script) + "'"
+}

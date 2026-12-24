@@ -5,7 +5,7 @@ description: Run homebutler report to compare the server with its last snapshot,
 
 # Report
 
-`homebutler report` collects the system, containers, processes and listening ports, compares them with the newest saved snapshot, and prints what changed. Run it from cron, by hand, or through an agent; the first run saves a baseline and every later run compares against the one before it. Each run saves a new snapshot, so a change shows up only in the first report after it: run `report` once before the change, then once after.
+`homebutler report` collects the system, containers, processes and listening ports, compares them with the newest saved snapshot, and prints what changed. Run it [from cron](#every-morning), by hand, or through an agent; the first run saves a baseline and every later run compares against the one before it. Each run saves a new snapshot, so a change shows up only in the first report after it: run `report` once before the change, then once after.
 
 ```bash
 homebutler report
@@ -107,6 +107,32 @@ More than five changes of one kind collapse into one line that names three subje
 ```
 
 Grouping applies to the terminal only. `--json` lists every change. A change that renders identically to another, such as a published port that Docker binds on both IPv4 and IPv6, appears once in both outputs.
+
+In a terminal, rules, labels and severities are colored. Output that is piped, redirected or run from cron has no color codes, and `NO_COLOR=1` turns them off in a terminal too.
+
+## Every morning
+
+homebutler has no scheduler of its own, so cron runs the report. Open your crontab with `crontab -e` and add a line. This one runs at 08:00 on Linux or macOS and keeps every report in a file:
+
+```cron
+0 8 * * * /usr/local/bin/homebutler report >> /home/you/homebutler-report.log 2>&1
+```
+
+This one keeps the file and sends the report to your phone as well, through [ntfy](https://ntfy.sh):
+
+```cron
+0 8 * * * /usr/local/bin/homebutler report 2>&1 | tee -a /home/you/homebutler-report.log | curl -fsS -o /dev/null -H "Title: homebutler" --data-binary @- https://ntfy.sh/<topic>
+```
+
+- **Paths:** `command -v homebutler` prints the path to use. cron starts commands with a short `PATH`. If the report says that Docker isn't installed, add a line above the entry with the folder `docker` is in, such as `PATH=/usr/local/bin:/usr/bin:/bin`.
+- **The topic:** make up a long random one and subscribe to it in the app, as in [Get one message on your phone](/monitoring/notifications#get-one-message-on-your-phone).
+- **This report leaves the machine,** with the host name, container names and ports in it. Whoever knows the topic can read it. To keep it at home, use the address of your own ntfy server.
+- **Long reports:** ntfy turns a message over 4,096 bytes into a file attached to the notification, which ntfy.sh deletes after 3 hours. Your own server refuses it unless attachments are set up there. The log file has the whole report either way.
+- **Looking in between:** each saved run is what the next one compares with. Use `homebutler report --no-save` by hand, or the morning report leaves out what you have already seen.
+
+homebutler sends the report to none of your [notification channels](/monitoring/notifications) itself. With the Telegram chat on, its [daily digest](/monitoring/chat#daily-digest) tells you there what needs attention and what changed. The digest never saves a snapshot, so keep the cron line, and set the digest to a time before it. Otherwise the digest compares with a report from a few minutes ago.
+
+Each server compares with its own snapshots, so add the line on each one. To read them all from one place, `homebutler report --all` prints [one line for each server](/running/multi-server#run-a-command-on-every-server) and saves a snapshot on every one.
 
 ## What is left out
 

@@ -34,7 +34,7 @@ You need Telegram on your phone, and a bot that nothing else uses.
     Open `https://api.telegram.org/bot<bot-token>/getUpdates` in a browser after you pressed **Start**, and read the number at `message.from.id`. It is you, not the bot. `@userinfobot` on Telegram also tells you the number, and is run by somebody else.
   </Step>
   <Step title="Add it to the config">
-    In `~/.config/homebutler/config.yaml`:
+    In `~/.config/homebutler/config.yaml`. If you have no such file yet, make the folder first with `mkdir -p ~/.config/homebutler`, and put only this block in the file:
 
     ```yaml
     mcp:

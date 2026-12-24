@@ -71,7 +71,7 @@ func RunSplit(server *config.ServerConfig, args ...string) (stdout, stderr []byt
 	var outBuf, errBuf bytes.Buffer
 	session.Stdout = &outBuf
 	session.Stderr = &errBuf
-	if err := session.Run(cmd); err != nil {
+	if err := session.Run(inShell(cmd)); err != nil {
 		// The reason is on stderr. Only when there is none is stdout the
 		// best account of what happened.
 		reason := errBuf.Bytes()
@@ -233,13 +233,13 @@ func connect(server *config.ServerConfig) (*ssh.Client, error) {
 			if pinnedOnlyByDSA(keyErr.Want) {
 				// Not a changed key, and not an unknown host either: the
 				// pin is there, and nothing can compare against it any more.
-				return nil, classified(ClassHostKey, "[%s] ~/.ssh/known_hosts pins this host only with DSA (ssh-dss): a DSA key, a certificate involving one, or a DSA certificate authority, which homebutler can no longer check (%s)\n"+
+				return nil, hostKeyMismatch("[%s] ~/.ssh/known_hosts pins this host only with DSA (ssh-dss): a DSA key, a certificate involving one, or a DSA certificate authority, which homebutler can no longer check (%s)\n"+
 					"  DSA is no longer supported, so the key the server presents now cannot be compared with what was recorded.\n"+
 					"  → Check the fingerprint it shows against the server's own (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there), then: homebutler trust %s --reset", server.Name, addr, server.Name)
 			}
 			if len(keyErr.Want) > 0 {
 				// Key mismatch — known_hosts has a different key
-				return nil, classified(ClassHostKey, "[%s] ⚠️  SSH HOST KEY CHANGED (%s)\n"+
+				return nil, hostKeyMismatch("[%s] ⚠️  SSH HOST KEY CHANGED (%s)\n"+
 					"  The server's host key does not match the one in ~/.ssh/known_hosts.\n"+
 					"  This could mean:\n"+
 					"    1. The server was reinstalled or its SSH keys were regenerated\n"+
@@ -276,6 +276,11 @@ func connect(server *config.ServerConfig) (*ssh.Client, error) {
 					retryCfg.HostKeyCallback = newCb
 					retryClient, retryErr := ssh.Dial("tcp", addr, &retryCfg)
 					if retryErr != nil {
+						// The host key was right and the login was not, which
+						// trusting the host again does nothing about.
+						if authenticationRefused(retryErr) {
+							return nil, connectionFailed(server, addr, retryErr)
+						}
 						return nil, classified(ClassHostKey, "[%s] connected but failed to establish session after registering host key (%s): %w\n  → Try again, or manually: homebutler trust %s", server.Name, addr, retryErr, server.Name)
 					}
 					return retryClient, nil
@@ -283,18 +288,51 @@ func connect(server *config.ServerConfig) (*ssh.Client, error) {
 			}
 			return nil, tofuFailureError(server, addr, tofuErr)
 		}
-		// Generic SSH error. x/crypto reports a refused credential in the
-		// message rather than a distinct type, and the difference matters to
-		// anything downstream: one is a machine that is down, the other is a
-		// machine that is up and said no.
-		class := ClassUnreachable
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			class = ClassAuthentication
-		}
-		return nil, classified(class, "[%s] SSH connection failed (%s): %w\n  → Check: server online? correct host/port? firewall rules?\n  → Config: %s", server.Name, addr, err, configLocation(server))
+		return nil, connectionFailed(server, addr, err)
 	}
 
 	return client, nil
+}
+
+// connectionFailed is an SSH connection that ended for a reason other than the
+// host key.
+func connectionFailed(server *config.ServerConfig, addr string, err error) error {
+	class := ClassUnreachable
+	if authenticationRefused(err) {
+		class = ClassAuthentication
+	}
+	return classified(class, "[%s] SSH connection failed (%s): %w\n  → Check: server online? correct host/port? firewall rules?\n  → Config: %s", server.Name, addr, err, configLocation(server))
+}
+
+// authenticationRefused says whether the server answered and refused the
+// credentials. x/crypto reports that in the message rather than a distinct
+// type, and the difference matters to anything downstream: one is a machine
+// that is down, the other is a machine that is up and said no.
+func authenticationRefused(err error) bool {
+	return strings.Contains(err.Error(), "unable to authenticate")
+}
+
+// CheckLogin signs in to server the way every command does and returns the
+// version of the homebutler a command would run there, or "" when there is
+// none. It changes nothing on the server. Host keys are treated as on any
+// connection: a password is not sent to a host that is not trusted yet, and
+// with a key the host is recorded on first use.
+func CheckLogin(server *config.ServerConfig) (version string, err error) {
+	client, err := connect(server)
+	if err != nil {
+		return "", err
+	}
+	defer client.Close()
+
+	bin, err := quotePath(server.SSHBinPath())
+	if err != nil {
+		return "", err
+	}
+	version, err = versionFrom(client, remotePATH+bin+" version")
+	if err != nil {
+		return "", nil // signed in, and no homebutler answered
+	}
+	return version, nil
 }
 
 // LocalVersion is the version of the binary doing the asking, set by cmd at
@@ -359,8 +397,31 @@ func remoteCommandError(server *config.ServerConfig, remoteVersion string, args 
 			server.Name, server.Name, remoteVersion, command, m[1], hint)
 	}
 
-	return classified(ClassRemote, "[%s] remote command failed: %w\n  → Output: %s\n  → Check if homebutler is installed on the remote server: homebutler deploy %s",
-		server.Name, err, text, server.Name)
+	// 127 is the server's shell not finding homebutler, and 126 is it finding
+	// one it cannot run, such as a build for another processor. Any other
+	// status came from a homebutler that ran, and pointing at the install sent
+	// people to put it there again over a mistyped container name.
+	hint := ""
+	if status := exitStatus(err); status == 126 || status == 127 {
+		hint = "\n  → Check if homebutler is installed on the remote server: homebutler deploy --server " + quoteLiteral(server.Name)
+		if server.BinPath != "" {
+			// deploy does not install to bin, so it is not the answer here.
+			hint = fmt.Sprintf("\n  → bin is %q for this server. Check it in %s", server.BinPath, configLocation(server))
+		}
+	} else if before, reason := SplitReason(out); reason != "" && len(bytes.TrimSpace(before)) == 0 {
+		return classified(ClassRemote, "[%s] %s", server.Name, reason)
+	}
+	return classified(ClassRemote, "[%s] remote command failed: %w\n  → Output: %s%s", server.Name, err, text, hint)
+}
+
+// exitStatus is the status a remote command exited with, or -1 when err is not
+// about one.
+func exitStatus(err error) int {
+	var exit interface{ ExitStatus() int }
+	if errors.As(err, &exit) {
+		return exit.ExitStatus()
+	}
+	return -1
 }
 
 // knownHostsPath returns the path to ~/.ssh/known_hosts.

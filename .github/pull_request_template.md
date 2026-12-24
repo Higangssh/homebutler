@@ -8,4 +8,4 @@
 - [ ] `go build ./...` — builds without errors
 - [ ] `go test ./...` — all tests pass
 - [ ] Tests added for new functionality
-- [ ] README updated (if user-facing change)
+- [ ] Docs under `docs/docs` updated (if user-facing change)

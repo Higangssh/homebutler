@@ -33,7 +33,7 @@ func TestServerPrintsTheAnswerBeforeAFailingVerdict(t *testing.T) {
 		Status: 1,
 		Stdout: []byte(doc),
 		Stderr: []byte("error: doctor found 1 warning(s) and 0 failure(s)\n"),
-		Err:    errors.New("[pi] remote command failed: Process exited with status 1\n  → Output: error: doctor found 1 warning(s) and 0 failure(s)\n  → Check if homebutler is installed on the remote server: homebutler deploy pi"),
+		Err:    errors.New("[pi] remote command failed: Process exited with status 1\n  → Output: error: doctor found 1 warning(s) and 0 failure(s)\n  → Check if homebutler is installed on the remote server: homebutler deploy --server pi"),
 	})
 
 	var out, errOut bytes.Buffer
@@ -68,7 +68,7 @@ func TestServerFailuresWithoutAnAnswerAreUnchanged(t *testing.T) {
 	missing := &remote.ExitError{
 		Status: 127,
 		Stderr: []byte("bash: homebutler: command not found\n"),
-		Err:    errors.New("[pi] remote command failed: Process exited with status 127\n  → Output: bash: homebutler: command not found\n  → Check if homebutler is installed on the remote server: homebutler deploy pi"),
+		Err:    errors.New("[pi] remote command failed: Process exited with status 127\n  → Output: bash: homebutler: command not found\n  → Check if homebutler is installed on the remote server: homebutler deploy --server pi"),
 	}
 	refused := errors.New("[pi] connection refused")
 	for _, want := range []error{missing, refused} {
@@ -78,7 +78,7 @@ func TestServerFailuresWithoutAnAnswerAreUnchanged(t *testing.T) {
 		if !errors.Is(err, want) || out.Len() != 0 {
 			t.Fatalf("err %v, stdout %q; want %v and nothing printed", err, out.String(), want)
 		}
-		if want == missing && !strings.Contains(err.Error(), "homebutler deploy pi") {
+		if want == missing && !strings.Contains(err.Error(), "homebutler deploy --server pi") {
 			t.Fatalf("lost the deploy hint: %v", err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestServerWithNoReasonSaysOnlyTheStatus(t *testing.T) {
 	answeringServer(t, "", "", &remote.ExitError{
 		Status: 3,
 		Stdout: []byte(doc),
-		Err:    errors.New("[pi] remote command failed: Process exited with status 3\n  → Output: " + doc + "  → Check if homebutler is installed on the remote server: homebutler deploy pi"),
+		Err:    errors.New("[pi] remote command failed: Process exited with status 3\n  → Output: " + doc + "  → Check if homebutler is installed on the remote server: homebutler deploy --server pi"),
 	})
 
 	var out, errOut bytes.Buffer

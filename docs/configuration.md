@@ -11,7 +11,7 @@ homebutler init
 The setup wizard will:
 - Auto-detect your local machine (hostname, IP)
 - Walk you through adding remote servers (SSH user, port, auth)
-- Test SSH connectivity for each server
+- Sign in to each server to test it
 - Show a summary before saving
 
 If you already have a config, `homebutler init` lets you **add servers** to your existing config or start fresh.

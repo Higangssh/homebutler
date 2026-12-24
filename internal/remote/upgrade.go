@@ -202,7 +202,7 @@ func RemoteUpgrade(server *config.ServerConfig, latestVersion string) *UpgradeRe
 	}
 
 	// Upload new binary
-	if err := scpUpload(client, data, installPath, 0755); err != nil {
+	if err := replaceBinary(client, data, installPath); err != nil {
 		result.Status = "error"
 		result.Message = fmt.Sprintf("upload: %v", err)
 		// deploy installs through sudo where the account has it, so since
@@ -269,7 +269,7 @@ func versionFrom(client *ssh.Client, cmd string) (string, error) {
 
 	var stdout, stderr bytes.Buffer
 	session.Stdout, session.Stderr = &stdout, &stderr
-	if err := session.Run(cmd); err != nil {
+	if err := session.Run(inShell(cmd)); err != nil {
 		return "", fmt.Errorf("it did not run%s", reason(stderr.Bytes()))
 	}
 	parts := strings.Fields(stdout.String())
@@ -321,7 +321,7 @@ func remoteWhich(client *ssh.Client) (string, error) {
 	}
 	defer session.Close()
 
-	out, err := session.CombinedOutput("which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler")
+	out, err := session.CombinedOutput(inShell("which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler"))
 	if err != nil {
 		return "", fmt.Errorf("cannot locate homebutler")
 	}
