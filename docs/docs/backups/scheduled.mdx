@@ -7,7 +7,7 @@ description: Run homebutler backup, retention and a backup drill from one cron e
 
 This page sets up a nightly cron entry that backs up your Docker Compose services, trims old archives, and drills the new archive, and it reports a failure of any step. You need homebutler on the machine that runs Docker, and a user that can run `docker`.
 
-homebutler has no scheduler of its own and no systemd timer. Cron, or any other scheduler that runs a shell command, starts it.
+homebutler has no scheduler of its own and no systemd timer. Cron, or any other scheduler that runs a shell command, starts it. For a report of what changed every day, see [Every morning](/changes/report#every-morning).
 
 ## Set up the schedule
 

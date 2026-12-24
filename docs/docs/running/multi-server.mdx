@@ -7,7 +7,17 @@ description: Add servers to the homebutler config, trust their SSH host keys, de
 
 This page shows how to run homebutler commands on other machines from one place. You list the machines in the config, trust their SSH host keys, put the homebutler binary on them with `deploy`, and then add `--server <name>` or `--all` to a command.
 
-homebutler reaches a server over SSH and runs the `homebutler` binary installed there with the same command. The binary has to exist on the server and be new enough to know the command you run. Nothing runs on the server between commands: no daemon and no open port. [Proxmox VE](/apps/proxmox) endpoints are the exception and are read through the Proxmox API.
+homebutler reaches a server over SSH and runs the `homebutler` binary installed there with the same command. The binary has to exist on the server and be new enough to know the command you run. homebutler leaves nothing running on the server between commands and opens no port there. [Proxmox VE](/apps/proxmox) endpoints are the exception and are read through the Proxmox API.
+
+## Alerts are per machine
+
+This machine asks the others only when you run a command. It doesn't notice when a container crashes or a disk fills up on one of them, and the `watch` commands refuse `--server`. To be told, sign in to that server and set it up there:
+
+1. Add a [`notify` channel](/monitoring/notifications#get-one-message-on-your-phone) and `watch.notify.enabled: true` to the config on that server.
+2. Run `homebutler watch add --kind docker <container>` for what you want crashes recorded of.
+3. Run `homebutler watch install`. From then on, `watch` does keep running on that server.
+
+[Proxmox VE](/apps/proxmox#watch-guests) endpoints are watched from the machine whose config lists them.
 
 ## Add servers to the config
 
@@ -29,12 +39,14 @@ servers:
 | `name` | none, required | The name you pass to `--server`, `deploy` and `trust`. Names must be unique. |
 | `host` | none, required unless `local: true` | Address or hostname to connect to. |
 | `local` | `false` | Marks the machine homebutler runs on. Commands run directly, not over SSH. |
-| `user` | `root` | SSH user. |
+| `user` | `root` | SSH user. Set it: see below the table. |
 | `port` | `22` | SSH port. |
 | `auth` | `key` | `key` or `password`. |
 | `key` | tries `~/.ssh/id_ed25519`, then `~/.ssh/id_rsa` | Path to the private key. A leading `~/` is expanded. |
 | `password` | none | Used when `auth: password`. A config that holds a password must be mode `0600`. |
 | `bin` | `homebutler` | Path of the homebutler binary on the server. |
+
+Set `user`. Without it homebutler signs in as root. An ordinary user is enough for most commands. For the container commands, that user has to be allowed to use Docker on the server.
 
 `homebutler init` writes these entries interactively. Run `homebutler config validate` after editing the file by hand: it reports missing hosts, duplicate names, ports out of range, unknown `auth` values and key files that don't exist. See [Configuration](/reference/configuration).
 
