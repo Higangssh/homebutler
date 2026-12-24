@@ -45,6 +45,21 @@ func IsPublicBind(addr string) bool {
 	}
 }
 
+// Public groups the listeners that cover every interface by port and protocol,
+// such as "8080/tcp". Listening on 0.0.0.0 and on [::] is two sockets and one
+// port to a reader, and report counting the first while doctor counted the
+// second sent people looking for a port that was not there.
+func Public(all []PortInfo) map[string][]PortInfo {
+	out := map[string][]PortInfo{}
+	for _, p := range all {
+		if IsPublicBind(p.Address) {
+			key := p.Port + "/" + p.Protocol
+			out[key] = append(out[key], p)
+		}
+	}
+	return out
+}
+
 // Result holds the port list and metadata about the scan.
 type Result struct {
 	Ports          []PortInfo `json:"ports"`

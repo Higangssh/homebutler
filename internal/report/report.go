@@ -379,7 +379,7 @@ func buildSnapshot(inv *inventory.Inventory) *Snapshot {
 			snap.StoppedCount++
 		}
 	}
-	snap.PublicPortCount = countPublicPorts(inv.Ports)
+	snap.PublicPortCount = len(ports.Public(inv.Ports))
 	snap.ownedProcesses, snap.keptProcesses = owned, kept
 	return snap
 }
@@ -401,16 +401,6 @@ func (s *Snapshot) collectorFailed(name string) bool {
 // unconfirmed rather than settling them.
 func processesCompared(prev, snap *Snapshot) bool {
 	return prev != nil && collectorAnswered(prev, snap, inventory.CollectorProcesses) && len(prev.Processes) > 0
-}
-
-func countPublicPorts(pp []ports.PortInfo) int {
-	count := 0
-	for _, p := range pp {
-		if ports.IsPublicBind(p.Address) {
-			count++
-		}
-	}
-	return count
 }
 
 func buildReport(snap *Snapshot, prev *Snapshot) *Report {

@@ -36,7 +36,7 @@ Compares the machine with the last saved snapshot and returns what changed, what
 | `system` | object or null, optional | The same fields as [`system_status`](/mcp/system#system_status), without `schema_version`. Left out when the system could not be read. |
 | `running_count` | integer or null | Number of running containers. `null` when Docker did not answer. |
 | `stopped_count` | integer or null | Number of stopped containers. `null` when Docker did not answer. |
-| `public_port_count` | integer or null | Number of ports listening on every interface. `null` when the port collector did not answer. |
+| `public_port_count` | integer or null | Number of ports listening on every interface. From 1.20.0, a port that listens on both IPv4 and IPv6 counts once. `null` when the port collector did not answer. |
 | `status` | array of strings | The same facts as `system`, `running_count` and `public_port_count`, written as sentences for a person. |
 | `needs_attention` | array of objects | Things that are wrong now or became wrong since the last snapshot. |
 | `needs_attention.kind` | string | What the item is about: `memory`, `disk`, `container` or `port`. |
