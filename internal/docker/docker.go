@@ -364,6 +364,12 @@ func Stop(name string) (*ActionResult, error) {
 type LogsResult struct {
 	Container string `json:"container"`
 	Lines     string `json:"lines"`
+	// Truncated is that older lines were left out, and Note says how many and
+	// what to do. Only the MCP server sets them: a terminal gets all it asked
+	// for. They come before Logs, where a client that cuts the answer short
+	// still shows them.
+	Truncated bool   `json:"truncated,omitempty"`
+	Note      string `json:"note,omitempty"`
 	Logs      string `json:"logs"`
 }
 

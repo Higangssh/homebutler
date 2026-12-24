@@ -729,7 +729,11 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		if v := stringArg(args, "lines"); v != "" {
 			lines = v
 		}
-		return docker.Logs(cname, lines)
+		logs, err := docker.Logs(cname, lines)
+		if err != nil {
+			return nil, err
+		}
+		return capLogs(logs, ""), nil
 	case "docker_stats":
 		return docker.Stats()
 	case "docker_top":

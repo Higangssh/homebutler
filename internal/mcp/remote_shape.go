@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/remote"
 	"github.com/Higangssh/homebutler/internal/watch"
 )
@@ -28,6 +29,12 @@ func remoteAnswer(tool string, args map[string]any, out []byte) (any, error) {
 	switch tool {
 	case "docker_top":
 		return remoteDockerTop(out)
+	case "docker_logs":
+		var logs docker.LogsResult
+		if err := json.Unmarshal(out, &logs); err != nil {
+			return nil, fmt.Errorf("invalid JSON from remote: %w", err)
+		}
+		return capLogs(&logs, stringArg(args, "server")), nil
 	case "open_ports":
 		return shaped(remote.PortsResult(out))
 	case "processes":
