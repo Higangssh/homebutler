@@ -125,7 +125,7 @@ The server runs an older binary that predates the command. Run `homebutler upgra
    ⚠️  processes: exit status 1
 ```
 
-The command ran on the server, but the server lacks a program the command needs. `report` marks those parts `skipped` and names the collectors in `failed_collectors`. Install Docker, or the package that provides `ss`, on the server. `homebutler docker list --server edge` fails with `error: [edge] remote command failed: Process exited with status 1`, and a line `→ Output: error: docker is not installed (binary not found in PATH)`.
+The command ran on the server, but the server lacks a program the command needs. `report` marks those parts `skipped` and names the collectors in `failed_collectors`. Install Docker, or the package that provides `ss`, on the server. `homebutler docker list --server edge` fails with `error: [edge] docker is not installed (binary not found in PATH)`. Up to 1.19.0 that reads `[edge] remote command failed: Process exited with status 1`, with the reason on an `→ Output:` line.
 
 ### `this user may not use Docker`
 

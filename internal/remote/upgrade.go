@@ -245,7 +245,7 @@ func remoteGetVersion(client *ssh.Client, server *config.ServerConfig) (string, 
 		}
 		return versionFrom(client, remotePATH+bin+" version")
 	}
-	return versionFrom(client, "homebutler version 2>/dev/null || $HOME/.local/bin/homebutler version")
+	return versionFrom(client, localBinFirst+"homebutler version")
 }
 
 // remoteFileVersion reads the version of the binary at path.
@@ -313,6 +313,12 @@ func remoteInstallPath(client *ssh.Client, server *config.ServerConfig) (string,
 	return path, nil
 }
 
+// localBinFirst makes upgrade look at the homebutler that commands run. Where
+// deploy could not write to /usr/local/bin, a server has a second one in
+// ~/.local/bin, which remotePATH puts first. upgrade went by the other, called
+// the server up to date, and never replaced the one in use.
+const localBinFirst = "export PATH=$HOME/.local/bin:$PATH; "
+
 // remoteWhich finds the homebutler binary path on the remote server.
 func remoteWhich(client *ssh.Client) (string, error) {
 	session, err := client.NewSession()
@@ -321,7 +327,7 @@ func remoteWhich(client *ssh.Client) (string, error) {
 	}
 	defer session.Close()
 
-	out, err := session.CombinedOutput(inShell("which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler"))
+	out, err := session.CombinedOutput(inShell(localBinFirst + "which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler"))
 	if err != nil {
 		return "", fmt.Errorf("cannot locate homebutler")
 	}

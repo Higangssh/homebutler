@@ -68,7 +68,7 @@ Run only the ones you installed. Do the same on each server that runs a service 
 
 For each server without `local: true`, `upgrade` connects over SSH and:
 
-1. Reads the version of the binary that `bin` names in the server's entry, or without `bin`, of the `homebutler` found on the server's `PATH`.
+1. Reads the version of the binary that `bin` names in the server's entry, or without `bin`, of the `homebutler` found in `~/.local/bin` and then on the server's `PATH`. Before 1.20.0, `~/.local/bin` came last, so a server with two of them could be called up to date by the one that commands don't run.
 2. Skips the server if it already runs the latest release or a newer one.
 3. Downloads the release build for the server's operating system and architecture, checks it against the release's `checksums.txt`, and replaces the existing binary. From 1.20.0 it uploads the new one beside the old one and renames it, so a homebutler that is running there is no obstacle. Before, that failed with [`Text file busy`](/troubleshooting#text-file-busy).
 4. Runs the file it wrote with `version` to check it.
@@ -117,7 +117,12 @@ The binary on each remote server is separate from the one on the hub. After you 
 
 The newest release comes first. Skip what is older than the version you run now.
 
-- **Scripts that pipe answers to `homebutler init`:** from 1.20.0, an empty answer to `Add a remote server?` means no, where it meant yes. Input that ends inside a server's questions exits `1` and saves nothing. See [init](/cli/init).
+- **From 1.19.0 or older, with homebutler running on your servers:** run `homebutler upgrade` twice. The old version does the first run and fails with [`Text file busy`](/troubleshooting#text-file-busy) on those servers. By then this machine has the new version, and the second run gets through. After `brew upgrade homebutler`, one run is enough.
+- **`doctor --strict` and a stopped watch service:** from 1.20.0 it exits `1` when `watch install` was run and the service isn't running. Before, an installed service passed whether it ran or not.
+- **Filters on notification titles:** from 1.20.0 every message starts with the machine's name, as in `homebutler on homelab:` on ntfy and Gotify. Critical thresholds, stopped containers and restart loops arrive there at high priority.
+- **The number of public ports:** from 1.20.0 `public_port_count` in the JSON of `report` counts a port on IPv4 and IPv6 once, so it can drop.
+- **An SSH key with a forced command:** from 1.20.0 homebutler sends its commands to a server as `sh -c '...'`. A forced command that compares the exact text has to expect that.
+- **Scripts that pipe answers to `homebutler init`:** from 1.20.0, an empty answer to `Add a remote server?` means no, where it meant yes. Input that ends at a server's name, host or password exits `1` and saves nothing. See [init](/cli/init).
 - **`alerts --watch --server <name>`:** from 1.20.0 it is refused. It never showed anything, and the watch it started kept running on the server.
 - **Backups of apps with data under `/usr/local`:** from 1.19.0, `backup` pauses these apps too while it copies their data, for a minute at most. Before, it copied the data while the app wrote to it.
 - **The check after an update** ([`update --check --since-backup`](/apps/compose-updates#look-again-afterwards)) needs a backup made by 1.19.0 or newer. Make one after upgrading, before your next update.

@@ -220,6 +220,20 @@ func TestUpgradeGoesByTheBinTheConfigNames(t *testing.T) {
 	}
 }
 
+// Where deploy could not write to /usr/local/bin it left a second homebutler in
+// ~/.local/bin, which is the one commands run there.
+func TestUpgradeLooksAtTheHomebutlerThatCommandsRun(t *testing.T) {
+	s := newBinServer(t, "")
+	s.write(t, "path/homebutler", printsVersion("9.9.9"))
+	s.write(t, ".local/bin/homebutler", printsVersion("1.0.0"))
+	if got := RemoteUpgrade(s.cfg, "9.9.9"); got.Status != "upgraded" || got.PrevVersion != "1.0.0" {
+		t.Errorf("%+v", got)
+	}
+	if s.read(t, ".local/bin/homebutler") != printsVersion("9.9.9") {
+		t.Error("the one in use was not replaced")
+	}
+}
+
 func TestUpgradeSaysWhenItCannotUpgradeTheBin(t *testing.T) {
 	t.Run("nothing there", func(t *testing.T) {
 		s := newBinServer(t, "/nowhere/homebutler")
@@ -521,19 +535,19 @@ func TestDeployKnowsWhetherItReplacedAHomebutler(t *testing.T) {
 	}
 }
 
-// What is checked afterwards is the file that was written. Without bin, the
-// version command goes on to ~/.local/bin when the one on the PATH fails, so
-// a new binary that did not run there passed as the other one.
+// What is checked afterwards is the file that was written. Asked by name, a
+// server has another homebutler that answers, and a new binary that does not run
+// passed as that one.
 func TestUpgradeChecksTheFileItWrote(t *testing.T) {
 	s := newBinServerReleasing(t, "", "exit 1\n")
-	s.write(t, "path/homebutler", printsVersion("1.0.0"))
-	s.write(t, ".local/bin/homebutler", printsVersion("9.9.9"))
+	s.write(t, ".local/bin/homebutler", printsVersion("1.0.0"))
+	s.write(t, "path/homebutler", printsVersion("9.9.9"))
 	got := RemoteUpgrade(s.cfg, "9.9.9")
 	if got.Status != "error" || got.PrevVersion != "1.0.0" || !strings.Contains(got.Message, "verification failed") {
 		t.Errorf("%+v", got)
 	}
-	if s.read(t, "path/homebutler") != "exit 1\n" {
-		t.Error("the one on the PATH was not the one replaced")
+	if s.read(t, ".local/bin/homebutler") != "exit 1\n" {
+		t.Error("the one that commands run was not the one replaced")
 	}
 }
 

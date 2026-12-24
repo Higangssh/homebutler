@@ -456,9 +456,9 @@ func TestRunSessionAndDetectHelpersWithMockSSH(t *testing.T) {
 			return "hello\n", 0
 		case "uname -s -m":
 			return "Linux x86_64\n", 0
-		case "homebutler version 2>/dev/null || $HOME/.local/bin/homebutler version":
+		case localBinFirst + "homebutler version":
 			return "homebutler 0.14.0 (built test)\n", 0
-		case "which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler":
+		case localBinFirst + "which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler":
 			return "/usr/local/bin/homebutler\n", 0
 		default:
 			return "", 1
@@ -597,7 +597,7 @@ func TestRunSuccessAndFailure(t *testing.T) {
 }
 
 func TestRemoteUpgrade_LeavesNewerAndCurrent(t *testing.T) {
-	const versionCmd = "homebutler version 2>/dev/null || $HOME/.local/bin/homebutler version"
+	const versionCmd = localBinFirst + "homebutler version"
 	cases := []struct {
 		installed string
 		latest    string
@@ -682,9 +682,9 @@ func TestDetectInstallDirPrefersUsrLocalBin(t *testing.T) {
 func TestRemoteGetVersionAndWhichErrors(t *testing.T) {
 	server := startTestSSHServer(t, func(cmd string) (string, uint32) {
 		switch cmd {
-		case "homebutler version 2>/dev/null || $HOME/.local/bin/homebutler version":
+		case localBinFirst + "homebutler version":
 			return "weird-output\n", 0
-		case "which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler":
+		case localBinFirst + "which homebutler 2>/dev/null || echo $HOME/.local/bin/homebutler":
 			return "\n", 0
 		default:
 			return "", 1

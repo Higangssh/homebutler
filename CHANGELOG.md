@@ -2,6 +2,68 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.20.0](https://github.com/Higangssh/homebutler/compare/v1.19.0...v1.20.0) - 2026-12-24
+
+**Somebody who follows the README on a new server met answers that were not true: a restore left out the folders most Compose apps keep their data in, `init` said `connected!` to a login that cannot work, a stopped service passed as fine, and a user without the right to use Docker was told that Docker is down. homebutler says what is the case now, and what to do next, and `upgrade` no longer fails on a server where homebutler is running, from the next upgrade on.**
+
+There are no new commands. A restore that had to leave something out ends with the one command that finishes it, and `doctor.accepted_ports` in the config lists the ports you mean to be open.
+
+### ⚠️ Behavior changes
+
+- **Run `homebutler upgrade` twice this time if homebutler runs on your servers.** The version you have does the first run, and on a server with a `watch` service it still fails with `Text file busy`. By then this machine has 1.20.0, and the second run gets through. After `brew upgrade homebutler` one run is enough (#536)
+- **`doctor --strict` exits 1 when the watch service is installed and not running.** That was a pass. A service that cannot be asked about, as from cron, is `info`, and so is an installed dashboard that does not run (#537)
+- **Notifications start with the name of the machine**, the `local: true` server's or the hostname. ntfy and Gotify titles read `homebutler on homelab: ...` instead of `homebutler: ...`, so a filter on the old title needs a change (#537)
+- **A critical threshold, a stopped container and a restart loop reach ntfy and Gotify at high priority**, as `notify test` did, and can get through quiet hours (#537)
+- **`public_port_count` in the JSON of `report` can drop.** A port that listens on IPv4 and IPv6 counts once. No port was closed (#537)
+- **The first `report` after the upgrade can say `gone homebutler` once.** The `homebutler mcp` process an agent runs is left out of reports from now on (#537)
+- **`docker_logs` over MCP answers with at most 64 KB of log text**, the newest whole lines, and sets `truncated` and `note` when it left some out. The command line prints everything, as before (#537)
+- `notify test` and `notify_test` fail when the only channel lacks a required key. They ended as if the message had been sent (#537)
+- Channels other than the webhook show the reason of a crash without `category=... reason=...`. The webhook's `details` are as they were (#537)
+- **Commands on a server run through `sh` there**, whatever the login shell of the SSH user is. An SSH key whose forced command compares the exact text it is sent has to expect `sh -c '...'` (#536)
+- A command that failed on a server says what homebutler said there, without `remote command failed` around it. A script that looks for those words finds them only when the server gave no error line of its own (#536)
+- `homebutler alerts --watch --server <name>` is refused. It never showed anything, and Ctrl+C left the watch running on the server (#536)
+- **`homebutler init` takes Enter at `Add a remote server?` for no**, where it meant yes. A script that pipes an empty answer there has to send `y`. Right after you choose to add servers to an existing config, Enter still means yes once. When its input ends at a server's name, host or password, `init` exits `1` and saves nothing. A question with a default takes it, as before (#536)
+- `homebutler init` reads and writes the config that `--config` or `$HOMEBUTLER_CONFIG` names. It changed the default one (#536)
+- **The install script and the npm package install nothing when the download does not match the release's `checksums.txt`**, or cannot be checked. Neither looked (#536, #538)
+- The text output of `restore` lists what was refused at the end. Exit codes and `status` are as they were (#538)
+- `homebutler actions` shows a restore that was refused a part of the archive as `ok (partial)`. In `--json` and `actions_history`, `result` stays `ok` with `partial: true` beside it (#538)
+- **On a Mac, `homebutler update` takes longer over the copy of the data it goes back to**, and the copy takes as much space as the data. See the fix below (#537)
+
+### ✨ Features
+
+- `homebutler restore` ends with what it did not restore and one whole command that restores it too. Folders of the host come back only where you allow it, because their paths come from the archive, and a plain restore left them out with a line in the middle of its output. A path that is no app's folder, such as `/etc`, `~/.ssh` or a Mac's `~/Library`, is named apart and never in that command, also when a link leads to it. `--json`, `backup_restore` over MCP and `POST /api/backup/restore` have it as `finish_command`. `homebutler backup` says beforehand how many folders and files that will be (#538)
+- `doctor.accepted_ports` lists TCP ports that are meant to listen on all interfaces, such as `8080/tcp`. `doctor` warns only about the others, and still names what answers on the accepted ones. An entry it cannot read accepts nothing, and `config validate` names it (#537)
+- `homebutler init` signs in to each server you add, and says whether the login works and whether homebutler is there. A failure gives the reason and lets you correct the entry, keep it or leave it out. The SSH password is not shown while you type (#536)
+- `upgrade` and `deploy` end with what still runs the old version: the restart command of each service on this machine, and the names of the servers where homebutler was replaced (#536)
+- `watch installed` and `serve installed` say whether the service runs, and `--json` gains `running`, which is `null` when that could not be asked (#537)
+- `watch add`, `watch start` and `doctor` say when no container has the name of a Docker target. The target is still added (#537)
+- The webhook gains a `host` field (#537)
+
+### 🐛 Fixes
+
+- `upgrade` and `deploy` failed with `Text file busy` on every server where homebutler was running, which is every server with `watch install`. The new binary is put beside the old one and renamed over it, and a failed upgrade leaves the old one in place (#536)
+- On a Mac, the copy of an app's data that `homebutler update` goes back to could hold a piece of another file, in a place where the original reads as zeros. It was a clone made by the filesystem, and it was wrong now and then for a file that had just been written. The data itself was not touched, and Linux never cloned. What sets it off is not known, so the copy is read and written now (#537)
+- Any failed command on a server told you to install homebutler there again, with a command that does not exist. The hint appears only when there is no homebutler to run, and it works (#536)
+- With fish as login shell on a server, `docker` was said to be missing there. With tcsh, only `deploy` worked (#536)
+- `upgrade` called a server up to date by the homebutler in `/usr/local/bin` when commands there run a second one, in `~/.local/bin`, and never replaced that one (#539)
+- `init` took a second server of the same name, and the config it saved was not valid. It asks for another name (#539)
+- `init` asked for a server name for ever when you pressed Enter or its input ended. It also dropped comments, `alerts.rules` and keys it does not know from a config it added servers to (#536)
+- A user outside the `docker` group was told that the daemon is not running, and `install` told them to start one that was up. A failed `docker logs` gives Docker's reason instead of `exit status 1` (#537)
+- `doctor` answered a missing notification channel with `notify test`, which could only fail. It names the file and the keys to write (#537)
+- `update --check` said `Nothing newer was found` for an app whose tag names an old version. It says that only the tag in use was compared (#538)
+- `update --check` without a name marked a project with ❔ and did not say what is not known about it (#538)
+- `backup drill --all` said `1/1 passed` when it had left two apps out. It counts them on that line (#538)
+- `restore --service` and `backup drill` with a wrong name list the right ones, and `backup list` says where the backups made with `--project` are (#538)
+- `report` says that its changes are not shown again, and that `--no-save` looks without saving (#538)
+- `backup` says that Docker can call a paused app unhealthy until its next health check, and `config validate` shows how many backups are kept (#538)
+- `watch install` and `serve install` said on Linux that they survive a logout. They do once `loginctl enable-linger $USER` was run (#537)
+
+### 📖 Documentation
+
+- The README is a third as long, and says after Quick Start what homebutler needs, what it sends, which ports it opens, what it writes and how to remove it. The reference parts are on [docs.homebutler.dev](https://docs.homebutler.dev) (#535)
+- The MCP configs on the pages can only look (`--max-risk read`). The default of `homebutler mcp` has not changed: without the flag it offers every tool (#535)
+- The npm page told people to run `homebutler-mcp`, which stopped at 0.7.3. The package is `homebutler` (#535)
+
 ## [1.19.0](https://github.com/Higangssh/homebutler/compare/v1.18.0...v1.19.0) - 2026-12-24
 
 **An app that lost its data in an update looks like one that did not: the container runs and the page opens. For the Docker Compose apps homebutler does not install or update itself, `homebutler update <project> --check` now says before an update what would be in the way of going back, and `--since-backup` says afterwards whether the app still has the volumes and folders it had.**

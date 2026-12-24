@@ -192,7 +192,7 @@ func runInit() error {
 		add = false
 		fmt.Println()
 
-		server, needs := addRemoteServer(p, home)
+		server, needs := addRemoteServer(p, home, cfg)
 		if p.err != nil {
 			return p.err
 		}
@@ -420,10 +420,10 @@ type todo struct{ commands, warnings []string }
 
 // addRemoteServer asks for one server and tries to sign in to it, until the
 // person keeps the entry or leaves it out, which is nil.
-func addRemoteServer(p *prompter, home string) (server *config.ServerConfig, needs todo) {
+func addRemoteServer(p *prompter, home string, cfg *config.Config) (server *config.ServerConfig, needs todo) {
 	entry := &config.ServerConfig{}
 	for {
-		entry = promptRemoteServer(p, home, entry)
+		entry = promptRemoteServer(p, home, cfg, entry)
 		if p.err != nil || entry == nil {
 			return nil, todo{}
 		}
@@ -505,20 +505,33 @@ func testLogin(server *config.ServerConfig) (needs todo, ok bool) {
 // promptRemoteServer asks for one server, offering what was typed the last
 // time. It is nil when no name is given, the way out for somebody who has no
 // more servers.
-func promptRemoteServer(p *prompter, home string, last *config.ServerConfig) *config.ServerConfig {
+func promptRemoteServer(p *prompter, home string, cfg *config.Config, last *config.ServerConfig) *config.ServerConfig {
 	server := &config.ServerConfig{}
 
+	// A second server of the same name is never reached, and the config is not
+	// valid with it.
+	taken := func() bool {
+		if cfg.FindServer(server.Name) == nil {
+			return false
+		}
+		fmt.Printf("  There is a server called %s already.\n", server.Name)
+		return true
+	}
 	if last.Name == "" {
-		fmt.Print("  Name (Enter to go back): ")
-		if server.Name = p.line(); server.Name == "" {
-			if p.ended {
-				p.err = errInputEnded
+		for ok := false; !ok; ok = !taken() {
+			fmt.Print("  Name (Enter to go back): ")
+			if server.Name = p.line(); server.Name == "" {
+				if p.ended {
+					p.err = errInputEnded
+				}
+				return nil
 			}
-			return nil
 		}
 		server.Host = p.required("  Host/IP: ", "A host name or IP address is required.")
 	} else {
-		server.Name = p.withDefault("  Name", last.Name)
+		for ok := false; !ok; ok = !taken() {
+			server.Name = p.withDefault("  Name", last.Name)
+		}
 		server.Host = p.withDefault("  Host/IP", last.Host)
 	}
 

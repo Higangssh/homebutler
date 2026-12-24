@@ -314,6 +314,20 @@ func TestInitDoesNotMakeAMistypedPort22(t *testing.T) {
 	}
 }
 
+// It was added, and the config that init saved was not valid.
+func TestInitDoesNotTakeANameTwice(t *testing.T) {
+	w := newWizard(t)
+	w.write(t, w.path(), "servers:\n  - name: here\n    host: 127.0.0.1\n    local: true\n  - name: nas\n    host: 10.0.0.2\n", 0o600)
+	out, err := w.run(t, "1\ny\nnas\nnas2\n10.0.0.3\n\n\nkey\n\nn\ny\n")
+	if err != nil || strings.Count(out, "a server called nas already") != 1 {
+		t.Errorf("%v\n%s", err, out)
+	}
+	cfg, err := config.Load(w.path())
+	if err != nil || len(cfg.Servers) != 3 || cfg.FindServer("nas").Host != "10.0.0.2" || cfg.FindServer("nas2") == nil {
+		t.Errorf("%+v, %v", cfg, err)
+	}
+}
+
 // --config was in init's help and ignored: a try with a second file changed the
 // real one.
 func TestInitUsesTheConfigItIsGiven(t *testing.T) {
