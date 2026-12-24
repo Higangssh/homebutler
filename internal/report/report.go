@@ -646,6 +646,11 @@ func FormatHuman(r *Report) string {
 		fmt.Fprintln(&b)
 	}
 
+	if r.SnapshotSaved && !r.IsBaseline && slices.ContainsFunc(r.NotableChanges, func(c ChangeLine) bool { return c.Kind != kindSkipped }) {
+		// A second look would say that nothing changed.
+		b.WriteString("   Saved: the next report starts from here and does not repeat these changes.\n   To look without saving: homebutler report --no-save\n\n")
+	}
+
 	return b.String()
 }
 

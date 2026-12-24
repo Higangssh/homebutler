@@ -92,3 +92,28 @@ func TestRenderedChangeBlock(t *testing.T) {
 		}
 	}
 }
+
+// A second look right after says that nothing changed, so the first one says
+// that it was the one that counted.
+func TestAReportThatWasSavedSaysThatItsChangesAreNotRepeated(t *testing.T) {
+	const saved = "the next report starts from here"
+	before := snapshotWith([]docker.Container{{ID: "a", Name: "web", Image: "i", State: "running"}}, nil)
+	after := snapshotWith([]docker.Container{{ID: "a", Name: "web", Image: "i", State: "exited"}}, nil)
+	for _, c := range []struct {
+		name       string
+		curr, prev *Snapshot
+		saved      bool
+		want       bool
+	}{
+		{"changes", after, before, true, true},
+		{"looked without saving", after, before, false, false},
+		{"nothing changed", before, before, true, false},
+		{"the first one", before, nil, true, false},
+	} {
+		r := buildReport(c.curr, c.prev)
+		r.SnapshotSaved = c.saved
+		if out := FormatHuman(r); strings.Contains(out, saved) != c.want || strings.Contains(out, "report --no-save") != c.want {
+			t.Errorf("%s:\n%s", c.name, out)
+		}
+	}
+}
