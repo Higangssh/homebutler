@@ -36,7 +36,7 @@ servers:
 | `password` | none | Used when `auth: password`. A config that holds a password must be mode `0600`. |
 | `bin` | `homebutler` | Path of the homebutler binary on the server. |
 
-`homebutler init` writes these entries interactively. Run `homebutler config validate` after editing the file by hand: it reports missing hosts, duplicate names, ports out of range, unknown `auth` values and key files that don't exist. See [Configuration](/reference/configuration).
+[`homebutler init`](/cli/init) writes these entries interactively and signs in to each server to test it. Run `homebutler config validate` after editing the file by hand: it reports missing hosts, duplicate names, ports out of range, unknown `auth` values and key files that don't exist. See [Configuration](/reference/configuration).
 
 Use keys when you can. With `auth: password`, homebutler refuses to connect until you trust the host key yourself, as the next section describes.
 

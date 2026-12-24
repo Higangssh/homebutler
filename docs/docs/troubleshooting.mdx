@@ -103,10 +103,10 @@ Nothing answers at that address and port. Check `host` and `port` in the config 
 ```text
 error: [edge] remote command failed: Process exited with status 127
   → Output: sh: line 0: homebutler: not found
-  → Check if homebutler is installed on the remote server: homebutler deploy edge
+  → Check if homebutler is installed on the remote server: homebutler deploy --server edge
 ```
 
-The SSH connection works, but the server has no `homebutler` on its `PATH`. The `Output` line is the message of the server's shell, so its wording depends on that shell. Install it with `homebutler deploy --server edge`, or set `bin:` on the server entry to the binary's path. The `deploy edge` in the hint is missing the `--server` flag; the command to run is the one above.
+The SSH connection works, but the server has no `homebutler` on its `PATH`. The `Output` line is the message of the server's shell, so its wording depends on that shell. Install it with `homebutler deploy --server edge`, or set `bin:` on the server entry to the binary's path. Up to 1.19.0 the last line lacks the `--server` flag, and it also follows errors that have nothing to do with the install, such as a mistyped container name. From 1.20.0 it is printed only when the server has no homebutler it can run.
 
 ### `the homebutler on <server> is <version>, and does not have <command>`
 
@@ -284,6 +284,20 @@ Homepage answers `HTTP 400` at a host name, address or port that isn't in `HOMEP
 ### `upgrade` fails with a permission error
 
 `upgrade` replaces the binary in its own folder. When your user can't write there, the error suggests `sudo homebutler upgrade`. On a remote server whose binary another user owns, run `homebutler deploy --server <name>`, which installs through `sudo` where the account has it. If the server's entry sets `bin`, `deploy` doesn't write to that file. Run the command from the message on the server instead, `<bin> upgrade --local`, as a user who can write it.
+
+### `Text file busy`
+
+```text
+upgrading edge... ✗ upload: scp header: scp: /home/you/.local/bin/homebutler: Text file busy
+```
+
+The server is running homebutler, such as a `watch` service, and Linux doesn't let a running program be written to. Up to 1.19.0, `upgrade` and `deploy` write straight to the file. Upgrade the machine you run them from to 1.20.0 or later: it puts the new binary beside the old one and renames it. Or stop homebutler on the server, upgrade, and start it again:
+
+```bash
+systemctl --user stop dev.homebutler.watch.service
+```
+
+From 1.20.0 the message can still appear when your user can write to the file but not to its folder. Then stop it first as well.
 
 ## Ask a question
 

@@ -23,6 +23,8 @@ upgrading local... ─ already v1.19.0
 1 already up-to-date
 ```
 
+Then [restart what was running](#restart-what-was-running).
+
 Pass `--local` to skip the remote servers and upgrade only the binary you are running. Add `--json` to print a report on standard output, as well as the progress on standard error:
 
 ```json
@@ -42,13 +44,33 @@ Pass `--local` to skip the remote servers and upgrade only the binary you are ru
 
 Each result has a `status` of `upgraded`, `up-to-date`, `skipped` or `error`. Every target is tried. If any fails, the command then exits `1`, such as `upgrade failed on 1 of 3 targets: edge`. A local `dev` build is `skipped`, not failed, so it doesn't change the exit code.
 
+### Restart what was running
+
+A homebutler that was already running keeps the old version until it is restarted: the `watch` and `serve` services, a `watch start`, `serve` or `chat` you started by hand, and the MCP server an AI client started. From 1.20.0, `upgrade` ends with the commands for the services installed on this machine and the names of the servers it upgraded.
+
+On Linux:
+
+```bash
+systemctl --user restart dev.homebutler.watch.service
+systemctl --user restart dev.homebutler.serve.service
+```
+
+On macOS:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/dev.homebutler.watch
+launchctl kickstart -k gui/$(id -u)/dev.homebutler.serve
+```
+
+Run only the ones you installed. Do the same on each server that runs a service of its own. Restart an AI client to restart its MCP server.
+
 ### How remote servers are upgraded
 
 For each server without `local: true`, `upgrade` connects over SSH and:
 
 1. Reads the version of the binary that `bin` names in the server's entry, or without `bin`, of the `homebutler` found on the server's `PATH`.
 2. Skips the server if it already runs the latest release or a newer one.
-3. Downloads the release build for the server's operating system and architecture, checks it against the release's `checksums.txt`, and uploads it over the existing binary.
+3. Downloads the release build for the server's operating system and architecture, checks it against the release's `checksums.txt`, and replaces the existing binary. From 1.20.0 it uploads the new one beside the old one and renames it, so a homebutler that is running there is no obstacle. Before, that failed with [`Text file busy`](/troubleshooting#text-file-busy).
 4. Runs the file it wrote with `version` to check it.
 
 A server that has no homebutler yet reports `not installed — run 'homebutler deploy --server <name>' first`. Use [`deploy`](/running/multi-server#put-homebutler-on-each-server) for the first install. A server whose binary is owned by another user reports the `Permission denied` and suggests `deploy`, which replaces it through `sudo` when the account has it.
@@ -95,6 +117,8 @@ The binary on each remote server is separate from the one on the hub. After you 
 
 The newest release comes first. Skip what is older than the version you run now.
 
+- **Scripts that pipe answers to `homebutler init`:** from 1.20.0, an empty answer to `Add a remote server?` means no, where it meant yes. Input that ends inside a server's questions exits `1` and saves nothing. See [init](/cli/init).
+- **`alerts --watch --server <name>`:** from 1.20.0 it is refused. It never showed anything, and the watch it started kept running on the server.
 - **Backups of apps with data under `/usr/local`:** from 1.19.0, `backup` pauses these apps too while it copies their data, for a minute at most. Before, it copied the data while the app wrote to it.
 - **The check after an update** ([`update --check --since-backup`](/apps/compose-updates#look-again-afterwards)) needs a backup made by 1.19.0 or newer. Make one after upgrading, before your next update.
 - **`doctor --strict` and data outside a volume:** from 1.18.0 it exits `1` while a container, running or stopped, keeps a database in its own files or data in an unnamed volume. Run `homebutler doctor` by hand after upgrading, and [move that data](/apps/docker#data-outside-a-volume). The finding goes when the old container is removed.
