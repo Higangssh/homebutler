@@ -15,7 +15,7 @@ Each mount is replaced by what the archive holds. Containers that use it are sto
 
 Bind mounts are restored only to host paths that you list with `--allow-bind`, because the paths come from the archive. The data folders of apps you installed with [`homebutler install`](/cli/install) need no flag. A mount that is refused is reported. The command exits `0` when at least one mount was restored, and non-zero when every mount was refused or when the restore failed.
 
-From 1.20.0, the output ends with one command that restores the refused folders as well. A path that isn't an app's folder, such as `/etc` or `~/.ssh`, is named apart and isn't in that command. See [Restore bind mounts](/backups/backup-and-restore#restore-bind-mounts).
+From 1.20.0, the output ends with one command that restores the refused folders as well. A path that isn't an app's folder, such as `/etc` or `~/.ssh`, is named apart and isn't in that command. After a restore with `--server`, run the command on that server: the archive and the paths in it are there. See [Restore bind mounts](/backups/backup-and-restore#restore-bind-mounts).
 
 For restore steps and checks, see [Backup and restore](/backups/backup-and-restore).
 
