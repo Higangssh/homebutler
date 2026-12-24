@@ -37,6 +37,20 @@ func folderArchive(t *testing.T, paths ...string) string {
 	return archive
 }
 
+// finishArgs runs the command at the end of the output through a shell, and
+// returns the arguments homebutler gets from it.
+func finishArgs(t *testing.T, out string) []string {
+	t.Helper()
+	_, end, _ := strings.Cut(out, "finish the restore with this one command")
+	_, command, _ := strings.Cut(strings.TrimSpace(end), "\n\n    ")
+	command, _, _ = strings.Cut(command, "\n") // the error comes after it
+	args, err := exec.Command("sh", "-c", `sudo() { "$@"; }; homebutler() { printf '%s\n' "$@"; }; `+command).Output()
+	if err != nil || command == "" {
+		t.Fatalf("%q: %v\n%s", command, err, out)
+	}
+	return strings.Split(strings.TrimSpace(string(args)), "\n")
+}
+
 // Somebody who copies the last line into a shell gets everything back, whatever
 // their folders are called, and allows nothing else. The flag splits its value at
 // commas, so a folder's name could otherwise bring in another path.
@@ -62,16 +76,11 @@ func TestTheLastLineOfAPartialRestoreFinishesIt(t *testing.T) {
 	if len(got) != 1 || got[0].Result != ledger.ResultOK || !got[0].Partial {
 		t.Errorf("recorded %+v, want ok and partial", got)
 	}
-	_, end, _ := strings.Cut(out, "finish the restore with this one command")
-	_, command, _ := strings.Cut(strings.TrimSpace(end), "\n\n    ")
-	args, err := exec.Command("sh", "-c", `sudo() { "$@"; }; homebutler() { printf '%s\n' "$@"; }; `+command).Output()
-	if err != nil || command == "" {
-		t.Fatalf("%q: %v\n%s", command, err, out)
-	}
+	args := finishArgs(t, out)
 
-	got, out, err = runHomebutler(t, "", nil, strings.Split(strings.TrimSpace(string(args)), "\n")...)
+	got, out, err = runHomebutler(t, "", nil, args...)
 	if err != nil || !strings.HasPrefix(out, "Restore complete from: ") || strings.Contains(out, "NOT RESTORED") {
-		t.Fatalf("%s: %v\n%s", command, err, out)
+		t.Fatalf("%q: %v\n%s", args, err, out)
 	}
 	for _, path := range odd {
 		if data, _ := os.ReadFile(filepath.Join(path, "f")); string(data) != "old" {
@@ -82,8 +91,42 @@ func TestTheLastLineOfAPartialRestoreFinishesIt(t *testing.T) {
 		t.Errorf("recorded %+v, want a whole restore", got)
 	}
 	// Allowing the odd one must not have allowed the path after its comma.
-	if _, out, _ = runHomebutler(t, "", nil, append(strings.Split(strings.TrimSpace(string(args)), "\n")[:1], folderArchive(t, filepath.Join(dir, "victim")), "--allow-bind", `"`+odd[1]+`"`)...); !strings.Contains(out, "Nothing was restored") {
+	if _, out, _ = runHomebutler(t, "", nil, "restore", folderArchive(t, filepath.Join(dir, "victim")), "--allow-bind", `"`+odd[1]+`"`); !strings.Contains(out, "Nothing was restored") {
 		t.Errorf("%s", out)
+	}
+}
+
+// Somebody whose folder of apps is a link to another disk has the link in every
+// path of the archive.
+func TestARestoreThroughALinkPrintsTheCommandToo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(dir, "my disk")
+	real := filepath.Join(disk, "paper", "data")
+	writeFile(t, filepath.Join(real, "f"), "damaged")
+	apps := filepath.Join(dir, "apps")
+	if err := os.Symlink(disk, apps); err != nil {
+		t.Fatal(err)
+	}
+	asked := filepath.Join(apps, "paper", "data")
+	_, out, err := runHomebutler(t, "", nil, "restore", folderArchive(t, asked))
+	if err == nil || !strings.Contains(out, "NOT RESTORED: 1 folder.") || !strings.Contains(out, "    "+asked+" (service s0)\n      → a link leads to "+real+"\n") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	args := finishArgs(t, out)
+	if _, out, err = runHomebutler(t, "", nil, args...); err != nil || !strings.HasPrefix(out, "Restore complete from: ") {
+		t.Fatalf("%q: %v\n%s", args, err, out)
+	}
+	if data, _ := os.ReadFile(filepath.Join(real, "f")); string(data) != "old" {
+		t.Errorf("the folder holds %q", data)
+	}
+	if info, err := os.Lstat(apps); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link is gone: %v, %v", info, err)
 	}
 }
 

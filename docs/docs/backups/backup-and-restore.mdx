@@ -274,7 +274,9 @@ The path is checked again just before the swap. An archive can also declare one 
 
 An archive member with an absolute path, a `..` that climbs out of its folder, or a path through a symlink that an earlier member created stops the restore with an error.
 
-From 1.20.0, the command a restore prints allows only paths where an app may keep its data. These are refused as well, named apart, and never in it: the system's own folders such as `/etc`, a whole home folder, a folder at the top of the disk such as `/srv`, a hidden one such as `~/.ssh`, and a path that leads somewhere else through a link. If you made the backup yourself and want one of those back, add its `--allow-bind` by hand. homebutler can't know every path that matters, so read the ones in the command before you run it on an archive someone else made.
+From 1.20.0, the command a restore prints allows only paths where an app may keep its data. These are refused as well, named apart, and never in it: the system's own folders such as `/etc`, a whole home folder, a folder at the top of the disk such as `/srv`, a hidden one such as `~/.ssh`, `Library` in a Mac's home folder, a `bin` folder, and a Compose file. If you made the backup yourself and want one of those back, add its `--allow-bind` by hand. homebutler can't know every path that matters, so read the ones in the command before you run it on an archive someone else made.
+
+When a link is on the way to a folder, for example because `~/apps` leads to another disk, the output shows where it leads. The command then allows that place and not the link. A link that leads to one of the places above, or that lies in one, isn't in the command either.
 
 Settings of the host that containers only look at, such as `/etc/localtime`, are refused too. Leave those as they are.
 

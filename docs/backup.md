@@ -554,7 +554,8 @@ restore that was refused everything exits non-zero.
 From 1.20.0 the output ends with one command that restores the refused folders as
 well, `finish_command` in `--json` and over MCP. A path that is no app's folder is
 named apart and is not in it: the system's own folders, a whole home folder, a
-hidden one such as `~/.ssh`, or a path that a link leads elsewhere.
+hidden one such as `~/.ssh`, or the `Library` of a Mac's home. Where a link is on
+the way, the output shows where it leads, and the command allows that place.
 
 Over MCP and in the dashboard there is no way to name an allowed path, so only
 the data folders of installed apps are restored there. Other bind mounts are

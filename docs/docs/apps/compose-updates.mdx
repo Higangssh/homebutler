@@ -172,7 +172,7 @@ What the app wrote since the backup is not in it afterwards. The restore keeps t
    homebutler restore <archive> --allow-bind /srv/paper/data
    ```
 
-   From 1.20.0, a restore without the flag ends with this command, with your folders in it.
+   From 1.20.0, a restore without the flag ends with this command, with your folders in it. If a folder is reached through a link, the command has the place the link leads to. A folder that could be more than this app's, such as `/data` or a hidden one, is not in the command. It is listed with the reason and its own `--allow-bind`, for you to add.
 
    Go on when it says `Restore complete`, or when everything it names as not restored is data that this app only reads. Otherwise the old version would start on data the new one has already changed.
 

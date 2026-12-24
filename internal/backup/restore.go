@@ -112,7 +112,11 @@ type RefusedMount struct {
 	// refused for another reason, or is no place an app keeps its data in.
 	NeedsAllowBind bool `json:"needs_allow_bind,omitempty"`
 
-	lacks string // the path to allow, when that is all it was refused for
+	// LeadsTo is where Target leads when a link is on the way. When FinishCommand
+	// restores it, that is the place it allows, and not the link.
+	LeadsTo string `json:"leads_to,omitempty"`
+
+	lacks *notAllowed // when leave is all it lacks
 }
 
 // RestoreOptions carries what the operator asked for, as distinct from what
@@ -180,14 +184,7 @@ func resolveBindTarget(target string, allowed []string) (string, error) {
 			return resolved, nil
 		}
 	}
-	if resolved != filepath.Clean(abs) {
-		why := fmt.Sprintf("bind target %s resolves to %s, which is outside every permitted root", target, resolved)
-		if notAnAppsFolder(resolved) == "" {
-			why += ". If that is where you keep it, add --allow-bind " + allowBindValue(resolved)
-		}
-		return "", errors.New(why)
-	}
-	return "", &notAllowed{resolved}
+	return "", &notAllowed{target: filepath.Clean(abs), path: resolved}
 }
 
 // resolvePath returns the path target leads to once every symlink in it has

@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -68,8 +69,14 @@ func TestTheCommandAllowsNoPlaceAnAppDoesNotKeepDataIn(t *testing.T) {
 	t.Setenv("HOME", home)
 	s := newSite(t, map[string]map[string]string{"a": {"f": "1"}}, "a")
 	useDocker(t)
-	link := s.path("link")
-	if err := os.Symlink(home, link); err != nil {
+	// A link to a protected place, and a protected place that is a link itself.
+	link, dotfiles := s.path("link"), s.path("dotfiles")
+	if err := errors.Join(os.Symlink(home, link), os.Symlink("/etc", s.path("etc")), os.Mkdir(filepath.Join(home, ".config"), 0o755),
+		os.MkdirAll(filepath.Join(dotfiles, "keys"), 0o755), os.Symlink(filepath.Join(dotfiles, "keys"), filepath.Join(home, ".ssh")),
+		os.Symlink(filepath.Join(home, "Library"), s.path("agents"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(home, "Library"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	bad := map[string]string{
@@ -84,7 +91,15 @@ func TestTheCommandAllowsNoPlaceAnAppDoesNotKeepDataIn(t *testing.T) {
 		s.path(".config/systemd"):   "hidden .config",
 		s.path("b\x1b[2K\rfine"):    "does not show",
 		s.path("c") + "\u202egnp":   "does not show",
-		link + "/data":              "resolves to",
+		link:                        "home folder",
+		link + "/.config/systemd":   "hidden .config",
+		link + "/.ssh":              "hidden .ssh",
+		home + "/.ssh":              "hidden .ssh",
+		dotfiles + "/keys/x":        "hidden .ssh",
+		dotfiles:                    "hidden .ssh",
+		s.path("etc/cron.d"):        "part of the system",
+		s.path("agents/x"):          "Library",
+		"/etc/localtime":            "own setting",
 		"/Users/alex/.homebutler/x": "hidden .homebutler",
 	}
 	asking(t, &s, slices.Collect(maps.Keys(bad))...)
@@ -101,6 +116,10 @@ func TestTheCommandAllowsNoPlaceAnAppDoesNotKeepDataIn(t *testing.T) {
 		if m.NeedsAllowBind || !strings.Contains(m.Reason, why) || !util.Shown(m.Reason) {
 			t.Errorf("%q: %+v, want a reason with %q", p, m, why)
 		}
+		// Whoever adds the flag by hand sees the place it allows.
+		if at := "--allow-bind " + allowBindValue(m.LeadsTo); m.LeadsTo != "" && why != "own setting" && !strings.HasSuffix(m.Reason, at) {
+			t.Errorf("%q: %s, want it to end in %s", p, m.Reason, at)
+		}
 	}
 }
 
@@ -112,6 +131,7 @@ func TestWhatIsAnAppsFolder(t *testing.T) {
 	for _, p := range []string{
 		"/home/alex/apps/notes/data", "/srv/app", "/opt/stacks/x/data", "/mnt/user/appdata/plex", "/var/lib/plex", "/volume1/docker/app", "/root/docker/x",
 		"/etcetera/app", "/libs/app", "/home/me/.homebutler/apps/gitea/data", "/Users/alex/.homebutler/apps/gitea/data",
+		"/run/media/alex/SSD/apps/x", "/home/alex/composer/data", "/home/alex/apps/x/binaries", "/srv/app/Library",
 	} {
 		if why := notAnAppsFolder(p); why != "" {
 			t.Errorf("%s: %s", p, why)
@@ -121,14 +141,68 @@ func TestWhatIsAnAppsFolder(t *testing.T) {
 		"/", "/etc", "/ETC/cron.d", "/etc/localtime", "/usr/local/bin", "/lib64/x", "/var/run/docker.sock", "/var/lib/docker/volumes", "/srv", "/home", "/home/me", "/root", "/root/.ssh",
 		"/private/etc/x", "/Library/LaunchDaemons", "/home/me/.homebutler/apps/gitea", "/home/me/.homebutler/apps/gitea/docker-compose.yml",
 		"/home/me/.homebutler/apps/gitea/.env", "/srv/.homebutler/apps/gitea/data",
+		"/home/me/.homebutler/apps/gitea/compose.yaml", "/home/me/.homebutler/apps/gitea/docker-compose.override.yml", "/home/me/.homebutler/apps/gitea/Docker-Compose.YML", "/srv/app/compose.yml",
+		"/Users/alex/Library/LaunchAgents", "/Users/alex/Library", "/home/me/Library/x", "/Users/alex/Applications/x.app", "/home/alex/bin", "/opt/x/bin", "/opt/homebrew/bin", "/opt/homebrew/etc",
+		"/var/lib/cloud/scripts/per-boot", "/var/lib/systemd", "/var/lib/dpkg/info", "/var/at/tabs", "/var/cron/tabs", "/private/var/at/tabs", "/private/var/spool/cron", "/private/tmp", "/private/var/root", "/run/x", "/u\u017fr/x",
 	} {
 		if notAnAppsFolder(p) == "" {
 			t.Errorf("%s would be allowed by a copied command", p)
 		}
 	}
+	if runtime.GOOS == "darwin" && notAnAppsFolder("/USERS/alex/library/launchagents") == "" {
+		t.Error("macOS takes it for the Library too")
+	}
 	// Nobody should put that one back, so nothing says how.
-	if why := notAnAppsFolder("/etc/localtime"); strings.Contains(why, "--allow-bind") {
+	if why := (&notAllowed{"/etc/localtime", "/usr/share/zoneinfo/UTC"}).leftOut(); strings.Contains(why, "--allow-bind") {
 		t.Errorf("/etc/localtime: %s", why)
+	}
+}
+
+// A home folder that was moved to another disk is the same one by either name.
+func TestAHomeBehindALinkIsStillAHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("paths of another kind")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, real := filepath.Join(dir, "home"), filepath.Join(dir, "disk", "me")
+	if err := errors.Join(os.MkdirAll(real, 0o755), os.Symlink(real, home)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	for _, p := range []string{real, filepath.Dir(real), filepath.Join(real, "Library/LaunchAgents"), filepath.Join(real, ".homebutler/apps/gitea/compose.yaml")} {
+		if notAnAppsFolder(p) == "" {
+			t.Errorf("%s would be allowed by a copied command", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(real, "apps/paper"), filepath.Join(real, ".homebutler/apps/gitea/data")} {
+		if why := notAnAppsFolder(p); why != "" {
+			t.Errorf("%s: %s", p, why)
+		}
+	}
+}
+
+// The command allows the place a link leads to, by its own name, and the answer
+// has both.
+func TestTheCommandAllowsThePlaceALinkLeadsTo(t *testing.T) {
+	s := newSite(t, map[string]map[string]string{"a": {"f": "1"}}, "a")
+	useDocker(t)
+	link := s.path("link")
+	if err := os.Symlink(s.path("a"), link); err != nil {
+		t.Skip(err)
+	}
+	s.pack(t, Manifest{Version: "1", Services: []ServiceInfo{{Name: "x", Mounts: []Mount{{Type: "bind", Name: link, Source: link, Payload: filepath.Base(payloadOf(s.path("a"), ""))}}}}})
+	// Also when the folder the link is in was allowed.
+	for _, allowed := range [][]string{nil, {s.path("other")}} {
+		r, err := Restore(s.archive, RestoreOptions{AllowBind: allowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := refusedAt(t, r, link); !m.NeedsAllowBind || m.LeadsTo != s.path("a") || !strings.HasSuffix(r.FinishCommand, " --allow-bind "+s.path("a")) {
+			t.Errorf("command = %q, refused = %+v", r.FinishCommand, m)
+		}
 	}
 }
 

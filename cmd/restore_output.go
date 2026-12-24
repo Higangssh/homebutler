@@ -79,6 +79,9 @@ func printRefused(v *backup.RestoreResult) {
 	line("⚠️  NOT RESTORED: %s. Nothing there was changed.", foldersAndFiles(left))
 	for _, r := range left {
 		line("    %s (service %s)", r.Target, r.Service)
+		if r.LeadsTo != "" {
+			line("      → a link leads to %s", r.LeadsTo)
+		}
 	}
 	fmt.Println()
 	line("  A restore writes to a folder of this machine only when you allow it, because the archive chose the path.")

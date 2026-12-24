@@ -76,9 +76,8 @@ func (r *restorer) plan(m Manifest) {
 			cleared, err := refuseMount(mount, r.opts)
 			if err != nil {
 				refused := RefusedMount{Service: c.service, Type: c.typ, Target: c.target, Reason: err.Error()}
-				var lacks *notAllowed
-				if errors.As(err, &lacks) {
-					refused.lacks = lacks.path
+				if errors.As(err, &refused.lacks) && refused.lacks.path != refused.lacks.target {
+					refused.LeadsTo = refused.lacks.path
 				}
 				r.result.Refused = append(r.result.Refused, refused)
 				continue

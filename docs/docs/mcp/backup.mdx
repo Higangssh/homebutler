@@ -421,6 +421,7 @@ Read `status` before you report success. A call where every mount was refused an
 | `refused.service` | string | Service the mount belongs to. |
 | `refused.target` | string | Host path of the mount. |
 | `refused.needs_allow_bind` | boolean, optional | From 1.20.0. `true` when `finish_command` restores it. A mount without it was refused for another reason, or isn't a place where an app keeps its data, such as `/etc`. |
+| `refused.leads_to` | string, optional | From 1.20.0. Where `target` leads when a link is on the way. If `needs_allow_bind` is `true`, `finish_command` allows this place. |
 | `refused.type` | string | Mount type, such as `bind`. |
 | `finish_command` | string, optional | From 1.20.0. This restore as a CLI command, with an `--allow-bind` for each refused mount that needs nothing else. It restores the other mounts again. It is for the machine the restore ran on, so with `server` set, for that server. |
 

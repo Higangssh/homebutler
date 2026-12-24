@@ -419,6 +419,7 @@ backup.RestoreResult.kept?.path?:string
 backup.RestoreResult.kept?.target:string
 backup.RestoreResult.kept?.volume?:string
 backup.RestoreResult.kept?:[]KeptData
+backup.RestoreResult.refused?.leads_to?:string
 backup.RestoreResult.refused?.needs_allow_bind?:bool
 backup.RestoreResult.refused?.reason:string
 backup.RestoreResult.refused?.service:string
