@@ -2,6 +2,7 @@
 "use strict";
 
 const { execSync } = require("child_process");
+const { createHash } = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const https = require("https");
@@ -76,6 +77,23 @@ function fetch(url) {
   });
 }
 
+// verify stops unless the archive is the one the release lists. It catches a
+// download that was damaged or swapped on the way, not a release that was
+// tampered with, whose checksums would match.
+async function verify(file, assetName, tag) {
+  const url = `https://github.com/${REPO}/releases/download/${tag}/checksums.txt`;
+  let list = "";
+  for await (const chunk of await fetch(url)) list += chunk;
+  const line = list.split("\n").map((l) => l.trim().split(/\s+/)).find((l) => l[1] === assetName);
+  if (!line) {
+    throw new Error(`${url} has no line for ${assetName}`);
+  }
+  const sum = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  if (sum !== line[0]) {
+    throw new Error(`the checksum of ${assetName} is wrong (expected ${line[0]}, got ${sum})`);
+  }
+}
+
 async function downloadAndExtract() {
   const { os, cpu } = getPlatform();
   const version = await getVersion();
@@ -105,6 +123,12 @@ async function downloadAndExtract() {
   const stream = createWriteStream(tmpFile);
   const res = await fetch(url);
   await pipeline(res, stream);
+  try {
+    await verify(tmpFile, assetName, tag);
+  } catch (err) {
+    fs.unlinkSync(tmpFile);
+    throw err;
+  }
 
   if (ext === "tar.gz") {
     execSync(`tar -xzf "${tmpFile}" -C "${BIN_DIR}"`, { stdio: "pipe" });
