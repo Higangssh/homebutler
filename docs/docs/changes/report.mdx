@@ -172,7 +172,7 @@ An origin says the action was running when the change happened. Someone who kill
 **Needs Attention** lists what is worth acting on now, whether or not it changed. It has three sources:
 
 - **Thresholds on the current reading:** memory above 85%, a disk above 85%, and containers that are stopped.
-- **Ports that became reachable:** a port reachable from every interface now that wasn't before, or a public port answered by a different process.
+- **Ports that became reachable:** a port reachable from every interface now that wasn't before, or a public port answered by a different process. Run as root, `report` sees `docker-proxy` behind every port Docker publishes, so another container taking one over shows only as `gone` and `new`.
 - **Containers that stopped:** one that was running at the last report and isn't now, and one that was recreated or took a new image and isn't running.
 
 Each entry carries a `kind` in `--json`: `memory`, `disk`, `container` or `port`. Past five stopped containers, the entries collapse into one line: `8 containers stopped since the last report: app, worker-1, worker-2, +5`. A line in the `port` source reads:

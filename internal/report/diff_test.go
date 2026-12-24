@@ -918,3 +918,29 @@ func TestAnAcceptedPortThatChangesHandsIsStillReported(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Run as root, docker-proxy is behind a published port whichever container it
+// goes to. The doctor and report pages say that there is no port line then; a
+// report that learns to give one has to change them.
+func TestAsRootAPublishedPortThatChangesContainersHasNoPortLine(t *testing.T) {
+	r := newReports(t)
+	run := func(container string) *Report {
+		r.at = r.at.Add(time.Hour)
+		rep, err := Run(&config.Config{}, fakeFuncs(
+			[]docker.Container{{ID: container, Name: container, Image: "nginx", State: "running", Ports: "0.0.0.0:8080->80/tcp"}},
+			[]ports.PortInfo{{Protocol: "tcp", Address: "0.0.0.0", Port: "8080", Process: "docker-proxy"}}),
+			Options{SnapshotDir: r.dir, Keep: DefaultKeep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	run("web")
+	rep := run("intruder")
+	if got := strings.Join(changeTargets(rep), ", "); !strings.Contains(got, "gone web") || !strings.Contains(got, "new intruder") || strings.Contains(got, "8080") {
+		t.Errorf("changes = %q", got)
+	}
+	if got := findingTexts(rep.NeedsAttention); len(got) != 0 {
+		t.Errorf("needs attention = %q", got)
+	}
+}

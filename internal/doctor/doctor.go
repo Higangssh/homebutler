@@ -439,8 +439,9 @@ func checkContainers(r *Result, inv *inventory.Inventory) {
 // doctor.accepted_ports.
 //
 // An accepted port is still named, with what answers on it: the entry accepts a
-// number, and which program is behind it can change later. That it did change is
-// report's to say, which compares and does not read this list.
+// number, and which program is behind it can change later. report compares and does
+// not read this list, but it cannot always say so: run as root it sees docker-proxy
+// behind every published port, before and after, and has only the container lines.
 func checkPublicPorts(r *Result, cfg *config.Config, pp []ports.PortInfo) {
 	var settings config.DoctorConfig
 	if cfg != nil {
@@ -481,7 +482,6 @@ func checkPublicPorts(r *Result, cfg *config.Config, pp []ports.PortInfo) {
 		}
 		return
 	}
-	title := fmt.Sprintf("%d port(s) are listening on all interfaces", len(exposed))
 	// The whole value, because a key named without its form gets written in
 	// another one, and a second accepted_ports: beside the first is a file that
 	// does not load.
@@ -497,6 +497,7 @@ func checkPublicPorts(r *Result, cfg *config.Config, pp []ports.PortInfo) {
 		accept = fmt.Sprintf("change accepted_ports under doctor: in %s to %s", cfg.File(), value)
 	}
 
+	title := fmt.Sprintf("%d port(s) are listening on all interfaces", len(exposed))
 	if len(meant) > 0 {
 		title += fmt.Sprintf(", besides %d accepted", len(meant))
 	}
