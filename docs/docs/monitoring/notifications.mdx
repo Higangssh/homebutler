@@ -20,7 +20,7 @@ ntfy is the shortest way, because it needs no account and no bot.
     ```
   </Step>
   <Step title="Put it in the config">
-    In `~/.config/homebutler/config.yaml`. If you have no such file yet, make the folder with `mkdir -p ~/.config/homebutler` and put only this in the file:
+    In `~/.config/homebutler/config.yaml`. If you have no such file yet, make the folder with `mkdir -p ~/.config/homebutler` and put only this in the file. If the file already has a `notify` or `watch` key, add these lines under it, because the same key twice is an error:
 
     ```yaml
     notify:
@@ -53,6 +53,8 @@ ntfy is the shortest way, because it needs no account and no bot.
     homebutler watch install
     ```
 
+    On Linux, run `loginctl enable-linger $USER` too, with `sudo` if that is refused. Without it, `watch` stops when you log out and doesn't start after a reboot until you sign in again. On macOS it runs while you are signed in.
+
     If it was installed before you added the channel, run `homebutler watch install --force`, because `watch` reads the config when it starts.
   </Step>
 </Steps>
@@ -69,14 +71,19 @@ This is for the machine `watch` runs on. For another server, [set it up there](/
 1. In Telegram, open a chat with `@BotFather`, send `/newbot`, and answer its two questions. It sends you the bot's token.
 2. Open the new bot and press **Start**. A bot can't write to somebody who hasn't done that.
 3. Open `https://api.telegram.org/bot<bot-token>/getUpdates` in a browser and read the number at `message.chat.id`.
-4. Use this in place of the `ntfy` block above, and go on with `chmod 600`:
+4. Put this in the config instead of the lines for ntfy, the `watch` part included:
 
 ```yaml
 notify:
   telegram:
     bot_token: "<bot-token>"
     chat_id: "<chat-id>"
+watch:
+  notify:
+    enabled: true
 ```
+
+Then go on above with `chmod 600` and `homebutler notify test`, which prints `✅ telegram: sent`. To use both channels, put `ntfy:` and `telegram:` under one `notify:`.
 
 ## Configure channels
 

@@ -14,11 +14,13 @@ This page connects an MCP client to homebutler so an agent can call its [48 type
 | | `npx` | Installed binary |
 | --- | --- | --- |
 | `command` | `npx` | `homebutler` |
-| `args` | `["-y", "homebutler@latest"]` | `["mcp"]` |
+| `args` | `["-y", "homebutler@latest", "--max-risk", "read"]` | `["mcp", "--max-risk", "read"]` |
 | Needs | Node.js 16 or later and access to GitHub | homebutler on the `PATH` of the client |
 | Version | The newest GitHub release at install time | The binary you installed |
 
-The npm package is a wrapper. On install it downloads the release archive for your platform from GitHub, and it puts `mcp` in front of the arguments you give it. Flags such as `--demo` and `--max-risk read` therefore follow `homebutler@latest` directly. The wrapper downloads the newest release, not the release that matches the npm package version, so pinning `homebutler@1.6.0` doesn't pin the binary. To control the version, install the binary and use the `homebutler` route.
+With `--max-risk read` the agent can look, and homebutler changes nothing for it. [Add homebutler to a client](#add-homebutler-to-a-client) says how to allow more.
+
+The npm package is a wrapper, not the `homebutler` command line. On install it downloads the release archive for your platform from GitHub, and it puts `mcp` in front of the arguments you give it. Flags such as `--demo` and `--max-risk read` therefore follow `homebutler@latest` directly. The wrapper downloads the newest release, not the release that matches the npm package version, so pinning `homebutler@1.6.0` doesn't pin the binary. To control the version, install the binary and use the `homebutler` route.
 
 ## Install the Claude Desktop extension
 
@@ -38,7 +40,7 @@ The extension runs `homebutler mcp --max-risk read`, as described in [Read-only 
 
 The extension reads the `mcp.approval` block too, so with [phone approval](/agents/phone-approval) set up, a higher **Highest tool risk** asks you first.
 
-In read mode, `report` never saves a snapshot, so the extension reports changes only against snapshots saved elsewhere. Run `homebutler report` by hand or from cron, or set **Highest tool risk** to `write`.
+In read mode, `report` never saves a snapshot, so the extension reports changes only against snapshots saved elsewhere. The extension doesn't give you the `homebutler` command, so [install it](/installation) and run `homebutler report` by hand or [from cron](/changes/report#every-morning), or set **Highest tool risk** to `write`.
 
 The extension reads the same config as the CLI, `~/.config/homebutler/config.yaml`. On macOS and Linux it runs with this `PATH`, so a `docker` installed anywhere else isn't found:
 
@@ -52,7 +54,9 @@ On Windows it sets no `PATH` and uses the one Claude Desktop has, so `ssh.exe` a
 
 All clients read the same server definition, including ChatGPT Desktop, Windsurf, and any other MCP client that starts a stdio server. Replace `command` and `args` with the binary route if you installed homebutler.
 
-The configs below can only look. Change `read` to `write` or `destructive` to allow more, or leave out `--max-risk`, which offers every tool. In read mode `report` saves no snapshot, so run `homebutler report` yourself or [from cron](/changes/report#every-morning), or it has nothing to compare with. See [Read-only mode](/agents/read-only-mode).
+The configs below can only look. Change `read` to `write` or `destructive` to allow more, or leave out `--max-risk`, which offers every tool. See [Read-only mode](/agents/read-only-mode).
+
+In read mode `report` saves no snapshot, so on its own the agent never sees a change. `npx` doesn't give you the `homebutler` command: [install it](/installation) and run `homebutler report` yourself or [from cron](/changes/report#every-morning), or change `read` to `write`.
 
 <Tabs>
 <TabItem value="claude-code" label="Claude Code">
@@ -182,7 +186,7 @@ The server loads the config file the same way the CLI does: `--config <path>`, t
   "mcpServers": {
     "homebutler": {
       "command": "homebutler",
-      "args": ["--config", "/home/you/.config/homebutler/config.yaml", "mcp"],
+      "args": ["--config", "/home/you/.config/homebutler/config.yaml", "mcp", "--max-risk", "read"],
       "env": { "HOMEBUTLER_CONFIG": "/home/you/.config/homebutler/config.yaml" }
     }
   }

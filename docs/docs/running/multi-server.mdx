@@ -15,7 +15,8 @@ This machine asks the others only when you run a command. It doesn't notice when
 
 1. Add a [`notify` channel](/monitoring/notifications#get-one-message-on-your-phone) and `watch.notify.enabled: true` to the config on that server.
 2. Run `homebutler watch add --kind docker <container>` for what you want crashes recorded of.
-3. Run `homebutler watch install`. From then on, `watch` does keep running on that server.
+3. Run `homebutler watch install`. It starts `watch` as a service of your user on that server.
+4. On Linux, run `loginctl enable-linger $USER` as well, with `sudo` if that is refused. Without it, `watch` stops when you log out and doesn't start after a reboot until you sign in again. `watch install` tells you when it is still off. On macOS there is no such setting: `watch` runs while that user is signed in to the Mac.
 
 [Proxmox VE](/apps/proxmox#watch-guests) endpoints are watched from the machine whose config lists them.
 

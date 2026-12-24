@@ -104,9 +104,12 @@ Add to your MCP client config:
 ```
 
 This one can only look. Change `read` to `write` or `destructive` to allow
-more, or leave `--max-risk` out, which offers every tool. In read mode `report`
-saves no snapshot, so run `homebutler report` yourself or from cron, or it has
-nothing to compare with.
+more, or leave `--max-risk` out, which offers every tool.
+
+In read mode `report` saves no snapshot, so on its own the agent never sees a
+change. `npx` does not give you the `homebutler` command:
+[install it](https://docs.homebutler.dev/installation) and run
+`homebutler report` yourself or from cron, or change `read` to `write`.
 
 Add this to `.mcp.json` (Claude Code / Cursor) or your MCP client config (Claude Desktop / ChatGPT Desktop).
 

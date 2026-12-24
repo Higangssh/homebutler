@@ -58,6 +58,22 @@ func TestKindsMatchTheDocs(t *testing.T) {
 	}
 }
 
+// Above groupThreshold the terminal names three subjects and counts the rest.
+// A page that promises a line for each change is wrong on the night an updater
+// recreates everything.
+func TestTheDocsSayWhenChangesBecomeOneLine(t *testing.T) {
+	words := map[int]string{3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+	for _, path := range []string{"../../README.md", "../../docs/docs/changes/report.mdx"} {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(text), "More than "+words[groupThreshold]+" ") {
+			t.Errorf("%s does not say that more than %d changes of one kind become one line", path, groupThreshold)
+		}
+	}
+}
+
 // Every kind a change can carry is one of those words. A kind invented at a
 // call site would reach an agent that has no branch for it.
 func TestEveryChangeCarriesADocumentedKind(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/Higangssh/homebutler/internal/capability"
+	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/mcp"
 )
@@ -160,30 +161,177 @@ func TestTheDocsCountTheToolsThereAre(t *testing.T) {
 	}
 }
 
-// Somebody pastes the first config a page shows and stops reading. That one
-// must not hand an agent backup_restore and install_purge.
-func TestTheFirstMCPConfigIsReadOnly(t *testing.T) {
-	sections := []struct{ page, from, to string }{
-		{"README.md", "## MCP Server", "### Handing work"},
-		{"docs/mcp-server.md", "## Setup", "## Read-only mode"},
-		{"docs/docs/agents/mcp-server.mdx", "## Add homebutler to a client", "## Choose the config file"},
+// allPages is the README and every page of both sets of docs.
+func allPages(t *testing.T) []string {
+	t.Helper()
+	pages := []string{"README.md"}
+	old, err := filepath.Glob("../docs/*.md")
+	if err != nil {
+		t.Fatal(err)
 	}
-	starts := regexp.MustCompile(`(?m)^.*(?:args"?\s*[:=]\s*\[|claude mcp add).*$`)
-	for _, s := range sections {
-		_, text, ok := strings.Cut(readPage(t, s.page), s.from)
-		if !ok {
-			t.Errorf("%s has no section %q", s.page, s.from)
+	for _, path := range old {
+		pages = append(pages, "docs/"+filepath.Base(path))
+	}
+	err = filepath.WalkDir("../docs/docs", func(path string, d os.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(path, ".mdx") {
+			pages = append(pages, strings.TrimPrefix(filepath.ToSlash(path), "../"))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pages
+}
+
+// Somebody pastes the first arguments a page shows and stops reading. Those
+// must not hand an agent backup_restore and install_purge, so every one on
+// every page carries the limit. The demo touches nothing, and with
+// --require-approval nothing changes unasked.
+func TestEveryMCPConfigIsReadOnly(t *testing.T) {
+	args := regexp.MustCompile(`\[[^\[\]\n]*"(?:mcp|homebutler@[^"]*)"[^\[\]\n]*\]|claude mcp add[^` + "`" + `\n]*`)
+	limited := regexp.MustCompile(`--max-risk"?,?\s*"?read\b|--demo\b|--require-approval\b`)
+	found := map[string]int{}
+	for _, page := range allPages(t) {
+		for _, m := range args.FindAllString(readPage(t, page), -1) {
+			found[page]++
+			if !limited.MatchString(m) {
+				t.Errorf("%s starts the server with every tool: %s", page, m)
+			}
+		}
+	}
+	for page, least := range map[string]int{"README.md": 1, "docs/mcp-server.md": 3, "docs/docs/agents/mcp-server.mdx": 10} {
+		if found[page] < least {
+			t.Errorf("only %d MCP configs found on %s; if the format changed, this test has to change with it", found[page], page)
+		}
+	}
+}
+
+// npx and the Claude Desktop extension start the MCP server and put no
+// homebutler command on the machine, so advice to run one has to say where it
+// comes from.
+func TestReportAdviceForAnAgentSaysToInstallHomebutler(t *testing.T) {
+	says := regexp.MustCompile(`(?i)\binstall(?:ed)?\s+homebutler\b|\[install it\]`)
+	for _, s := range []struct{ page, from, to string }{
+		{"README.md", "## MCP Server", "### Handing work"},
+		{"docs/mcp-server.md", "## Claude Desktop extension", "## Read-only mode"},
+		{"docs/docs/agents/mcp-server.mdx", "## Install the Claude Desktop extension", "## Your agent is on another machine"},
+		{"docs/docs/agents/read-only-mode.mdx", "## Report without saving", "## Look for an update"},
+		{"docs/docs/troubleshooting.mdx", "### Every report is a first look", "## Configuration"},
+	} {
+		text := section(t, s.page, s.from, s.to)
+		found := 0
+		for _, at := range regexp.MustCompile("`homebutler report`").FindAllStringIndex(text, -1) {
+			found++
+			// The paragraph it is in and the one after.
+			start := strings.LastIndex(text[:at[0]], "\n\n") + 1
+			near := strings.SplitN(strings.TrimLeft(text[start:], "\n"), "\n\n", 3)
+			if !says.MatchString(strings.Join(near[:min(2, len(near))], "\n\n")) {
+				t.Errorf("%s, under %q, says to run homebutler report and not that it has to be installed", s.page, s.from)
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s no longer mentions homebutler report under %q; if it was reworded, this test has to be too", s.page, s.from)
+		}
+	}
+}
+
+// A systemd user unit stops at logout and does not start at boot unless
+// lingering is on. A page that says to install one and not that promises alerts
+// which end with the SSH session.
+func TestPagesThatInstallAServiceMentionLingering(t *testing.T) {
+	for _, s := range []struct{ page, from, to string }{
+		{"README.md", "### Crash watching", "### Backups"},
+		{"docs/docs/monitoring/notifications.mdx", "## Get one message on your phone", "## Configure channels"},
+		{"docs/docs/running/multi-server.mdx", "## Alerts are per machine", "## Add servers"},
+		{"docs/docs/monitoring/watch.mdx", "### Run watch as a service", "## Read an incident"},
+		{"docs/docs/running/web-dashboard.mdx", "serve install", "## Read the report"},
+		{"docs/docs/cli/watch.mdx", "## `watch install`", "## `watch installed`"},
+		{"docs/docs/cli/serve.mdx", "## `serve install`", "## `serve installed`"},
+	} {
+		if !strings.Contains(section(t, s.page, s.from, s.to), "loginctl enable-linger") {
+			t.Errorf("%s, under %q, installs a service and does not say that it stops at logout without lingering", s.page, s.from)
+		}
+	}
+}
+
+func section(t *testing.T, page, from, to string) string {
+	t.Helper()
+	_, text, ok := strings.Cut(readPage(t, page), from)
+	if !ok {
+		t.Fatalf("%s has no section %q", page, from)
+	}
+	text, _, ok = strings.Cut(text, to)
+	if !ok {
+		t.Fatalf("%s has no %q after %q", page, to, from)
+	}
+	return text
+}
+
+// yamlBlocks is the text of each yaml example, without the indent it has inside
+// a numbered step.
+func yamlBlocks(text string) []string {
+	var blocks []string
+	for _, m := range regexp.MustCompile("(?ms)^( *)```yaml[^\n]*\n(.*?)^ *```").FindAllStringSubmatch(text, -1) {
+		blocks = append(blocks, regexp.MustCompile("(?m)^"+m[1]).ReplaceAllString(m[2], ""))
+	}
+	return blocks
+}
+
+func writeExample(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A channel in the wrong place is ignored without an error, so an example
+// somebody copies has to be one that config validate has nothing to say about.
+func TestNotifyExamplesPassConfigValidate(t *testing.T) {
+	found := 0
+	for _, page := range allPages(t) {
+		for _, block := range yamlBlocks(readPage(t, page)) {
+			if !regexp.MustCompile(`(?m)^(notify|mcp):`).MatchString(block) {
+				continue
+			}
+			found++
+			// The placeholder is not a token and is refused as one, and the
+			// example's files and folders are not on this machine.
+			block = strings.ReplaceAll(block, "<bot-token>", "987654321:"+strings.Repeat("A", 35))
+			for _, f := range config.Validate(writeExample(t, block)).Findings {
+				if !strings.Contains(f.Message, "exist") {
+					first, _, _ := strings.Cut(block, "\n")
+					t.Errorf("%s has an example, starting %q, that config validate objects to: %s: %s", page, first, f.Field, f.Message)
+				}
+			}
+		}
+	}
+	if found < 8 {
+		t.Fatalf("only %d examples with a channel found; if the format changed, this test has to change with it", found)
+	}
+}
+
+// Each recipe is put in the file as it stands, so each has to turn on both the
+// channel and the messages of watch, which are off by default.
+func TestPhoneRecipesAreCompleteConfigs(t *testing.T) {
+	text := section(t, "docs/docs/monitoring/notifications.mdx", "## Get one message on your phone", "## Configure channels")
+	blocks := yamlBlocks(text)
+	if len(blocks) != 2 {
+		t.Fatalf("found %d configs, and there is one for ntfy and one for Telegram", len(blocks))
+	}
+	for _, block := range blocks {
+		got, err := config.Load(writeExample(t, block))
+		if err != nil {
+			t.Errorf("%v:\n%s", err, block)
 			continue
 		}
-		text, _, _ = strings.Cut(text, s.to)
-		lines := starts.FindAllString(text, -1)
-		if len(lines) == 0 {
-			t.Errorf("%s shows no config under %q", s.page, s.from)
+		if got.Notify.Ntfy == nil && got.Notify.Telegram == nil {
+			t.Errorf("no channel comes out of this config:\n%s", block)
 		}
-		for _, line := range lines {
-			if !strings.Contains(line, "--max-risk") {
-				t.Errorf("%s, under %q, starts the server with every tool: %s", s.page, s.from, strings.TrimSpace(line))
-			}
+		if !got.Watch.Notify.Enabled {
+			t.Errorf("watch sends nothing with this config:\n%s", block)
 		}
 	}
 }

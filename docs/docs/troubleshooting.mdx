@@ -241,7 +241,9 @@ That is the limit you set. To allow more, change `--max-risk` in the client's co
 
 ### Every report is a first look
 
-A server started with `--max-risk read`, or with [phone approval](/agents/phone-approval#what-asks) as it is by default, saves no snapshot, so with none saved elsewhere it has nothing to compare with. Run `homebutler report` once, or let cron run it [every morning](/changes/report#every-morning).
+A server started with `--max-risk read`, or with [phone approval](/agents/phone-approval#what-asks) as it is by default, saves no snapshot, so with none saved elsewhere it has nothing to compare with. Run `homebutler report` once on the machine the agent asks about, or let cron run it there [every morning](/changes/report#every-morning).
+
+`npx` and the Claude Desktop extension start the MCP server and don't give you the `homebutler` command. [Install homebutler](/installation) for this. Without phone approval, `--max-risk write` works too: the agent's own reports then save one.
 
 ## Configuration
 

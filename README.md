@@ -66,7 +66,8 @@ HomeButler is a small operations toolkit for that messy middle.
 Keep Uptime Kuma for *is it up*, Beszel or Netdata for *the graph*, Dozzle for *the logs*.
 HomeButler answers the question none of them ask: **what is different from last time, and does it matter?**
 
-If Watchtower updates your containers, the next report lists each one it recreated as `replaced`.
+If Watchtower updates your containers, the next report shows the ones it recreated as `replaced`. More than five become one line
+that names three and counts the rest. With `--json`, the report lists every one.
 Containers from Portainer stacks show up like any other. Go on updating them in Portainer, whose
 Compose files homebutler cannot read. `homebutler update` updates only the apps homebutler installed.
 
@@ -150,13 +151,16 @@ nothing on the server. `--strict` exits non-zero, for cron and CI. [Everything i
 
 ```bash
 homebutler watch add --kind docker nginx
-homebutler watch install    # hand it to systemd or launchd, so it survives a reboot
+homebutler watch install    # hand it to systemd or launchd
 homebutler watch history
 ```
 
 Your container crashed at 3 AM — but **why?** While it runs, `watch` saves the dying logs of Docker containers, systemd units and
 PM2 apps, names the likely cause, and says when something is stuck in a restart loop. It also checks CPU, memory and disk, and can
-restart what is down. [Watch →](https://docs.homebutler.dev/monitoring/watch) To hear about it, [get one message on your phone](https://docs.homebutler.dev/monitoring/notifications#get-one-message-on-your-phone)
+restart what is down. On Linux it stops when you log out, and stays off after a reboot, until you run `loginctl enable-linger $USER`
+once. On macOS it runs while you are signed in. [Watch →](https://docs.homebutler.dev/monitoring/watch)
+
+To hear about it, [get one message on your phone](https://docs.homebutler.dev/monitoring/notifications#get-one-message-on-your-phone)
 with ntfy or Telegram. Slack, Discord, Gotify and webhooks work too. Alerts are per machine: `watch` sees the one it runs on.
 
 ### Backups that are tried out
@@ -259,8 +263,9 @@ An agent gets the same report as a person, as typed JSON, and no shell. This con
 }
 ```
 
-The trade-off: in read mode `report` saves no snapshot, so run `homebutler report` yourself or from cron, or the agent has nothing to compare with.
-Change `read` to `write` or `destructive` to allow more. Without `--max-risk`, the agent gets every tool, restoring backups and deleting apps included.
+The trade-off: in read mode `report` saves no snapshot, so on its own the agent never sees a change. `npx` does not give you the `homebutler`
+command, so [install it](#installation) and run `homebutler report` yourself or from cron, or change `read` to `write`. `destructive` allows the rest.
+Without `--max-risk`, the agent gets every tool, restoring backups and deleting apps included.
 
 It works with Claude Desktop, Claude Code, ChatGPT, Cursor, Windsurf and any other MCP client. For Claude Desktop there is also
 [an extension](https://docs.homebutler.dev/agents/mcp-server#install-the-claude-desktop-extension) that needs no config and starts read-only.
