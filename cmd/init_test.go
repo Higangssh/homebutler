@@ -366,7 +366,7 @@ later_key: 1
 	add := "y\nnas\n10.0.0.2\n\n\nkey\n~/k\nn\ny\n"
 	for _, c := range []struct{ name, config, answers string }{
 		{"no servers", rest, "here\n" + add},
-		{"an empty list", "servers: []\n" + rest, "here\n" + add},
+		{"an empty list", "servers: [] # none yet\n" + rest, "here\n" + add},
 		{"servers", servers + rest, "1\n" + add},
 		{"two documents", servers + rest + "---\nold: 1\n", "1\n" + add},
 	} {
@@ -378,7 +378,7 @@ later_key: 1
 		}
 		after := w.read(t, w.path())
 		for _, line := range strings.Split(strings.TrimSpace(c.config), "\n") {
-			if line != "servers: []" && !strings.Contains(after, line) {
+			if line = strings.Replace(line, "servers: []", "servers:", 1); !strings.Contains(after, line) {
 				t.Errorf("%s: %q is gone from\n%s", c.name, line, after)
 			}
 		}
@@ -399,6 +399,37 @@ later_key: 1
 		after := w.read(t, w.path())
 		if cfg, loadErr := config.Load(w.path()); err != nil || loadErr != nil || cfg.FindServer("here") == nil || !strings.HasPrefix(after, content) {
 			t.Errorf("%q: %v, %v\n%s\n%s", content, err, loadErr, out, after)
+		}
+	}
+}
+
+// Servers written on one line, or shared through an alias, cannot be added to
+// without writing the file anew, which loses comments. A copy says what was
+// there, and there is none where nothing was lost.
+func TestInitKeepsACopyWhereItCannotAddInPlace(t *testing.T) {
+	const add = "1\nhere\ny\nnas\n10.0.0.2\n\n\nkey\n~/k\nn\ny\n"
+	for _, c := range []struct {
+		config string
+		copies int
+	}{
+		{"servers: [{name: old, host: 10.0.0.9}] # one\nlater_key: 1\n", 1},
+		{"all: &all # shared\n  - name: old\n    host: 10.0.0.9\nservers: *all # these\nlater_key: 1\n", 1},
+		{"servers:\n  - name: old\n    host: 10.0.0.9\nlater_key: 1\n", 0},
+	} {
+		w := newWizard(t)
+		w.write(t, w.path(), c.config, 0o600)
+		out, err := w.run(t, add)
+		copies, _ := filepath.Glob(w.path() + ".bak-*")
+		if err != nil || len(copies) != c.copies {
+			t.Errorf("%q: %v, copies %v\n%s", c.config, err, copies, out)
+			continue
+		}
+		if c.copies == 1 && (w.read(t, copies[0]) != c.config || !strings.Contains(out, copies[0])) {
+			t.Errorf("%q: the copy is %q\n%s", c.config, w.read(t, copies[0]), out)
+		}
+		cfg, err := config.Load(w.path())
+		if err != nil || len(cfg.Servers) != 3 || cfg.FindServer("old") == nil || cfg.FindServer("nas") == nil || !strings.Contains(w.read(t, w.path()), "later_key: 1") {
+			t.Errorf("%q: %+v, %v", c.config, cfg, err)
 		}
 	}
 }

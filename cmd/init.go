@@ -229,8 +229,12 @@ func runInit() error {
 
 	// Save
 	var data []byte
+	anew := !addMode // the file is written out again, and a copy kept
 	if addMode {
-		data, err = withServers(existing, cfg, kept)
+		if data, err = config.AddServers(existing, cfg.Servers[kept:]); err != nil {
+			anew = true
+			data, err = withServers(existing, cfg, kept)
+		}
 	} else {
 		data, err = yaml.Marshal(cfg)
 	}
@@ -242,7 +246,7 @@ func runInit() error {
 	}
 	fmt.Println()
 	if existing != nil {
-		if !addMode {
+		if anew {
 			backup := path + time.Now().Format(".bak-20060102-150405")
 			if err := os.WriteFile(backup, existing, 0o600); err != nil {
 				return fmt.Errorf("could not keep a copy of the config, so it was not replaced: %w", err)
@@ -309,8 +313,10 @@ func serverLine(s config.ServerConfig) string {
 }
 
 // withServers is the config file old with cfg's servers from the kept-th on
-// added to it. It edits the YAML and does not write cfg out: the comments
-// would go, and with them what Config does not hold, alerts.rules among it.
+// added to it, for a file config.AddServers cannot add to in place, such as one
+// with its servers on one line. It edits the YAML and does not write cfg out:
+// what Config does not hold would go, alerts.rules among it. Some comments and
+// the blank lines still do.
 func withServers(old []byte, cfg *config.Config, kept int) ([]byte, error) {
 	var docs []*yaml.Node
 	for dec := yaml.NewDecoder(bytes.NewReader(old)); ; {
@@ -323,12 +329,7 @@ func withServers(old []byte, cfg *config.Config, kept int) ([]byte, error) {
 		docs = append(docs, &doc)
 	}
 	if len(docs) == 0 || len(docs[0].Content) == 0 || docs[0].Content[0].Kind != yaml.MappingNode {
-		// Empty, or only comments, which can stay.
-		data, err := yaml.Marshal(&config.Config{Servers: cfg.Servers, Alerts: cfg.Alerts, MCP: cfg.MCP})
-		if len(docs) == 0 && len(old) > 0 {
-			data = append(append(bytes.TrimRight(old, "\n"), '\n'), data...)
-		}
-		return data, err
+		return yaml.Marshal(cfg) // it holds nothing, as in `null`
 	}
 
 	root := docs[0].Content[0]

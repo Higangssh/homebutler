@@ -16,7 +16,8 @@ The wizard detects the local machine, offers to add remote servers over SSH and 
 From 1.20.0:
 
 - **The file:** the wizard reads and writes the config that `--config` or `$HOMEBUTLER_CONFIG` names. Before, it always used the default one.
-- **Adding servers** keeps the rest of the file: comments, alert rules, notification channels and keys that homebutler doesn't know. Starting fresh, or replacing a file that doesn't load, first copies the old one to `config.yaml.bak-<date>-<time>` beside it.
+- **Adding servers** leaves the rest of the file as it is: comments, alert rules, notification channels and keys that homebutler doesn't know.
+- **A copy** of the old file is kept as `config.yaml.bak-<date>-<time>` beside it when you start fresh, or when the file doesn't load. A file that servers can't be added to in place, such as one with `servers: [{…}]` on one line, is written anew and also copied first, because comments can get lost.
 - **No more servers:** `Add a remote server?` defaults to no, and an empty name goes back to that question. Ctrl+D leaves without saving.
 - **The password** you type isn't shown.
 
