@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -192,7 +193,7 @@ func TestEveryMCPConfigIsReadOnly(t *testing.T) {
 	args := regexp.MustCompile(`\[[^\[\]\n]*"(?:mcp|homebutler@[^"]*)"[^\[\]\n]*\]|claude mcp add[^` + "`" + `\n]*`)
 	limited := regexp.MustCompile(`--max-risk"?,?\s*"?read\b|--demo\b|--require-approval\b`)
 	found := map[string]int{}
-	for _, page := range allPages(t) {
+	for _, page := range append(allPages(t), "npm/README.md") {
 		for _, m := range args.FindAllString(readPage(t, page), -1) {
 			found[page]++
 			if !limited.MatchString(m) {
@@ -200,9 +201,28 @@ func TestEveryMCPConfigIsReadOnly(t *testing.T) {
 			}
 		}
 	}
-	for page, least := range map[string]int{"README.md": 1, "docs/mcp-server.md": 3, "docs/docs/agents/mcp-server.mdx": 10} {
+	for page, least := range map[string]int{"README.md": 1, "docs/mcp-server.md": 3, "docs/docs/agents/mcp-server.mdx": 10, "npm/README.md": 2} {
 		if found[page] < least {
 			t.Errorf("only %d MCP configs found on %s; if the format changed, this test has to change with it", found[page], page)
+		}
+	}
+}
+
+// The npm page told people to run homebutler-mcp, a name that stopped at 0.7.3,
+// for as long as the package has been published as homebutler.
+func TestTheNpmPageNamesThePackageItIsPublishedAs(t *testing.T) {
+	var pkg struct{ Name string }
+	if err := json.Unmarshal([]byte(readPage(t, "npm/package.json")), &pkg); err != nil {
+		t.Fatal(err)
+	}
+	page := readPage(t, "npm/README.md")
+	runs := regexp.MustCompile(`"-y", "([^"@]+)`).FindAllStringSubmatch(page, -1)
+	if len(runs) == 0 || !strings.HasPrefix(page, "# "+pkg.Name+"\n") {
+		t.Errorf("npm/README.md does not open with %s and show how to run it", pkg.Name)
+	}
+	for _, m := range runs {
+		if m[1] != pkg.Name {
+			t.Errorf("npm/README.md runs %s, and the package is %s", m[1], pkg.Name)
 		}
 	}
 }
