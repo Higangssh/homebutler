@@ -12,6 +12,8 @@ homebutler watch add --kind docker app
 homebutler watch start
 ```
 
+`watch` sees the machine it runs on and no other. For a crash on another server, [run it there](/running/multi-server#alerts-are-per-machine).
+
 ## Choose what to watch
 
 A target has a name and a kind. The kind decides how homebutler detects a restart.
@@ -101,13 +103,15 @@ With an empty watch list, `watch start` prints `Nothing on the watch list; monit
 
 ### Run watch as a service
 
-homebutler runs no daemon of its own. `watch install` hands the monitoring loop to the host's supervisor: a systemd user unit on Linux, a launchd agent on macOS. It writes the unit under your home folder, enables it and starts it. `watch installed` reports whether the unit exists, and `watch uninstall` stops and removes it.
+`watch start` ends with its terminal. `watch install` hands the monitoring loop to the host's supervisor: a systemd user unit on Linux, a launchd agent on macOS. It writes the unit under your home folder, enables it and starts it. `watch installed` reports whether the unit exists, and `watch uninstall` stops and removes it.
 
 ```bash
 homebutler watch install
 homebutler watch installed
 homebutler watch uninstall
 ```
+
+The unit belongs to your user, and that isn't a preference. The watch list is in your home folder, so a unit that runs as root would find an empty one. On macOS, Docker Desktop runs only inside a signed-in session, so a LaunchDaemon would ask a Docker that isn't there.
 
 The unit is named `dev.homebutler.watch.service` and runs `homebutler watch start` with the binary that installed it. `--force` overwrites an existing unit. On Linux, a user unit stops at logout unless lingering is on, and `watch install` prints the `loginctl enable-linger` command when it isn't. Because the unit reads the watch list at startup, `watch add` and `watch remove` print the `systemctl --user restart dev.homebutler.watch.service` command to run after you change the list.
 

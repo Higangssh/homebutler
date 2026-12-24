@@ -93,7 +93,7 @@ error: port 8500 is already in use. Try a different port:
 
 ## `serve install`
 
-Registers the dashboard with the host so it survives logout and reboot.
+Registers the dashboard with the host so it survives logout and reboot. On Linux, that needs lingering: run `loginctl enable-linger $USER` once, or the unit stops when you log out and doesn't start after a reboot until you sign in again. On macOS, it runs while you are signed in.
 
 ```bash
 homebutler serve install [flags]
