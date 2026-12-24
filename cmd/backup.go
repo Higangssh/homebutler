@@ -148,7 +148,15 @@ func newBackupListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(entries, jsonOutput)
+			if err := output(entries, jsonOutput); err != nil || jsonOutput {
+				return err
+			}
+			// They are left out on purpose, and whoever has just made one looks
+			// for it here.
+			if folder, n := backup.ProjectBackups(backupDir); n > 0 {
+				fmt.Printf("\nNot listed here: %s made with --project, in %s\n", count(n, "backup"), folder)
+			}
+			return nil
 		},
 	}
 }
