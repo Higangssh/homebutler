@@ -69,6 +69,7 @@ Use --local to specify a local binary for air-gapped deployment.`,
 			}
 
 			var results []remote.DeployResult
+			var replaced []string
 			for _, srv := range targets {
 				fmt.Fprintf(os.Stderr, "deploying to %s (%s)...\n", srv.Name, srv.Host)
 				result, err := deployToServer(&srv, localBin, releaseVersion)
@@ -87,7 +88,11 @@ Use --local to specify a local binary for air-gapped deployment.`,
 					continue
 				}
 				fmt.Fprintf(os.Stderr, "  ✓ %s: %s\n", srv.Name, result.Message)
+				if result.Replaced {
+					replaced = append(replaced, srv.Name)
+				}
 			}
+			fmt.Fprint(os.Stderr, restartNotice(false, replaced))
 
 			if err := output(results, true); err != nil {
 				return err

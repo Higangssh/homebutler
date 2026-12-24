@@ -55,6 +55,31 @@ if ! curl -fsSL "$URL" -o "${TMPDIR}/${FILENAME}"; then
     error "Download failed: ${URL}"
 fi
 
+# Check it against the release's checksums. This catches a download that was
+# damaged or swapped on the way, not a release that was tampered with, whose
+# checksums would match.
+CHECKSUMS="https://github.com/${REPO}/releases/download/${VERSION}/checksums.txt"
+if ! curl -fsSL "$CHECKSUMS" -o "${TMPDIR}/checksums.txt"; then
+    error "Could not download ${CHECKSUMS}, so the archive cannot be checked. Nothing was installed."
+fi
+EXPECTED=$(awk -v file="$FILENAME" '$2 == file { print $1; exit }' "${TMPDIR}/checksums.txt")
+if [ -z "$EXPECTED" ]; then
+    error "checksums.txt has no line for ${FILENAME}. Nothing was installed."
+fi
+# macOS has shasum and Linux sha256sum, busybox included. A system with neither
+# is not let through: a check that is skipped in silence protects nobody.
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL=$(sha256sum < "${TMPDIR}/${FILENAME}" | awk '{ print $1 }')
+elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL=$(shasum -a 256 < "${TMPDIR}/${FILENAME}" | awk '{ print $1 }')
+else
+    error "Neither sha256sum nor shasum was found, so the archive cannot be checked. Nothing was installed. Install one of them (coreutils), or see https://github.com/${REPO}/releases"
+fi
+if [ "$ACTUAL" != "$EXPECTED" ]; then
+    error "The checksum of ${FILENAME} is wrong (expected ${EXPECTED}, got ${ACTUAL}). Nothing was installed."
+fi
+info "Checksum verified"
+
 # Extract
 tar xzf "${TMPDIR}/${FILENAME}" -C "$TMPDIR"
 

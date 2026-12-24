@@ -111,7 +111,7 @@ func TestOnlyAJSONDocumentIsAnAnswer(t *testing.T) {
 	if _, ok := Answered(err); ok {
 		t.Fatal("a missing binary was taken for an answer")
 	}
-	if !strings.Contains(err.Error(), "command not found") || !strings.Contains(err.Error(), "homebutler deploy pi") {
+	if !strings.Contains(err.Error(), "command not found") || !strings.Contains(err.Error(), "homebutler deploy --server pi") {
 		t.Fatalf("a missing binary lost its explanation: %v", err)
 	}
 

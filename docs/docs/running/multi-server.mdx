@@ -49,7 +49,7 @@ servers:
 
 Set `user`. Without it homebutler signs in as root. An ordinary user is enough for most commands. For the container commands, that user has to be allowed to use Docker on the server.
 
-`homebutler init` writes these entries interactively. Run `homebutler config validate` after editing the file by hand: it reports missing hosts, duplicate names, ports out of range, unknown `auth` values and key files that don't exist. See [Configuration](/reference/configuration).
+[`homebutler init`](/cli/init) writes these entries interactively and signs in to each server to test it. Run `homebutler config validate` after editing the file by hand: it reports missing hosts, duplicate names, ports out of range, unknown `auth` values and key files that don't exist. See [Configuration](/reference/configuration).
 
 Use keys when you can. With `auth: password`, homebutler refuses to connect until you trust the host key yourself, as the next section describes.
 
@@ -141,6 +141,8 @@ deploying to edge (127.0.0.1)...
 
 `deploy` also prints a JSON array on standard output, one object per server with `server`, `arch`, `source` (`github` or `local`), `status` (`ok` or `error`) and `message`. Every server is tried. If any fails, the command then exits `1` and names them, such as `deploy failed on 1 of 2 servers: edge`.
 
+From 1.20.0, `deploy` can replace a homebutler that is running on the server. That one keeps the old version until you [restart it](/running/upgrading#restart-what-was-running), and `deploy` ends with the names of the servers where it replaced one.
+
 ### Where the binary goes
 
 `deploy` installs to the first place that works:
@@ -148,6 +150,8 @@ deploying to edge (127.0.0.1)...
 1. `/usr/local/bin`, when the SSH user can write there.
 2. `/usr/local/bin` through `sudo -n`, when the user has passwordless sudo.
 3. `~/.local/bin` on the server. In this case `deploy` appends `export PATH="$PATH:<dir>"` to each of `~/.profile`, `~/.bashrc` and `~/.zshrc` that exists.
+
+The login shell of the SSH user can be any that runs `sh`. From 1.20.0 that includes tcsh, and commands run through fish find programs in the server's own `PATH`, such as Docker. Before, they said that `docker is not installed`.
 
 The upload uses `scp -t` on the server, so the server needs an `scp` program. On a minimal Alpine system, that is the `openssh-client-common` package.
 

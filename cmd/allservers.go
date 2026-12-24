@@ -55,6 +55,18 @@ type fanOut struct {
 	icon          string
 }
 
+const watchOnTheServer = "Run it on the server itself, or `homebutler watch install` there"
+
+// refuseWatchOnServer is alerts --watch for a remote server. What a server
+// prints is shown when its command ends, and this one does not: it showed
+// nothing, and Ctrl+C here left it running there for good.
+func refuseWatchOnServer(c *config.Config) error {
+	if server := c.FindServer(serverName); allServers || server == nil || server.Local {
+		return nil
+	}
+	return errors.New("alerts --watch does not run with --server: it never returns, so nothing it prints would reach you. " + watchOnTheServer)
+}
+
 // fanOuts is every command --all runs, keyed by its path below the root.
 //
 // Anything else is refused before a server is asked. The rest either change
@@ -81,7 +93,7 @@ var fanOuts = map[string]fanOut{
 		summary: summarizeAlerts,
 		refuse: func(cmd *cobra.Command) error {
 			if watch, _ := cmd.Flags().GetBool("watch"); watch {
-				return errors.New("alerts --watch does not run with --all: it never returns, so no server would ever answer. Use --server <name>")
+				return errors.New("alerts --watch does not run with --all: it never returns, so no server would ever answer. " + watchOnTheServer)
 			}
 			return nil
 		},

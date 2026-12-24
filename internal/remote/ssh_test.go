@@ -44,11 +44,21 @@ func startTestSSHServer(t *testing.T, handler func(string) (string, uint32)) *te
 func startTestSSHServerStreams(t *testing.T, handler func(string) (string, string, uint32)) *testSSHServer {
 	t.Helper()
 	return startTestSSHServerIO(t, func(cmd string, _ io.Reader, stdout, stderr io.Writer) uint32 {
-		out, errOut, code := handler(cmd)
+		out, errOut, code := handler(scriptIn(cmd))
 		_, _ = io.WriteString(stdout, out)
 		_, _ = io.WriteString(stderr, errOut)
 		return code
 	})
+}
+
+// scriptIn is the script inShell put in cmd, for a handler that knows the
+// commands by their text.
+func scriptIn(cmd string) string {
+	script, ok := strings.CutPrefix(cmd, "sh -c '")
+	if !ok {
+		return cmd
+	}
+	return strings.NewReplacer(`'\''`, `'`, `'\\'`, `\`).Replace(strings.TrimSuffix(script, "'"))
 }
 
 // startTestSSHServerIO is startTestSSHServer with a handler that has the
