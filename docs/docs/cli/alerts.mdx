@@ -30,7 +30,7 @@ homebutler alerts [command]
 | --- | --- | --- | --- |
 | `--alerts-config` | string | - | Path to a YAML file with self-healing rules. Without it, `--watch` reads `~/.homebutler/alerts.yaml` when that file exists. |
 | `--interval` | string | `30s` | Time between checks in `--watch` mode. Accepts a Go duration such as `30s` or `1m`. |
-| `--watch` | boolean | `false` | Keep checking until you press Ctrl+C. It checks the thresholds and says when a container stops or comes back. With a rules file it runs those rules and nothing else. `watch start` does all of this and sends notifications. |
+| `--watch` | boolean | `false` | Keep checking until you press Ctrl+C. It checks the thresholds and says when a container stops or comes back. With a rules file it runs those rules and nothing else. `watch start` does all of this and sends notifications. From 1.20.0 it is refused with `--server`, where it never showed anything: run it on the server, or [`watch install`](/monitoring/watch) there. |
 
 Read the thresholds once.
 
