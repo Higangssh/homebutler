@@ -10,6 +10,7 @@ import (
 
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/install"
+	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/spf13/cobra"
 )
 
@@ -72,6 +73,7 @@ Use --to to specify a custom backup destination.`,
 				Retention: cfg.ResolveBackupRetention(),
 				NoPause:   noPause || !cfg.BackupPauses(),
 				MaxPause:  maxPause,
+				AppData:   install.DataMounts(),
 			})
 			done(err == nil)
 			// The archive can be there and something after it have failed.
@@ -148,7 +150,15 @@ func newBackupListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(entries, jsonOutput)
+			if err := output(entries, jsonOutput); err != nil || jsonOutput {
+				return err
+			}
+			// They are left out on purpose, and whoever has just made one looks
+			// for it here.
+			if folder, n := backup.ProjectBackups(backupDir); n > 0 {
+				fmt.Printf("\nNot listed here: %s made with --project, in %s\n", count(n, "backup"), folder)
+			}
+			return nil
 		},
 	}
 }
@@ -217,7 +227,7 @@ Use --archive to drill a specific archive, or --all to verify every supported ap
 				report, err := backup.RunDrillAll(opts)
 				done(err == nil && report.Failed == 0)
 				if err != nil {
-					return err
+					return shown(err)
 				}
 				if err := output(report, jsonOutput); err != nil {
 					return err
@@ -232,7 +242,7 @@ Use --archive to drill a specific archive, or --all to verify every supported ap
 			result, err := backup.RunDrill(args[0], opts)
 			done(err == nil && result.Passed)
 			if err != nil {
-				return err
+				return shown(err)
 			}
 			if err := output(result, jsonOutput); err != nil {
 				return err
@@ -269,7 +279,7 @@ is kept; the output says where. --no-keep deletes it instead.`,
 				return err
 			}
 
-			done := beginAction("backup_restore", map[string]any{"archive": args[0], "service": service})
+			action := ledger.Begin(ledger.CLIOrigin(), "backup_restore", map[string]any{"archive": args[0], "service": service})
 			result, err := backup.Restore(args[0], backup.RestoreOptions{
 				Service:   service,
 				AllowBind: allowBind,
@@ -278,7 +288,7 @@ is kept; the output says where. --no-keep deletes it instead.`,
 			})
 			// A restore that wrote nothing exits non-zero, and what it recorded
 			// is the same answer.
-			done(err == nil && !result.NothingRestored())
+			action.EndAs(err == nil && !result.NothingRestored(), result.Partial())
 			// The data can be back and something after it have failed. Then
 			// both are shown: where the old data is, and what to do.
 			if result != nil {
@@ -287,7 +297,7 @@ is kept; the output says where. --no-keep deletes it instead.`,
 				}
 			}
 			if err != nil {
-				return err
+				return shown(err)
 			}
 			return restoreVerdict(result)
 		},

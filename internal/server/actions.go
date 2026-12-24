@@ -81,6 +81,7 @@ func (s *Server) handleBackupCreate(w http.ResponseWriter, r *http.Request) {
 		Retention: cfg.ResolveBackupRetention(),
 		NoPause:   noPause || !cfg.BackupPauses(),
 		MaxPause:  cfg.BackupMaxPause(),
+		AppData:   install.DataMounts(),
 	})
 	done(err == nil)
 	if err != nil {
@@ -130,12 +131,12 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 	// After a signal the server stops waiting for this request before the
 	// restore has put things back, and the ledger still has to get its end.
 	defer backup.KeepAlive()()
-	done := begin("backup_restore", map[string]any{"archive": bodyString(r, "archive"), "service": bodyString(r, "service")})
+	action := ledger.Begin(ledger.Origin{Via: ledger.ViaDashboard}, "backup_restore", map[string]any{"archive": bodyString(r, "archive"), "service": bodyString(r, "service")})
 	result, err := backup.Restore(bodyString(r, "archive"), backup.RestoreOptions{
 		Service: bodyString(r, "service"),
 		AppData: install.DataMounts(),
 	})
-	done(err == nil && !result.NothingRestored())
+	action.EndAs(err == nil && !result.NothingRestored(), result.Partial())
 	if err != nil {
 		backupFailed(w, err)
 		return

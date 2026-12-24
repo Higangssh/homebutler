@@ -92,6 +92,9 @@ type Options struct {
 	// MaxPause is how long the containers of an app may stand still, and 0 for as
 	// long as it takes. Data that takes longer is copied while they run.
 	MaxPause time.Duration
+	// AppData lists the data folders a restore needs no leave for; see
+	// RestoreOptions.AppData.
+	AppData []string
 }
 
 // Manifest describes a backup archive.
@@ -147,6 +150,10 @@ type BackupResult struct {
 	// Paused names the containers that stood still while their data was copied,
 	// and for how long. Absent when none did.
 	Paused []PausedContainer `json:"paused,omitempty"`
+
+	// NeedsAllowBind lists the host paths in the archive that a restore writes to
+	// only when they are named with --allow-bind.
+	NeedsAllowBind []string `json:"needs_allow_bind,omitempty"`
 
 	// Warnings are sentences about the data itself: the archive holds what was
 	// there, and what was there may not be sound.
@@ -467,6 +474,7 @@ func writeBackup(j *job, backupDir string, opts Options, held bool) (result *Bac
 		UnmatchedExcludes: unmatched,
 		LeftOut:           leftOut,
 		Paused:            paused,
+		NeedsAllowBind:    needAllowing(containers, copies, opts.AppData),
 		Warnings:          warnings,
 	}, stuck, nil
 }

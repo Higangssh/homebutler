@@ -975,6 +975,7 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 				Retention: s.cfg.ResolveBackupRetention(),
 				NoPause:   boolArg(args, "no_pause") || !s.cfg.BackupPauses(),
 				MaxPause:  s.cfg.BackupMaxPause(),
+				AppData:   install.DataMounts(),
 			})
 		})
 	case "backup_list":
@@ -1010,12 +1011,12 @@ func (s *Server) executeTool(name string, args map[string]any) (any, error) {
 		// permitted to write to, so a bind mount the archive declares is
 		// refused and reported in the result, unless it is the data folder of
 		// an app homebutler installed here.
-		done := s.begin(name, args)
+		action := ledger.Begin(s.origin, name, args)
 		result, err := backup.Restore(archive, backup.RestoreOptions{
 			Service: stringArg(args, "service"),
 			AppData: install.DataMounts(),
 		})
-		done(err == nil && !result.NothingRestored())
+		action.EndAs(err == nil && !result.NothingRestored(), result.Partial())
 		if err != nil {
 			return nil, err
 		}

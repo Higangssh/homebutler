@@ -39,13 +39,15 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
   Volumes:  2
   Size:     2.1 KB
   Paused:   notes-app-notes-1 for 0.3s
+  On host:  1 (folders and files outside Docker). A restore writes to one only when you allow it with --allow-bind, and names the ones it left out
 ```
 
-`Paused` names the containers that [stood still while their data was copied](#apps-are-paused-while-they-are-copied). `Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except the ones that were left out. The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
+`Paused` names the containers that [stood still while their data was copied](#apps-are-paused-while-they-are-copied). `Volumes` counts the named volumes, bind mounts and other mounts of the backed-up services, except the ones that were left out. `On host`, from 1.20.0, counts the folders and single files outside Docker that a restore [writes to only when you allow it](#restore-bind-mounts). The archive name holds the local date and time down to the millisecond. If a file with that name already exists, `backup` stops instead of replacing it.
 
 | Flag | Value | What it does |
 | --- | --- | --- |
 | `--service` | A Compose service name | Backs up only services with that name. The name is matched in every project, so two projects that both have a service called `web` are both backed up. |
+| `--project` | A Compose project | From 1.19.0. Backs up this project only. A restore of the archive then leaves every other app alone, unless it shares a volume or a folder with this one. Without `--to` the archive goes to `projects/<name>` in the backup folder, and retention deletes nothing after it. |
 | `--to` | A folder | Writes the archive there instead of the backup folder. The folder is created if it doesn't exist. |
 | `--exclude` | A host path | Leaves out bind mounts at or under that path. Repeat the flag for more paths. |
 | `--max-pause` | Duration, such as `10m` | How long an app is [paused at most](#apps-are-paused-while-they-are-copied). What takes longer is copied while it runs. `0` means no limit. Defaults to `backup.max_pause` in the config, or `1m`. |
@@ -54,7 +56,7 @@ Backup complete: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
 
 Without `--service`, `backup` covers every service in every project.
 
-With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, a container could not be paused, copying took longer than an app may be paused, or something that wasn't paused changed files while they were copied. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
+With `--json`, `backup` prints one object with `archive` (the archive path), `services` (the services backed up), `volumes` (the same count as `Volumes`) and `size` (as text, such as `2.1 KB`). It adds `pruned` when [retention](#retention) is set, `skipped` and `unmatched_excludes` when you pass `--exclude`, `left_out` when [something could not be archived](#what-is-left-out), `leftover_folders` when an earlier version left its work folder behind, `paused` when containers [stood still for the copy](#apps-are-paused-while-they-are-copied), from 1.20.0 `needs_allow_bind` with the folders and files a restore has to be allowed to write to, and `warnings` when the data may not be sound: a [restore that was cut off](#when-a-restore-stops-partway) may have left it half replaced, a container could not be paused, copying took longer than an app may be paused, or something that wasn't paused changed files while they were copied. [`backup_create`](/mcp/backup#backup_create) returns the same object and describes every field.
 
 ### Apps are paused while they are copied
 
@@ -90,7 +92,7 @@ The containers go on when the backup fails or is interrupted, when the time is u
 
 1.16.0 has no such container and leaves a paused container alone only when both run as the same user. When either side is 1.16.0, a watcher of another user reports the pause, and a rule of 1.16.0 with `action: restart` restarts the app in the middle of the copy. The backup then says so in a warning. Upgrade both.
 
-Docker doesn't run the health check of a paused container, and calls it `unhealthy` from the pause until the first check after it, which can be a minute. A tool that restarts unhealthy containers, such as autoheal, would restart it, and a proxy that asks Docker, such as Traefik, sends it no requests until then.
+Docker doesn't run the health check of a paused container, and calls it `unhealthy` from the pause until the first check after it, which can be a minute. A tool that restarts unhealthy containers, such as autoheal, would restart it, and a proxy that asks Docker, such as Traefik, sends it no requests until then. From 1.20.0 the output says so when a container that was paused has a health check.
 
 ### What goes into the archive
 
@@ -224,6 +226,8 @@ An archive that was cut short, as versions up to 1.14.1 left one when a backup w
 
 `backup list`, [`backup drill`](/backups/drill) and `homebutler doctor` read the configured backup folder. An archive written with `--to` to another folder doesn't appear in them. `restore` takes the path to an archive and doesn't search the backup folder, so pass the full path to it, or to `backup drill --archive`.
 
+Backups made with `--project` aren't in the list either. They are in `projects/<name>` in the backup folder, and from 1.20.0 the list ends with that folder when it has any.
+
 ## Restore
 
 `homebutler restore <archive>` replaces each mount with what the archive holds. Pass `--service` to restore one service.
@@ -238,18 +242,24 @@ homebutler restore /home/you/backups/backup_2026-10-25_110937.917.tar.gz --servi
 Partly restored from: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
   Services: notes
   Volumes:  1
+  Refused:  1, see the end
   Stopped for the swap: notes-app-notes-1
   Started again:        notes-app-notes-1
 
-⚠️  Refused 1 mount(s) the archive asked for:
-  /home/you/notes-app/notes (bind, service notes)
-    → bind target /home/you/notes-app/notes was not permitted; pass --allow-bind /home/you/notes-app/notes to restore it
-
   The data that was replaced is kept. When the app works, delete it with:
     docker volume rm notes-app_data.before-restore-20261025-111204-a3f1
+
+⚠️  NOT RESTORED: 1 folder. Nothing there was changed.
+    /home/you/notes-app/notes (service notes)
+
+  A restore writes to a folder of this machine only when you allow it, because the archive chose the path.
+  If these are your apps' folders, finish the restore with this one command. Run it before the apps
+  are used, because it also restores again what came back just now:
+
+    homebutler restore /home/you/backups/backup_2026-10-25_110937.917.tar.gz --service notes --allow-bind /home/you/notes-app/notes
 ```
 
-The named volume came back and the bind mount was refused. The first line says how much was restored, and so does `status` in `--json` output: `complete`, `partial` or `none`. The command exits non-zero when every mount was refused. A partial restore exits with status 0, so a script has to read `status`.
+The named volume came back and the bind mount was refused. From 1.20.0 the output ends with the command that restores it too; earlier versions name the flag for each mount. The first line says how much was restored, and so does `status` in `--json` output: `complete`, `partial` or `none`. The command exits non-zero when every mount was refused. A partial restore exits with status 0, so a script has to read `status`.
 
 ### Restore bind mounts
 
@@ -279,6 +289,12 @@ Restore complete from: /home/you/backups/backup_2026-10-25_110937.917.tar.gz
 The path is checked again just before the swap. An archive can also declare one bind mount inside another, and plant a symlink in the outer one where the inner one should go. homebutler looks for that in the unpacked copy and refuses the inner mount.
 
 An archive member with an absolute path, a `..` that climbs out of its folder, or a path through a symlink that an earlier member created stops the restore with an error.
+
+From 1.20.0, the command a restore prints allows only paths where an app may keep its data. These are refused as well, named apart, and never in it: the system's own folders such as `/etc`, a whole home folder, a folder at the top of the disk such as `/srv`, a hidden one such as `~/.ssh`, `Library` in a Mac's home folder, a `bin` folder, and a Compose file. If you made the backup yourself and want one of those back, add its `--allow-bind` by hand. homebutler can't know every path that matters, so read the ones in the command before you run it on an archive someone else made.
+
+When a link is on the way to a folder, for example because `~/apps` leads to another disk, the output shows where it leads. The command then allows that place and not the link. A link that leads to one of the places above, or that lies in one, isn't in the command either.
+
+Settings of the host that containers only look at, such as `/etc/localtime`, are refused too. Leave those as they are.
 
 ### What restore changes
 

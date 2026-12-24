@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,6 +23,18 @@ func ProjectFolder(backupDir, project string) (string, error) {
 		return "", fmt.Errorf("%q is not the name of a compose project", project)
 	}
 	return filepath.Join(backupDir, projectsFolder, project), nil
+}
+
+// ProjectBackups is the folder the backups of single projects are in, and how
+// many are there. List does not have them.
+func ProjectBackups(backupDir string) (folder string, archives int) {
+	folder = filepath.Join(backupDir, projectsFolder)
+	projects, _ := os.ReadDir(folder)
+	for _, p := range projects {
+		found, _ := List(filepath.Join(folder, p.Name()))
+		archives += len(found)
+	}
+	return folder, archives
 }
 
 // leaveToOthers leaves out what the project only reads and something else writes

@@ -72,6 +72,8 @@ For any other app, the drill stops before it starts anything:
 error: no health check defined for "notes"
 ```
 
+From 1.20.0 the error goes on with the names a drill does take. They are the services of the Compose file, not the project.
+
 ### What a drill does
 
 1. Finds the archive and counts its entries with `tar`. A damaged archive fails here.
@@ -199,7 +201,7 @@ homebutler backup drill --all
 error: 1 of 2 apps did not come back from the backup
 ```
 
-With `--json`, the output holds `results`, one entry per app in the shape above, and the counts `total`, `passed` and `failed`. `not_drilled` lists the services in the archive that no drill was run for, each with `service` and `reason`. In the text they are under `Not drilled`. They don't change the exit code.
+With `--json`, the output holds `results`, one entry per app in the shape above, and the counts `total`, `passed` and `failed`. `not_drilled` lists the services in the archive that no drill was run for, each with `service` and `reason`. In the text they are under `Not drilled`, and from 1.20.0 the result line counts them: `Result: 1/1 passed, 2 not drilled`. They don't change the exit code. For an app without a health check, the way to know is to restore its backup once on a spare machine.
 
 ## What a drill proves
 

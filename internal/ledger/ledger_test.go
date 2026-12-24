@@ -513,3 +513,24 @@ func TestAFileThatCannotBeRotatedStillTakesTheAction(t *testing.T) {
 		t.Errorf("%+v", h)
 	}
 }
+
+// A restore that was refused some mounts keeps the result its exit code says,
+// and is told from a whole one.
+func TestAPartOfAnActionIsRecordedAsThat(t *testing.T) {
+	tempLedger(t)
+	for _, end := range [][2]bool{{true, true}, {true, false}, {false, true}} {
+		Begin(Origin{Via: ViaCLI}, "backup_restore", map[string]any{"archive": "a"}).EndAs(end[0], end[1])
+	}
+	h, err := Read(0)
+	if err != nil || len(h.Actions) != 3 {
+		t.Fatalf("%+v, %v", h, err)
+	}
+	slices.Reverse(h.Actions)
+	var got []string
+	for _, a := range h.Actions {
+		got = append(got, a.Outcome())
+	}
+	if want := []string{"ok (partial)", "ok", "failed"}; !slices.Equal(got, want) || h.Actions[0].Result != ResultOK {
+		t.Errorf("outcomes = %q, want %q", got, want)
+	}
+}

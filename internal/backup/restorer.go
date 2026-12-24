@@ -73,9 +73,13 @@ func (r *restorer) plan(m Manifest) {
 				continue
 			}
 			c := claim{svc.Name, mount.Type, mountTarget(mount)}
-			cleared, reason := refuseMount(mount, r.opts)
-			if reason != "" {
-				r.result.Refused = append(r.result.Refused, RefusedMount{Service: c.service, Type: c.typ, Target: c.target, Reason: reason})
+			cleared, err := refuseMount(mount, r.opts)
+			if err != nil {
+				refused := RefusedMount{Service: c.service, Type: c.typ, Target: c.target, Reason: err.Error()}
+				if errors.As(err, &refused.lacks) && refused.lacks.path != refused.lacks.target {
+					refused.LeadsTo = refused.lacks.path
+				}
+				r.result.Refused = append(r.result.Refused, refused)
 				continue
 			}
 			payload := mountArchivePath(mount, r.volDir)
@@ -177,7 +181,7 @@ func restoreCommand(archive string, opts RestoreOptions) string {
 		c += " --service " + util.ShellQuote(opts.Service)
 	}
 	for _, path := range opts.AllowBind {
-		c += " --allow-bind " + full(path)
+		c += " --allow-bind " + allowBindValue(absPath(path))
 	}
 	if opts.NoKeep {
 		c += " --no-keep"
@@ -720,6 +724,7 @@ func (r *restorer) finish() (*RestoreResult, error) {
 			r.result.Kept = append(r.result.Kept, KeptData{Target: t.name(), Path: k.path, Volume: k.volume, Earlier: k.earlier, remove: k.remove})
 		}
 	}
+	r.offerCommand()
 	if r.readBy != "" {
 		r.warn("a homebutler backup (container %s) was reading this data while it was being replaced. Its archive may hold some of the old data and some of the restored: delete that archive and back up again", r.readBy)
 	}

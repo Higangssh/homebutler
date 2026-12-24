@@ -101,6 +101,8 @@ Backs up the volumes and bind mounts of Docker Compose services, running or stop
 | `paused` | array of objects, optional | The containers that stood still while their data was copied. Left out when none did. |
 | `paused[].container` | string | The container's name. |
 | `paused[].seconds` | number | For how long it was paused. |
+| `paused[].health_check` | boolean, optional | From 1.20.0. `true` when Docker checks its health. Docker then calls it `unhealthy` from the pause until the next check passes. |
+| `needs_allow_bind` | array of strings, optional | From 1.20.0. The host paths in the archive that a restore writes to only when they are named with `--allow-bind`. Left out when there are none. Settings of the host, such as `/etc/localtime`, aren't listed. |
 | `warnings` | array of strings, optional | Sentences about the data itself, such as a container that could not be paused, a mount that was copied while the app ran because the pause would have been too long, files that something else changed while they were copied, or a restore that was cut off and may have left the data half replaced. Left out when there are none. |
 
 <Accordion title="Examples">
@@ -232,7 +234,7 @@ Verifies a backup by booting an app from the archive in an isolated Docker envir
 | Argument | Type | Description |
 | --- | --- | --- |
 | `all` | boolean | `true` drills every service in the archive that has a health check defined. The response then has a different shape, listed below the table. Default: `false`. |
-| `app` | string | Name of the Compose service in the archive to drill. Required unless `all` is `true`. It must be one of the apps [`install_list`](/mcp/install#install_list) returns, or `pihole`, Pi-hole's Compose service. Another name returns `no health check defined for "<name>"`. |
+| `app` | string | Name of the Compose service in the archive to drill. Required unless `all` is `true`. It must be one of the apps [`install_list`](/mcp/install#install_list) returns, or `pihole`, Pi-hole's Compose service. Another name returns `no health check defined for "<name>"`, from 1.20.0 with the names that have one. |
 | `archive` | string | Path of the archive to drill. Defaults to the newest whole archive in the backup directory. |
 | `server` | string | Server from your config to run on. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
 
@@ -387,7 +389,7 @@ Restores Docker volumes from an archive, replacing the data the app is running o
 
 A bind mount that the archive declares is refused and listed in `refused`, because an agent can't name a host path it may write to. The data folder of an app that homebutler installed on that machine is the exception.
 
-Read `status` before you report success. A call where every mount was refused answers with `status` set to `none`, not with an error.
+Read `status` before you report success. A call where every mount was refused answers with `status` set to `none`, not with an error. From 1.20.0, `finish_command` is the command that restores the refused folders too. Show it to the user: the paths in it are the archive's, and only the user knows whether they are the right ones. When you set `server`, tell the user to run it on that server: the archive and the paths are there, and the command doesn't name it.
 
 #### Arguments
 
@@ -418,7 +420,10 @@ Read `status` before you report success. A call where every mount was refused an
 | `refused.reason` | string | Why it was declined. The text names the CLI option `--allow-bind`, which this tool doesn't have. |
 | `refused.service` | string | Service the mount belongs to. |
 | `refused.target` | string | Host path of the mount. |
+| `refused.needs_allow_bind` | boolean, optional | From 1.20.0. `true` when `finish_command` restores it. A mount without it was refused for another reason, or isn't a place where an app keeps its data, such as `/etc`. |
+| `refused.leads_to` | string, optional | From 1.20.0. Where `target` leads when a link is on the way. If `needs_allow_bind` is `true`, `finish_command` allows this place. |
 | `refused.type` | string | Mount type, such as `bind`. |
+| `finish_command` | string, optional | From 1.20.0. This restore as a CLI command, with an `--allow-bind` for each refused mount that needs nothing else. It restores the other mounts again. It is for the machine the restore ran on, so with `server` set, for that server. |
 
 <Accordion title="Examples">
 
@@ -491,9 +496,11 @@ Response:
       "service": "notes",
       "type": "bind",
       "target": "/home/you/bind",
-      "reason": "bind target /home/you/bind was not permitted; pass --allow-bind /home/you/bind to restore it"
+      "reason": "bind target /home/you/bind was not permitted; pass --allow-bind /home/you/bind to restore it",
+      "needs_allow_bind": true
     }
-  ]
+  ],
+  "finish_command": "homebutler restore /home/you/.homebutler/backups/backup_2026-10-25_114208.709.tar.gz --allow-bind /home/you/bind"
 }
 ```
 

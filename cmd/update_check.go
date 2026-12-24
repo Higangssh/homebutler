@@ -53,6 +53,9 @@ func outlooksText(all []update.Outlook) string {
 			for _, f := range o.Findings {
 				if f.Gap {
 					fmt.Fprintf(&b, "     %s\n", f.Text)
+				} else if want == update.NotKnown && f.Kind == update.FindNotLooked {
+					// What the ❔ is about. Often it is only too early to tell.
+					fmt.Fprintf(&b, "     %s\n", strings.TrimSuffix(f.Text+". "+f.Next, ". "))
 				}
 			}
 		}
@@ -70,7 +73,7 @@ func outlookVerdict(o update.Outlook) string {
 	case update.Gaps:
 		return "something is in the way of taking an update back"
 	case update.NotKnown:
-		return "docker did not say enough to tell whether an update could be taken back"
+		return "not everything is known yet, so whether an update could be taken back is open"
 	}
 	if o.Installed {
 		return "homebutler update can update it and take that back"
@@ -99,7 +102,7 @@ func outlookText(o update.Outlook) string {
 		unknown = unknown || s.NewImage == update.ImageNotKnown
 		line("  %s  %s", s.Name, s.Image)
 		line("    %s", says)
-		if s.OldImage != "" && s.NewImage != update.PinnedImage && s.NewImage != update.SameImage {
+		if s.OldImage != "" && s.NewImage != update.PinnedImage {
 			line("    runs now: %s", s.OldImage)
 		}
 	}
@@ -132,10 +135,13 @@ func outlookText(o update.Outlook) string {
 		line("homebutler installed this one: homebutler update %s copies the data and goes back by itself when the new version does not work.", util.ShellQuote(o.Project))
 	case o.WayBack == update.Gaps:
 		line("See to what is in the way, then run this again.")
-	case !another && !unknown:
-		line("Nothing newer was found to update to.")
 	default:
-		if !another {
+		switch {
+		case !another && !unknown:
+			// Only the tags in use were asked about. Somebody whose tag names a
+			// version still has an update ahead, and needs the backup for it.
+			line("A pull brings nothing: each image name in use still means the image that runs. Whether there is a newer version under another tag was not looked for.")
+		case !another:
 			line("Whether there is a newer image is not known.")
 		}
 		line("Before the update, keep the lines above that say what runs now, and make a backup of this project alone:")

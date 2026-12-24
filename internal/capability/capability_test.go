@@ -280,3 +280,15 @@ func TestAlertsHistorySaysWhatAnEmptyListMeans(t *testing.T) {
 		t.Errorf("alerts_history: %q", d)
 	}
 }
+
+// The command a restore answers with does not name the server it ran on. On the
+// user's own machine it finds no archive.
+func TestARestoreSaysWhereItsCommandIsToBeRun(t *testing.T) {
+	c, ok := For("backup_restore")
+	if !ok {
+		t.Fatal("backup_restore is not in the registry")
+	}
+	if d := c.Tool.Description; !strings.Contains(d, "finish_command") || !strings.Contains(d, "to be run on that server") {
+		t.Errorf("backup_restore: %q", d)
+	}
+}

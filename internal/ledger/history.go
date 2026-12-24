@@ -54,10 +54,21 @@ type Record struct {
 	// Remote is that another homebutler sent this action here with --server.
 	Remote bool   `json:"remote,omitempty"`
 	Result Result `json:"result"`
+	// Partial is that an ok action left a part out, as a restore does that was
+	// refused some of the mounts in the archive.
+	Partial bool `json:"partial,omitempty"`
 	// Containers are the short IDs of the containers there when an action that
 	// removes them began. It is for report, which has nothing left to ask
 	// docker about once they are gone, and is not part of the answer.
 	Containers []string `json:"-"`
+}
+
+// Outcome is how it ended, in words for a person.
+func (r Record) Outcome() string {
+	if r.Partial {
+		return string(r.Result) + " (partial)"
+	}
+	return string(r.Result)
 }
 
 // History is what `homebutler actions --json` and actions_history answer with.
@@ -105,7 +116,7 @@ func Read(limit int) (History, error) {
 				// its own.
 				if i, ok := at[e.ID]; ok {
 					ended := e.Time
-					h.Actions[i].EndedAt, h.Actions[i].Result = &ended, e.Result
+					h.Actions[i].EndedAt, h.Actions[i].Result, h.Actions[i].Partial = &ended, e.Result, e.Partial
 				}
 			}
 		})

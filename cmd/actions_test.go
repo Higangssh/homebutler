@@ -78,6 +78,8 @@ func runHomebutler(t *testing.T, configFile string, env []string, args ...string
 	}
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestHelperCommand$", "--"}, args...)...)
 	cmd.Env = append([]string{testhome.Marker, "HOMEBUTLER_TEST_COMMAND=1", "HOME=" + home, "PATH=" + bin, "HOMEBUTLER_CONFIG=" + configFile,
+		// A test binary built for coverage, as in CI, prints a warning without it.
+		"GOCOVERDIR=" + t.TempDir(),
 		"DOCKER_HOST=unix:///nonexistent/docker.sock"}, env...)
 	out, err := cmd.CombinedOutput()
 

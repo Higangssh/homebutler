@@ -153,7 +153,7 @@ func TestRestore_RefusesBindTargetEscapingAllowedRootWithDotDot(t *testing.T) {
 func TestRefuseMount_RejectsVolumeNamesThatArePaths(t *testing.T) {
 	paths := []string{"/etc", "/", "../../etc", "/var/run/docker.sock", "-v", "_leading"}
 	for _, name := range paths {
-		if _, reason := refuseMount(Mount{Type: "volume", Name: name}, RestoreOptions{}); reason == "" {
+		if _, err := refuseMount(Mount{Type: "volume", Name: name}, RestoreOptions{}); err == nil {
 			t.Errorf("volume name %q was allowed", name)
 		}
 	}
@@ -163,15 +163,15 @@ func TestRefuseMount_RejectsVolumeNamesThatArePaths(t *testing.T) {
 func TestRefuseMount_AcceptsRealVolumeNames(t *testing.T) {
 	names := []string{"nextcloud_data", "app-db", "vol.1", "a", "0abc"}
 	for _, name := range names {
-		if _, reason := refuseMount(Mount{Type: "volume", Name: name}, RestoreOptions{}); reason != "" {
-			t.Errorf("volume name %q was refused: %s", name, reason)
+		if _, err := refuseMount(Mount{Type: "volume", Name: name}, RestoreOptions{}); err != nil {
+			t.Errorf("volume name %q was refused: %v", name, err)
 		}
 	}
 }
 
 // An unrecognised mount type is refused rather than falling through silently.
 func TestRefuseMount_RejectsUnknownType(t *testing.T) {
-	if _, reason := refuseMount(Mount{Type: "tmpfs", Name: "x"}, RestoreOptions{}); reason == "" {
+	if _, err := refuseMount(Mount{Type: "tmpfs", Name: "x"}, RestoreOptions{}); err == nil {
 		t.Error("unknown mount type was allowed")
 	}
 }

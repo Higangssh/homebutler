@@ -965,7 +965,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Method: "POST", Path: "/api/backup/restore", Protection: ProtectionTokenAndName, Target: "backup_list"},
 		Tool: Definition{
 			Name:        "backup_restore",
-			Description: "Restore Docker volumes from a backup archive, replacing the data the app is running on. Containers using that data are stopped and started again, and what was replaced is kept where the result says. Destructive: confirm intent before calling. Read status before reporting success: complete, partial or none. A bind mount the archive declares is refused here, because an agent has no way to name a host path it may write to, unless it is the data folder of an app homebutler installed on that machine",
+			Description: "Restore Docker volumes from a backup archive, replacing the data the app is running on. Containers using that data are stopped and started again, and what was replaced is kept where the result says. Destructive: confirm intent before calling. Read status before reporting success: complete, partial or none. When finish_command is there, folders were left out: show it to the user, who has to know the paths in it as their own, and with server set say that it is to be run on that server. A bind mount the archive declares is refused here, because an agent has no way to name a host path it may write to, unless it is the data folder of an app homebutler installed on that machine",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{

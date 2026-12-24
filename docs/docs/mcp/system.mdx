@@ -439,6 +439,7 @@ Returns what homebutler itself did on this machine, newest first: over MCP, in t
 | `actions.approved_by` | string, optional | The way a person approved the action before it ran, never who: `telegram`, or `unknown` for a way this version does not know. Set for an action that [phone approval](/agents/phone-approval) asked about. With `remote`, it is the claim of the server that sent the action. |
 | `actions.remote` | boolean, optional | `true` when another homebutler sent the action here with `--server`. |
 | `actions.result` | string | `ok`, `failed` or `unfinished`. `unfinished` means no end was recorded: it is still running, its process was killed, or its end couldn't be written. |
+| `actions.partial` | boolean, optional | From 1.20.0. `true` for an `ok` restore that was refused some of what is in the archive. |
 | `total` | integer | How many are recorded, before `limit`. |
 | `unreadable_lines` | integer, optional | Lines of the record that couldn't be read. Each may have been an action missing from the list. |
 

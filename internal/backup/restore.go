@@ -2,6 +2,7 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +43,9 @@ type RestoreResult struct {
 	// perform. A refusal is never silent: an operator who sees fewer volumes
 	// than expected must be able to find out why from the result alone.
 	Refused []RefusedMount `json:"refused,omitempty"`
+	// FinishCommand is this restore with an --allow-bind for each refused mount
+	// that needs nothing else. It restores the others again.
+	FinishCommand string `json:"finish_command,omitempty"`
 	// Kept is where the data that was replaced is now. Nothing removes it
 	// but the operator.
 	Kept []KeptData `json:"kept,omitempty"`
@@ -58,6 +62,10 @@ type RestoreResult struct {
 func (r *RestoreResult) NothingRestored() bool {
 	return r.Status == RestoreNone && len(r.Refused) > 0
 }
+
+// Partial reports whether some of it was restored and some was refused. There is
+// no result, and so no, for a restore that failed.
+func (r *RestoreResult) Partial() bool { return r != nil && r.Status == RestorePartial }
 
 // RestoredMount is one mount that now holds what the archive holds.
 type RestoredMount struct {
@@ -100,6 +108,15 @@ type RefusedMount struct {
 	Type    string `json:"type"`
 	Target  string `json:"target"`
 	Reason  string `json:"reason"`
+	// NeedsAllowBind says that FinishCommand restores it. One without it was
+	// refused for another reason, or is no place an app keeps its data in.
+	NeedsAllowBind bool `json:"needs_allow_bind,omitempty"`
+
+	// LeadsTo is where Target leads when a link is on the way. When FinishCommand
+	// restores it, that is the place it allows, and not the link.
+	LeadsTo string `json:"leads_to,omitempty"`
+
+	lacks *notAllowed // when leave is all it lacks
 }
 
 // RestoreOptions carries what the operator asked for, as distinct from what
@@ -167,10 +184,7 @@ func resolveBindTarget(target string, allowed []string) (string, error) {
 			return resolved, nil
 		}
 	}
-	if resolved != filepath.Clean(abs) {
-		return "", fmt.Errorf("bind target %s resolves to %s, which is outside every permitted root", target, resolved)
-	}
-	return "", fmt.Errorf("bind target %s was not permitted; pass --allow-bind %s to restore it", target, target)
+	return "", &notAllowed{target: filepath.Clean(abs), path: resolved}
 }
 
 // resolvePath returns the path target leads to once every symlink in it has
@@ -265,7 +279,7 @@ func Restore(archivePath string, opts RestoreOptions) (*RestoreResult, error) {
 	r := &restorer{job: j, archive: archivePath, opts: opts, volDir: filepath.Join(extractedDir, "volumes")}
 	r.plan(manifest)
 	if opts.Service != "" && len(r.result.Services) == 0 {
-		return nil, fmt.Errorf("service %q not found in backup archive", opts.Service)
+		return nil, notInArchive(manifest, opts.Service)
 	}
 	free, err := r.lockApps()
 	if err != nil {
@@ -331,38 +345,38 @@ func mountTarget(m Mount) string {
 	return m.Name
 }
 
-// refuseMount returns a human-readable reason to decline a mount, or "" to
+// refuseMount returns a human-readable reason to decline a mount, or nil to
 // allow it. This is the only gate between manifest.json and the filesystem,
 // so it runs before a target is made of any mount, of every type.
-func refuseMount(m Mount, opts RestoreOptions) (Mount, string) {
+func refuseMount(m Mount, opts RestoreOptions) (Mount, error) {
 	switch m.Type {
 	case "volume":
 		// Anything that is not a bare volume name reaches `docker run -v` as a
 		// host path, and the daemon mounts it as root.
 		if !dockerVolumeName.MatchString(m.Name) {
-			return m, fmt.Sprintf("%q is not a Docker volume name; the archive may be trying to select a host path", m.Name)
+			return m, fmt.Errorf("%q is not a Docker volume name; the archive may be trying to select a host path", m.Name)
 		}
-		return m, ""
+		return m, nil
 	case "bind", typeFile:
 		if m.Source == "" {
-			return m, "the archive declares a bind mount with no source path"
+			return m, errors.New("the archive declares a bind mount with no source path")
 		}
 		if !filepath.IsAbs(m.Source) {
-			return m, fmt.Sprintf("bind target %q is not an absolute path", m.Source)
+			return m, fmt.Errorf("bind target %q is not an absolute path", m.Source)
 		}
 		resolved, ok := ownAppData(m.Source, opts.AppData)
 		if !ok {
 			var err error
 			if resolved, err = resolveBindTarget(m.Source, opts.AllowBind); err != nil {
-				return m, err.Error()
+				return m, err
 			}
 		}
 		// The caller writes to the resolved path, not the declared one, so the
 		// path that was checked is the path that gets extracted into.
 		m.Source = resolved
-		return m, ""
+		return m, nil
 	default:
-		return m, fmt.Sprintf("unknown mount type %q", m.Type)
+		return m, fmt.Errorf("unknown mount type %q", m.Type)
 	}
 }
 

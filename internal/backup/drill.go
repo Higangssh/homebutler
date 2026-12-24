@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/util"
 )
 
 // DrillOptions configures a drill run.
@@ -68,7 +71,8 @@ type NotDrilled struct {
 // know how to test, for a caller that has to know before it starts one.
 func CheckDrillable(appName string) error {
 	if _, ok := HealthChecks[appName]; !ok {
-		return fmt.Errorf("no health check defined for %q", appName)
+		return fmt.Errorf("no health check defined for %q. A drill takes the name of a service in its Compose file, and homebutler knows how to check these: %s",
+			appName, strings.Join(slices.Sorted(maps.Keys(HealthChecks)), ", "))
 	}
 	return nil
 }
@@ -668,7 +672,7 @@ func (r *DrillResult) String() string {
 	fmt.Fprintf(&b, "  📦 Backup: %s\n", r.Archive)
 	fmt.Fprintf(&b, "  📏 Size: %s\n", r.Size)
 	if r.Image != "" {
-		fmt.Fprintf(&b, "  🐳 Image: %s\n", r.Image)
+		fmt.Fprintf(&b, "  🐳 Image: %s\n", util.OneLine(r.Image))
 	}
 
 	if r.Integrity {
@@ -704,7 +708,7 @@ func (r *DrillResult) String() string {
 
 	fmt.Fprintf(&b, "  ⏱️  Total: %ds\n\n", r.TotalSeconds)
 	for _, w := range r.Warnings {
-		fmt.Fprintf(&b, "  ⚠️  %s\n\n", w)
+		fmt.Fprintf(&b, "  ⚠️  %s\n\n", util.OneLine(w))
 	}
 
 	if r.Passed {
@@ -712,7 +716,7 @@ func (r *DrillResult) String() string {
 	} else {
 		b.WriteString("  ❌ DRILL FAILED\n")
 		if r.Error != "" {
-			fmt.Fprintf(&b, "  %s\n", r.Error)
+			fmt.Fprintf(&b, "  %s\n", util.Lines(r.Error))
 			fmt.Fprintf(&b, "  💡 %s\n", drillHint(r.App, r.Error))
 		}
 	}
@@ -745,7 +749,11 @@ func (r *DrillReport) String() string {
 		}
 	}
 
-	fmt.Fprintf(&b, "\n  📊 Result: %d/%d passed\n", r.Passed, r.Total)
+	fmt.Fprintf(&b, "\n  📊 Result: %d/%d passed", r.Passed, r.Total)
+	if n := len(r.NotDrilled); n > 0 {
+		fmt.Fprintf(&b, ", %d not drilled", n)
+	}
+	b.WriteString("\n")
 
 	for _, res := range r.Results {
 		if !res.Passed {
@@ -759,13 +767,13 @@ func (r *DrillReport) String() string {
 	}
 	for _, res := range r.Results {
 		for _, w := range res.Warnings {
-			fmt.Fprintf(&b, "  ⚠️  %s: %s\n", res.App, w)
+			fmt.Fprintf(&b, "  ⚠️  %s: %s\n", res.App, util.OneLine(w))
 		}
 	}
 	if len(r.NotDrilled) > 0 {
 		b.WriteString("\n  Not drilled:\n")
 		for _, n := range r.NotDrilled {
-			fmt.Fprintf(&b, "    %s — %s\n", n.Service, n.Reason)
+			fmt.Fprintf(&b, "    %s — %s\n", util.OneLine(n.Service), util.OneLine(n.Reason))
 		}
 	}
 

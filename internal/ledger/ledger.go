@@ -98,6 +98,8 @@ type event struct {
 
 	// On an end.
 	Result Result `json:"result,omitempty"`
+	// Partial is that an ok one left a part out.
+	Partial bool `json:"partial,omitempty"`
 }
 
 const (
@@ -146,7 +148,11 @@ func Begin(origin Origin, tool string, args map[string]any, containers ...string
 }
 
 // End records how the action came out.
-func (a *Action) End(ok bool) {
+func (a *Action) End(ok bool) { a.EndAs(ok, false) }
+
+// EndAs is End for an action that can do a part of what it was asked for. That
+// is still an ok one, as its exit code is.
+func (a *Action) EndAs(ok, partial bool) {
 	if a == nil || a.id == "" {
 		return
 	}
@@ -154,7 +160,7 @@ func (a *Action) End(ok bool) {
 	if ok {
 		result = ResultOK
 	}
-	if err := write(event{ID: a.id, Event: eventEnd, Time: now().UTC(), Result: result}); err != nil {
+	if err := write(event{ID: a.id, Event: eventEnd, Time: now().UTC(), Result: result, Partial: ok && partial}); err != nil {
 		Warn(fmt.Sprintf("the action ledger will show this action as unfinished, because its end could not be written: %v", err))
 	}
 	a.id = ""

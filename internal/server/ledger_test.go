@@ -18,6 +18,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/install"
 	"github.com/Higangssh/homebutler/internal/ledger"
 	"github.com/Higangssh/homebutler/internal/notify"
+	"github.com/Higangssh/homebutler/internal/testhome"
 )
 
 // actionCalls is a request for every route that changes something which gets
@@ -134,6 +135,20 @@ func TestARestoreThatRestoredNothingIsAFailedAction(t *testing.T) {
 		t.Fatalf("answered %d %s", w.Code, w.Body)
 	}
 	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultFailed {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestARestoreOfAPartIsRecordedAsThat(t *testing.T) {
+	s := New(harmlessConfig(t), "127.0.0.1", 8080)
+	s.SetToken("secret")
+	archive, refused := testhome.PartialArchive(t)
+	c, _ := capability.For("backup_restore")
+	w := send(s, c, "", `{"archive":"`+archive+`","confirm_name":"`+archive+`"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "--allow-bind "+refused+`"`) {
+		t.Fatalf("answered %d %s", w.Code, w.Body)
+	}
+	if got := recordedActions(t); len(got) != 1 || got[0].Result != ledger.ResultOK || !got[0].Partial {
 		t.Errorf("%+v", got)
 	}
 }

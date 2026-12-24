@@ -5,7 +5,7 @@ description: Run homebutler report to compare the server with its last snapshot,
 
 # Report
 
-`homebutler report` collects the system, containers, processes and listening ports, compares them with the newest saved snapshot, and prints what changed. Run it [from cron](#every-morning), by hand, or through an agent; the first run saves a baseline and every later run compares against the one before it. Each run saves a new snapshot, so a change shows up only in the first report after it: run `report` once before the change, then once after.
+`homebutler report` collects the system, containers, processes and listening ports, compares them with the newest saved snapshot, and prints what changed. Run it [from cron](#every-morning), by hand, or through an agent; the first run saves a baseline and every later run compares against the one before it. Each run saves a new snapshot, so a change shows up only in the first report after it: run `report` once before the change, then once after. For a look by hand between scheduled reports, use `--no-save`, or the next scheduled one won't have what you saw. From 1.20.0 a report with changes ends by saying so.
 
 ```bash
 homebutler report

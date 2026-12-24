@@ -35,6 +35,7 @@ type dataUser struct {
 	via        string    // set when it is stopped for the one of those named here
 	autoRemove bool
 	swarm      bool
+	checked    bool   // docker checks its health
 	helper     string // the job it is a helper of, for a homebutler container
 	mounts     []userMount
 
@@ -55,6 +56,9 @@ type containerState struct {
 	State struct {
 		Status    string `json:"Status"`
 		StartedAt string `json:"StartedAt"`
+		Health    *struct {
+			Status string `json:"Status"`
+		} `json:"Health"`
 	} `json:"State"`
 	Config struct {
 		Labels map[string]string `json:"Labels"`
@@ -105,6 +109,7 @@ func (j *job) inspectContainers(ids []string) ([]dataUser, error) {
 			status:     s.State.Status,
 			autoRemove: s.HostConfig.AutoRemove,
 			swarm:      s.Config.Labels["com.docker.swarm.service.name"] != "",
+			checked:    s.State.Health != nil,
 		}
 		// The label alone could be an image's.
 		if m := helperName.FindStringSubmatch(u.Name); m != nil && s.Config.Labels[helperLabel] == m[1] {
