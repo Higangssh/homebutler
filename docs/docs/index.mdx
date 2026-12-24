@@ -35,8 +35,8 @@ A report that only compares counts sees the same number of containers before and
 ## What it does
 
 - **Reports what changed.** [`report`](/changes/report) compares the server with the last snapshot and labels each change with one of eight kinds, such as `replaced`, `port` or `gone`.
-- **Diagnoses common problems.** [`doctor`](/changes/doctor) checks disk and memory pressure, stopped containers, ports open on every interface, and backups that are missing or never tested. Each finding names the command to run next.
-- **Catches crashes.** [`watch`](/monitoring/watch) saves the logs from before and after a restart, classifies the cause (OOM, panic, segfault), and detects restart loops.
+- **Diagnoses common problems.** [`doctor`](/changes/doctor) checks disk and memory pressure, stopped containers, ports open on every interface, and backups that are missing or never tested. Each finding that needs action says what to do next.
+- **Catches crashes.** While it runs, [`watch start`](/monitoring/watch) saves the logs from before and after a restart, classifies the cause (OOM, panic, segfault), and detects restart loops.
 - **Proves backups restore.** [`backup drill`](/backups/drill) boots an archive as a second copy of the app and requires an HTTP health check to pass.
 - **Installs apps.** [`install`](/apps/install-apps) deploys 15 self-hosted apps, such as Uptime Kuma, Jellyfin, and Pi-hole, with a generated `docker-compose.yml`, and [`update`](/apps/install-apps#update-an-app) updates one and puts the old version and its data back when the new one doesn't work.
 - **Reaches more than one machine.** [Multi-server](/running/multi-server) runs the commands that take `--server` on remote servers over SSH, and [Proxmox VE](/apps/proxmox) endpoints are read through the Proxmox API.
@@ -50,7 +50,7 @@ A report that only compares counts sees the same number of containers before and
 | Web dashboard | `homebutler serve` | A browser view of servers, containers, ports and the report, on port 8080. |
 | TUI dashboard | `homebutler watch tui` | A live terminal view of every configured server. |
 
-All four call the same code, so a person and an agent get the same answer. homebutler runs no daemon and keeps no database: it runs when you call it, and stores snapshots, incidents and backups as files under `~/.homebutler/`.
+All four call the same code, so a person and an agent get the same answer. homebutler keeps no database: snapshots, incidents and backups are files under `~/.homebutler/`. It leaves nothing running on the servers it reaches over SSH. On your own machine nothing stays running unless you start it: crash watching (`homebutler watch start` or `watch install`), the web dashboard (`serve`) or the Telegram chat.
 
 ## Next steps
 

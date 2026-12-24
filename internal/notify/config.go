@@ -1,5 +1,12 @@
 package notify
 
+import (
+	"fmt"
+	"os"
+	"strings"
+	"unicode"
+)
+
 type Channel string
 
 const (
@@ -63,6 +70,34 @@ type ProviderConfig struct {
 	Webhook  *WebhookConfig  `yaml:"webhook,omitempty" json:"webhook,omitempty"`
 	Ntfy     *NtfyConfig     `yaml:"ntfy,omitempty" json:"ntfy,omitempty"`
 	Gotify   *GotifyConfig   `yaml:"gotify,omitempty" json:"gotify,omitempty"`
+
+	// host is what messages call this machine. It is not a setting of notify:
+	// the config that holds this block says it with SetHost.
+	host string
+}
+
+// SetHost says what messages call this machine. Without it they use the
+// hostname, which in a container is the container's ID.
+func (pc *ProviderConfig) SetHost(name string) { pc.host = name }
+
+// hostName is the name on one short line: ntfy sends it in a header, which a
+// line break in would lose the message.
+func (pc *ProviderConfig) hostName() string {
+	name := pc.host
+	if strings.TrimSpace(name) == "" {
+		name, _ = os.Hostname()
+	}
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.Fields(name), " ")
+	if r := []rune(name); len(r) > 60 {
+		name = string(r[:60])
+	}
+	return name
 }
 
 // provider is everything the rest of the package needs to know about one
@@ -194,6 +229,20 @@ func (pc *ProviderConfig) PresentChannels() []Channel {
 		}
 	}
 	return channels
+}
+
+// WhyNone says why no channel can be sent to, and what to do in file, the config
+// file. It is for a config whose EnabledChannels is empty: a test of nothing
+// used to end like one that worked, or in an error that left out where to go.
+func (pc *ProviderConfig) WhyNone(file string) string {
+	if present := pc.PresentChannels(); len(present) > 0 {
+		names := make([]string, len(present))
+		for i, c := range present {
+			names[i] = string(c)
+		}
+		return fmt.Sprintf("no notification channel is complete: %s in %s lacks a required key; homebutler config validate names it", strings.Join(names, ", "), file)
+	}
+	return fmt.Sprintf("no notification channel is configured; add one under notify: in %s. The keys for each: https://docs.homebutler.dev/monitoring/notifications", file)
 }
 
 func (pc *ProviderConfig) IsEmpty() bool {

@@ -47,12 +47,33 @@ func isWatch(p system.ProcessInfo) bool {
 	return false
 }
 
+// isMCP reports a `homebutler mcp` process. It lives as long as the agent's
+// session, so it was new whenever an agent had connected and gone whenever it
+// had left: the tool that looks, reported as a change to what it looks at.
+// serve and chat stay compared like watch, since those starting or stopping is
+// the operator's doing.
+func isMCP(p system.ProcessInfo) bool {
+	if p.Name != "homebutler" {
+		return false
+	}
+	args := strings.Fields(p.Command)
+	for i := 1; i < len(args); i++ {
+		switch {
+		case args[i] == "--config" || args[i] == "--server":
+			i++ // its value
+		case !strings.HasPrefix(args[i], "-"):
+			return args[i] == "mcp"
+		}
+	}
+	return false
+}
+
 // maxAncestry bounds the walk up the parent chain. A pid table read in two ps
 // calls is not a consistent snapshot, and a recycled pid could close a loop.
 const maxAncestry = 64
 
 // splitOwnedProcesses separates processes that belong to a container or to
-// the watch process from the rest. owned is returned so that a comparison
+// the watch process, and the MCP server, from the rest. owned is returned so that a comparison
 // against a snapshot written before this split can leave the same processes
 // out of the older side.
 func splitOwnedProcesses(procs []system.ProcessInfo) (kept, owned []system.ProcessInfo) {
@@ -61,7 +82,7 @@ func splitOwnedProcesses(procs []system.ProcessInfo) (kept, owned []system.Proce
 		byPID[p.PID] = p
 	}
 	ownedBy := func(p system.ProcessInfo) bool {
-		if isContainerRuntime(p.Name) {
+		if isContainerRuntime(p.Name) || isMCP(p) {
 			return true
 		}
 		parent := p.PPID
@@ -70,7 +91,7 @@ func splitOwnedProcesses(procs []system.ProcessInfo) (kept, owned []system.Proce
 			if !ok || a.PID == p.PID {
 				return false
 			}
-			if isContainerRuntime(a.Name) || isWatch(a) {
+			if isContainerRuntime(a.Name) || isWatch(a) || isMCP(a) {
 				return true
 			}
 			parent = a.PPID

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -25,6 +26,9 @@ type DeployResult struct {
 	Source  string `json:"source"` // "github" or "local"
 	Status  string `json:"status"` // "ok" or "error"
 	Message string `json:"message,omitempty"`
+	// Replaced is whether there was a homebutler at that path before, which may
+	// still be running.
+	Replaced bool `json:"-"`
 }
 
 // Deploy installs homebutler on a remote server.
@@ -65,6 +69,11 @@ func Deploy(server *config.ServerConfig, localBin, releaseVersion string) (*Depl
 		return nil, fmt.Errorf("detect install dir on %s: %w", server.Name, err)
 	}
 	target := installDir + "/homebutler"
+	quoted, err := quotePath(target)
+	if err != nil {
+		return nil, err
+	}
+	result.Replaced = runSession(client, "test -e "+quoted) == nil
 
 	if localBin != "" {
 		// Air-gapped: copy local file
@@ -91,10 +100,6 @@ func Deploy(server *config.ServerConfig, localBin, releaseVersion string) (*Depl
 	// Verify the binary that was just written, by its path. Going through
 	// PATH would run whichever homebutler came first, which on a machine
 	// that already had one is not necessarily this one.
-	quoted, err := quotePath(target)
-	if err != nil {
-		return nil, err
-	}
 	if err := runSession(client, quoted+" version"); err != nil {
 		result.Status = "error"
 		result.Message = "uploaded but verification failed: " + err.Error()
@@ -143,7 +148,7 @@ func detectInstallDir(client *ssh.Client) (dir string, viaSudo bool, err error) 
 	// Fallback: ~/.local/bin
 	home, err := runOutput(client, `printf %s "$HOME"`)
 	if err != nil || !strings.HasPrefix(home, "/") {
-		return "", false, fmt.Errorf("could not read the remote home directory (got %q): %v", home, err)
+		return "", false, fmt.Errorf("could not read the remote home directory: %w", unexpected(home, err))
 	}
 	dir = home + "/.local/bin"
 	quoted, err := quotePath(dir)
@@ -162,11 +167,11 @@ func detectInstallDir(client *ssh.Client) (dir string, viaSudo bool, err error) 
 // then upload there without sudo, which could only fail.
 func install(client *ssh.Client, data []byte, target string, viaSudo bool) error {
 	if !viaSudo {
-		return scpUpload(client, data, target, 0755)
+		return replaceBinary(client, data, target)
 	}
 	tmp, err := runOutput(client, "mktemp")
 	if err != nil || !strings.HasPrefix(tmp, "/") {
-		return fmt.Errorf("create a temporary file for the sudo install (got %q): %v", tmp, err)
+		return fmt.Errorf("create a temporary file for the sudo install: %w", unexpected(tmp, err))
 	}
 	qtmp, err := quotePath(tmp)
 	if err != nil {
@@ -184,6 +189,112 @@ func install(client *ssh.Client, data []byte, target string, viaSudo bool) error
 		return fmt.Errorf("sudo install into %s: %w%s", target, err, reason(out))
 	}
 	return nil
+}
+
+// replaceBinary puts data at target by uploading it beside the file that is
+// there and renaming it over that one. Linux refuses to open a program for
+// writing while it runs, so writing straight to target failed with "Text file
+// busy" on every server with a watch service. A process that is running keeps
+// the old file until it is restarted.
+func replaceBinary(client *ssh.Client, data []byte, target string) error {
+	// A rename would put a file where a symlink is, and leave what the link
+	// points at as old as it was.
+	target, err := remoteSymlinkTarget(client, target)
+	if err != nil {
+		return err
+	}
+	qtarget, err := quotePath(target)
+	if err != nil {
+		return err
+	}
+	dir := path.Dir(target)
+	qdir, err := quotePath(dir)
+	if err != nil {
+		return err
+	}
+
+	tmp, err := runOutput(client, "LC_ALL=C mktemp "+qdir+"/.homebutler-XXXXXX")
+	// The last line, because a shell may print a greeting before it.
+	tmp = tmp[strings.LastIndex(tmp, "\n")+1:]
+	if err != nil || path.Dir(tmp) != dir {
+		// A file that can be written in a folder that cannot leaves only
+		// writing over it, which works while nothing runs it.
+		if runSession(client, "test ! -w "+qdir+" && test -w "+qtarget) == nil {
+			err := scpUpload(client, data, target, 0755)
+			if err != nil && strings.Contains(err.Error(), "Text file busy") {
+				return fmt.Errorf("%w\n  %s cannot be written to, so homebutler can only be replaced there while it is not running: stop it on the server and try again", err, dir)
+			}
+			return err
+		}
+		return fmt.Errorf("create a temporary file in %s: %w", dir, unexpected(tmp, err))
+	}
+	qtmp, err := quotePath(tmp)
+	if err != nil {
+		return err
+	}
+	placed := false
+	defer func() {
+		if !placed {
+			_ = runSession(client, "rm -f "+qtmp)
+		}
+	}()
+
+	if err := scpUpload(client, data, tmp, 0755); err != nil {
+		return err
+	}
+	// The owner matters when root signs in: a binary its owner alone may run
+	// would be out of that owner's reach. For anybody else chown changes
+	// nothing or is refused, and either is fine.
+	mode, owner := remoteFileMode(client, qtarget)
+	if owner != "" {
+		_ = runSession(client, "chown "+owner+" "+qtmp)
+	}
+	if out, err := runCombined(client, fmt.Sprintf("chmod %o %s && LC_ALL=C mv -f %s %s", mode, qtmp, qtmp, qtarget)); err != nil {
+		return fmt.Errorf("move it to %s: %w%s", target, err, reason(out))
+	}
+	placed = true
+	return nil
+}
+
+// remoteSymlinkTarget follows the links at file on the server to the first name
+// that is not one, which need not exist, in the folder as it is without links.
+// The server has to say which folder that is: where ~/bin leads to ~/data/bin,
+// ~/bin/../opt is ~/data/opt, and reading the name alone gives ~/opt. By hand,
+// because readlink -f is not on every system.
+func remoteSymlinkTarget(client *ssh.Client, file string) (string, error) {
+	quoted, err := quotePath(file)
+	if err != nil {
+		return "", err
+	}
+	// The x keeps a line break or a space at the end of the name.
+	out, err := runOutput(client, "p="+quoted+`; n=0; `+
+		`while [ -L "$p" ]; do `+
+		`n=$((n+1)); [ $n -le 40 ] || { echo "too many links" >&2; exit 1; }; `+
+		`l=$(readlink "$p") || exit 1; `+
+		`case $l in /*) p=$l ;; *) p=$(dirname "$p")/$l ;; esac; `+
+		`done; `+
+		`cd -P "$(dirname "$p")" >/dev/null && printf '%s/%sx' "$PWD" "${p##*/}"`)
+	resolved := strings.TrimSuffix(out, "x")
+	if err != nil || resolved == out || !strings.HasPrefix(resolved, "/") {
+		return "", fmt.Errorf("find the file %s is on the server: %w", file, unexpected(out, err))
+	}
+	if strings.Contains(resolved, "\n") {
+		// It would end the header that names the file to scp.
+		return "", fmt.Errorf("%s is a link to a file with a line break in its name; nothing was written", file)
+	}
+	return resolved, nil
+}
+
+// remoteFileMode is the permissions and the uid:gid of a file on the server.
+// GNU and busybox stat spell the question one way and BSD another. A file that
+// is not there, or that nobody may run, gets the mode of a new install.
+func remoteFileMode(client *ssh.Client, quoted string) (mode os.FileMode, owner string) {
+	out, _ := runOutput(client, "stat -c '%a %u:%g' "+quoted+" 2>/dev/null || stat -f '%Lp %u:%g' "+quoted+" 2>/dev/null")
+	var bits, uid, gid uint32
+	if n, _ := fmt.Sscanf(out, "%o %d:%d", &bits, &uid, &gid); n != 3 || bits&0111 == 0 {
+		return 0755, ""
+	}
+	return os.FileMode(bits & 0777), fmt.Sprintf("%d:%d", uid, gid)
 }
 
 // ensurePath adds installDir to PATH in shell rc files if not already present.
@@ -337,18 +448,33 @@ func runSession(client *ssh.Client, cmd string) error {
 		return err
 	}
 	defer session.Close()
-	return session.Run(cmd)
+	return session.Run(inShell(cmd))
 }
 
-// runOutput runs cmd and returns its stdout, trimmed.
+// runOutput runs cmd and returns its stdout, trimmed. The error says what it
+// printed on stderr.
 func runOutput(client *ssh.Client, cmd string) (string, error) {
 	session, err := client.NewSession()
 	if err != nil {
 		return "", err
 	}
 	defer session.Close()
-	out, err := session.Output(cmd)
+	var stderr bytes.Buffer
+	session.Stderr = &stderr
+	out, err := session.Output(inShell(cmd))
+	if err != nil {
+		err = fmt.Errorf("%w%s", err, reason(stderr.Bytes()))
+	}
 	return strings.TrimSpace(string(out)), err
+}
+
+// unexpected is why an answer from the server cannot be used: err, or when
+// the command did not fail, what it printed.
+func unexpected(out string, err error) error {
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("the server answered %q", out)
 }
 
 // runCombined runs cmd and returns everything it printed.
@@ -358,7 +484,7 @@ func runCombined(client *ssh.Client, cmd string) ([]byte, error) {
 		return nil, err
 	}
 	defer session.Close()
-	return session.CombinedOutput(cmd)
+	return session.CombinedOutput(inShell(cmd))
 }
 
 // reason turns what a remote command printed into the tail of an error. scp

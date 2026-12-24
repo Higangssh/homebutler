@@ -1686,7 +1686,7 @@ paths:
                     issues:
                       - |-
                         port 8620 is already in use by container "it-tools".
-                            Use --port <number> to pick a different port
+                            Pick a different port: --port <number> on the command line, or the port argument of install_app
                       - |-
                         it-tools is already running.
                             Run: homebutler install uninstall it-tools
@@ -3491,7 +3491,7 @@ components:
           type:
             - integer
             - 'null'
-          description: Ports open to the network. `null` when ports could not be listed.
+          description: Ports open to the network. From 1.20.0, one that listens on both IPv4 and IPv6 counts once. `null` when ports could not be listed.
         status:
           type: array
           items:

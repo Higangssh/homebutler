@@ -269,7 +269,7 @@ func (b *Bot) sendAlert(ctx context.Context, j *alertJob) {
 	var text htmlText
 	if recovered {
 		// Nothing to explain and nothing to do: a line, and Dismiss.
-		text = alertHeadline(inc, j.status)
+		text = b.alertHeadline(inc, j.status)
 		if inc.Source == "proxmox" && inc.PostLogs != "" {
 			text += "\n" + esc(inc.PostLogs)
 		}
@@ -449,8 +449,8 @@ func (b *Bot) executeWithin(ctx context.Context, call mcp.Call, d time.Duration)
 }
 
 // alertHeadline is the top of every alert: a mark and what happened to
-// which target in bold, and what kind of target and when beneath it.
-func alertHeadline(inc watch.Incident, status string) htmlText {
+// which target, on which machine, in bold, and what kind of target and when beneath it.
+func (b *Bot) alertHeadline(inc watch.Incident, status string) htmlText {
 	mark, what := "🔴", "crashed"
 	switch {
 	case inc.Recovered || status == alertRecovered:
@@ -472,7 +472,11 @@ func alertHeadline(inc watch.Incident, status string) htmlText {
 	if !inc.DetectedAt.IsZero() {
 		sub = append(sub, inc.DetectedAt.Format("Mon 2 Jan 15:04 MST"))
 	}
-	h := htmlText(mark+" ") + bold(inc.Container+" "+what)
+	on := ""
+	if b.host != "" {
+		on = b.host + ": "
+	}
+	h := htmlText(mark+" ") + bold(on+inc.Container+" "+what)
 	if len(sub) > 0 {
 		h += "\n" + italic(strings.Join(sub, " · "))
 	}
@@ -508,7 +512,7 @@ type contextView struct {
 // note, always, as it came.
 func (b *Bot) alertText(ctx context.Context, inc watch.Incident, status string, result any, ctxErr error) htmlText {
 	var h htmlBuilder
-	h.line(alertHeadline(inc, status))
+	h.line(b.alertHeadline(inc, status))
 	if inc.Source == "proxmox" && inc.PostLogs != "" {
 		h.line(esc(inc.PostLogs))
 	}

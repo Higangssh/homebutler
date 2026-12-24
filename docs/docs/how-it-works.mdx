@@ -5,7 +5,7 @@ description: How homebutler compares snapshots, serves the same answer to people
 
 # How it works
 
-homebutler runs when you call it, compares what it finds with what it saved last time, and reports the difference. It has no daemon and no database, so the machines it watches run nothing between commands.
+homebutler runs when you call it, compares what it finds with what it saved last time, and reports the difference. It has no database. It leaves nothing running on the servers it reaches over SSH. On your own machine nothing stays running unless you start it: crash watching (`homebutler watch start` or `watch install`), the web dashboard (`serve`) or the Telegram chat.
 
 ## Snapshots
 
@@ -38,6 +38,8 @@ An agent started with `--max-risk read` isn't offered the `write` and `destructi
 
 To run a command on another machine, homebutler connects over SSH and runs the `homebutler` binary installed there with the same command. `homebutler deploy` puts the binary on each server, and `homebutler upgrade` updates them all. `--server <name>` targets one server from your config and `--all` runs on every server in parallel.
 
+It does this only when you run a command, so [alerts are per machine](/running/multi-server#alerts-are-per-machine): a crash on another server is noticed only by a `watch` that runs there.
+
 Proxmox VE is the exception: homebutler reads a Proxmox endpoint through its API with a token, not over SSH. See [Proxmox VE](/apps/proxmox).
 
 ## What leaves the machine
@@ -60,3 +62,8 @@ Its output is about your machines, even in read mode. It includes hostnames, add
 | `~/.homebutler/apps/` | One folder per installed app, with its `docker-compose.yml` and data |
 | `~/.homebutler/alerts-history.json` | Alert history |
 | `~/.homebutler/registry/digests.json` | The registry answers `doctor`'s image update check reuses |
+| `~/.homebutler/chat/`, `~/.homebutler/approval/` | The records of the [Telegram chat](/monitoring/chat) and of [phone approval](/agents/phone-approval), if you use them |
+| `~/.config/systemd/user/dev.homebutler.*.service`, or `~/Library/LaunchAgents/dev.homebutler.*.plist` on macOS | The services, after `watch install` or `serve install` |
+| `~/.ssh/known_hosts` | A line for each server you trusted |
+
+[Uninstall](/installation#uninstall) says how to remove all of it.

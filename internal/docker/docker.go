@@ -32,7 +32,7 @@ func List() ([]Container, error) {
 	out, err := util.DockerCmd("ps", "-a",
 		"--format", "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.State}}\t{{.Ports}}")
 	if err != nil {
-		return nil, fmt.Errorf("docker daemon is not running: %w", err)
+		return nil, Unavailable(out, err)
 	}
 
 	return parseDockerPS(out), nil
@@ -364,6 +364,12 @@ func Stop(name string) (*ActionResult, error) {
 type LogsResult struct {
 	Container string `json:"container"`
 	Lines     string `json:"lines"`
+	// Truncated is that older lines were left out, and Note says how many and
+	// what to do. Only the MCP server sets them: a terminal gets all it asked
+	// for. They come before Logs, where a client that cuts the answer short
+	// still shows them.
+	Truncated bool   `json:"truncated,omitempty"`
+	Note      string `json:"note,omitempty"`
 	Logs      string `json:"logs"`
 }
 
@@ -376,7 +382,8 @@ func Logs(name string, lines string) (*LogsResult, error) {
 	}
 	out, err := util.DockerCmd("logs", "--tail", lines, name)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get logs for %s: %w", name, err)
+		// Docker's reason and not all of out, which can hold log lines too.
+		return nil, fmt.Errorf("failed to get logs for %s: %s", name, lastLine(out, err))
 	}
 	return &LogsResult{Container: name, Lines: lines, Logs: out}, nil
 }
@@ -933,7 +940,7 @@ func Stats() ([]ContainerStats, error) {
 	out, err := util.DockerCmd("stats", "--no-stream",
 		"--format", "{{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}")
 	if err != nil {
-		return nil, fmt.Errorf("docker daemon is not running: %w", err)
+		return nil, Unavailable(out, err)
 	}
 
 	return parseDockerStats(out), nil

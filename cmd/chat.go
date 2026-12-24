@@ -181,6 +181,7 @@ func newChatBot(c *config.Config, path, apiURL string, demo bool, log io.Writer)
 		Tools:        srv,
 		AuditPath:    c.Chat.AuditLogPath(),
 		Log:          log,
+		Host:         c.HostLabel(),
 	}
 	if m := c.Chat.Model; m != nil {
 		opts.Model = &chat.ModelOptions{

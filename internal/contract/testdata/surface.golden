@@ -477,6 +477,8 @@ docker.InspectResult.uptime?:string
 docker.LogsResult.container:string
 docker.LogsResult.lines:string
 docker.LogsResult.logs:string
+docker.LogsResult.note?:string
+docker.LogsResult.truncated?:bool
 docker.TopResult.container:string
 docker.TopResult.processes.command:string
 docker.TopResult.processes.pid:string

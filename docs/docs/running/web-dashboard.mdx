@@ -172,13 +172,14 @@ homebutler serve installed
 homebutler serve uninstall
 ```
 
-`serve install` writes a systemd user unit on Linux or a launchd agent on macOS, then enables and starts it. `serve installed` reports whether the unit exists and the address it serves, and takes `--json`. `serve uninstall` stops the service and deletes the unit. Reinstalling needs `--force`, which stops the running service before writing the new unit. Overwriting the file alone isn't enough, because launchd keeps the old address live until the agent is unloaded.
+`serve install` writes a systemd user unit on Linux or a launchd agent on macOS, then enables and starts it. `serve installed` reports whether the unit exists, the address in it and, from 1.20.0, whether it runs, and takes `--json`. `serve uninstall` stops the service and deletes the unit. Reinstalling needs `--force`, which stops the running service before writing the new unit. Overwriting the file alone isn't enough, because launchd keeps the old address live until the agent is unloaded.
 
 The service is user-level because the config it reads lives in your home folder. On macOS, a LaunchDaemon would also outlive the logged-in session that Docker Desktop needs.
 
 ```text
 Installed: /home/you/.config/systemd/user/dev.homebutler.serve.service (systemd)
-Serving:   http://127.0.0.1:8080
+Address:   http://127.0.0.1:8080
+Running:   yes
 ```
 
 The unit holds the address and, when you pass `--config`, the config path. It never holds the token: the service reads `web.token` from the config file at startup. To bind a public address, set `web.token` first. Without one, the install is refused:

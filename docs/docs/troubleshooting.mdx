@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: Fix the errors homebutler prints when connecting to servers, deploying and upgrading, serving the dashboard, reading the config, and installing apps.
+description: Fix the errors homebutler prints when connecting to servers, deploying and upgrading, serving the dashboard, starting the MCP server, reading the config, and installing apps.
 ---
 
 # Troubleshooting
@@ -103,10 +103,10 @@ Nothing answers at that address and port. Check `host` and `port` in the config 
 ```text
 error: [edge] remote command failed: Process exited with status 127
   → Output: sh: line 0: homebutler: not found
-  → Check if homebutler is installed on the remote server: homebutler deploy edge
+  → Check if homebutler is installed on the remote server: homebutler deploy --server edge
 ```
 
-The SSH connection works, but the server has no `homebutler` on its `PATH`. The `Output` line is the message of the server's shell, so its wording depends on that shell. Install it with `homebutler deploy --server edge`, or set `bin:` on the server entry to the binary's path. The `deploy edge` in the hint is missing the `--server` flag; the command to run is the one above.
+The SSH connection works, but the server has no `homebutler` on its `PATH`. The `Output` line is the message of the server's shell, so its wording depends on that shell. Install it with `homebutler deploy --server edge`, or set `bin:` on the server entry to the binary's path. Up to 1.19.0 the last line lacks the `--server` flag, and it also follows errors that have nothing to do with the install, such as a mistyped container name. From 1.20.0 it is printed only when the server has no homebutler it can run.
 
 ### `the homebutler on <server> is <version>, and does not have <command>`
 
@@ -127,6 +127,14 @@ The server runs an older binary that predates the command. Run `homebutler upgra
 
 The command ran on the server, but the server lacks a program the command needs. `report` marks those parts `skipped` and names the collectors in `failed_collectors`. Install Docker, or the package that provides `ss`, on the server. `homebutler docker list --server edge` fails with `error: [edge] remote command failed: Process exited with status 1`, and a line `→ Output: error: docker is not installed (binary not found in PATH)`.
 
+### `this user may not use Docker`
+
+```text
+error: this user may not use Docker: permission denied while trying to connect to the docker API at unix:///var/run/docker.sock.
+```
+
+Docker runs, and the user homebutler runs as is not allowed to talk to it. With `--server` that is the server's `user`. The message ends with the command that adds the user to the `docker` group. A member of that group can take over the machine, so [decide that first](/apps/docker#how-homebutler-finds-docker). Before 1.20.0 the message was `docker daemon is not running: exit status 1`, which sent people to restart a Docker that was fine.
+
 ### `deploy`, `upgrade` or an `--all` command fails on one server
 
 `deploy`, `upgrade` and every command run with `--all` try every server and print each result, then exit `1` if any failed. The message names them, such as `deploy failed on 1 of 2 servers: edge` or `status failed on 1 of 2 servers: edge`. For the detail, read the server's `❌` line, the `status` of each entry in the JSON that `deploy` prints, the `status` in `upgrade --json`, or the `error` entry in `--all --json`.
@@ -137,7 +145,7 @@ The command ran on the server, but the server lacks a program the command needs.
 error: install runs on this machine only; --server is not supported
 ```
 
-The command can't reach another server. Run it without the flag, on the machine it should act on. [Multi-server](/running/multi-server) lists the commands that take `--server` and `--all`.
+The command can't reach another server. Run it without the flag, on the machine it should act on. [Multi-server](/running/multi-server) lists the commands that take `--server` and `--all`. `watch` and `notify test` are among those that don't, because [alerts are per machine](/running/multi-server#alerts-are-per-machine).
 
 ### `does not run with --all`
 
@@ -200,6 +208,50 @@ error: refusing to install a dashboard on 0.0.0.0 with no token: it would answer
 ```
 
 `serve install` won't register a public, unauthenticated dashboard. Set `web.token` or install on `127.0.0.1`. When a unit already exists, the error is `<path> already exists; pass --force to overwrite it`.
+
+## MCP clients
+
+### The client shows homebutler as failed
+
+The client started homebutler and it ended at once. Most clients keep the reason in a log. To see it yourself, run the command from the client's config by hand, with the [three requests a client sends](/agents/mcp-server#check-the-connection) on its input:
+
+- **`command not found`, or the client says `ENOENT`:** the client has another `PATH` than your terminal. Put the full path that `command -v homebutler` prints in `command`.
+- **`permissions are too open`:** the config holds a secret and others can read it. Run the `chmod 600` from the message. See [`permissions are too open`](#permissions-are-too-open).
+- **`--max-risk must be read, write or destructive`:** another word is in the arguments. The server doesn't start instead of guessing.
+- **`homebutler binary not found after install`, with `npx`:** the package couldn't download the binary from GitHub. [Install homebutler](/installation) and use the binary route.
+- **Nothing is printed and it waits:** it works. `homebutler mcp` waits for a client on its input. Press Ctrl+C, and restart the client.
+
+With `ssh` as the command, see [Your agent is on another machine](/agents/mcp-server#your-agent-is-on-another-machine).
+
+### `docker is not installed`, and it is
+
+The client started homebutler with a `PATH` that `docker` isn't on, as an app opened from the desktop often does. Give it one in the client's config, with the folder that `command -v docker` prints:
+
+```json
+{
+  "mcpServers": {
+    "homebutler": {
+      "command": "/opt/homebrew/bin/homebutler",
+      "args": ["mcp", "--max-risk", "read"],
+      "env": { "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" }
+    }
+  }
+}
+```
+
+### `tool "..." is not available`
+
+```text
+tool "docker_restart" is not available: this server was started with --max-risk read, and docker_restart is classed write
+```
+
+That is the limit you set. To allow more, change `--max-risk` in the client's config and restart the client. See [Read-only mode](/agents/read-only-mode).
+
+### Every report is a first look
+
+A server started with `--max-risk read`, or with [phone approval](/agents/phone-approval#what-asks) as it is by default, saves no snapshot, so with none saved elsewhere it has nothing to compare with. Run `homebutler report` once on the machine the agent asks about, or let cron run it there [every morning](/changes/report#every-morning).
+
+`npx` and the Claude Desktop extension start the MCP server and don't give you the `homebutler` command. [Install homebutler](/installation) for this. Without phone approval, `--max-risk write` works too: the agent's own reports then save one.
 
 ## Configuration
 
@@ -284,6 +336,20 @@ Homepage answers `HTTP 400` at a host name, address or port that isn't in `HOMEP
 ### `upgrade` fails with a permission error
 
 `upgrade` replaces the binary in its own folder. When your user can't write there, the error suggests `sudo homebutler upgrade`. On a remote server whose binary another user owns, run `homebutler deploy --server <name>`, which installs through `sudo` where the account has it. If the server's entry sets `bin`, `deploy` doesn't write to that file. Run the command from the message on the server instead, `<bin> upgrade --local`, as a user who can write it.
+
+### `Text file busy`
+
+```text
+upgrading edge... ✗ upload: scp header: scp: /home/you/.local/bin/homebutler: Text file busy
+```
+
+The server is running homebutler, such as a `watch` service, and Linux doesn't let a running program be written to. Up to 1.19.0, `upgrade` and `deploy` write straight to the file. Upgrade the machine you run them from to 1.20.0 or later: it puts the new binary beside the old one and renames it. Or stop homebutler on the server, upgrade, and start it again:
+
+```bash
+systemctl --user stop dev.homebutler.watch.service
+```
+
+From 1.20.0 the message can still appear when your user can write to the file but not to its folder. Then stop it first as well.
 
 ## Ask a question
 

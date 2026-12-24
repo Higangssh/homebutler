@@ -74,12 +74,14 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 		kind = "watch.recovery"
 	}
 
-	var details []string
+	var details, plain []string
 	if crash != nil {
+		plain = append(plain, crash.Reason)
 		details = append(details, fmt.Sprintf("category=%s reason=%s", crash.Category, crash.Reason))
 	}
 	if inc.Source == "proxmox" && inc.PostLogs != "" {
 		details = append(details, inc.PostLogs)
+		plain = append(plain, inc.PostLogs)
 	}
 
 	event := notify.Event{
@@ -88,6 +90,7 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 		Name:        inc.Container,
 		Status:      status,
 		Details:     strings.Join(details, "; "),
+		Plain:       strings.Join(plain, "; "),
 		Time:        inc.DetectedAt,
 		Fingerprint: kind + ":" + inc.Container,
 	}

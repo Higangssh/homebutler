@@ -93,7 +93,7 @@ error: port 8500 is already in use. Try a different port:
 
 ## `serve install`
 
-Registers the dashboard with the host so it survives logout and reboot.
+Registers the dashboard with the host so it survives logout and reboot. On Linux, that needs lingering: run `loginctl enable-linger $USER` once, or the unit stops when you log out and doesn't start after a reboot until you sign in again. On macOS, it runs while you are signed in.
 
 ```bash
 homebutler serve install [flags]
@@ -116,11 +116,13 @@ homebutler serve install --host 127.0.0.1 --port 8510
 ```text
 error: wrote /home/you/.config/systemd/user/dev.homebutler.serve.service but could not start it: systemctl --user enable --now dev.homebutler.serve.service: exit status 1
 Failed to connect to bus: No such file or directory
+  → systemd has no session of this user here. Sign in as this user directly, over SSH or at the console, not through su or sudo
+  → it is installed and not running; once that is put right, run the same command with --force
 ```
 
 ## `serve installed`
 
-Reports whether the dashboard unit is registered, and the address it serves.
+Reports whether the dashboard unit is registered, the address in it and, from 1.20.0, whether it runs. With `--json`, `running` is `true`, `false`, or `null` when systemd could not be asked.
 
 ```bash
 homebutler serve installed [flags]
@@ -132,7 +134,8 @@ homebutler serve installed
 
 ```text
 Installed: /home/you/.config/systemd/user/dev.homebutler.serve.service (systemd)
-Serving:   http://127.0.0.1:8510
+Address:   http://127.0.0.1:8510
+Running:   yes
 ```
 
 ## `serve uninstall`

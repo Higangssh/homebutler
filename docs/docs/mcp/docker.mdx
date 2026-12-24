@@ -125,7 +125,7 @@ Returns the last lines of a container's log, standard output and standard error 
 | Argument | Type | Description |
 | --- | --- | --- |
 | `name` <Badge>required</Badge> | string | The container name. It may contain letters, digits, `-`, `_` and `.`, must not start with `-`, and can be up to 128 characters. Any other name returns `invalid container name: <name>`. |
-| `lines` | integer | Number of lines from the end of the log. Digits only: a negative number or text returns `invalid line count: <value> (must be a positive integer)`. `0` returns an empty log. Default: `50`. |
+| `lines` | integer | Number of lines from the end of the log. Digits only: a negative number or text returns `invalid line count: <value> (must be a positive integer)`. `0` returns an empty log. Default: `50`. There is no maximum, but the answer has one: see `logs` below. |
 | `server` | string | Server from your config to run on. See [Run a tool on another server](/mcp#run-a-tool-on-another-server). |
 
 #### Response
@@ -134,7 +134,9 @@ Returns the last lines of a container's log, standard output and standard error 
 | --- | --- | --- |
 | `container` | string | The container name you passed. |
 | `lines` | string | The line count that was applied, as a string. |
-| `logs` | string | The log text, with lines separated by `\n`. |
+| `truncated` | boolean, optional | `true` when older lines were left out, from 1.20.0. Left out otherwise. |
+| `note` | string, optional | How many of the lines are here, and what to do about the rest. Present when `truncated` is. |
+| `logs` | string | The log text, with lines separated by `\n`. From 1.20.0, at most 64 KB: the newest lines, each whole. Only a single line longer than that is cut, and then its end is kept. |
 
 <Accordion title="Examples">
 

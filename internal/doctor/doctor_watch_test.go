@@ -42,7 +42,7 @@ func findingsFor(r *Result, category string) []Finding {
 func TestWatchListWithNoServiceIsAWarning(t *testing.T) {
 	dir := watchDirWith(t, watch.Target{Container: "nginx", AddedAt: time.Now()})
 	r := &Result{}
-	checkWatching(r, dir, func() (bool, string) { return false, "" })
+	checkWatching(r, nil, dir, func() (bool, string) { return false, "" }, nil)
 
 	got := findingsFor(r, "watch")
 	if len(got) != 1 || got[0].Severity != SeverityWarn {
@@ -66,7 +66,7 @@ func TestWatchListWithNoServiceIsAWarning(t *testing.T) {
 func TestInstalledServiceIsAPass(t *testing.T) {
 	dir := watchDirWith(t, watch.Target{Container: "nginx", AddedAt: time.Now()})
 	r := &Result{}
-	checkWatching(r, dir, func() (bool, string) { return true, "/home/u/.config/systemd/user/homebutler-watch.service" })
+	checkWatching(r, nil, dir, func() (bool, string) { return true, "/home/u/.config/systemd/user/homebutler-watch.service" }, func() (bool, bool) { return true, true })
 
 	got := findingsFor(r, "watch")
 	if len(got) != 1 || got[0].Severity != SeverityPass {
@@ -78,7 +78,7 @@ func TestInstalledServiceIsAPass(t *testing.T) {
 // monitoring is not being told they are missing it.
 func TestEmptyWatchListSaysNothing(t *testing.T) {
 	r := &Result{}
-	checkWatching(r, watchDirWith(t), func() (bool, string) { return false, "" })
+	checkWatching(r, nil, watchDirWith(t), func() (bool, string) { return false, "" }, nil)
 	if got := findingsFor(r, "watch"); len(got) != 0 {
 		t.Errorf("an empty watch list produced %+v", got)
 	}

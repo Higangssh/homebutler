@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -253,6 +255,30 @@ func TestFanOutRefusesAlertsWatch(t *testing.T) {
 	}
 	if len(f.remoteArgs) != 0 {
 		t.Errorf("a server was asked %v before the refusal", f.remoteArgs)
+	}
+}
+
+// alerts --watch --server showed nothing, for ever, and the watch it had started
+// on the server outlived Ctrl+C.
+func TestAlertsWatchIsNotSentToAServer(t *testing.T) {
+	oldPath, oldCfg, oldServer, oldRun := cfgPath, cfg, serverName, remoteRunSplit
+	t.Cleanup(func() { cfgPath, cfg, serverName, remoteRunSplit = oldPath, oldCfg, oldServer, oldRun })
+	cfgPath, serverName = filepath.Join(t.TempDir(), "homebutler.yaml"), "nas"
+	if err := os.WriteFile(cfgPath, []byte(deployTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var sent int
+	remoteRunSplit = func(*config.ServerConfig, ...string) ([]byte, []byte, error) { sent++; return nil, nil, nil }
+
+	cmd := newAlertsCmd()
+	cmd.SetArgs([]string{"--watch"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "homebutler watch install") || sent != 0 {
+		t.Errorf("%v, and %d sent to the server", err, sent)
+	}
+	cmd = newAlertsCmd()
+	cmd.SetArgs([]string{})
+	if err := cmd.Execute(); err != nil || sent != 1 {
+		t.Errorf("without --watch: %v, and %d sent", err, sent)
 	}
 }
 

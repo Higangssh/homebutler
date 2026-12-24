@@ -81,6 +81,8 @@ type Options struct {
 	AlertWordWithin    time.Duration
 	// Digest sends a daily digest. Nil sends none.
 	Digest *DigestOptions
+	// Host is what this computer is called on the phone. Empty is not shown.
+	Host string
 
 	Now         func() time.Time
 	PollTimeout time.Duration
@@ -172,6 +174,8 @@ type Bot struct {
 	digest     *DigestOptions
 	digestPath string
 
+	host string
+
 	mu      sync.Mutex
 	noted   *window
 	handled *window
@@ -259,6 +263,7 @@ func New(opts Options) (*Bot, error) {
 		contextWithin: opts.AlertContextWithin,
 		wordWithin:    opts.AlertWordWithin,
 		alerts:        map[string]*alertMsg{},
+		host:          oneLine(opts.Host, 60),
 	}
 	if d := opts.Digest; d != nil {
 		if d.Hour < 0 || d.Hour > 23 || d.Minute < 0 || d.Minute > 59 {

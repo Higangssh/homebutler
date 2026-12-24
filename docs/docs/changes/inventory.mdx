@@ -55,7 +55,7 @@ Docker publishes a port through a root-owned `docker-proxy` process, and an ordi
 
 ### Show only exposed ports
 
-`--filter exposed` limits the output to listeners reachable from every interface. It is the only filter.
+`--filter exposed` limits the output to listeners reachable from every interface. One bound to a single address is left out, whether that is the loopback or a LAN address. It is the only filter.
 
 ```bash
 homebutler inventory scan --filter exposed

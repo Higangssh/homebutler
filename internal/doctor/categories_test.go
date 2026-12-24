@@ -8,29 +8,29 @@ import (
 	"testing"
 )
 
-// The README tells a caller it can filter on a finding's category. That is a
-// promise about this package, and the table in the README is where somebody
+// The Doctor page tells a caller it can filter on a finding's category. That is
+// a promise about this package, and the table on that page is where somebody
 // integrating reads it — so the list is checked against that table rather than
 // against a copy written here. A copy would agree with the code and say
 // nothing about whether the documented promise still holds.
 //
-// The same shape as TestKindsMatchTheReadme in internal/report, for the same
+// The same shape as TestKindsMatchTheDocs in internal/report, for the same
 // reason.
-func TestCategoriesMatchTheReadme(t *testing.T) {
-	readme, err := os.ReadFile("../../README.md")
+func TestCategoriesMatchTheDocs(t *testing.T) {
+	page, err := os.ReadFile("../../docs/docs/changes/doctor.mdx")
 	if err != nil {
-		t.Fatalf("the README is where the categories are documented: %v", err)
+		t.Fatalf("the Doctor page is where the categories are documented: %v", err)
 	}
 
-	const header = "| Category | What it is about |"
-	start := strings.Index(string(readme), header)
+	const header = "| Category | What it covers |"
+	start := strings.Index(string(page), header)
 	if start < 0 {
-		t.Fatal("no category table found in the README; if it moved, this test has to move with it")
+		t.Fatal("no category table found on the Doctor page; if it moved, this test has to move with it")
 	}
 
 	row := regexp.MustCompile("^\\| `([a-z]+)` \\|")
 	var documented []string
-	for _, line := range strings.Split(string(readme)[start:], "\n")[1:] {
+	for _, line := range strings.Split(string(page)[start:], "\n")[1:] {
 		if !strings.HasPrefix(line, "|") {
 			break
 		}
@@ -47,7 +47,7 @@ func TestCategoriesMatchTheReadme(t *testing.T) {
 	sort.Strings(documented)
 
 	if strings.Join(got, ",") != strings.Join(documented, ",") {
-		t.Fatalf("the categories and the README disagree:\n  code:   %v\n  README: %v\n"+
+		t.Fatalf("the categories and the Doctor page disagree:\n  code: %v\n  page: %v\n"+
 			"A category a caller can receive and cannot look up is what this test exists to stop.", got, documented)
 	}
 }
@@ -65,7 +65,7 @@ func TestEveryFindingCarriesADocumentedCategory(t *testing.T) {
 	for _, source := range goFiles(t) {
 		for _, category := range categoriesIn(source) {
 			if !known[category] {
-				t.Errorf("a finding is added with category %q, which the README does not document", category)
+				t.Errorf("a finding is added with category %q, which the Doctor page does not document", category)
 			}
 		}
 	}

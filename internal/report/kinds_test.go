@@ -10,53 +10,67 @@ import (
 	"github.com/Higangssh/homebutler/internal/docker"
 )
 
-// The README tells an agent that the kind is one of eight words and that it is
-// the same word in --json, so it can branch without reading prose. That is a
-// promise about this package, and the table in the README is where somebody
-// integrating reads it.
+// The README and the Report page tell an agent that the kind is one of eight
+// words and that it is the same word in --json, so it can branch without
+// reading prose. That is a promise about this package, and those two tables
+// are where somebody integrating reads it.
 //
-// The set is checked against that table rather than against a copy written
+// The set is checked against the tables rather than against a copy written
 // here: a copy would agree with the code and say nothing about whether the
 // promise still holds.
-func TestKindsMatchTheReadme(t *testing.T) {
-	readme, err := os.ReadFile("../../README.md")
-	if err != nil {
-		t.Fatalf("the README is where the kinds are documented: %v", err)
-	}
-
-	// The README has several tables; this is the one headed by Kind. Rows are
-	// read from it until the table ends, so the app list further down is not
-	// mistaken for a list of change kinds.
-	const header = "| Kind | Means | You would see it after |"
-	start := strings.Index(string(readme), header)
-	if start < 0 {
-		t.Fatal("no kind table found in the README; if it moved, this test has to move with it")
+func TestKindsMatchTheDocs(t *testing.T) {
+	got := Kinds()
+	sort.Strings(got)
+	if len(got) != 8 {
+		t.Fatalf("the docs say eight kinds and there are %d: %v", len(got), got)
 	}
 
 	row := regexp.MustCompile("^\\| `([a-z]+)` \\|")
-	var documented []string
-	for _, line := range strings.Split(string(readme)[start:], "\n")[1:] {
-		if !strings.HasPrefix(line, "|") {
-			break
+	for _, page := range []struct{ path, header string }{
+		{"../../README.md", "| Kind | Means | You would see it after |"},
+		{"../../docs/docs/changes/report.mdx", "| Kind | Means |"},
+	} {
+		text, err := os.ReadFile(page.path)
+		if err != nil {
+			t.Fatalf("%s is where the kinds are documented: %v", page.path, err)
 		}
-		if match := row.FindStringSubmatch(line); match != nil {
-			documented = append(documented, match[1])
+		start := strings.Index(string(text), page.header)
+		if start < 0 {
+			t.Fatalf("no kind table found in %s; if it moved, this test has to move with it", page.path)
+		}
+
+		// Rows are read until the table ends, so another table further down is
+		// not mistaken for a list of change kinds.
+		var documented []string
+		for _, line := range strings.Split(string(text)[start:], "\n")[1:] {
+			if !strings.HasPrefix(line, "|") {
+				break
+			}
+			if match := row.FindStringSubmatch(line); match != nil {
+				documented = append(documented, match[1])
+			}
+		}
+		sort.Strings(documented)
+		if strings.Join(got, ",") != strings.Join(documented, ",") {
+			t.Errorf("the kinds and %s disagree:\n  code: %v\n  page: %v\n"+
+				"A kind an agent can receive and cannot look up is the thing this test exists to stop.", page.path, got, documented)
 		}
 	}
-	if len(documented) == 0 {
-		t.Fatal("the kind table has no rows this test can read")
-	}
+}
 
-	got := Kinds()
-	sort.Strings(got)
-	sort.Strings(documented)
-
-	if strings.Join(got, ",") != strings.Join(documented, ",") {
-		t.Fatalf("the kinds and the README disagree:\n  code:   %v\n  README: %v\n"+
-			"A kind an agent can receive and cannot look up is the thing this test exists to stop.", got, documented)
-	}
-	if len(got) != 8 {
-		t.Fatalf("the README says eight kinds and there are %d: %v", len(got), got)
+// Above groupThreshold the terminal names three subjects and counts the rest.
+// A page that promises a line for each change is wrong on the night an updater
+// recreates everything.
+func TestTheDocsSayWhenChangesBecomeOneLine(t *testing.T) {
+	words := map[int]string{3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
+	for _, path := range []string{"../../README.md", "../../docs/docs/changes/report.mdx"} {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(text), "More than "+words[groupThreshold]+" ") {
+			t.Errorf("%s does not say that more than %d changes of one kind become one line", path, groupThreshold)
+		}
 	}
 }
 

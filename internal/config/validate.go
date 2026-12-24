@@ -598,24 +598,30 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 		return line
 
 	case "mcp":
+		// This reads the file and asks nobody, and the line alone read as a
+		// bot that works.
+		const untried = " · the bot was not tried"
 		switch {
 		case len(cfg.MCPProblems()) > 0: // also of a block that is not read
 			return "has a problem · homebutler mcp refuses to change anything"
 		case !present:
 			return "not set"
 		case cfg.MCP.Approval.Risk() == capability.RiskDestructive:
-			return "asks on Telegram before destructive tools"
+			return "asks on Telegram before destructive tools" + untried
 		}
-		return "asks on Telegram before write and destructive tools"
+		return "asks on Telegram before write and destructive tools" + untried
 
 	case "doctor":
 		u := cfg.Doctor.ImageUpdates
-		if !u.On() {
-			return "image update check off"
+		s := "image update check off"
+		if u.On() {
+			s = fmt.Sprintf("image update check on · answers reused for %s", u.TTL())
+			if !present {
+				s += " (defaults)"
+			}
 		}
-		s := fmt.Sprintf("image update check on · answers reused for %s", u.TTL())
-		if !present {
-			return s + " (defaults)"
+		if accepted, _ := cfg.Doctor.Accepted(); len(accepted) > 0 {
+			s += " · " + plural(len(accepted), "accepted port")
 		}
 		return s
 	}
@@ -625,6 +631,12 @@ func sectionSummary(name string, present bool, cfg *Config) string {
 // checkDoctor reports a cache_ttl doctor cannot read. The check falls back to
 // the default rather than refusing, so the value would be silently inert.
 func (r *ValidationResult) checkDoctor(cfg *Config) {
+	for i, entry := range cfg.Doctor.AcceptedPorts {
+		if _, err := AcceptedPort(entry); err != nil {
+			r.add(SeverityError, fmt.Sprintf("doctor.accepted_ports[%d]", i), err.Error()+".",
+				"Write one port per entry, such as 8080/tcp. Until then doctor still warns about it.")
+		}
+	}
 	ttl := cfg.Doctor.ImageUpdates.CacheTTL
 	if ttl == "" {
 		return

@@ -296,8 +296,8 @@ func TestValidateSaysWhatTheMCPBlockDoes(t *testing.T) {
 		"servers: []\n":                       "not set",
 		"mcp:\n":                              "has a problem · homebutler mcp refuses to change anything",
 		"servers: []\n---\n" + goodMCP:        "has a problem · homebutler mcp refuses to change anything",
-		goodMCP:                               "asks on Telegram before write and destructive tools",
-		goodMCP + "    min_risk: destructive": "asks on Telegram before destructive tools",
+		goodMCP:                               "asks on Telegram before write and destructive tools · the bot was not tried",
+		goodMCP + "    min_risk: destructive": "asks on Telegram before destructive tools · the bot was not tried",
 	} {
 		r := Validate(writeMCP(t, content))
 		i := slices.IndexFunc(r.Sections, func(s Section) bool { return s.Name == "mcp" })

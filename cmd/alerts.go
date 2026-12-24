@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -47,6 +48,11 @@ Use --alerts-config to load YAML rules for self-healing mode.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := loadConfig(); err != nil {
 				return err
+			}
+			if watchMode {
+				if err := refuseWatchOnServer(cfg); err != nil {
+					return err
+				}
 			}
 			if handled, err := maybeRouteRemote(cmd); handled {
 				return err
@@ -183,13 +189,17 @@ This command remains for backward compatibility.`,
 			if err != nil {
 				return err
 			}
-			if rulesCfg == nil {
-				return fmt.Errorf("no notification config found; configure notify in config.yaml or use --alerts-config for legacy alerts.yaml")
+			var notifyCfg *alerts.NotifyConfig
+			if rulesCfg != nil {
+				notifyCfg = alerts.ResolveNotifyConfig(rulesCfg)
 			}
-
-			notifyCfg := alerts.ResolveNotifyConfig(rulesCfg)
-			if notifyCfg == nil {
-				return fmt.Errorf("no notification providers configured")
+			if len(notifyCfg.EnabledChannels()) == 0 {
+				if notifyCfg != nil && cfg.Notify.IsEmpty() {
+					// The incomplete channel is in a legacy alerts file, which
+					// config validate does not read.
+					return fmt.Errorf("the alerts file has a notification channel without all its required keys")
+				}
+				return errors.New(notifyCfg.WhyNone(cfg.File()))
 			}
 
 			event := alerts.TestEvent()
@@ -283,8 +293,13 @@ func loadRulesFile(path string) (*alerts.AlertsConfig, error) {
 	if err != nil {
 		return nil, &rulesFileError{path: path, err: err}
 	}
+	nameHost(rules)
 	return rules, nil
 }
+
+// nameHost gives the channels of a legacy alerts file, which knows no servers,
+// the name config.yaml has for this machine.
+func nameHost(rules *alerts.AlertsConfig) { rules.Notify.SetHost(cfg.LocalName()) }
 
 func runAlertsWatch(intervalStr, alertsConfigPath string) error {
 	interval, err := time.ParseDuration(intervalStr)
@@ -311,6 +326,10 @@ func runAlertsWatch(intervalStr, alertsConfigPath string) error {
 				}
 			}
 		}
+	}
+
+	if rulesCfg != nil {
+		nameHost(rulesCfg)
 	}
 
 	// If we have rules, run self-healing watch

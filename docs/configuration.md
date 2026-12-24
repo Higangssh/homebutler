@@ -11,7 +11,7 @@ homebutler init
 The setup wizard will:
 - Auto-detect your local machine (hostname, IP)
 - Walk you through adding remote servers (SSH user, port, auth)
-- Test SSH connectivity for each server
+- Sign in to each server to test it
 - Show a summary before saving
 
 If you already have a config, `homebutler init` lets you **add servers** to your existing config or start fresh.
@@ -142,7 +142,8 @@ is why pointing `notify.webhook` at one does not work without something in
 between.
 
 Messages arrive with a priority derived from the event rather than configured:
-an alert that has **triggered** arrives high (ntfy `4`, Gotify `8`), and a
+an alert that has **triggered** arrives high (ntfy `4`, Gotify `8`), and so,
+from 1.20.0, does a **critical** threshold and a **flapping** target. A
 recovery arrives at the default. That is so the one that should get through a
 phone's quiet hours does, and the rest does not.
 
@@ -150,6 +151,9 @@ A test sends the event a triggered alert sends, so it arrives high as well.
 Checking a channel is checking the path a real alert takes, and getting through
 quiet hours is part of that path — a test that arrived quietly would have told
 you nothing about the message you actually care about.
+
+From 1.20.0 every message names the machine it is about: the `local: true` entry
+in `servers`, or the hostname when there is none.
 
 Tokens travel in a header, never in the URL, so a failed request cannot put one
 into an error message or a log.
@@ -335,7 +339,15 @@ doctor:
   image_updates:
     enabled: true     # default; false stops doctor asking registries
     cache_ttl: 6h     # how long a registry's answer is reused, 5m to 7 days
+  accepted_ports:     # from 1.20.0: meant to listen on all interfaces
+    - 8080/tcp        # a bare 8080 means the same
 ```
+
+`accepted_ports` lists TCP ports that are meant to be open, one per entry
+(`accepted_ports: 8080/tcp` does for a single one), and
+`doctor` warns only about the others. It still says how many were accepted and
+what answers on each. An entry it cannot read accepts nothing, and
+`config validate` names it.
 
 `doctor` asks the registry of each running container which digest its tag
 names now, and reports a container whose tag names a different image as

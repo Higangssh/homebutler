@@ -2,6 +2,7 @@ package remote
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -46,9 +47,10 @@ func TestARemoteWithNoHomebutlerStillSaysDeploy(t *testing.T) {
 	out := []byte("bash: homebutler: command not found")
 
 	// No version came back, because there is nothing there to ask.
-	err := remoteCommandError(server, "", []string{"report"}, out, errors.New("Process exited with status 127"))
+	err := remoteCommandError(server, "", []string{"report"}, out, exited(127))
 
-	if !strings.Contains(err.Error(), "homebutler deploy pi") {
+	// The hint left --server out, and deploy takes no argument.
+	if !strings.HasSuffix(err.Error(), ": homebutler deploy --server pi") {
 		t.Fatalf("a missing install should point at deploy: %v", err)
 	}
 	if strings.Contains(err.Error(), "upgrade") {
@@ -62,13 +64,50 @@ func TestAFailureThatIsNotAboutTheVersionIsUnchanged(t *testing.T) {
 	server := &config.ServerConfig{Name: "pi", Host: "192.168.0.4"}
 	out := []byte("error: docker daemon is not running")
 
-	err := remoteCommandError(server, "0.8.0", []string{"docker", "list"}, out, errors.New("Process exited with status 1"))
+	err := remoteCommandError(server, "0.8.0", []string{"docker", "list"}, out, exited(1))
 
 	if strings.Contains(err.Error(), "upgrade") {
 		t.Fatalf("an unrelated failure was explained as a version mismatch: %v", err)
 	}
 	if !strings.Contains(err.Error(), "docker daemon is not running") {
 		t.Fatalf("the remote's own output is gone: %v", err)
+	}
+}
+
+// exited is a remote command that ended with this status.
+type exited int
+
+func (e exited) Error() string   { return fmt.Sprintf("Process exited with status %d", int(e)) }
+func (e exited) ExitStatus() int { return int(e) }
+
+// Every failure said to check the install and deploy, so an agent asked for the
+// logs of a container that is not there told its user to install homebutler
+// again on a server where it had just answered.
+func TestOnlyAMissingBinaryPointsAtTheInstall(t *testing.T) {
+	const install = "installed"
+	for _, c := range []struct {
+		name, version, bin, out string
+		status                  exited
+		want, not               string
+	}{
+		{"a mistyped container", "1.19.0", "", "error: failed to get logs for web: exit status 1\n", 1, "[pi] failed to get logs for web: exit status 1", install},
+		{"a version that could not be read", "", "", "error: failed to get logs for web: exit status 1\n", 1, "[pi] failed to get logs for web: exit status 1", install},
+		{"a warning before the error is kept", "1.19.0", "", "warning: deprecated\nerror: no\n", 1, "warning: deprecated", install},
+		{"no error line", "1.19.0", "", "Killed\n", 137, "Killed", install},
+		{"built for another processor", "", "", "sh: 1: homebutler: Exec format error\n", 126, "homebutler deploy --server pi", "bin"},
+		{"a bin that is not there", "", "~/hb", "sh: 1: hb: not found\n", 127, "bin is \"~/hb\" for this server", "deploy"},
+	} {
+		server := &config.ServerConfig{Name: "pi", Host: "192.168.0.4", BinPath: c.bin}
+		err := remoteCommandError(server, c.version, []string{"docker", "logs"}, []byte(c.out), c.status)
+		if !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), c.not) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if strings.HasPrefix(c.want, "[pi] ") && err.Error() != c.want {
+			t.Errorf("%s: more than the server's own sentence: %v", c.name, err)
+		}
+		if Classify(err) != ClassRemote {
+			t.Errorf("%s: classed %q", c.name, Classify(err))
+		}
 	}
 }
 

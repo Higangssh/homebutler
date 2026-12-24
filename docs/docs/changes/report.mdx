@@ -5,7 +5,7 @@ description: Run homebutler report to compare the server with its last snapshot,
 
 # Report
 
-`homebutler report` collects the system, containers, processes and listening ports, compares them with the newest saved snapshot, and prints what changed. Run it from cron, by hand, or through an agent; the first run saves a baseline and every later run compares against the one before it. Each run saves a new snapshot, so a change shows up only in the first report after it: run `report` once before the change, then once after. For a look by hand between scheduled reports, use `--no-save`, or the next scheduled one won't have what you saw. From 1.20.0 a report with changes ends by saying so.
+`homebutler report` collects the system, containers, processes and listening ports, compares them with the newest saved snapshot, and prints what changed. Run it [from cron](#every-morning), by hand, or through an agent; the first run saves a baseline and every later run compares against the one before it. Each run saves a new snapshot, so a change shows up only in the first report after it: run `report` once before the change, then once after. For a look by hand between scheduled reports, use `--no-save`, or the next scheduled one won't have what you saw. From 1.20.0 a report with changes ends by saying so.
 
 ```bash
 homebutler report
@@ -108,6 +108,32 @@ More than five changes of one kind collapse into one line that names three subje
 
 Grouping applies to the terminal only. `--json` lists every change. A change that renders identically to another, such as a published port that Docker binds on both IPv4 and IPv6, appears once in both outputs.
 
+In a terminal, rules, labels and severities are colored. Output that is piped, redirected or run from cron has no color codes, and `NO_COLOR=1` turns them off in a terminal too.
+
+## Every morning
+
+homebutler has no scheduler of its own, so cron runs the report. Open your crontab with `crontab -e` and add a line. This one runs at 08:00 on Linux or macOS and keeps every report in a file:
+
+```cron
+0 8 * * * /usr/local/bin/homebutler report >> /home/you/homebutler-report.log 2>&1
+```
+
+This one keeps the file and sends the report to your phone as well, through [ntfy](https://ntfy.sh):
+
+```cron
+0 8 * * * /usr/local/bin/homebutler report 2>&1 | tee -a /home/you/homebutler-report.log | curl -fsS -o /dev/null -H "Title: homebutler" --data-binary @- https://ntfy.sh/<topic>
+```
+
+- **Paths:** `command -v homebutler` prints the path to use. cron starts commands with a short `PATH`. If the report says that Docker isn't installed, add a line above the entry with the folder `docker` is in, such as `PATH=/usr/local/bin:/usr/bin:/bin`.
+- **The topic:** make up a long random one and subscribe to it in the app, as in [Get one message on your phone](/monitoring/notifications#get-one-message-on-your-phone).
+- **This report leaves the machine,** with the host name, container names and ports in it. Whoever knows the topic can read it. To keep it at home, use the address of your own ntfy server.
+- **Long reports:** ntfy turns a message over 4,096 bytes into a file attached to the notification, which ntfy.sh deletes after 3 hours. Your own server refuses it unless attachments are set up there. The log file has the whole report either way.
+- **Looking in between:** each saved run is what the next one compares with. Use `homebutler report --no-save` by hand, or the morning report leaves out what you have already seen.
+
+homebutler sends the report to none of your [notification channels](/monitoring/notifications) itself. With the Telegram chat on, its [daily digest](/monitoring/chat#daily-digest) tells you there what needs attention and what changed. The digest never saves a snapshot, so keep the cron line, and set the digest to a time before it. Otherwise the digest compares with a report from a few minutes ago.
+
+Each server compares with its own snapshots, so add the line on each one. To read them all from one place, `homebutler report --all` prints [one line for each server](/running/multi-server#run-a-command-on-every-server) and saves a snapshot on every one.
+
 ## What is left out
 
 A report that lists everything changes every time, so these are excluded on purpose:
@@ -118,6 +144,7 @@ A report that lists everything changes every time, so these are excluded on purp
 - **Processes younger than one minute.** A process counts once a snapshot has seen it running for a minute. Until then it is neither `new` nor `gone`, so something that never runs for a minute and then stops isn't reported. A saved snapshot keeps young processes, so a container recreated just before a report isn't called new the next day.
 - **Daemons systemd starts on demand.** On Linux, a service whose unit file is `static`, that nothing wants or requires, and that a D-Bus name or socket starts gets no `new` or `gone` line. `fwupd` and `packagekit` on Ubuntu are examples. `polkitd` can be too, so its stopping isn't reported on a host where nothing requires it. `udisks2` has a bus name, but it is enabled and wanted by `graphical.target`, so it is reported. `ModemManager` is compared as usual on Ubuntu, where something requires it. A service that a timer or path unit starts, such as `apt-daily` or `fstrim`, isn't on demand: one still running a minute later has hung, and it is reported as `new`. When homebutler can't determine the service, the process is compared like any other. That covers macOS, hosts without systemd, a process in a user session or a container, a cgroup that can't be read, and a `systemctl` call that fails or doesn't answer within 2 seconds. The snapshot marks an on-demand process with `on_demand: true`, because a `gone` is judged from the older snapshot.
 - **Processes that belong to a container or to `watch`.** This covers anything running inside a container, Docker's per-container `containerd-shim` and `docker-proxy`, and the helpers `watch start` runs. The container line already reports the container. The tradeoff is that a command line changing inside a container that kept running isn't reported. The `watch` process itself is compared, so it stopping is reported.
+- **The `homebutler mcp` process an agent runs.** From 1.20.0, it and what it starts are left out: it comes and goes with each agent session. If your last snapshot from an earlier release has one that has ended since, the first report after the upgrade still says `gone  homebutler` once. With `npx`, the Node process around it is compared like any other.
 - **Command lines.** A snapshot stores each process's name, as the kernel reports it (`ps` `comm`), and a 12-character hash of its full command line, never the arguments, because arguments carry secrets.
 
 A daemon that restarted with the same command line just before a report is the same daemon, and gets no line. One that restarted just before the last report and has started again since gets `state  <name>  restarting — under a minute old at this report and the last`, which can also mean a daemon reloaded on a schedule. A crash loop that changes its command line each time is a different invocation each time, so it shows as `gone` once. An on-demand daemon young at two reports in a row isn't `restarting`, since being started again is what it does.
@@ -171,7 +198,7 @@ An origin says the action was running when the change happened. Someone who kill
 **Needs Attention** lists what is worth acting on now, whether or not it changed. It has three sources:
 
 - **Thresholds on the current reading:** memory above 85%, a disk above 85%, and containers that are stopped.
-- **Ports that became reachable:** a port reachable from every interface now that wasn't before, or a public port answered by a different process.
+- **Ports that became reachable:** a port reachable from every interface now that wasn't before, or a public port answered by a different process. Run as root, `report` sees `docker-proxy` behind every port Docker publishes, so another container taking one over shows only as `gone` and `new`.
 - **Containers that stopped:** one that was running at the last report and isn't now, and one that was recreated or took a new image and isn't running.
 
 Each entry carries a `kind` in `--json`: `memory`, `disk`, `container` or `port`. Past five stopped containers, the entries collapse into one line: `8 containers stopped since the last report: app, worker-1, worker-2, +5`. A line in the `port` source reads:
@@ -193,13 +220,13 @@ A section whose collector didn't answer is reported as `skipped`, not compared. 
    skipped  containers           not compared — Docker did not answer
 ```
 
-The status section says the same, and a warning ends the report: `docker: docker daemon is not running: exit status 1`. In `--json`, the container counts are `null` and the failed collector is named:
+The status section says the same, and a warning ends the report: `docker: docker daemon is not running: Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?`. In `--json`, the container counts are `null` and the failed collector is named:
 
 ```json
 {
   "running_count": null,
   "stopped_count": null,
-  "warnings": ["docker: docker daemon is not running: exit status 1"],
+  "warnings": ["docker: docker daemon is not running: Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?"],
   "failed_collectors": ["docker"]
 }
 ```

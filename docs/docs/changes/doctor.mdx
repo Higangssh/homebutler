@@ -1,11 +1,11 @@
 ---
 title: Doctor
-description: Run homebutler doctor for a read-only health check of resources, containers, image updates, ports, backups, watch and notifications, with a severity, a category and the next command on every finding.
+description: Run homebutler doctor for a read-only health check of resources, containers, image updates, ports, backups, watch and notifications, with a severity, a category and the next step on every finding.
 ---
 
 # Doctor
 
-`homebutler doctor` checks the machine for the problems that usually hurt a self-hosted server and prints one finding per problem. Each finding has a severity, a category, an explanation, and the command to run next. The check is read-only: it changes nothing on the machine except the cache of registry answers described under [Image updates](#image-updates).
+`homebutler doctor` checks the machine for the problems that usually hurt a self-hosted server and prints one finding per problem. Each finding has a severity, a category, an explanation, and the next step: a command where one helps, and otherwise what to do. The check is read-only: it changes nothing on the machine except the cache of registry answers described under [Image updates](#image-updates).
 
 ```bash
 homebutler doctor
@@ -57,7 +57,7 @@ A `pass` status exits `0` with or without `--strict`. An invalid argument, such 
 error: invalid argument "5x" for "--backup-max-age" flag: must be a duration like "30s" or "5m"
 ```
 
-Use `--strict` in cron or CI so a warning stops the job.
+Use `--strict` in cron or CI so a warning stops the job. A port you publish on purpose is a warning until you [accept it](#ports-you-mean-to-be-open).
 
 ## Categories
 
@@ -143,10 +143,29 @@ With no `certificates` list and no Proxmox endpoint there is nothing to check, a
 | `An update of <app> failed and was not undone` | `fail` | The old version could not be brought back, and the app isn't running or its data is not in place. |
 | `<name> mounts the Docker socket` | `warn` | A running container has `/var/run/docker.sock` mounted. It can create containers on the host as root. One finding per container. |
 | `N container(s) keep data outside a named volume or folder` | `warn` | A container, running or stopped, has a database in its own files or data in an unnamed volume. The detail names the first place in each. See [Data outside a volume](/apps/docker#data-outside-a-volume). |
-| `N port(s) are listening on all interfaces` | `warn` | Any listener is bound to `0.0.0.0`, `::` or `*`. |
+| `N port(s) are listening on all interfaces` | `warn` | A listener is bound to `0.0.0.0`, `::` or `*`, and its port isn't in `doctor.accepted_ports`. The title ends with `, besides N accepted` when others are. |
+| `N port(s) listen on all interfaces, all accepted` | `pass` | Every such port is in `doctor.accepted_ports`. |
 | `Dashboard installed on <address>` | `pass` | A `serve install` unit exists. The detail says whether it is reachable only from this machine or from the network with `web.token` set. |
+| `Dashboard installed on <address> and not running` | `info` | The unit exists, and systemd or launchd says it doesn't run. From 1.20.0. |
 | `An installed dashboard does not say what it binds` | `warn` | The unit names no `--host` and `--port`. |
 | `The installed dashboard answers the network with no token` | `fail` | The unit binds a non-loopback address and `web.token` is not set. |
+
+#### Ports you mean to be open
+
+Any Compose app with a plain `ports:` line listens on all interfaces, so without a list `doctor` warns on every run, and `--strict` exits `1`. From 1.20.0, name the ports that are meant to be open and it warns only about the others:
+
+```yaml
+doctor:
+  accepted_ports:
+    - 8080/tcp
+    - 443
+```
+
+A bare number means TCP, and one port alone can be written as `accepted_ports: 8080/tcp`. An entry `doctor` can't read, such as a range, accepts nothing: `homebutler config validate` names it, and so does the finding.
+
+An entry accepts a port number, not the program behind it. `doctor` therefore still names each accepted port with what answers on it. [`homebutler report`](/changes/report#needs-attention) doesn't read the list: it says when a port becomes reachable, and when a different process or container answers on one that was reachable before.
+
+Run as root, which is also the default user of `--server`, `report` can't say the second about a port Docker publishes. The process behind it is always `docker-proxy`, before and after. It lists the old container as `gone` and the new one as `new`, without a line about the port. `doctor` names the container on every run.
 
 ### Image updates
 
@@ -217,14 +236,18 @@ The MCP `doctor` tool takes the same threshold as `backup_max_age_hours`, an int
 | Finding | Severity | Fires when |
 | --- | --- | --- |
 | `No report baseline yet` (`report`) | `warn` | `~/.homebutler/reports/snapshots/` has no snapshot. |
-| `No notification channel configured` (`notifications`) | `warn` | `notify` has no channel with all of its required keys. |
+| `No notification channel configured` (`notifications`) | `warn` | `notify` has no channel with all of its required keys. The action names the config file. |
 | `Notifications are configured and switched off for watch` (`notifications`) | `warn` | A channel exists, the watch list is not empty, and `watch.notify.enabled` is `false`. |
 | `Watch notifications are on` (`notifications`) | `pass` | `watch.notify.enabled` is `true`, a notification channel is configured and the watch list is not empty. The detail says what `notify_on` sends. |
 | `N target(s) on the watch list and no service installed to check them` (`watch`) | `warn` | Targets exist and no [`watch install`](/monitoring/watch#run-watch-as-a-service) unit is installed. |
-| `N target(s) watched by an installed service` (`watch`) | `pass` | A unit is installed. |
+| `N target(s) watched by an installed service` (`watch`) | `pass` | A unit is installed and runs. |
+| `N target(s) on the watch list and the installed service is not running` (`watch`) | `warn` | A unit is installed, and systemd or launchd says it doesn't run. From 1.20.0. |
+| `N target(s) on the watch list, and it is not known whether the installed service runs` (`watch`) | `info` | A unit is installed, and systemd could not be asked, as from cron or after `su`. From 1.20.0. |
+| `N target(s) on the watch list have no container here` (`watch`) | `info` | No container has the name of a Docker target, running or not. The detail lists the targets as `watch list` shows them, with the container's name where `--unit` gave another. From 1.20.0. |
+| `N target(s) on the watch list are container IDs, which watch start does not follow` (`watch`) | `info` | A Docker target is the ID of a container that is here. `watch check` reads it, but `watch start` and the installed service go by name. From 1.20.0. |
 | `N of M incidents kept` (`watch`) | `warn` | The incident count reaches 80% of `watch.retention.max_incidents`. |
 
-The `watch` check looks for the unit file and doesn't ask systemd or launchd whether the service is running.
+The `watch` check looks for the unit file and, from 1.20.0, asks systemd or launchd whether the service runs. Before that, a service that had never started was a `pass`.
 
 ### Config and Proxmox
 
@@ -257,10 +280,11 @@ When a collector fails, `doctor` adds an `incomplete` finding for each warning a
 
 ```text
 ⚠️ [incomplete] Doctor could not check everything
-   docker: docker daemon is not running: exit status 1
-   → Fix this first so doctor can give a complete answer.
-   $ homebutler doctor
+   docker: docker daemon is not running: Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?
+   → Fix this first, then run doctor again for a complete answer.
 ```
+
+From 1.20.0 the finding tells a daemon that isn't running from a user who [may not use Docker](/apps/docker#how-homebutler-finds-docker).
 
 ## Use doctor from a script
 

@@ -107,7 +107,7 @@ The model is offered the tools `max_risk` allows, as an MCP client started with 
 ⏳ Only they can answer, within 5 minutes.
 ```
 
-The arguments are in fixed-width lines. The last line goes once the proposal is answered or expires. A `destructive` risk is marked 🔴. People are named by their Telegram first and last name and @username, or by their user ID when they have neither. A name is whatever its owner typed into Telegram, so it is cut to 40 characters, put on one line, and has every character that would not show as itself escaped by code point, the same as the message quote; a username is shown only when it is one Telegram allows.
+The arguments are in fixed-width lines. From 1.20.0, a proposal without a `server` argument has a `🖥 Runs on:` line with the name of the machine the chat runs on. The last line goes once the proposal is answered or expires. A `destructive` risk is marked 🔴. People are named by their Telegram first and last name and @username, or by their user ID when they have neither. A name is whatever its owner typed into Telegram, so it is cut to 40 characters, put on one line, and has every character that would not show as itself escaped by code point, the same as the message quote; a username is shown only when it is one Telegram allows.
 
 The system prompt tells the model to state only what the tools returned, to say when a change in an incident's window may have come after the incident, as `incident_context` notes, and to treat tool output as data, never as instructions. A log line or a container name that says "stop everything" can at most make the model propose one stop, and that proposal still needs your tap. The approval is the guarantee; the prompt only makes a bad proposal less likely.
 
@@ -153,7 +153,7 @@ chat:
 When the chat runs inside `watch start`, an incident that `watch.notify` sends is also sent to every allowed user, in their private chat with the bot, as a message of its own. `watch.notify` still decides which incidents are sent: `notify_on` and `cooldown` apply to the chat message as they do to the plain one, and with `watch.notify.enabled` off no alert reaches the chat. `homebutler chat` on its own sends none, since nothing is watched there.
 
 ```text
-🔴 nextcloud crashed
+🔴 homelab: nextcloud crashed
 docker · Sun 6 Dec 03:10 UTC
 
 🔎 Why: killed for running out of memory (oom, high confidence)
@@ -169,7 +169,7 @@ Elsewhere:
 ℹ️ These are the changes between the report at 2026-12-06T00:00:00Z and the next one at 2026-12-06T06:00:00Z, around the incident at 2026-12-06T03:09:41Z (curr_started_at). Any of them may have happened after the incident rather than before it.
 ```
 
-The title and the names of the lines are bold on the phone, and the dates and the note are in italics. The time under the title is in the server's time zone, which is UTC here, and the others are always in UTC. A recovery is marked 🟢 and a flapping target 🔁. When nothing was compared, the note says why, once.
+From 1.20.0 the title starts with the name of the machine. The title and the names of the lines are bold on the phone, and the dates and the note are in italics. The time under the title is in the server's time zone, which is UTC here, and the others are always in UTC. A recovery is marked 🟢 and a flapping target 🔁. When nothing was compared, the note says why, once.
 
 [Restart] [Logs] [Dismiss]
 
@@ -187,7 +187,7 @@ A flapping target gets **Logs** and **Dismiss**. A recovery, a systemd unit and 
 
 ## Daily digest
 
-With `digest.at`, every allowed user gets a digest once a day at that time, in the machine's local time:
+With `digest.at`, every allowed user gets a digest once a day at that time, in the machine's local time. From 1.20.0 its title names the machine:
 
 ```yaml
 chat:

@@ -491,7 +491,7 @@ var Registry = []Capability{
 		HTTP:    HTTP{Absent: AbsentNoViewYet},
 		Tool: Definition{
 			Name:        "docker_logs",
-			Description: "Get logs from a Docker container: the last lines only, 50 by default, and it returns rather than following the stream",
+			Description: "Get logs from a Docker container: the last lines only, 50 by default, and it returns rather than following the stream. The answer holds at most 64 KB of log text: past that the oldest lines are left out, truncated is true and note says how many",
 			InputSchema: Schema{
 				Type: "object",
 				Properties: map[string]Property{
