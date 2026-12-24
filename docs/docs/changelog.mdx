@@ -7,9 +7,26 @@ description: What changed in each homebutler release from 1.0.0 on, in summary, 
 
 What changed in each release, newest first. The [full changelog](https://github.com/Higangssh/homebutler/blob/main/CHANGELOG.md) in the repository covers every release since 0.1 in detail. To update, see [Upgrading](/running/upgrading).
 
-## 1.19.0
+## 1.20.0
 
 December 24, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+
+This release removes what stopped people who tried homebutler for the first time:
+
+- **With homebutler running on your servers, run `homebutler upgrade` twice this time.** `upgrade` and `deploy` no longer fail there with `Text file busy`, but the old version does the first run. See [Upgrading](/running/upgrading).
+- **[`restore`](/cli/restore) ends with what it did not restore, and one command that finishes the job.** Folders of the host come back only where you allow it, and a plain restore left them out with a line in the middle of its output.
+- **[`init`](/cli/init) signs in to each server you add** and says whether the login works. `connected!` only meant that something answered. It also no longer asks for a name for ever, and keeps your comments and alert rules.
+- **[`doctor`](/changes/doctor) says when the installed watch service isn't running.** That was a pass, so `doctor --strict` can exit `1` where it exited `0`.
+- **[`doctor.accepted_ports`](/changes/doctor#ports-you-mean-to-be-open) lists the ports you mean to be open**, and `doctor` warns only about the others.
+- **A user who may not use Docker is told that**, not that Docker isn't running, and a failed command on a server gives the server's own reason.
+- **[Notifications](/monitoring/notifications) start with the machine's name**, so a filter on the old ntfy or Gotify title needs a change.
+- **`docker_logs` over MCP stops at 64 KB** and says so.
+- **The install script and the npm package check the download** against the release's checksums.
+- **On a Mac, the copy that [`update`](/apps/install-apps#update-an-app) goes back to could hold a piece of another file.** It is read and written now, which takes longer and more space.
+
+## 1.19.0
+
+December 24, 2026 · <Badge tone="warning">Check when upgrading</Badge>
 
 - **[`homebutler update <project> --check`](/apps/compose-updates) looks at any Docker Compose app before you update it yourself**: which images are new, what the old ones are called, and what would be in the way of going back, such as data outside a volume.
 - **[`--since-backup`](/apps/compose-updates#look-again-afterwards) looks again after the update**, whoever did it. It compares the app with its newest backup from before, and says when it came up on another volume or folder, or doesn't run. Finding nothing is no proof that all is well: it can't see what is in the data. It needs a backup made by 1.19.0 or newer.
