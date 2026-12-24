@@ -299,12 +299,13 @@ Settings for the [web dashboard](/running/web-dashboard).
 
 ## doctor
 
-Settings for [doctor](/changes/doctor)'s image update check, which asks each running image's registry which image its tag names. Under `--server` the server's own config governs, because the check runs there.
+Settings for [doctor](/changes/doctor): the image update check, which asks each running image's registry which image its tag names, and the ports that are meant to be open. Under `--server` the server's own config governs, because the checks run there.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `image_updates.enabled` | boolean | `true` | Ask each running container's registry, anonymously, which image its tag names now. `false` stops it. `image_updates: false` is an error that says to write this key instead. |
 | `image_updates.cache_ttl` | duration | `6h` | How long a registry's answer is reused, kept in `~/.homebutler/registry/digests.json`. Held to 5 minutes to 7 days. A value outside that range, or not a Go duration, warns. |
+| `accepted_ports` | list of strings | none | From 1.20.0. TCP ports that are meant to listen on all interfaces, one per entry, such as `8080/tcp`. A bare `8080` means `8080/tcp`, as in a Compose `ports:` line. `doctor` warns only about the others and still names these. A UDP port or a range is an error, because `doctor` looks only at TCP ports, and it accepts nothing. See [Ports you mean to be open](/changes/doctor#ports-you-mean-to-be-open). |
 
 ## Example
 

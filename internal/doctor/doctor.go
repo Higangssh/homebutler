@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -345,7 +346,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkUpdates(r, fns.UpdatesFn())
 	checkContainers(r, inv)
 	checkCutOffPauses(r, inv)
-	checkPublicPorts(r, inv.Ports)
+	checkPublicPorts(r, cfg, inv.Ports)
 	checkBackups(r, cfg, fns.BackupListFn, opts)
 	inspect := inspectOnce(fns.InspectFn)
 	checkDockerSocketMounts(r, inv, inspect)
@@ -429,27 +430,81 @@ func checkContainers(r *Result, inv *inventory.Inventory) {
 	r.add(SeverityWarn, "docker", fmt.Sprintf("%d container(s) are stopped", len(stopped)), strings.Join(stopped, ", "), "Check the logs before restarting; some stopped containers may be intentional.", command)
 }
 
-func checkPublicPorts(r *Result, pp []ports.PortInfo) {
-	var exposed []string
-	seen := map[string]bool{}
-	for _, p := range pp {
-		if !ports.IsPublicBind(p.Address) {
+// checkPublicPorts warns about what listens on every interface and is not in
+// doctor.accepted_ports.
+//
+// An accepted port is still named, with what answers on it: the entry accepts a
+// number, and which program is behind it can change later. That it did change is
+// report's to say, which compares and does not read this list.
+func checkPublicPorts(r *Result, cfg *config.Config, pp []ports.PortInfo) {
+	var settings config.DoctorConfig
+	if cfg != nil {
+		settings = cfg.Doctor
+	}
+	accepted, unread := settings.Accepted()
+
+	var exposed, meant []string
+	first := ""
+	for port, listeners := range ports.Public(pp) {
+		label := strings.TrimSpace(port + " " + answeredBy(listeners))
+		if accepted[port] {
+			meant = append(meant, label)
 			continue
 		}
-		label := strings.TrimSpace(fmt.Sprintf("%s/%s %s", p.Port, p.Protocol, p.Process))
-		if label == "/" || label == "" {
-			label = p.Port
+		exposed = append(exposed, label)
+		if first == "" || port < first {
+			first = port
 		}
-		if !seen[label] {
-			exposed = append(exposed, label)
-			seen[label] = true
-		}
-	}
-	if len(exposed) == 0 {
-		return
 	}
 	sort.Strings(exposed)
-	r.add(SeverityWarn, "exposure", fmt.Sprintf("%d port(s) are listening on all interfaces", len(exposed)), strings.Join(exposed, ", "), "Make sure each one is intentional and protected by firewall, reverse proxy, or login where needed.", "homebutler inventory scan")
+	sort.Strings(meant)
+
+	var detail []string
+	if len(exposed) > 0 {
+		detail = append(detail, strings.Join(exposed, ", ")+".")
+	}
+	if len(meant) > 0 {
+		detail = append(detail, "Accepted in doctor.accepted_ports: "+strings.Join(meant, ", ")+".")
+	}
+	for _, err := range unread {
+		detail = append(detail, "Not read in doctor.accepted_ports, so nothing is accepted by it: "+err.Error()+".")
+	}
+
+	if len(exposed) == 0 {
+		if len(meant) > 0 {
+			r.add(SeverityPass, "exposure", fmt.Sprintf("%d port(s) listen on all interfaces, all accepted", len(meant)), strings.Join(detail, " "), "", "")
+		}
+		return
+	}
+	title := fmt.Sprintf("%d port(s) are listening on all interfaces", len(exposed))
+	if len(meant) > 0 {
+		title += fmt.Sprintf(", besides %d accepted", len(meant))
+	}
+	r.add(SeverityWarn, "exposure", title, strings.Join(detail, " "),
+		"Make sure each one is intentional and protected by firewall, reverse proxy, or login where needed. "+
+			fmt.Sprintf("Once one is, add %q to accepted_ports under doctor: in %s and this leaves it out.", first, cfg.File()),
+		"homebutler inventory scan")
+}
+
+// answeredBy names everything behind one port. The process is named beside the
+// container: for a published port it is Docker's own, but the container is
+// matched by port number, and a program of its own could be there.
+func answeredBy(listeners []ports.PortInfo) string {
+	var names []string
+	for _, p := range listeners {
+		name := p.Process
+		if p.Container != "" {
+			name = p.Container
+			if p.Process != "" {
+				name += " through " + p.Process
+			}
+		}
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return strings.Join(names, " and ")
 }
 
 func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.ListEntry, error), opts Options) {

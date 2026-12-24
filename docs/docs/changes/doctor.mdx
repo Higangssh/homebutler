@@ -57,7 +57,7 @@ A `pass` status exits `0` with or without `--strict`. An invalid argument, such 
 error: invalid argument "5x" for "--backup-max-age" flag: must be a duration like "30s" or "5m"
 ```
 
-Use `--strict` in cron or CI so a warning stops the job.
+Use `--strict` in cron or CI so a warning stops the job. A port you publish on purpose is a warning until you [accept it](#ports-you-mean-to-be-open).
 
 ## Categories
 
@@ -143,10 +143,26 @@ With no `certificates` list and no Proxmox endpoint there is nothing to check, a
 | `An update of <app> failed and was not undone` | `fail` | The old version could not be brought back, and the app isn't running or its data is not in place. |
 | `<name> mounts the Docker socket` | `warn` | A running container has `/var/run/docker.sock` mounted. It can create containers on the host as root. One finding per container. |
 | `N container(s) keep data outside a named volume or folder` | `warn` | A container, running or stopped, has a database in its own files or data in an unnamed volume. The detail names the first place in each. See [Data outside a volume](/apps/docker#data-outside-a-volume). |
-| `N port(s) are listening on all interfaces` | `warn` | Any listener is bound to `0.0.0.0`, `::` or `*`. |
+| `N port(s) are listening on all interfaces` | `warn` | A listener is bound to `0.0.0.0`, `::` or `*`, and its port isn't in `doctor.accepted_ports`. The title ends with `, besides N accepted` when others are. |
+| `N port(s) listen on all interfaces, all accepted` | `pass` | Every such port is in `doctor.accepted_ports`. |
 | `Dashboard installed on <address>` | `pass` | A `serve install` unit exists. The detail says whether it is reachable only from this machine or from the network with `web.token` set. |
 | `An installed dashboard does not say what it binds` | `warn` | The unit names no `--host` and `--port`. |
 | `The installed dashboard answers the network with no token` | `fail` | The unit binds a non-loopback address and `web.token` is not set. |
+
+#### Ports you mean to be open
+
+Any Compose app with a plain `ports:` line listens on all interfaces, so without a list `doctor` warns on every run, and `--strict` exits `1`. From 1.20.0, name the ports that are meant to be open and it warns only about the others:
+
+```yaml
+doctor:
+  accepted_ports:
+    - 8080/tcp
+    - 443
+```
+
+A bare number means TCP. An entry `doctor` can't read, such as a range, accepts nothing: `homebutler config validate` names it, and so does the finding.
+
+An entry accepts a port number, not the program behind it. `doctor` therefore still names each accepted port with what answers on it. [`homebutler report`](/changes/report#needs-attention) doesn't read the list: it says when a port becomes reachable, and when a different process answers on one that was reachable before.
 
 ### Image updates
 

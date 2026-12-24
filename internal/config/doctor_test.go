@@ -69,3 +69,27 @@ func TestValidateReportsAnUnreadableCacheTTL(t *testing.T) {
 	}
 	requireFinding(t, r, "enabeld", SeverityWarning)
 }
+
+func TestValidateNamesAnAcceptedPortItCannotRead(t *testing.T) {
+	path := writeConfig(t, "doctor:\n  accepted_ports: [8080, 443/tcp, 53/udp, 8000-8010]\n")
+	r := Validate(path)
+	if f := requireFinding(t, r, "doctor.accepted_ports[2]", SeverityError); !strings.Contains(f.Message, "UDP") {
+		t.Errorf("message = %q", f.Message)
+	}
+	if f := requireFinding(t, r, "doctor.accepted_ports[3]", SeverityError); !strings.Contains(f.Message, `"8000-8010"`) {
+		t.Errorf("message = %q", f.Message)
+	}
+	for _, good := range []string{"doctor.accepted_ports[0]", "doctor.accepted_ports[1]"} {
+		if f, ok := findingFor(r, good); ok {
+			t.Errorf("%s was reported: %+v", good, f)
+		}
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, unread := cfg.Doctor.Accepted()
+	if len(accepted) != 2 || !accepted["8080/tcp"] || !accepted["443/tcp"] || len(unread) != 2 {
+		t.Errorf("accepted %v, unread %v", accepted, unread)
+	}
+}

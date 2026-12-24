@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/config"
 	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/inventory"
 	"github.com/Higangssh/homebutler/internal/ports"
@@ -895,5 +896,25 @@ func TestAContainerABackupHasPausedIsNotAChange(t *testing.T) {
 	}
 	if inv.Containers[0].State != "paused" {
 		t.Error("the inventory itself was changed")
+	}
+}
+
+// doctor.accepted_ports accepts a number. That somebody else answers on it now
+// is what report compares for, whatever doctor has been told to accept.
+func TestAnAcceptedPortThatChangesHandsIsStillReported(t *testing.T) {
+	r := newReports(t)
+	cfg := &config.Config{Doctor: config.DoctorConfig{AcceptedPorts: []string{"8080/tcp"}}}
+	run := func(process string) *Report {
+		r.at = r.at.Add(time.Hour)
+		rep, err := Run(cfg, fakeFuncs(nil, []ports.PortInfo{{Protocol: "tcp", Address: "0.0.0.0", Port: "8080", Process: process}}),
+			Options{SnapshotDir: r.dir, Keep: DefaultKeep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	run("web")
+	if got := findingTexts(run("other").NeedsAttention); len(got) != 1 || got[0] != "Port :8080/tcp is answered by other now, and was not at the last report" {
+		t.Errorf("got %q", got)
 	}
 }

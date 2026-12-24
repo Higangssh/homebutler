@@ -335,7 +335,14 @@ doctor:
   image_updates:
     enabled: true     # default; false stops doctor asking registries
     cache_ttl: 6h     # how long a registry's answer is reused, 5m to 7 days
+  accepted_ports:     # from 1.20.0: meant to listen on all interfaces
+    - 8080/tcp        # a bare 8080 means the same
 ```
+
+`accepted_ports` lists TCP ports that are meant to be open, one per entry, and
+`doctor` warns only about the others. It still says how many were accepted and
+what answers on each. An entry it cannot read accepts nothing, and
+`config validate` names it.
 
 `doctor` asks the registry of each running container which digest its tag
 names now, and reports a container whose tag names a different image as

@@ -106,6 +106,46 @@ func MetadataIP(ip net.IP) bool {
 // DoctorConfig holds settings for checks doctor runs.
 type DoctorConfig struct {
 	ImageUpdates ImageUpdatesConfig `yaml:"image_updates,omitempty"`
+	// AcceptedPorts lists ports that are meant to listen on every interface,
+	// such as "8080/tcp", so doctor warns only about the others.
+	AcceptedPorts []string `yaml:"accepted_ports,omitempty"`
+}
+
+// AcceptedPort reads one entry of doctor.accepted_ports as port and protocol,
+// such as "8080/tcp". A bare number means TCP, as it does in a Compose ports:
+// line. UDP is refused rather than taken: doctor does not look at UDP ports,
+// and an entry that can never match would read as one that does something.
+func AcceptedPort(entry string) (string, error) {
+	number, protocol, given := strings.Cut(strings.TrimSpace(entry), "/")
+	if given && !strings.EqualFold(protocol, "tcp") {
+		if strings.EqualFold(protocol, "udp") {
+			return "", fmt.Errorf("%q is a UDP port, and doctor looks only at TCP ports", entry)
+		}
+		return "", fmt.Errorf("%q is not a port such as 8080 or 8080/tcp", entry)
+	}
+	n, err := strconv.Atoi(number)
+	if err != nil || strconv.Itoa(n) != number {
+		return "", fmt.Errorf("%q is not a port such as 8080 or 8080/tcp", entry)
+	}
+	if n < 1 || n > 65535 {
+		return "", fmt.Errorf("%q is not between 1 and 65535", entry)
+	}
+	return number + "/tcp", nil
+}
+
+// Accepted is accepted_ports as port and protocol. The errors are the entries
+// that could not be read, which accept nothing.
+func (c DoctorConfig) Accepted() (accepted map[string]bool, unread []error) {
+	accepted = map[string]bool{}
+	for _, entry := range c.AcceptedPorts {
+		port, err := AcceptedPort(entry)
+		if err != nil {
+			unread = append(unread, err)
+			continue
+		}
+		accepted[port] = true
+	}
+	return accepted, unread
 }
 
 // ImageUpdatesConfig controls the doctor check that asks registries, from the
@@ -611,6 +651,23 @@ func ResolveWithSource(explicit string) (string, Source) {
 func Resolve(explicit string) string {
 	path, _ := ResolveWithSource(explicit)
 	return path
+}
+
+// File is the file to write a setting in, for a sentence that tells someone to:
+// the one c was read from, and with none the one homebutler would read, or
+// ~/.config/homebutler/config.yaml where nothing exists yet.
+func (c *Config) File() string {
+	if c != nil && c.Path != "" {
+		return c.Path
+	}
+	if path := Resolve(""); path != "" {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "~/.config/homebutler/config.yaml"
+	}
+	return filepath.Join(home, ".config", "homebutler", "config.yaml")
 }
 
 // newDefaultConfig returns the config Load starts from before a file is
