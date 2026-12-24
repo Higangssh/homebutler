@@ -235,6 +235,9 @@ type CollectFuncs struct {
 	// and where it is. Injected so the check is testable without a systemd or
 	// launchd on the machine running the tests.
 	WatchServiceFn func() (bool, string)
+	// WatchRunningFn reports whether that unit runs, and whether the
+	// supervisor could be asked.
+	WatchRunningFn func() (running, known bool)
 	// ServeServiceFn reports the installed dashboard, for the same reason.
 	ServeServiceFn func() InstalledDashboard
 	// CertProbeFn reads one endpoint's certificate. Injected so expiry and
@@ -261,6 +264,8 @@ type InstalledDashboard struct {
 	// written by hand, or by a version that did not put them there, is one
 	// this check cannot judge rather than one it should judge as loopback.
 	Addressed bool
+	// Running is nil when the supervisor could not be asked.
+	Running *bool
 }
 
 // DefaultCollectFuncs returns real doctor data sources.
@@ -355,7 +360,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkCutOffUpdates(r, inv)
 	checkProxmoxTrust(r, cfg)
 	checkIncidentRetention(r, cfg, fns.WatchDir)
-	checkWatching(r, fns.WatchDir, fns.WatchServiceFn)
+	checkWatching(r, inv, fns.WatchDir, fns.WatchServiceFn, fns.WatchRunningFn)
 	checkWatchNotifications(r, cfg, fns.WatchDir)
 	checkConfigPermissions(r, cfg)
 	checkApproval(r, cfg)
@@ -1161,13 +1166,15 @@ func checkIncidentRetention(r *Result, cfg *config.Config, dir string) {
 // nothing to compare a report against. It is also the only place a user finds
 // out that `watch install` exists.
 //
-// It checks whether a unit is installed, not whether it is running. A stopped
-// unit is a state this cannot see, and claiming otherwise would be worse than
-// saying less — asking systemd or launchd on every doctor run is a side
-// effect this command should not grow quietly.
-func checkWatching(r *Result, dir string, installedFn func() (bool, string)) {
+// With a unit installed it asks the supervisor whether that runs. It used to
+// answer about the file alone, and passed a service that had never started as
+// one that watches. Asking is one read, as watch list does.
+func checkWatching(r *Result, inv *inventory.Inventory, dir string, installedFn func() (bool, string), runningFn func() (running, known bool)) {
 	if installedFn == nil {
 		installedFn = func() (bool, string) { return service.InstalledUnit(service.Watch) }
+	}
+	if runningFn == nil {
+		runningFn = func() (bool, bool) { return service.RunningHere(service.Watch) }
 	}
 	if dir == "" {
 		d, err := watch.WatchDir()
@@ -1182,11 +1189,36 @@ func checkWatching(r *Result, dir string, installedFn func() (bool, string)) {
 		return
 	}
 
+	// Not a warning: a target may be named before its container is created. But
+	// a typo is on the list for good and watched by nothing.
+	if inv != nil && !inv.CollectorFailed(inventory.CollectorDocker) {
+		if missing := watch.Missing(targets, inv.Containers); len(missing) > 0 {
+			r.add(SeverityInfo, "watch",
+				fmt.Sprintf("%d target(s) on the watch list have no container here", len(missing)),
+				strings.Join(missing, ", ")+". Nothing is watched under such a name until a container has it.",
+				"Check the spelling with homebutler docker list, and take a wrong one off with homebutler watch remove <name>.", "")
+		}
+	}
+
 	installed, where := installedFn()
 	if installed {
-		r.add(SeverityPass, "watch",
-			fmt.Sprintf("%d target(s) watched by an installed service", len(targets)),
-			"Unit: "+where, "", "")
+		switch running, known := runningFn(); {
+		case running:
+			r.add(SeverityPass, "watch",
+				fmt.Sprintf("%d target(s) watched by an installed service", len(targets)),
+				"It is running. Unit: "+where, "", "")
+		case known:
+			r.add(SeverityWarn, "watch",
+				fmt.Sprintf("%d target(s) on the watch list and the installed service is not running", len(targets)),
+				"Unit: "+where+". A watch run any other way, such as by hand or under tmux, is not seen here.",
+				"Install it again, which also starts it. If it stops again, its log says why.",
+				"homebutler watch install --force")
+		default:
+			r.add(SeverityInfo, "watch",
+				fmt.Sprintf("%d target(s) on the watch list, and it is not known whether the installed service runs", len(targets)),
+				"Unit: "+where+". The supervisor could not be asked, as happens from cron or after su or sudo.",
+				"Run doctor from a normal login of this user to find out.", "")
+		}
 		return
 	}
 
@@ -1301,10 +1333,9 @@ func checkApproval(r *Result, cfg *config.Config) {
 // rather than start refusing, and from outside it is indistinguishable from a
 // dashboard that was always read-only.
 //
-// What it deliberately does not do is ask whether the service is up. That
-// would mean opening a socket, and doctor is the command people run when
-// something is already wrong — the same reason checkWatching answers about
-// the unit file rather than about systemd.
+// Whether the service is up is the supervisor's word, as in checkWatching. It
+// does not open a socket to the dashboard: doctor is the command people run
+// when something is already wrong.
 func checkDashboard(r *Result, cfg *config.Config, serveFn func() InstalledDashboard) {
 	if serveFn == nil {
 		serveFn = defaultInstalledDashboard
@@ -1335,15 +1366,27 @@ func checkDashboard(r *Result, cfg *config.Config, serveFn func() InstalledDashb
 	if token == "" && !loopbackHost(dashboard.Host) {
 		r.add(SeverityFail, "exposure",
 			"The installed dashboard answers the network with no token",
-			fmt.Sprintf("It is running on %s and %s has no web.token, so anyone who can reach this machine gets the dashboard. serve install refuses this, which means the token was removed after it was installed.", address, configPathFor(cfg)),
+			fmt.Sprintf("It binds %s and %s has no web.token, so anyone who can reach this machine gets the dashboard. serve install refuses this, which means the token was removed after it was installed.", address, configPathFor(cfg)),
 			"Set web.token, or reinstall it on 127.0.0.1 — which one is right depends on whether it is meant to be reachable.",
 			"homebutler serve install --host 127.0.0.1 --force")
+		return
+	}
+
+	if dashboard.Running != nil && !*dashboard.Running {
+		// Info, not a warning: nothing depends on a dashboard being up, and
+		// stopping one on purpose leaves it installed.
+		r.add(SeverityInfo, "exposure",
+			"Dashboard installed on "+address+" and not running",
+			"Unit: "+dashboard.Unit, "Start it when you want it, or remove it with homebutler serve uninstall.", "")
 		return
 	}
 
 	detail := "Reachable only from this machine."
 	if !loopbackHost(dashboard.Host) {
 		detail = "Reachable from the network, and web.token is set."
+	}
+	if dashboard.Running == nil {
+		detail += " Whether it is running could not be asked."
 	}
 	r.add(SeverityPass, "exposure",
 		"Dashboard installed on "+address, detail, "", "")
@@ -1384,7 +1427,11 @@ func defaultInstalledDashboard() InstalledDashboard {
 		return InstalledDashboard{Installed: true, Unit: path}
 	}
 	host, port, ok := service.Address(service.UnitArgs(kind, string(content)))
-	return InstalledDashboard{Installed: true, Unit: path, Host: host, Port: port, Addressed: ok}
+	d := InstalledDashboard{Installed: true, Unit: path, Host: host, Port: port, Addressed: ok}
+	if running, known := service.RunningHere(unit); known {
+		d.Running = &running
+	}
+	return d
 }
 
 // checkNotifications has no command for a config without a channel. It used to

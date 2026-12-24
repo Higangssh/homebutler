@@ -39,6 +39,12 @@ error: invalid kind "foo": must be docker, systemd, or pm2
 error: container "nothere" is not in the watch list
 ```
 
+A Docker target may be added before its container exists. From 1.20.0, `watch add` and `watch start` say so on stderr when no container has the name, so that a typo shows:
+
+```text
+warning: no container named app2 here now; nothing is watched under that name until there is one. Containers here: app, db.
+```
+
 `watch list` shows each target, its kind, when it was added, its restart count, and when it was last checked. Add `--json` for the same data as JSON.
 
 ```text
@@ -101,7 +107,7 @@ With an empty watch list, `watch start` prints `Nothing on the watch list; monit
 
 ### Run watch as a service
 
-homebutler runs no daemon of its own. `watch install` hands the monitoring loop to the host's supervisor: a systemd user unit on Linux, a launchd agent on macOS. It writes the unit under your home folder, enables it and starts it. `watch installed` reports whether the unit exists, and `watch uninstall` stops and removes it.
+homebutler runs no daemon of its own. `watch install` hands the monitoring loop to the host's supervisor: a systemd user unit on Linux, a launchd agent on macOS. It writes the unit under your home folder, enables it and starts it. `watch installed` reports whether the unit exists and, from 1.20.0, whether it runs, and `watch uninstall` stops and removes it.
 
 ```bash
 homebutler watch install
@@ -116,7 +122,10 @@ When the user's systemd manager can't find the unit, `watch install` writes the 
 ```text
 error: wrote ~/.config/systemd/user/dev.homebutler.watch.service but could not start it: systemctl --user enable --now dev.homebutler.watch.service: exit status 1
 Failed to enable unit: Unit file dev.homebutler.watch.service does not exist.
+  → it is installed and not running; once that is put right, run the same command with --force
 ```
+
+`Failed to connect to bus` instead means systemd has no session of your user, as after `su` or `sudo`: sign in as that user directly, over SSH or at the console. On a machine without a user systemd, run [`watch check`](#check-once) from cron. It covers Docker targets, not thresholds.
 
 With the unit enabled and running, `watch list` adds a line, and `doctor` stops warning about an unsupervised watch list:
 

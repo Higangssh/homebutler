@@ -4,11 +4,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
+	"github.com/Higangssh/homebutler/internal/docker"
 	"github.com/Higangssh/homebutler/internal/inventory"
 	"github.com/Higangssh/homebutler/internal/notify"
 	"github.com/Higangssh/homebutler/internal/ports"
+	"github.com/Higangssh/homebutler/internal/watch"
 )
 
 // Doctor's next step for Docker not answering was to run doctor.
@@ -110,5 +113,71 @@ func TestAMissingChannelSaysWhereToAddOne(t *testing.T) {
 	checkNotifications(r, &config.Config{Path: "/etc/hb.yaml", Notify: notify.ProviderConfig{Telegram: &notify.TelegramConfig{BotToken: "1:a"}}})
 	if got := findingsFor(r, "notifications"); len(got) != 1 || got[0].Command != "homebutler config validate" {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// A unit file is not a service that runs. Doctor passed one that never started.
+func TestAnInstalledServiceIsAskedWhetherItRuns(t *testing.T) {
+	dir := watchDirWith(t, watch.Target{Container: "nginx", AddedAt: time.Now()})
+	installed := func() (bool, string) { return true, "/u/watch.service" }
+	for name, tt := range map[string]struct {
+		running, known bool
+		severity       string
+		title, command string
+	}{
+		"running": {true, true, SeverityPass, "1 target(s) watched by an installed service", ""},
+		"stopped": {false, true, SeverityWarn, "1 target(s) on the watch list and the installed service is not running", "homebutler watch install --force"},
+		"unknown": {false, false, SeverityInfo, "1 target(s) on the watch list, and it is not known whether the installed service runs", ""},
+	} {
+		r := &Result{}
+		checkWatching(r, nil, dir, installed, func() (bool, bool) { return tt.running, tt.known })
+		got := findingsFor(r, "watch")
+		if len(got) != 1 || got[0].Severity != tt.severity || got[0].Title != tt.title || got[0].Command != tt.command {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+func TestADashboardThatIsNotRunningIsNotCalledReachable(t *testing.T) {
+	yes, no := true, false
+	for _, tt := range []struct {
+		running        *bool
+		severity, says string
+	}{
+		{&yes, SeverityPass, "Reachable only from this machine."},
+		{&no, SeverityInfo, "not running"},
+		{nil, SeverityPass, "could not be asked"},
+	} {
+		r := &Result{}
+		checkDashboard(r, &config.Config{}, func() InstalledDashboard {
+			return InstalledDashboard{Installed: true, Unit: "/u", Host: "127.0.0.1", Port: 8080, Addressed: true, Running: tt.running}
+		})
+		f := findingFor(t, r, "exposure")
+		if f.Severity != tt.severity || !strings.Contains(f.Title+" "+f.Detail, tt.says) {
+			t.Errorf("want %s and %q, got %+v", tt.severity, tt.says, f)
+		}
+	}
+}
+
+func TestATargetWithoutAContainerIsNamed(t *testing.T) {
+	dir := watchDirWith(t,
+		watch.Target{Container: "rob-web", AddedAt: time.Now()},
+		watch.Target{Container: "rob-web2", AddedAt: time.Now()},
+		watch.Target{Container: "db", Unit: "app-db-1", AddedAt: time.Now()},
+		watch.Target{Container: "cron.service", Kind: watch.KindSystemd, AddedAt: time.Now()})
+	inv := &inventory.Inventory{Containers: []docker.Container{{Name: "rob-web", State: "running"}, {Name: "app-db-1", State: "exited"}}}
+	check := func() []Finding {
+		r := &Result{}
+		checkWatching(r, inv, dir, func() (bool, string) { return true, "/u" }, func() (bool, bool) { return true, true })
+		return findingsFor(r, "watch")
+	}
+	got := check()
+	if len(got) != 2 || got[0].Severity != SeverityInfo || !strings.HasPrefix(got[0].Detail, "rob-web2.") {
+		t.Errorf("got %+v", got)
+	}
+	// Nobody knows which containers there are.
+	inv.Failed = []string{inventory.CollectorDocker}
+	if got := check(); len(got) != 1 {
+		t.Errorf("with docker down: %+v", got)
 	}
 }

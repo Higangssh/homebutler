@@ -327,6 +327,18 @@ func Running(kind Kind, u Unit) (running bool, since time.Time, known bool) {
 	return false, time.Time{}, false
 }
 
+// RunningHere is Running under the supervisor of this host. known is false when
+// there is none, or it cannot be asked: from cron, or after su, systemd has no
+// session of this user to answer for.
+func RunningHere(u Unit) (running, known bool) {
+	kind, err := Detect()
+	if err != nil {
+		return false, false
+	}
+	running, _, known = Running(kind, u)
+	return running, known
+}
+
 // State is what the supervisor says about a unit, for the dashboard's
 // question of whether a running watch has read the last save.
 type State struct {

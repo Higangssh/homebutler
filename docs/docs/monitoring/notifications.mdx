@@ -74,7 +74,7 @@ With `--json`, the command returns an array with `channel`, `sent` and, on failu
 
 ### What each channel receives
 
-From 1.20.0, every message says which machine it is about: the name of the `local: true` entry in [`servers`](/reference/configuration), or the hostname when there is none. In a container the hostname is the container's ID, so give the machine a name in `servers` there. The samples below are from a machine named `homelab`.
+From 1.20.0, every message says which machine it is about: the name of the `local: true` entry in [`servers`](/reference/configuration), or the hostname when there is none. In a container the hostname is the container's ID, so give the machine a name in `servers` there. An alert about a Proxmox endpoint names the machine that watches it. The samples below are from a machine named `homelab`.
 
 The test message is the same event in every channel. The requests below are what a local listener received, with `User-Agent: Go-http-client/1.1` on each. The `webhook` channel posts this JSON with `Content-Type: application/json`:
 
