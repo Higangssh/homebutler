@@ -113,7 +113,31 @@ type DoctorConfig struct {
 	ImageUpdates ImageUpdatesConfig `yaml:"image_updates,omitempty"`
 	// AcceptedPorts lists ports that are meant to listen on every interface,
 	// such as "8080/tcp", so doctor warns only about the others.
-	AcceptedPorts []string `yaml:"accepted_ports,omitempty"`
+	AcceptedPorts PortList `yaml:"accepted_ports,omitempty"`
+}
+
+// PortList is a list of ports that may also be written as the one port it
+// holds. As a plain list, `accepted_ports: 8080/tcp` did not load, and with it
+// no command did, the watch service included.
+type PortList []string
+
+func (l *PortList) UnmarshalYAML(node *yaml.Node) error {
+	entries := []*yaml.Node{node}
+	if node.Kind == yaml.SequenceNode {
+		entries = node.Content
+	}
+	out := make(PortList, 0, len(entries))
+	for _, e := range entries {
+		if e.Kind == yaml.AliasNode {
+			e = e.Alias
+		}
+		if e.Kind != yaml.ScalarNode {
+			return fmt.Errorf("line %d: doctor.accepted_ports takes ports, one per entry; write\n  accepted_ports: [8080/tcp, 443/tcp]", e.Line)
+		}
+		out = append(out, e.Value)
+	}
+	*l = out
+	return nil
 }
 
 // AcceptedPort reads one entry of doctor.accepted_ports as port and protocol,

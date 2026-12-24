@@ -161,7 +161,7 @@ doctor:
     - 443
 ```
 
-A bare number means TCP. An entry `doctor` can't read, such as a range, accepts nothing: `homebutler config validate` names it, and so does the finding.
+A bare number means TCP, and one port alone can be written as `accepted_ports: 8080/tcp`. An entry `doctor` can't read, such as a range, accepts nothing: `homebutler config validate` names it, and so does the finding.
 
 An entry accepts a port number, not the program behind it. `doctor` therefore still names each accepted port with what answers on it. [`homebutler report`](/changes/report#needs-attention) doesn't read the list: it says when a port becomes reachable, and when a different process answers on one that was reachable before.
 

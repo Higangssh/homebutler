@@ -1,6 +1,8 @@
 package config
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +93,45 @@ func TestValidateNamesAnAcceptedPortItCannotRead(t *testing.T) {
 	accepted, unread := cfg.Doctor.Accepted()
 	if len(accepted) != 2 || !accepted["8080/tcp"] || !accepted["443/tcp"] || len(unread) != 2 {
 		t.Errorf("accepted %v, unread %v", accepted, unread)
+	}
+}
+
+// Written without the list, the key stopped every command from loading the
+// config, an installed watch service among them.
+func TestAcceptedPortsMayBeOnePort(t *testing.T) {
+	for written, want := range map[string]string{
+		`"8000/tcp"`: "8000/tcp", "8000/tcp": "8000/tcp", "8000": "8000/tcp",
+		"[8000, 443/tcp]": "443/tcp 8000/tcp", "\n    - 8000": "8000/tcp",
+		"": "", "[]": "",
+	} {
+		path := writeConfig(t, "doctor:\n  accepted_ports: "+written+"\n")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Errorf("%q does not load: %v", written, err)
+			continue
+		}
+		accepted, unread := cfg.Doctor.Accepted()
+		if got := strings.Join(slices.Sorted(maps.Keys(accepted)), " "); got != want || len(unread) != 0 {
+			t.Errorf("%q accepts %q, unread %v", written, got, unread)
+		}
+		if r := Validate(path); !r.Valid {
+			t.Errorf("%q is not valid: %+v", written, r.Findings)
+		}
+	}
+
+	// Two in one line, and a word: named, and nothing else stops.
+	for _, written := range []string{"8000, 443", "true"} {
+		path := writeConfig(t, "doctor:\n  accepted_ports: "+written+"\n")
+		if _, err := Load(path); err != nil {
+			t.Errorf("%q does not load: %v", written, err)
+		}
+		requireFinding(t, Validate(path), "doctor.accepted_ports[0]", SeverityError)
+	}
+
+	for _, written := range []string{"{8000: tcp}", "[8000: tcp]", "[[8000]]"} {
+		_, err := Load(writeConfig(t, "doctor:\n  accepted_ports: "+written+"\n"))
+		if err == nil || !strings.Contains(err.Error(), "accepted_ports: [8080/tcp, 443/tcp]") || strings.Contains(err.Error(), "unmarshal") {
+			t.Errorf("%q: %v", written, err)
+		}
 	}
 }

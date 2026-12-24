@@ -482,12 +482,27 @@ func checkPublicPorts(r *Result, cfg *config.Config, pp []ports.PortInfo) {
 		return
 	}
 	title := fmt.Sprintf("%d port(s) are listening on all interfaces", len(exposed))
+	// The whole value, because a key named without its form gets written in
+	// another one, and a second accepted_ports: beside the first is a file that
+	// does not load.
+	var list []string
+	for _, entry := range settings.AcceptedPorts {
+		if port, err := config.AcceptedPort(entry); err == nil && !slices.Contains(list, port) {
+			list = append(list, port)
+		}
+	}
+	value := "[" + strings.Join(append(list, first), ", ") + "]"
+	accept := fmt.Sprintf("write accepted_ports: %s under doctor: in %s", value, cfg.File())
+	if len(settings.AcceptedPorts) > 0 {
+		accept = fmt.Sprintf("change accepted_ports under doctor: in %s to %s", cfg.File(), value)
+	}
+
 	if len(meant) > 0 {
 		title += fmt.Sprintf(", besides %d accepted", len(meant))
 	}
 	r.add(SeverityWarn, "exposure", title, strings.Join(detail, " "),
 		"Make sure each one is intentional and protected by firewall, reverse proxy, or login where needed. "+
-			fmt.Sprintf("Once one is, add %q to accepted_ports under doctor: in %s and this leaves it out.", first, cfg.File()),
+			fmt.Sprintf("If %s is meant to be open, %s, and doctor no longer warns about it.", first, accept),
 		"homebutler inventory scan")
 }
 

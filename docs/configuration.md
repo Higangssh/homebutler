@@ -343,7 +343,8 @@ doctor:
     - 8080/tcp        # a bare 8080 means the same
 ```
 
-`accepted_ports` lists TCP ports that are meant to be open, one per entry, and
+`accepted_ports` lists TCP ports that are meant to be open, one per entry
+(`accepted_ports: 8080/tcp` does for a single one), and
 `doctor` warns only about the others. It still says how many were accepted and
 what answers on each. An entry it cannot read accepts nothing, and
 `config validate` names it.

@@ -44,7 +44,7 @@ func TestAnAcceptedPortIsNotWarnedAbout(t *testing.T) {
 		got[0].Detail != "5432/tcp db (postgres:17) through docker-proxy, 8080/tcp web." {
 		t.Fatalf("with nothing accepted: %+v", got)
 	}
-	if !strings.Contains(got[0].Action, `add "5432/tcp" to accepted_ports under doctor: in /etc/hb.yaml`) {
+	if want := "write accepted_ports: [5432/tcp] under doctor: in /etc/hb.yaml,"; !strings.Contains(got[0].Action, want) {
 		t.Errorf("the finding does not say how to accept a port: %q", got[0].Action)
 	}
 
@@ -52,6 +52,10 @@ func TestAnAcceptedPortIsNotWarnedAbout(t *testing.T) {
 	if len(got) != 1 || got[0].Severity != SeverityWarn || got[0].Title != "1 port(s) are listening on all interfaces, besides 1 accepted" ||
 		!strings.HasPrefix(got[0].Detail, "5432/tcp ") || !strings.Contains(got[0].Detail, "Accepted in doctor.accepted_ports: 8080/tcp web.") {
 		t.Fatalf("with one accepted: %+v", got)
+	}
+	// A second accepted_ports: beside the first would not load.
+	if want := "change accepted_ports under doctor: in /etc/hb.yaml to [8080/tcp, 5432/tcp],"; !strings.Contains(got[0].Action, want) {
+		t.Errorf("the finding does not say how to accept one more: %q", got[0].Action)
 	}
 
 	got = exposure(t, []string{"8080/tcp", "5432/TCP"}, web, web6, db)
