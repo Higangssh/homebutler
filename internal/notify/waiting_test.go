@@ -831,7 +831,7 @@ func TestAlertsForSomebodyElseStay(t *testing.T) {
 	if w := Waiting([]int64{1001}); len(w) != 1 || w[ChannelSlack].Count != 1 {
 		t.Errorf("waiting: %v", w)
 	}
-	if w := Waiting([]int64{1001, 1002}); w[ChannelTelegram] != (WaitingChannel{Count: 1, Since: began}) {
+	if w := Waiting([]int64{1001, 1002})[ChannelTelegram]; w.Count != 1 || !w.Since.Equal(began) {
 		t.Errorf("waiting: %v", w)
 	}
 }
