@@ -811,10 +811,15 @@ func watchBackups(ctx context.Context, providers *alerts.NotifyConfig) {
 	go alerts.WatchBackups(ctx, alerts.BackupWatch{Folder: folder, After: after, Log: os.Stderr, Send: func(e notify.Event) bool {
 		fmt.Printf("[%s] %s %s: %s\n", e.Time.Format("15:04:05"), e.Name, e.Status, e.Details)
 		errs := sender.SendImmediate(e)
+		sayNotifyErrors(os.Stderr, errs...)
+		// One that is kept arrives late, and is not to be told a second time.
+		lost := 0
 		for _, err := range errs {
-			fmt.Fprintf(os.Stderr, "warning: the message about backups was not sent: %v\n", err)
+			if errors.Is(err, notify.ErrLost) {
+				lost++
+			}
 		}
-		return len(errs) < len(providers.EnabledChannels())
+		return lost < len(providers.EnabledChannels())
 	}})
 }
 

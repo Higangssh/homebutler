@@ -55,7 +55,7 @@ type BackupWatch struct {
 	Folder string
 	// After is how old the newest good backup may get.
 	After time.Duration
-	// Send says whether any channel took the message.
+	// Send says whether any channel took the message, or will get it late.
 	Send func(notify.Event) bool
 	Log  io.Writer
 }

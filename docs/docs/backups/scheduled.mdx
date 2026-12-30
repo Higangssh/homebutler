@@ -79,7 +79,7 @@ backup overdue
 The newest backup in /srv/backups is from Sun 28 Dec 03:04, 1d 3h ago. You asked to be told after 1d 2h. Check the job that makes the backups, or make one now: homebutler backup
 ```
 
-A problem that stays is said again every 3 days, so a job that fails every night doesn't write to you every morning. A folder that is away, such as on a NAS that restarts, is no message as long as the last backup seen there is younger than `alert_after`. A message that no channel took is tried again at the next look. None of them says why a backup failed, because the error can hold a password: run `homebutler backup`, or read the output of the job.
+A problem that stays is said again every 3 days, so a job that fails every night doesn't write to you every morning. A folder that is away, such as on a NAS that restarts, is no message as long as the last backup seen there is younger than `alert_after`. A message that a channel did not take is [kept and sent late](/monitoring/notifications#when-a-message-cannot-be-sent), like every alert. None of them says why a backup failed, because the error can hold a password: run `homebutler backup`, or read the output of the job.
 
 `watch` keeps what it told you in `~/.homebutler/watch/backup-alert.json`. The `||` in the entry above goes on working, and needs no `watch`.
 

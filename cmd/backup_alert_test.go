@@ -76,6 +76,21 @@ func TestABackupThatFailsReachesTheChannel(t *testing.T) {
 	}
 
 	writeFile(t, configFile, channel+"backup:\n  dir: "+folder+"\n  alert_after: 26h\n")
+	// One that is kept is sent late, and not told again at the next look.
+	refuse.Store(1)
+	watchBackupsFor(t, configFile, 48*time.Hour)
+	waiting := filepath.Join(home, ".homebutler", "notify", "waiting")
+	if files, _ := filepath.Glob(filepath.Join(waiting, "*.json")); len(got) != 0 || len(files) != 1 {
+		t.Fatalf("%d messages and %d kept, want 0 and 1", len(got), len(files))
+	}
+
+	// One that could not be kept either is told at a later look.
+	for _, gone := range []string{filepath.Dir(waiting), state} {
+		if err := os.RemoveAll(gone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Dir(waiting), "in the way")
 	refuse.Store(2)
 	watchBackupsFor(t, configFile, 48*time.Hour)
 	if len(got) != 1 {
