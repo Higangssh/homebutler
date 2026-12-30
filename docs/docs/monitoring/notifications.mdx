@@ -116,7 +116,7 @@ Replace each placeholder with the value from the service. The config passes `con
 | `telegram` | `bot_token`, `chat_id` | | A `sendMessage` call to the Telegram Bot API with an HTML-formatted text. |
 | `slack` | `webhook_url` | | A JSON attachment with a Markdown section. |
 | `discord` | `webhook_url` | | A JSON embed with Action and Result fields. |
-| `webhook` | `url` | | A JSON object with eight fields. |
+| `webhook` | `url` | | A JSON object with eight fields, and a ninth when the alert is [late](#when-a-message-cannot-be-sent). |
 | `ntfy` | `url`, `topic` | `token` | The message as the request body to `<url>/<topic>`, with `Title` and `Priority` headers. A `token` is sent as `Authorization: Bearer <token>`. |
 | `gotify` | `url`, `token` | | A JSON message to `<url>/message` with the application token in `X-Gotify-Key`. |
 
@@ -247,6 +247,35 @@ Action: notify (success)
 ```
 
 The color is green when `Result` is `success`, orange when it is `skipped`, which is a rule that tripped and [had nothing to act on](/monitoring/alerts#systemd-and-pm2-targets), and red otherwise. `telegram` posts `chat_id`, `parse_mode` set to `HTML`, and a `text` of the form `<icon> <b>host: name</b> status`, the details, the action, the result, and the time. It isn't covered by a live test because the endpoint is fixed to the Telegram servers.
+
+## When a message cannot be sent
+
+From 1.21.0, an alert that a channel did not take is kept on disk and sent when the channel works again: the internet was down, your ntfy server was restarting, or a token was wrong. Before, it was lost, and nothing said so.
+
+An alert is written to `~/.homebutler/notify/waiting/` before it is sent, one file for each channel, and the file is removed when the channel accepts the message. `homebutler watch start`, or `homebutler alerts --watch` with rules, sends what is left. One of them has to run. It tries every minute while nobody answers, and every 10 minutes after the channel answered with an error.
+
+What waited for a chat app, ntfy or Gotify arrives as one message, with the time each thing happened and where it stood last:
+
+```text
+homebutler on homelab: Late: 4 alerts
+
+🔴 Wed 30 Dec 03:12  web is exited
+🟢 Wed 30 Dec 03:25  db is running again (2 alerts since 03:12)
+⚠️ Wed 30 Dec 03:40  nextcloud restart: SIGKILL, not reported as OOM-killed
+This did not get through when it happened, as far as homebutler can tell. It may be over by now.
+2026-12-30 03:40:12
+```
+
+homebutler doesn't check whether a problem is still there before it sends this. When everything in the message is over, it arrives with normal priority. What doesn't fit in one message is in the next, a minute later.
+
+A `webhook` gets each alert by itself, as its usual payload with the original time in `timestamp` and one more field, `"late": true`. The field is not there in an alert that is on time.
+
+- **How long:** alerts are kept for 7 days, and up to 100 for each channel. Over that, the alerts between the first and the last about the same thing go first. The log of `watch` says how many were given up on.
+- **How you learn of it:** the log of `watch` has a line for each message that failed, and [doctor](/changes/doctor#report-watch-and-notifications) warns about a channel with an alert that has waited for more than 10 minutes. `homebutler notify test` shows what is wrong.
+- **An alert can arrive twice:** a receiver that takes longer than 10 seconds to answer gets the alert again, marked late. That one has 90 seconds. If the receiver took it and still said nothing, the alert counts as delivered.
+- **What is in the files:** the alert and the name of the channel. No address, token or topic. You can delete the folder at any time, and what waits there is not sent.
+
+`notify test` keeps nothing. In the [Telegram chat](/monitoring/chat), an alert that could not be sent is kept for each user in `allowed_users`.
 
 ## Choose which incidents watch sends
 

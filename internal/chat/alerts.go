@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,19 +79,26 @@ type alertJob struct {
 	status string
 	// covered is the private chat notify.telegram.chat_id names, whose
 	// plain line the watcher left out because the chat took the alert.
-	// Unless the alert reaches that chat, undelivered is called, once, and
-	// the plain line goes out after all. Zero when nothing was left out.
-	covered     int64
-	undelivered func()
-	delivered   atomic.Bool
+	// Zero when nothing was left out.
+	covered int64
+	// undelivered is called once for each user the alert did not reach.
+	undelivered func(user int64)
+	// settled are the users nothing is owed any more: the alert reached
+	// them, or Telegram will not take it for them.
+	settled map[int64]bool
 }
 
-// finish hands an alert the covered chat did not get back to the plain
-// notification. It runs after the job whatever became of it: sent, failed,
-// panicked, or dropped because the chat stopped.
-func (j *alertJob) finish() {
-	if j.covered != 0 && j.undelivered != nil && !j.delivered.Load() {
-		j.undelivered()
+// finish hands an alert back for the users who did not get it. It runs after
+// the job whatever became of it: sent, failed, panicked, or dropped because the
+// chat stopped.
+func (b *Bot) finish(j *alertJob) {
+	if j.undelivered == nil {
+		return
+	}
+	for _, user := range b.allowed {
+		if !j.settled[user] {
+			b.safely("handing an alert back", func() { j.undelivered(user) })
+		}
 	}
 }
 
@@ -117,12 +125,13 @@ type alertMsg struct {
 // many alerts are already waiting, it is not taken, and the watcher sends
 // the plain notification as it always has.
 //
-// Taken is not delivered. covered is the chat whose plain Telegram line the
-// watcher left out; if the alert does not reach it — Telegram refuses it,
-// putting it together panics, or the chat stops first — undelivered is
-// called once so the plain line goes out after all. A taken incident ends
-// up on the phone one way or the other.
-func (b *Bot) Alert(inc watch.Incident, status string, covered int64, undelivered func()) bool {
+// Taken is not delivered. undelivered is called once for each allowed user the
+// alert does not reach: Telegram cannot be reached or refuses it, putting it
+// together panics, or the chat stops first. A user who blocked the bot is left
+// alone, except covered, the chat whose plain Telegram line the watcher left
+// out: that one is always handed back. A taken incident ends up on the phone
+// one way or the other.
+func (b *Bot) Alert(inc watch.Incident, status string, covered int64, undelivered func(user int64)) bool {
 	b.alertMu.Lock()
 	defer b.alertMu.Unlock()
 	if !b.alive.Load() {
@@ -188,7 +197,7 @@ func (b *Bot) alertLoop(ctx context.Context) {
 				return
 			}
 			b.safely("sending an alert", func() { b.sendAlert(ctx, j) })
-			b.safely("handing an alert back", j.finish)
+			b.finish(j)
 			mu.Lock()
 			if q := waiting[key]; len(q) > 0 {
 				j, waiting[key] = q[0], q[1:]
@@ -246,7 +255,7 @@ func (b *Bot) finishAll(jobs []*alertJob) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			b.safely("handing an alert back", j.finish)
+			b.finish(j)
 		}()
 	}
 	done := make(chan struct{})
@@ -296,20 +305,31 @@ func (b *Bot) sendAlert(ctx context.Context, j *alertJob) {
 		if ctx.Err() != nil {
 			return
 		}
-		if b.deliverAlert(ctx, user, inc.Container, text, offerRestart, offerLogs) && user == j.covered {
-			j.delivered.Store(true)
+		err := b.deliverAlert(ctx, user, inc.Container, text, offerRestart, offerLogs)
+		if err == nil || (user != j.covered && refusesUser(err)) {
+			if j.settled == nil {
+				j.settled = map[int64]bool{}
+			}
+			j.settled[user] = true
 		}
 	}
 }
 
-// deliverAlert sends one person their copy, with buttons of their own, and
-// reports whether it was sent. A 429 is waited out once, when Telegram asks
-// for no more than maxRetryAfter.
-func (b *Bot) deliverAlert(ctx context.Context, user int64, container string, text htmlText, restart, logs bool) bool {
+// refusesUser says whether err is Telegram refusing this one user: they
+// blocked the bot, or never wrote to it. A token it does not know, a 401 or a
+// 404, is put right in the config, and the alert is still owed.
+func refusesUser(err error) bool {
+	var apiErr *apiError
+	return errors.As(err, &apiErr) && (apiErr.Code == http.StatusBadRequest || apiErr.Code == http.StatusForbidden)
+}
+
+// deliverAlert sends one person their copy, with buttons of their own. A 429 is
+// waited out once, when Telegram asks for no more than maxRetryAfter.
+func (b *Bot) deliverAlert(ctx context.Context, user int64, container string, text htmlText, restart, logs bool) error {
 	id, err := newApprovalID()
 	if err != nil {
 		b.logf("could not make an alert: %v", err)
-		return false
+		return err
 	}
 	// A private chat's ID is the user's ID.
 	chatID := user
@@ -322,7 +342,7 @@ func (b *Bot) deliverAlert(ctx context.Context, user int64, container string, te
 		b.logf("could not send the alert for %s to %d: %v", container, user, err)
 		_ = b.record(Entry{UserID: user, ChatID: chatID, Command: alertCommand(container), Decision: DecisionError,
 			Error: "the alert could not be sent"})
-		return false
+		return err
 	}
 	b.alertsMu.Lock()
 	b.alerts[id] = &alertMsg{id: id, container: container, text: text, userID: user, chatID: chatID,
@@ -331,7 +351,7 @@ func (b *Bot) deliverAlert(ctx context.Context, user int64, container string, te
 	b.alertsMu.Unlock()
 	_ = b.record(Entry{UserID: user, ChatID: chatID, Command: alertCommand(container), Decision: DecisionAllowed,
 		Approval: id, Result: firstLine(plainText(text))})
-	return true
+	return nil
 }
 
 func alertCommand(container string) string { return "alert: " + container }

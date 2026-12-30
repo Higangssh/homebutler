@@ -61,7 +61,7 @@ func TestPostJSONKeepsTheSecretOutOfTheError(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := postJSON(base+tc.path, map[string]string{"text": "hello"})
+			err := postJSON(base+tc.path, map[string]string{"text": "hello"}, false)
 			if err == nil {
 				t.Fatal("expected the request to fail against a closed address")
 			}
@@ -80,7 +80,7 @@ func TestPostJSONKeepsTheSecretOutOfTheError(t *testing.T) {
 func TestPostJSONStillNamesTheHost(t *testing.T) {
 	base := deadAddress(t)
 
-	err := postJSON(base+"/bot7654321:AAH-not-a-real-token/sendMessage", map[string]string{"text": "hello"})
+	err := postJSON(base+"/bot7654321:AAH-not-a-real-token/sendMessage", map[string]string{"text": "hello"}, false)
 	if err == nil {
 		t.Fatal("expected a failure")
 	}
@@ -91,7 +91,7 @@ func TestPostJSONStillNamesTheHost(t *testing.T) {
 
 // A fix that trades a leak for an error nobody can act on is not one.
 func TestPostJSONKeepsTheCause(t *testing.T) {
-	err := postJSON(deadAddress(t)+"/hook/secret-value", map[string]string{"text": "hello"})
+	err := postJSON(deadAddress(t)+"/hook/secret-value", map[string]string{"text": "hello"}, false)
 	if err == nil {
 		t.Fatal("expected a failure")
 	}
@@ -108,7 +108,7 @@ func TestPostJSONReportsStatusWithoutTheSecret(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := postJSON(srv.URL+"/bot-secret-token/sendMessage", map[string]string{"text": "hello"})
+	err := postJSON(srv.URL+"/bot-secret-token/sendMessage", map[string]string{"text": "hello"}, false)
 	if err == nil {
 		t.Fatal("expected a failure for 401")
 	}

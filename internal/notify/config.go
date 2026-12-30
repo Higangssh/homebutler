@@ -87,17 +87,22 @@ func (pc *ProviderConfig) hostName() string {
 	if strings.TrimSpace(name) == "" {
 		name, _ = os.Hostname()
 	}
-	name = strings.Map(func(r rune) rune {
+	return oneLine(name, 60)
+}
+
+// oneLine is s on one line, in at most most characters.
+func oneLine(s string, most int) string {
+	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, name)
-	name = strings.Join(strings.Fields(name), " ")
-	if r := []rune(name); len(r) > 60 {
-		name = string(r[:60])
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > most {
+		s = string(r[:most])
 	}
-	return name
+	return s
 }
 
 // provider is everything the rest of the package needs to know about one

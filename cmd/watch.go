@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/Higangssh/homebutler/internal/backup"
 	"github.com/Higangssh/homebutler/internal/chat"
 	"github.com/Higangssh/homebutler/internal/docker"
+	"github.com/Higangssh/homebutler/internal/notify"
 	"github.com/Higangssh/homebutler/internal/report"
 	"github.com/Higangssh/homebutler/internal/service"
 	"github.com/Higangssh/homebutler/internal/tui"
@@ -491,6 +493,11 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 
 			chatDone, chatBot := startWatchChat(ctx, chatAPIURL)
 			alertThroughChat(notifier, chatBot, cfg)
+			var chatUsers []int64
+			if chatBot != nil {
+				chatUsers = cfg.Chat.AllowedUsers
+			}
+			resent := resendAlerts(ctx, providers, chatUsers)
 
 			// Resource thresholds and, when configured, the rules engine run in
 			// this same process. Polling a level is a different detection model
@@ -615,6 +622,7 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 						fmt.Println("\nAll monitors stopped.")
 						cancel()
 						waitForChat(chatDone)
+						waitForResend(resent, sig)
 						return nil
 					}
 
@@ -629,7 +637,7 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 							if inc.Flapping != nil {
 								flap = *inc.Flapping
 							}
-							_ = notifier.NotifyIncident(inc, flap, nil, time.Now())
+							sayNotifyErrors(os.Stderr, notifier.NotifyIncident(inc, flap, nil, time.Now()))
 						}
 						ts := time.Now().Format("15:04:05")
 						verb := "INCIDENT"
@@ -668,7 +676,7 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 					_ = watch.SaveIncident(dir, &inc, watchCfg.Retention.MaxIncidents)
 
 					if notifier != nil {
-						_ = notifier.NotifyIncident(inc, flapResult, &summary, time.Now())
+						sayNotifyErrors(os.Stderr, notifier.NotifyIncident(inc, flapResult, &summary, time.Now()))
 					}
 
 					ts := time.Now().Format("15:04:05")
@@ -697,7 +705,7 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 						}
 						lines.route(e, providers, dockerTargets, notifier, func(to *alerts.NotifyConfig) {
 							if to != nil && !to.IsEmpty() {
-								_ = alerts.NotifyAll(to, event)
+								sayNotifyErrors(os.Stderr, alerts.NotifyAll(to, event)...)
 							}
 						})
 					}
@@ -727,6 +735,7 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 					}()
 					select {
 					case <-stopped:
+						waitForResend(resent, sig)
 					case <-sig:
 					case <-time.After(monitorStopTimeout):
 						fmt.Fprintf(os.Stderr, "warning: monitors did not stop within %s; exiting anyway\n", monitorStopTimeout)
@@ -743,6 +752,40 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 	cmd.Flags().StringVar(&chatAPIURL, "chat-api-url", chat.DefaultAPIURL, "Telegram Bot API base URL for the chat")
 	_ = cmd.Flags().MarkHidden("chat-api-url")
 	return cmd
+}
+
+// resendAlerts sends what a channel could not take when it happened, beside the
+// monitors, and returns a channel closed once it has stopped.
+func resendAlerts(ctx context.Context, providers *notify.ProviderConfig, chats []int64) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		notify.Resend(ctx, providers, chats, os.Stderr)
+	}()
+	return done
+}
+
+// waitForResend lets a late message that is under way come to its end, so it is
+// not sent again after the restart. Not for long: what is lost otherwise is
+// that a message arrives twice.
+func waitForResend(done <-chan struct{}, sig <-chan os.Signal) {
+	select {
+	case <-done:
+	case <-sig:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// sayNotifyErrors prints a line for each channel that failed, also for those
+// that were joined into one error.
+func sayNotifyErrors(w io.Writer, errs ...error) {
+	for _, err := range errs {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			sayNotifyErrors(w, joined.Unwrap()...)
+		} else if err != nil {
+			_, _ = fmt.Fprintf(w, "  → notify error: %v\n", err)
+		}
+	}
 }
 
 // resolveIncidentCap resolves the incident retention cap the way watch start

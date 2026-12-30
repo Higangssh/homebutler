@@ -15,10 +15,10 @@ type fakeAlerter struct {
 	take        bool
 	alerts      []string
 	covered     int64
-	undelivered func()
+	undelivered func(int64)
 }
 
-func (f *fakeAlerter) Alert(inc Incident, status string, covered int64, undelivered func()) bool {
+func (f *fakeAlerter) Alert(inc Incident, status string, covered int64, undelivered func(int64)) bool {
 	f.alerts = append(f.alerts, inc.Container+":"+status)
 	f.covered, f.undelivered = covered, undelivered
 	return f.take
@@ -158,7 +158,7 @@ func TestNotifyIncidentTheChatCouldNotDeliverGoesOutPlain(t *testing.T) {
 	if chat.covered != 1001 || chat.undelivered == nil {
 		t.Fatalf("the chat was told covered %d, fallback %v", chat.covered, chat.undelivered != nil)
 	}
-	chat.undelivered()
+	chat.undelivered(1001)
 	if len(sent) != 2 || !slices.Equal(sent[1], []notify.Channel{notify.ChannelTelegram}) {
 		t.Fatalf("sent through %v; want ntfy, then Telegram alone", sent)
 	}
@@ -178,7 +178,7 @@ func TestNotifyIncidentHandedBackThatFailsIsLogged(t *testing.T) {
 	wn.Dispatcher.SetSendFunc(func(*notify.ProviderConfig, notify.Event) []error {
 		return []error{errors.New("telegram: 502 Bad Gateway")}
 	})
-	chat.undelivered()
+	chat.undelivered(1001)
 	if !strings.Contains(log.String(), "the plain Telegram line failed too: telegram: 502 Bad Gateway") {
 		t.Errorf("log: %q", log.String())
 	}
