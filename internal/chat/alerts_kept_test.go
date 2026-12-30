@@ -74,3 +74,18 @@ func TestAnAlertIsHeldUntilItsUserHasIt(t *testing.T) {
 		t.Errorf("%q, want %q", log[2:], want)
 	}
 }
+
+// Listed twice, somebody still gets one alert, and nothing of it is left over.
+func TestAUserListedTwiceIsOne(t *testing.T) {
+	h := newHarness(t, capability.RiskWrite, alice, alice)
+	var log []string
+	j := h.bot.newJob(demoIncident(), alertRestart, 0, func(user int64) func(bool) {
+		log = append(log, "held")
+		return func(reached bool) { log = append(log, fmt.Sprint(reached)) }
+	})
+	h.bot.sendAlert(t.Context(), j)
+	h.bot.finish(j)
+	if !slices.Equal(log, []string{"held", "true"}) || len(h.alertMessages()) != 1 {
+		t.Errorf("%q, %d messages", log, len(h.alertMessages()))
+	}
+}

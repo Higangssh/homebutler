@@ -18,7 +18,8 @@ func TestAlertsThatCouldNotBeSentAreReported(t *testing.T) {
 	// For a user of the chat: it takes nobody to send it to.
 	keep := func() {
 		t.Helper()
-		if err := notify.Hold(1002, notify.Event{Name: "web", Status: "critical", Time: time.Now()})(false); err != nil {
+		done, _ := notify.Hold(1002, notify.Event{Name: "web", Status: "critical", Time: time.Now()})
+		if err := done(false); err != nil {
 			t.Fatal(err)
 		}
 	}

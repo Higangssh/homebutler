@@ -30,9 +30,15 @@ const (
 	// lateRoom is how much of a late message its lines take, in bytes. Slack
 	// allows 3000 characters and is the narrowest.
 	lateRoom = 2800
-	lateLine = 300
+	// lateLine is what each line may always have, and lateExtra what stands
+	// around it: the time, and since when.
+	lateLine  = 300
+	lateExtra = 100
 	// lateTitle leaves room for the machine in the 256 Discord allows.
 	lateTitle = 120
+
+	// silentMost is how far apart the tries get for a receiver that never answers.
+	silentMost = 12 * time.Hour
 
 	lateNote = "This did not get through when it happened, as far as homebutler can tell. It may be over by now."
 )
@@ -227,8 +233,12 @@ func (b *box) resend(ctx context.Context, cfg *ProviderConfig, chats []int64, l 
 
 	sent, start := 0, now()
 	var failed error
+	refused := map[string]bool{}
 	for rest := ks; len(rest) > 0 && ctx.Err() == nil; rest = rest[1:] {
 		batch, event := rest[:1], rest[0].Event
+		if refused[event.subject()] {
+			continue // or the end would arrive before the beginning
+		}
 		if l.channel != ChannelWebhook {
 			batch, event = lateMessage(rest)
 			event.Host = cfg.hostName()
@@ -242,6 +252,7 @@ func (b *box) resend(ctx context.Context, cfg *ProviderConfig, chats []int64, l 
 			}
 		} else {
 			failed = err
+			refused[event.subject()] = true
 		}
 		// A refusal of one alert says nothing about the next, unless it is
 		// that there are too many. A webhook that takes its time gets the rest
@@ -278,7 +289,7 @@ func (b *box) resend(ctx context.Context, cfg *ProviderConfig, chats []int64, l 
 			// Nothing tells a receiver that froze from one that has the message
 			// and never answers. The first is owed it and the second is not to
 			// get it every minute, so it is asked less and less often.
-			s.wait = max(refusedFor, 2*s.wait)
+			s.wait = min(max(refusedFor, 2*s.wait), silentMost)
 			s.nextTry = now().Add(s.wait)
 			said = "no answer"
 		case noAnswer(failed):
@@ -323,8 +334,11 @@ func lateMessage(ks []*kept) ([]*kept, Event) {
 	var covered []*kept
 	var last Event
 	size, high, over := len(lateNote), false, true
+	// A single one can say all it has to: a message about backups has a line
+	// for each app.
+	most := max(lateLine, (lateRoom-size)/len(subjects)-lateExtra)
 	for _, about := range subjects {
-		line := lateText(about)
+		line := lateText(about, most)
 		if size += len(line) + 1; size > lateRoom && len(lines) > 0 {
 			break
 		}
@@ -348,8 +362,14 @@ func lateMessage(ks []*kept) ([]*kept, Event) {
 	return covered, message
 }
 
+// cut is s as one line of at most this many bytes.
+func cut(s string, most int) string {
+	s = oneLine(s, most)
+	return strings.ToValidUTF8(s[:min(len(s), most)], "")
+}
+
 // lateText is the line about one thing: where it stood last and when.
-func lateText(about []*kept) string {
+func lateText(about []*kept, most int) string {
 	last := about[len(about)-1].Event
 	text := what(last)
 	if d := chatDetails(last); d != "" {
@@ -358,7 +378,7 @@ func lateText(about []*kept) string {
 	if a := actionLine(last); a != "" {
 		text += " (" + a + ")"
 	}
-	line := statusIcon(last.Status) + " " + last.Time.Local().Format("Mon 2 Jan 15:04") + "  " + oneLine(text, lateLine)
+	line := statusIcon(last.Status) + " " + last.Time.Local().Format("Mon 2 Jan 15:04") + "  " + cut(text, most)
 	if len(about) > 1 {
 		first, at := about[0].Event.Time.Local(), "15:04"
 		if first.YearDay() != last.Time.Local().YearDay() {

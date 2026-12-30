@@ -29,4 +29,6 @@ type Event struct {
 	Plain string `json:"plain,omitempty"`
 	// Late is set while an alert that could not be sent is sent again.
 	Late bool `json:"-"`
+	// held is the file Hold keeps the event in, for Deliver to go on with.
+	held string
 }

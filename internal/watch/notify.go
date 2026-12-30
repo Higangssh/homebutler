@@ -115,15 +115,18 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 		out = os.Stderr
 	}
 	hold := func(user int64) func(bool) {
-		done := notify.Hold(user, line)
+		covered := user == wn.CoveredChat
+		if covered {
+			user = 0 // the same chat, by the channel's own name
+		}
+		done, line := notify.Hold(user, line)
 		return func(reached bool) {
-			if !reached && user == wn.CoveredChat {
+			if !reached && covered {
 				for _, err := range wn.Dispatcher.SendImmediate(line) {
 					_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s, and the plain Telegram line failed too: %v\n",
 						inc.Container, err)
 				}
-				// It went out as that line, or is kept as it.
-				reached = true
+				return
 			}
 			if err := done(reached); err != nil {
 				_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s to %d, and it could not be kept: %v\n",

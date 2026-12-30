@@ -144,7 +144,12 @@ func (b *box) deliver(cfg *ProviderConfig, event Event) []error {
 	for _, p := range providers {
 		if p.enabled(cfg) {
 			t := &try{provider: p}
-			t.path, t.keepErr = b.keep(p.channel, 0, event)
+			if p.channel == ChannelTelegram {
+				t.path = event.held
+			}
+			if t.path == "" {
+				t.path, t.keepErr = b.keep(p.channel, 0, event)
+			}
 			tries = append(tries, t)
 		}
 	}
@@ -181,17 +186,22 @@ func (b *box) first(cfg *ProviderConfig, p provider, event Event, path string) e
 	}
 	err := p.send(cfg, event)
 	if err == nil {
-		// The end of something whose beginning still waits stays with it. By
-		// itself "web is exited" would come after "web is running again", and
-		// have the last word.
-		if path != "" && (!isOver(event.Status) || !b.waits(l, event, path)) {
-			b.remove(path)
-		}
-		b.state(l, func(s *laneState) { s.quietUntil, s.nextTry, s.wait = time.Time{}, time.Time{}, 0 })
+		b.arrived(l, event, path)
 	} else if noAnswer(err) {
 		b.state(l, func(s *laneState) { s.quietUntil = now().Add(quietFor) })
 	}
 	return err
+}
+
+// arrived is that event got through on time, and with it that l works.
+func (b *box) arrived(l lane, event Event, path string) {
+	// The end of something whose beginning still waits stays with it. By itself
+	// "web is exited" would come after "web is running again", and have the
+	// last word.
+	if path != "" && (!isOver(event.Status) || !b.waits(l, event, path)) {
+		b.remove(path)
+	}
+	b.state(l, func(s *laneState) { s.quietUntil, s.nextTry, s.wait = time.Time{}, time.Time{}, 0 })
 }
 
 // waits says whether an alert about the same thing as event is still on disk
@@ -208,18 +218,23 @@ func (b *box) waits(l lane, event Event, path string) bool {
 // Hold keeps event for one user of the Telegram chat while the chat tries to
 // send it, which can take minutes. done says how that ended: what did not reach
 // the user is left to Resend, or is lost when the error says so.
-func Hold(chat int64, event Event) (done func(reached bool) error) {
+//
+// chat is 0 for the user whose private chat is the channel's own chat_id. What
+// did not reach that one can go out at once as the plain line: sending the
+// event returned here, instead of calling done, goes on with the same file.
+func Hold(chat int64, event Event) (done func(reached bool) error, line Event) {
 	path, err := here.keep(ChannelTelegram, chat, event)
+	event.held = path
 	return func(reached bool) error {
-		if reached && path != "" {
-			here.remove(path)
+		if reached {
+			here.arrived(lane{ChannelTelegram, chat}, event, path)
 		}
 		here.over(path)
 		if reached {
 			return nil
 		}
 		return err
-	}
+	}, event
 }
 
 // over is that the first send of a file of this process has ended.

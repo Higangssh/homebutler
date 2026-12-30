@@ -167,8 +167,9 @@ func TestNotifyIncidentTheChatCouldNotDeliverGoesOutPlain(t *testing.T) {
 		t.Fatalf("the chat was told covered %d, fallback %v", chat.covered, chat.undelivered != nil)
 	}
 	chat.undelivered(1001)
-	if w := notify.Waiting([]int64{1001}); len(w) != 0 {
-		t.Errorf("kept beside the plain line: %v", w)
+	// The one file the plain line goes on with.
+	if w := notify.Waiting(nil); w[notify.ChannelTelegram].Count != 1 {
+		t.Errorf("waiting: %v", w)
 	}
 	if len(sent) != 2 || !slices.Equal(sent[1], []notify.Channel{notify.ChannelTelegram}) {
 		t.Fatalf("sent through %v; want ntfy, then Telegram alone", sent)

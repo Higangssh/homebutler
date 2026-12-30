@@ -678,7 +678,7 @@ func TestLateLines(t *testing.T) {
 		"🟢 Wed 30 Dec 03:12  pve recovered: one two": {
 			Source: "watch", Name: "pve", Status: "recovered", Plain: "one\n  two", Time: at},
 	} {
-		if got := lateText([]*kept{{Event: ev}}); got != want {
+		if got := lateText([]*kept{{Event: ev}}, lateLine); got != want {
 			t.Errorf("got  %q\nwant %q", got, want)
 		}
 	}
@@ -817,7 +817,7 @@ func TestTwoProcessesSendALateAlertOnce(t *testing.T) {
 func TestAlertsForSomebodyElseStay(t *testing.T) {
 	o, srv := newOutage(t), newReceiver(t, 200)
 	o.box.deliver(&ProviderConfig{Slack: &SlackConfig{WebhookURL: deadAddress(t)}}, about("web", "critical"))
-	if err := Hold(1002, about("web", "critical"))(false); err != nil {
+	if err := hold(1002, about("web", "critical"))(false); err != nil {
 		t.Fatal(err)
 	}
 	o.after(time.Hour)
@@ -841,7 +841,7 @@ func TestAlertsForSomebodyElseStay(t *testing.T) {
 func TestAUserOfTheChatGetsTheLateAlert(t *testing.T) {
 	o := newOutage(t)
 	for _, user := range []int64{1001, 1002} {
-		if err := Hold(user, about("web", "critical"))(false); err != nil {
+		if err := hold(user, about("web", "critical"))(false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1038,7 +1038,7 @@ func TestAUserWhoBlockedTheBotIsGivenUpOn(t *testing.T) {
 	o := newOutage(t)
 	cfg := &ProviderConfig{Telegram: &TelegramConfig{BotToken: "t"}}
 	for status, left := range map[int]int{400: 0, 403: 0, 401: 1, 429: 1, 500: 1} {
-		if err := Hold(1002, about("web", "critical"))(false); err != nil {
+		if err := hold(1002, about("web", "critical"))(false); err != nil {
 			t.Fatal(err)
 		}
 		httpClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
@@ -1070,7 +1070,7 @@ func TestWhatTheChatIsAtIsHeld(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 	})
 	cfg := &ProviderConfig{Telegram: &TelegramConfig{BotToken: "t"}}
-	reached, failed := Hold(1001, about("web", "critical")), Hold(1001, about("db", "critical"))
+	reached, failed := hold(1001, about("web", "critical")), hold(1001, about("db", "critical"))
 	o.wantFiles(2, "while the chat is at it")
 	o.after(12 * time.Minute)
 	o.pass(cfg, 1001)
@@ -1103,10 +1103,10 @@ func TestWhatTheChatIsAtIsHeld(t *testing.T) {
 	}
 
 	Dir = func() (string, error) { return "", io.EOF }
-	if err := Hold(1001, about("web", "critical"))(true); err != nil {
+	if err := hold(1001, about("web", "critical"))(true); err != nil {
 		t.Errorf("reached, and still %v", err)
 	}
-	if err := Hold(1001, about("web", "critical"))(false); err == nil {
+	if err := hold(1001, about("web", "critical"))(false); err == nil {
 		t.Error("lost without a word")
 	}
 }
@@ -1131,5 +1131,148 @@ func refuseAll(t *testing.T) roundTrip {
 	return func(r *http.Request) (*http.Response, error) {
 		t.Errorf("%s was asked", r.URL.Host)
 		return nil, io.EOF
+	}
+}
+
+func hold(chat int64, event Event) func(bool) error {
+	done, _ := Hold(chat, event)
+	return done
+}
+
+// telegram answers for the Telegram servers with status, and returns the texts
+// it took.
+func telegram(t *testing.T, status *int) *[]string {
+	t.Helper()
+	var got []string
+	httpClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		var body struct{ Text string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if *status < 400 {
+			got = append(got, body.Text)
+		}
+		return &http.Response{StatusCode: *status, Body: http.NoBody}, nil
+	})
+	return &got
+}
+
+// The chat says "recovered" while the alert before it still waits. The old one
+// must not have the last word, whether it waits for a user or for chat_id.
+func TestWhatTheChatSaysIsOverEndsTheLateMessage(t *testing.T) {
+	for _, user := range []int64{0, 1001} {
+		o := newOutage(t)
+		was := here
+		here = o.box
+		t.Cleanup(func() { here = was })
+		status := 200
+		got := telegram(t, &status)
+		cfg := &ProviderConfig{Telegram: &TelegramConfig{BotToken: "t", ChatID: "1001"}}
+
+		if err := hold(user, about("pve", "critical"))(false); err != nil {
+			t.Fatal(err)
+		}
+		o.after(30 * time.Second)
+		if err := hold(user, about("pve", "ok"))(true); err != nil {
+			t.Fatal(err)
+		}
+		o.after(time.Minute)
+		o.pass(cfg, 1001)
+		if len(*got) != 1 || !strings.Contains((*got)[0], "🟢") || strings.Contains((*got)[0], "🔴") {
+			t.Errorf("user %d: %q", user, *got)
+		}
+		o.wantFiles(0, "after it")
+	}
+}
+
+// What the chat hands back goes out as the plain line, from the file it was
+// held in: two files would be two messages after a restart, and on a full disk
+// there is no second one.
+func TestThePlainLineGoesOnWithTheHeldFile(t *testing.T) {
+	o := newOutage(t)
+	was := here
+	here = o.box
+	t.Cleanup(func() { here = was })
+	status := 502
+	got := telegram(t, &status)
+	cfg := &ProviderConfig{Telegram: &TelegramConfig{BotToken: "t", ChatID: "1001"}}
+
+	_, line := Hold(0, about("web", "critical"))
+	dir := Dir
+	Dir = func() (string, error) { return "", io.ErrShortWrite }
+	if errs := Deliver(cfg, line); len(errs) != 1 || !strings.Contains(errs[0].Error(), "kept") || strings.Contains(errs[0].Error(), "lost") {
+		t.Errorf("%v", errs)
+	}
+	Dir = dir
+	o.wantFiles(1, "after the plain line failed")
+
+	status = 200
+	if errs := Deliver(cfg, line); len(errs) != 0 {
+		t.Error(errs)
+	}
+	o.wantFiles(0, "after it went out")
+	if len(*got) != 1 {
+		t.Errorf("arrived: %q", *got)
+	}
+}
+
+func TestAWebhookIsNotToldTheEndFirst(t *testing.T) {
+	o, srv := newOutage(t), newReceiver(t, 503)
+	for _, e := range []Event{about("web", "critical"), about("web", "ok"), about("db", "critical")} {
+		o.box.deliver(srv.webhook(), e)
+		o.after(time.Second)
+	}
+	o.after(time.Hour)
+	first := true
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if first {
+			first = false
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		srv.got = append(srv.got, request{body: string(body)})
+	})
+	o.pass(srv.webhook())
+	if len(srv.got) != 1 || !strings.Contains(srv.got[0].body, "container:db") {
+		t.Fatalf("after a refusal: %+v", srv.got)
+	}
+	o.after(refusedFor)
+	o.pass(srv.webhook())
+	if len(srv.got) != 3 || !strings.Contains(srv.got[1].body, `"critical"`) || !strings.Contains(srv.got[2].body, `"ok"`) {
+		t.Errorf("arrived: %+v", srv.got)
+	}
+}
+
+// A server that hung for days is asked again before its alerts are given up on.
+func TestAChannelThatHungForDaysGetsItsAlerts(t *testing.T) {
+	o, srv := newOutage(t), newReceiver(t, 503)
+	o.box.deliver(srv.ntfy(), about("web", "critical"))
+	o.box.state(lane{channel: ChannelNtfy}, func(s *laneState) { s.wait = 85 * time.Hour })
+	o.after(90 * time.Hour)
+	stuck, _ := silent(t)
+	lateTimeout = 50 * time.Millisecond
+	o.pass(&ProviderConfig{Ntfy: &NtfyConfig{URL: stuck, Topic: "topic"}})
+	srv.answer(200)
+	o.after(silentMost)
+	if o.pass(srv.ntfy()); len(srv.accepted()) != 1 {
+		t.Error("not asked again")
+	}
+}
+
+// One message about backups has a line for each app that did not come back.
+func TestALateMessageAboutOneThingIsWhole(t *testing.T) {
+	o, srv := newOutage(t), newReceiver(t, 503)
+	e := about("backup", "failed")
+	e.Plain = strings.Repeat("gitea did not come back when its backup was tried. ", 20) + "the end"
+	o.box.deliver(srv.ntfy(), e)
+	srv.answer(200)
+	o.after(time.Hour)
+	o.pass(srv.ntfy())
+	if got := srv.accepted(); len(got) != 1 || !strings.Contains(got[0].body, "the end") {
+		t.Errorf("arrived: %+v", got)
+	}
+	if got := cut(strings.Repeat("가", 100), 100); got != strings.Repeat("가", 33) {
+		t.Errorf("cut to %q", got)
 	}
 }
