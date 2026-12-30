@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.21.0](https://github.com/Higangssh/homebutler/compare/v1.20.0...v1.21.0) - 2026-12-30
+
+**An alert that could not be sent was gone: when the internet was down as an app died, nobody heard of it, not even later. And a backup job that failed, or no longer ran at all, was visible only to somebody who ran `doctor`. An alert is now kept until its channel takes it, and with one line in the config a backup that fails or stops being made reaches your phone.**
+
+There are no new commands. `backup.alert_after` in the config, such as `26h` for a nightly backup, turns on the messages about backups. The one that keeps alerts and sends them late is `watch start`, so restart a `watch` service after the upgrade.
+
+### ⚠️ Behavior changes
+
+- **An alert that a channel did not take arrives late instead of never.** It is kept in `~/.homebutler/notify/waiting` for 7 days, up to 100 for each channel. What waited for Telegram, Slack, Discord, ntfy or Gotify comes as one message whose title starts with `Late:`. A webhook gets each alert by itself, with the time it happened and one more field, `"late": true` (#541)
+- **`doctor` warns about a channel with an alert that has waited for more than 10 minutes**, so `doctor --strict` can exit 1 while a channel is broken (#541)
+- A receiver that takes longer than 10 seconds to answer gets the alert a second time, marked late, because homebutler cannot tell whether it arrived (#541)
+- `watch start` prints a line for each channel that failed. It said nothing (#541)
+- `doctor` has a new `info` line when there are backups and a notification channel and `backup.alert_after` is not set. The exit code is as it was (#542)
+
+### ✨ Features
+
+- `backup.alert_after` is how old the newest good backup may get, such as `26h` or `8d`. A running `watch start` looks once an hour, and tells every notification channel when a backup failed, when the newest one is older than that, when an app did not come back in its last drill, and when all of it is over. That covers a cron entry that never ran, a full disk and a drive that is gone. A problem that stays is said again every 3 days, not every night. Without the key nothing is read, written or sent. See [Scheduled backups](https://docs.homebutler.dev/backups/scheduled#what-you-are-told) (#542)
+- With the [Telegram chat](https://docs.homebutler.dev/monitoring/chat) on, every user in `allowed_users` gets an incident late when Telegram could not be reached. Only the one in `notify.telegram.chat_id` had something to fall back on, and that was lost too (#541)
+
+### 🐛 Fixes
+
+- An alert whose first try failed started the cooldown, so the same app dying again within five minutes was silent as well (#541)
+- The error for an ntfy, Gotify or webhook address that cannot be used could quote a password from it (#541)
+- A user listed twice in `chat.allowed_users` got every alert twice (#541)
+- Saving another backup folder in the dashboard says that `watch` has to be restarted, when `backup.alert_after` is set (#542)
+- `watch install` with an empty watch list said that it will monitor nothing. Thresholds, rules and backups do not need the list (#542)
+
 ## [1.20.0](https://github.com/Higangssh/homebutler/compare/v1.19.0...v1.20.0) - 2026-12-24
 
 **Somebody who follows the README on a new server met answers that were not true: a restore left out the folders most Compose apps keep their data in, `init` said `connected!` to a login that cannot work, a stopped service passed as fine, and a user without the right to use Docker was told that Docker is down. homebutler says what is the case now, and what to do next, and `upgrade` no longer fails on a server where homebutler is running, from the next upgrade on.**
