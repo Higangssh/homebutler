@@ -808,11 +808,13 @@ func watchBackups(ctx context.Context, providers *alerts.NotifyConfig) {
 	folder := cfg.ResolveBackupDir()
 	fmt.Printf("  Backups: you are told when one fails, or when the newest in %s is older than %s\n", folder, alerts.Age(after))
 	sender := notify.NewDispatcher(providers, 0)
-	go alerts.WatchBackups(ctx, alerts.BackupWatch{Folder: folder, After: after, Log: os.Stderr, Send: func(e notify.Event) {
+	go alerts.WatchBackups(ctx, alerts.BackupWatch{Folder: folder, After: after, Log: os.Stderr, Send: func(e notify.Event) bool {
 		fmt.Printf("[%s] %s %s: %s\n", e.Time.Format("15:04:05"), e.Name, e.Status, e.Details)
-		for _, err := range sender.SendImmediate(e) {
+		errs := sender.SendImmediate(e)
+		for _, err := range errs {
 			fmt.Fprintf(os.Stderr, "warning: the message about backups was not sent: %v\n", err)
 		}
+		return len(errs) < len(providers.EnabledChannels())
 	}})
 }
 

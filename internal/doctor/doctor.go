@@ -561,13 +561,13 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 	// Not a warning: backups are made here, and a message is something to ask
 	// for.
 	if after, err := cfg.BackupAlertAfter(); after == 0 && cfg != nil && len(cfg.Notify.EnabledChannels()) > 0 {
-		detail := fmt.Sprintf("There are backups in %s and a notification channel, and nothing connects the two.", backupDir)
+		detail := fmt.Sprintf("There are backups in %s and a notification channel, and watch does not look at the backups.", backupDir)
 		action := fmt.Sprintf("Add alert_after: 26h under backup: in %s for a nightly backup, then restart watch.", cfg.File())
 		if err != nil {
 			detail = err.Error() + "."
 			action = fmt.Sprintf("Change it to a number and a unit, like 26h or 8d, in %s, then restart watch.", cfg.File())
 		}
-		r.add(SeverityInfo, "backup", "Nobody is told when a backup fails or stops", detail, action, "")
+		r.add(SeverityInfo, "backup", "A backup that fails or stops gets no message from homebutler", detail, action, "")
 	}
 
 	newest, latest, cut := backup.Newest(entries, time.Time{})
@@ -606,8 +606,12 @@ func checkBackupAlerts(r *Result, cfg *config.Config, dir string, installedFn fu
 	if targets, _ := watch.LoadTargets(dir); len(targets) > 0 {
 		return
 	}
+	installed, unit := installedFn()
+	if unit == "" {
+		return // no systemd or launchd to install it with, or to ask
+	}
 	command := "homebutler watch install"
-	if installed, _ := installedFn(); installed {
+	if installed {
 		if running, known := runningFn(); running || !known {
 			return
 		}

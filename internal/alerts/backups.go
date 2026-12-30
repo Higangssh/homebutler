@@ -29,13 +29,18 @@ const (
 	// alone for, so that a disk that sleeps is woken once a day.
 	backupReadEvery = 24
 	// backupReadWait is how long the folder has to answer. A network mount
-	// whose server is gone may never.
-	backupReadWait = 2 * time.Minute
+	// whose server is gone may never, and one with hundreds of archives in a
+	// cloud takes its time. Nothing else waits for it, and it is over before
+	// the next look.
+	backupReadWait = 30 * time.Minute
 	// backupTellAgain is when a problem that is still there is said again.
 	backupTellAgain = 3 * 24 * time.Hour
 	// backupClockSlack is how far two clocks may be apart: this machine's
 	// before and after it was set, or its own and that of a NAS.
 	backupClockSlack = 5 * time.Minute
+	// backupMayRun is how long a backup without an end in the ledger is taken
+	// to be running. After that it was killed.
+	backupMayRun = 12 * time.Hour
 )
 
 // The problems there can be, as the state file names them. A drill is named by
@@ -50,8 +55,9 @@ type BackupWatch struct {
 	Folder string
 	// After is how old the newest good backup may get.
 	After time.Duration
-	Send  func(notify.Event)
-	Log   io.Writer
+	// Send says whether any channel took the message.
+	Send func(notify.Event) bool
+	Log  io.Writer
 }
 
 // WatchBackups tells about a backup that failed, one that is overdue, and one
@@ -92,11 +98,14 @@ type folderLook struct {
 	// trouble is why the folder could not be read, as the end of a sentence
 	// that begins with its name.
 	trouble string
-	newest  time.Time // of the good ones
+	newest  time.Time // of the good ones that hold every service
 	cut     int       // how many were cut short
-	// failed are the failed drills of apps in the newest archive, and drills
-	// is whether the records could be read.
+	part    bool      // a newer one was made with --service
+	// failed are the failed drills of apps in the newest archive, passed is
+	// when an app came back in its last one, and drills is whether the records
+	// could be read.
 	failed []backup.DrillRecord
+	passed map[string]time.Time
 	drills bool
 }
 
@@ -143,7 +152,7 @@ func (t *backupTeller) look(ctx context.Context, now time.Time) {
 		t.rest = 0
 	}
 
-	last := t.lastBackup()
+	last := t.lastBackup(now)
 	t.rest--
 	if t.rest > 0 && len(st.Told) == 0 && !didFail(last, st.LastGood) && !st.overdue(now, t.After) {
 		return
@@ -155,30 +164,35 @@ func (t *backupTeller) look(ctx context.Context, now time.Time) {
 	}
 
 	next, event := judgeBackups(st, now, t.After, last, seen)
-	t.st = next
-	// Saved first: a restart between the two loses a message that is due again
-	// in three days, where the other order would repeat one at every restart
-	// of a service that keeps dying here.
-	t.save()
-	if event != nil {
-		t.Send(*event)
+	if event != nil && !t.Send(*event) {
+		// Nobody was told, so the next look finds the same again.
+		next, t.rest = st, 0
 	}
+	t.st = next
+	t.save()
 }
 
 // lastBackup is the newest backup of everything that has ended. One of a single
 // service or project, or one put elsewhere, says nothing about the job this is
 // for. A ledger that cannot be read is no information: the age still tells.
-func (t *backupTeller) lastBackup() *ledger.Record {
+//
+// Nor is one that ended while an earlier one is still running: it was refused
+// for that, and the one that runs is the one to hear about.
+func (t *backupTeller) lastBackup(now time.Time) (last *ledger.Record) {
 	h, err := ledger.Read(0)
 	if err != nil {
 		return nil
 	}
-	for _, r := range h.Actions {
-		if r.Tool == "backup_create" && r.EndedAt != nil && r.Args["service"] == "" && r.Args["project"] == "" && r.Args["to"] == "" {
-			return &r
+	for i, r := range h.Actions {
+		switch {
+		case r.Tool != "backup_create" || r.Args["service"] != "" || r.Args["project"] != "" || r.Args["to"] != "":
+		case r.EndedAt != nil && last == nil:
+			last = &h.Actions[i]
+		case r.EndedAt == nil && last != nil && now.Sub(r.StartedAt) < backupMayRun:
+			return nil
 		}
 	}
-	return nil
+	return last
 }
 
 // didFail is whether the last backup failed and there is no archive since it
@@ -237,20 +251,35 @@ func readBackupFolder(folder string, now time.Time) folderLook {
 	}
 
 	newest, at, cut := backup.Newest(entries, now.Add(backupClockSlack))
-	seen := folderLook{newest: at, cut: len(cut)}
+	seen := folderLook{cut: len(cut), passed: map[string]time.Time{}}
+	var holds *backup.Manifest
+	for !at.IsZero() {
+		// One made with --service is in the same folder, and says as little
+		// about the job as its run does. One that cannot be read counts: it is
+		// another user's, or from a version that wrote the manifest last.
+		if holds, err = backup.ReadManifest(newest.Path); err != nil || holds.OnlyService == "" {
+			break
+		}
+		seen.part = true
+		entries = slices.DeleteFunc(entries, func(e backup.ListEntry) bool { return e.Path == newest.Path })
+		newest, at, _ = backup.Newest(entries, now.Add(backupClockSlack))
+	}
+	seen.newest = at
 	records, err := backup.ListDrillRecords(folder)
 	if at.IsZero() || err != nil {
 		return seen
 	}
 	seen.drills = true
-	apps, err := backup.ArchiveApps(newest.Path)
 	for _, rec := range backup.LatestPerApp(records, now) {
+		held := holds == nil || slices.ContainsFunc(holds.Services, func(s backup.ServiceInfo) bool { return s.Name == rec.App })
+		switch {
+		case rec.Passed:
+			seen.passed[rec.App], _ = backup.ParseDrillTime(rec)
 		// Whoever can write to the folder can have written a record, and the
 		// app's name goes into a message and a command. A real one is drillable.
-		if rec.Passed || err == nil && !slices.Contains(apps, rec.App) || backup.CheckDrillable(rec.App) != nil {
-			continue
+		case held && backup.CheckDrillable(rec.App) == nil:
+			seen.failed = append(seen.failed, rec)
 		}
-		seen.failed = append(seen.failed, rec)
 	}
 	slices.SortFunc(seen.failed, func(a, b backup.DrillRecord) int { return strings.Compare(a.App, b.App) })
 	return seen
@@ -259,7 +288,8 @@ func readBackupFolder(folder string, now time.Time) folderLook {
 // judgeBackups decides what one look comes to: the state after it, and what to
 // send, if anything.
 func judgeBackups(st backupState, now time.Time, after time.Duration, last *ledger.Record, seen folderLook) (backupState, *notify.Event) {
-	if seen.newest.After(st.LastGood) {
+	made := seen.newest.After(st.LastGood) // since the last look
+	if made {
 		st.LastGood = seen.newest
 	}
 
@@ -284,17 +314,19 @@ func judgeBackups(st backupState, now time.Time, after time.Duration, last *ledg
 	}
 
 	// Not finding a problem is not the end of it: the drive may be unmounted,
-	// the ledger unreadable or alert_after raised. A backup problem ends with an
-	// archive newer than the message about it. A drill ends when the folder is
-	// the one with the newest backup in it, and that app has no failure there.
+	// the ledger unreadable or alert_after raised. A backup problem ends with a
+	// new archive, which is told from the one before it and not from the time
+	// of the message: a NAS dates it by its own clock. A drill ends when that
+	// app has come back since, or when the folder is the one with the newest
+	// backup in it and that app has no failure there.
 	left := slices.DeleteFunc(slices.Clone(st.Told), func(p string) bool {
 		switch {
 		case slices.Contains(open, p):
 			return false
 		case p == backupProblem:
-			return st.LastGood.After(st.ToldAt)
+			return made
 		}
-		return seen.drills && !seen.newest.Before(st.LastGood)
+		return seen.passed[strings.TrimPrefix(p, drillProblem)].After(st.ToldAt) || seen.drills && !seen.newest.Before(st.LastGood)
 	})
 
 	isNew := func(p string) bool { return !slices.Contains(st.Told, p) }
@@ -305,7 +337,7 @@ func judgeBackups(st backupState, now time.Time, after time.Duration, last *ledg
 	case len(st.Told) > 0 && len(left) == 0:
 		st.Told, st.ToldAt = nil, time.Time{}
 		event.Status = "ok"
-		lines = []string{fmt.Sprintf("What was wrong with the backups is over. The newest one is from %s.", day(st.LastGood))}
+		lines = []string{fmt.Sprintf("What was wrong with the backups is over. The newest one is from %s.", day(seen.newest))}
 	default:
 		st.Told = left
 		return st, nil
@@ -332,7 +364,7 @@ func aboutBackup(st backupState, now time.Time, after time.Duration, last *ledge
 		s = append(s, fmt.Sprintf("There is no backup in %s.", st.Folder))
 		if !st.LastGood.IsZero() {
 			s = append(s, fmt.Sprintf("The last one seen there was from %s.", day(st.LastGood)))
-			away = true // an empty folder is what an unmounted drive leaves
+			away = !seen.part // an empty folder is what an unmounted drive leaves
 		}
 	case !st.LastGood.IsZero():
 		s = append(s, fmt.Sprintf("The last backup seen in %s was from %s, %s ago.", st.Folder, day(st.LastGood), Age(now.Sub(st.LastGood))))
@@ -348,6 +380,9 @@ func aboutBackup(st backupState, now time.Time, after time.Duration, last *ledge
 		s = append(s, "1 file there was cut short and cannot be restored.")
 	default:
 		s = append(s, fmt.Sprintf("%d files there were cut short and cannot be restored.", seen.cut))
+	}
+	if seen.part {
+		s = append(s, "Backups made with --service do not count.")
 	}
 	if seen.trouble != "" {
 		s = append(s, fmt.Sprintf("%s %s.", st.Folder, seen.trouble))

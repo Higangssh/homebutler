@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -44,9 +45,14 @@ func TestABackupThatFailsReachesTheChannel(t *testing.T) {
 	t.Setenv("HOME", home)
 	fakeDocker(t, `echo "cannot reach postgres://app:hunter2@db" >&2; exit 1`)
 	got := make(chan string, 10)
-	hook := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	var refuse atomic.Int32 // how many messages the channel does not take
+	hook := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if refuse.Add(-1) >= 0 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		got <- body["source"] + " " + body["name"] + " " + body["status"] + ": " + body["details"]
 	}))
 	hook.Config.SetKeepAlivesEnabled(false) // a connection left open holds up the clock of the test
@@ -70,6 +76,7 @@ func TestABackupThatFailsReachesTheChannel(t *testing.T) {
 	}
 
 	writeFile(t, configFile, channel+"backup:\n  dir: "+folder+"\n  alert_after: 26h\n")
+	refuse.Store(2)
 	watchBackupsFor(t, configFile, 48*time.Hour)
 	if len(got) != 1 {
 		t.Fatalf("%d messages, want 1", len(got))

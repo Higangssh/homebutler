@@ -224,8 +224,8 @@ Docker before 29.2, or a client pinned below API 1.53, doesn't say whether an im
 | `No backup has ever been drilled` | Archives exist and no [drill](/backups/drill) record does. |
 | `The newest backup has never been drilled` | The last drill predates the newest archive. |
 | `The last drill did not come back` | An app's most recent drill failed. The finding names each such app. |
-| `Nobody is told when a backup fails or stops` | There are archives and a notification channel, and [`backup.alert_after`](/backups/scheduled#set-up-the-schedule) is not set or can't be read. This one is `info`, which never changes the exit code. |
-| `Backup alerts are on, and no watch service runs to send them` | `backup.alert_after` is set, the watch list is empty, and the watch service isn't installed or doesn't run. With something on the watch list, the [watch finding](#report-watch-and-notifications) says so. |
+| `A backup that fails or stops gets no message from homebutler` | There are archives and a notification channel, and [`backup.alert_after`](/backups/scheduled#set-up-the-schedule) is not set or can't be read. This one is `info`, which never changes the exit code. |
+| `Backup alerts are on, and no watch service runs to send them` | `backup.alert_after` is set, the watch list is empty, and the watch service isn't installed or doesn't run. Without systemd or launchd, as in a container, `doctor` can't tell and says nothing. With something on the watch list, the [watch finding](#report-watch-and-notifications) says so. |
 | `Backups have no retention limit and the directory is large` | The directory holds 20 GB or more and `backup.retention` is not set. |
 | `Could not check backups`, `Could not read backup timestamps`, `Could not check drill history`, `Could not read the drill history` | The directory or a record could not be read. |
 

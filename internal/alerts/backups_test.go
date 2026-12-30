@@ -35,6 +35,7 @@ type backupSite struct {
 	said  []string // each message as "name status: text"
 	log   bytes.Buffer
 	reads int
+	down  bool // no channel takes anything
 }
 
 func newBackupSite(t *testing.T) *backupSite {
@@ -53,11 +54,14 @@ func newBackupSite(t *testing.T) *backupSite {
 func (s *backupSite) restart(folder string) {
 	sender := notify.NewDispatcher(&notify.ProviderConfig{Ntfy: &notify.NtfyConfig{URL: "https://ntfy.example", Topic: "x"}}, 0)
 	sender.SetSendFunc(func(_ *notify.ProviderConfig, e notify.Event) []error {
+		if s.down {
+			return []error{errors.New("down")}
+		}
 		s.said = append(s.said, e.Name+" "+e.Status+": "+e.Details)
 		return nil
 	})
 	s.backupTeller = newBackupTeller(BackupWatch{Folder: folder, After: 26 * time.Hour, Log: &s.log,
-		Send: func(e notify.Event) { sender.SendImmediate(e) }})
+		Send: func(e notify.Event) bool { return len(sender.SendImmediate(e)) == 0 }})
 	s.read = func(folder string, now time.Time) folderLook {
 		s.reads++
 		return readBackupFolder(folder, now)
@@ -87,7 +91,13 @@ func (s *backupSite) tells(want ...string) {
 // archive is a whole one made at a time, holding apps.
 func (s *backupSite) archive(made time.Time, apps ...string) string {
 	s.t.Helper()
-	m := backup.Manifest{Version: "1"}
+	return s.archiveOf(made, "", apps...)
+}
+
+// archiveOf is one made with --service service, unless that is empty.
+func (s *backupSite) archiveOf(made time.Time, service string, apps ...string) string {
+	s.t.Helper()
+	m := backup.Manifest{Version: "1", OnlyService: service}
 	for _, app := range apps {
 		m.Services = append(m.Services, backup.ServiceInfo{Name: app})
 	}
@@ -117,7 +127,8 @@ func (s *backupSite) file(made time.Time, data []byte) string {
 	return path
 }
 
-// ran is a run of homebutler backup in the ledger, a minute long.
+// ran is a run of homebutler backup in the ledger, a minute long. One with
+// ledger.ResultUnfinished has no end.
 func (s *backupSite) ran(started time.Time, result ledger.Result, args string) {
 	s.t.Helper()
 	dir := filepath.Join(s.home, ".homebutler", "actions")
@@ -129,9 +140,12 @@ func (s *backupSite) ran(started time.Time, result ledger.Result, args string) {
 		s.t.Fatal(err)
 	}
 	id := started.UnixNano()
-	_, err = fmt.Fprintf(f, `{"id":"%d","event":"begin","time":%q,"tool":"backup_create","args":{%s},"via":"cli"}
-{"id":"%d","event":"end","time":%q,"result":%q}
-`, id, started.UTC().Format(time.RFC3339), args, id, started.Add(time.Minute).UTC().Format(time.RFC3339), result)
+	_, err = fmt.Fprintf(f, `{"id":"%d","event":"begin","time":%q,"tool":"backup_create","args":{%s},"via":"cli"}`+"\n",
+		id, started.UTC().Format(time.RFC3339), args)
+	if err == nil && result != ledger.ResultUnfinished {
+		_, err = fmt.Fprintf(f, `{"id":"%d","event":"end","time":%q,"result":%q}`+"\n",
+			id, started.Add(time.Minute).UTC().Format(time.RFC3339), result)
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		s.t.Fatal(err)
 	}
@@ -197,6 +211,143 @@ func TestABackupOfOnePartOrElsewhereIsNotTheJobs(t *testing.T) {
 	s.ran(at(1, 20, 5), ledger.ResultOK, `"service":"web"`)
 	s.look(t.Context(), at(1, 20, 30))
 	s.tells("backup failed")
+}
+
+// An archive of one service is in the same folder, and is no more the job's
+// than the run that made it.
+func TestAnArchiveOfOneServiceIsNoBackup(t *testing.T) {
+	s := newBackupSite(t)
+	s.archive(at(1, 3, 4), "gitea", "web")
+	s.drilled(at(1, 3, 20), "gitea", false)
+	s.look(t.Context(), at(1, 3, 30))
+	s.tells("backup drill failed")
+	s.archiveOf(at(1, 12, 0), "web", "web")
+	s.look(t.Context(), at(1, 12, 30))
+	s.tells()
+
+	s.ran(at(2, 3, 0), ledger.ResultFailed, "")
+	s.look(t.Context(), at(2, 3, 30))
+	s.tells("backup failed")
+	s.archiveOf(at(2, 12, 0), "web", "web")
+	s.look(t.Context(), at(2, 12, 30))
+	s.tells()
+
+	s.ran(at(3, 3, 0), ledger.ResultOK, "")
+	s.archive(at(3, 3, 4), "gitea", "web")
+	s.drilled(at(3, 3, 20), "gitea", true)
+	s.look(t.Context(), at(3, 3, 30))
+	s.tells("backup ok")
+
+	// The job stops, and somebody backs up one service every day.
+	for d := 3; d <= 4; d++ {
+		s.archiveOf(at(d, 12, 0), "web", "web")
+		s.looks(at(d, 12, 30), at(d+1, 12, 0))
+	}
+	want := "backup overdue: The newest backup in " + s.Folder + " is from Wed 30 Dec 03:04, 1d 2h ago. You asked to be told after 1d 2h. " +
+		"Backups made with --service do not count. Check the job that makes the backups, or make one now: homebutler backup"
+	if len(s.said) != 1 || s.said[0] != want {
+		t.Errorf("told %q, want %q", s.said, want)
+	}
+}
+
+// Retention can leave nothing else. That is no unmounted drive.
+func TestAFolderWithBackupsOfOneServiceIsConnected(t *testing.T) {
+	s := newBackupSite(t)
+	full := s.archive(at(1, 3, 4))
+	s.look(t.Context(), at(1, 3, 30))
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	s.archiveOf(at(2, 3, 4), "web", "web")
+	s.look(t.Context(), at(2, 6, 0))
+	if len(s.said) != 1 || !strings.Contains(s.said[0], "There is no backup in ") || strings.Contains(s.said[0], "check that it is connected") {
+		t.Errorf("told %q", s.said)
+	}
+}
+
+func TestABackupThatWasRefusedIsNotOneThatFailed(t *testing.T) {
+	s := newBackupSite(t)
+	s.archive(at(1, 3, 4))
+	s.look(t.Context(), at(1, 3, 30))
+	s.ran(at(2, 0, 0), ledger.ResultUnfinished, "") // still running
+	s.ran(at(2, 0, 10), ledger.ResultFailed, "")    // and so refused
+	s.looks(at(2, 0, 30), at(2, 5, 0))
+	s.tells()
+
+	// One with no end half a day later was killed.
+	s.ran(at(2, 5, 10), ledger.ResultFailed, "")
+	s.look(t.Context(), at(2, 12, 30))
+	s.tells("backup failed")
+}
+
+func TestABackupThatWasKilledDoesNotHideTheFailureBeforeIt(t *testing.T) {
+	s := newBackupSite(t)
+	s.archive(at(1, 3, 4))
+	s.ran(at(1, 4, 0), ledger.ResultFailed, "")
+	s.ran(at(1, 5, 0), ledger.ResultUnfinished, "")
+	s.look(t.Context(), at(1, 5, 30))
+	s.tells("backup failed")
+}
+
+func TestAMessageThatNoChannelTookIsNotTold(t *testing.T) {
+	s := newBackupSite(t)
+	s.archive(at(1, 3, 4), "gitea")
+	s.drilled(at(1, 3, 20), "gitea", false)
+	s.down = true
+	s.looks(at(1, 3, 30), at(1, 6, 0))
+	s.down = false
+	s.looks(at(1, 6, 30), at(1, 9, 0))
+	s.tells("backup drill failed")
+
+	s.archive(at(1, 9, 0), "gitea")
+	s.drilled(at(1, 9, 10), "gitea", true)
+	s.ran(at(1, 9, 20), ledger.ResultFailed, "")
+	s.look(t.Context(), at(1, 9, 30))
+	s.tells("backup failed")
+	s.ran(at(1, 10, 0), ledger.ResultOK, "")
+	s.archive(at(1, 10, 1), "gitea")
+	s.down = true
+	s.looks(at(1, 10, 30), at(1, 13, 0))
+	s.down = false
+	s.restart(s.Folder)
+	s.looks(at(1, 13, 30), at(1, 20, 0))
+	s.tells("backup ok")
+}
+
+// told_at is this machine's time, and an archive's is that of the NAS.
+func TestANASWithItsClockBehindEndsAProblem(t *testing.T) {
+	s := newBackupSite(t)
+	s.archive(at(1, 3, 4))
+	s.ran(at(2, 3, 0), ledger.ResultFailed, "")
+	s.look(t.Context(), at(2, 3, 30))
+	s.tells("backup failed")
+	s.ran(at(2, 3, 32), ledger.ResultOK, "")
+	s.archive(at(2, 3, 29))
+	s.look(t.Context(), at(2, 4, 30))
+	s.tells("backup ok")
+	s.ran(at(3, 3, 0), ledger.ResultFailed, "")
+	s.look(t.Context(), at(3, 3, 30))
+	s.tells("backup failed")
+}
+
+func TestADrillOfAnOlderBackupEndsTheProblem(t *testing.T) {
+	s := newBackupSite(t)
+	s.After = 8 * 24 * time.Hour
+	s.archive(at(1, 3, 4), "gitea")
+	bad := s.archive(at(2, 3, 4), "gitea")
+	s.drilled(at(2, 3, 20), "gitea", false)
+	s.look(t.Context(), at(2, 3, 30))
+	s.tells("backup drill failed")
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	s.look(t.Context(), at(2, 4, 30))
+	s.tells()
+	s.drilled(at(2, 5, 0), "gitea", true)
+	s.look(t.Context(), at(2, 5, 30))
+	if len(s.said) != 1 || s.said[0] != "backup ok: What was wrong with the backups is over. The newest one is from Mon 28 Dec 03:04." {
+		t.Errorf("told %q", s.said)
+	}
 }
 
 func TestAJobThatFailsEveryNightIsToldEveryThreeDays(t *testing.T) {
@@ -375,13 +526,31 @@ func TestAFolderThatHangsIsAskedOnce(t *testing.T) {
 	})
 }
 
+// A cloud mount with hundreds of archives answers, and not at once.
+func TestAFolderThatIsSlowIsRead(t *testing.T) {
+	s := newBackupSite(t)
+	synctest.Test(t, func(t *testing.T) {
+		s.read = func(folder string, now time.Time) folderLook {
+			time.Sleep(20 * time.Minute)
+			return readBackupFolder(folder, now)
+		}
+		for d := 1; d <= 4; d++ {
+			s.archive(at(d, 3, 4))
+			for h := range 24 {
+				s.look(t.Context(), at(d, 3+h, 30))
+			}
+		}
+		s.tells()
+	})
+}
+
 func TestTheFirstLookIsAnHourAfterTheStart(t *testing.T) {
 	s := newBackupSite(t)
 	synctest.Test(t, func(t *testing.T) {
 		s.archive(time.Now().Add(-40 * time.Hour))
 		var told atomic.Int32
 		ctx, cancel := context.WithCancel(t.Context())
-		go WatchBackups(ctx, BackupWatch{Folder: s.Folder, After: 26 * time.Hour, Log: &s.log, Send: func(notify.Event) { told.Add(1) }})
+		go WatchBackups(ctx, BackupWatch{Folder: s.Folder, After: 26 * time.Hour, Log: &s.log, Send: func(notify.Event) bool { told.Add(1); return true }})
 		time.Sleep(59 * time.Minute)
 		synctest.Wait()
 		if told.Load() != 0 {
@@ -425,6 +594,26 @@ func TestAClockThatIsBehindTheStateIsWaitedFor(t *testing.T) {
 	s.tells("backup overdue")
 }
 
+// Any of its times says so, and none does by the few minutes two clocks differ.
+func TestAnyTimeInTheStateTellsThatTheClockIsBehind(t *testing.T) {
+	now := at(1, 4, 0)
+	for name, state := range map[string]func(time.Time) backupState{
+		"since":     func(at time.Time) backupState { return backupState{Since: at} },
+		"last good": func(at time.Time) backupState { return backupState{LastGood: at} },
+		"told at":   func(at time.Time) backupState { return backupState{ToldAt: at} },
+	} {
+		for ahead, reads := range map[time.Duration]int{4 * time.Minute: 1, 6 * time.Minute: 0} {
+			s := newBackupSite(t)
+			s.st = state(now.Add(ahead))
+			s.st.Folder = s.Folder
+			s.look(t.Context(), now)
+			if s.reads != reads {
+				t.Errorf("%s %v ahead: %d reads, want %d", name, ahead, s.reads, reads)
+			}
+		}
+	}
+}
+
 func TestAnArchiveDatedAheadOrCutShortHidesNothing(t *testing.T) {
 	s := newBackupSite(t)
 	s.archive(at(1, 3, 4))
@@ -434,6 +623,21 @@ func TestAnArchiveDatedAheadOrCutShortHidesNothing(t *testing.T) {
 	if len(s.said) != 1 || !strings.Contains(s.said[0], "is from Mon 28 Dec 03:04, 1d 2h ago.") ||
 		!strings.Contains(s.said[0], "1 file there was cut short and cannot be restored.") {
 		t.Errorf("told %q", s.said)
+	}
+	s.said = nil
+
+	// A few minutes ahead is a NAS, and not a wrong clock.
+	s.archive(at(2, 7, 4))
+	s.look(t.Context(), at(2, 7, 0))
+	s.tells("backup ok")
+}
+
+// A machine that slept did not count the time on its monotonic clock.
+func TestTheStateHasTheWallClock(t *testing.T) {
+	s := newBackupSite(t)
+	s.look(t.Context(), time.Now())
+	if strings.Contains(s.st.Since.String(), " m=") {
+		t.Errorf("since %v", s.st.Since)
 	}
 }
 
@@ -526,6 +730,7 @@ func TestJudgeBackups(t *testing.T) {
 		"overdue goes on to fail":            {state(ago(27), ago(1), "backup"), failedRun, folderLook{newest: ago(27), drills: true}, "", "backup", ago(1)},
 		"the newest was deleted by hand":     {state(ago(10), time.Time{}), nil, folderLook{newest: ago(90), drills: true}, "", "", time.Time{}},
 		"drill open, the folder is away":     {state(ago(10), ago(5), "drill gitea"), nil, folderLook{trouble: "is not there"}, "", "drill gitea", ago(5)},
+		"drill open, an older folder there":  {state(ago(10), ago(5), "drill gitea"), nil, folderLook{newest: ago(90), drills: true, passed: map[string]time.Time{"gitea": ago(89)}}, "", "drill gitea", ago(5)},
 		"drill open, the records unreadable": {state(ago(10), ago(5), "drill gitea"), nil, folderLook{newest: ago(10)}, "", "drill gitea", ago(5)},
 		"drill open, the app is gone":        {state(ago(10), ago(5), "drill gitea"), nil, good, "backup ok", "", time.Time{}},
 	} {

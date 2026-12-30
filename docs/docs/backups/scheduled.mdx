@@ -59,7 +59,7 @@ homebutler has no scheduler of its own and no systemd timer. Cron, or any other 
 
     On Linux, run `loginctl enable-linger $USER` too. Without it, `watch` stops when you log out.
 
-    <Check>`homebutler config validate` has nothing to say about `backup`, and `homebutler doctor` no longer prints `Nobody is told when a backup fails or stops`.</Check>
+    <Check>`homebutler config validate` has nothing to say about `backup`, and `homebutler doctor` no longer prints `A backup that fails or stops gets no message from homebutler`.</Check>
   </Step>
 </Steps>
 
@@ -69,17 +69,17 @@ homebutler has no scheduler of its own and no systemd timer. Cron, or any other 
 
 | Message | Sent when |
 | --- | --- |
-| `backup failed` | The last `homebutler backup` failed, and there is no good archive since it began. A run with `--service`, `--project` or `--to` doesn't count. |
-| `backup overdue` | The newest archive that isn't cut short is older than `alert_after`, whatever the reason: cron never ran, the disk is full, or the drive with the backups is gone. The message says when the folder isn't there or can't be read. |
+| `backup failed` | The last `homebutler backup` failed, and there is no good archive since it began. A run with `--service`, `--project` or `--to` doesn't count, whether it failed or not. |
+| `backup overdue` | The newest archive that isn't cut short is older than `alert_after`, whatever the reason: cron never ran, the disk is full, or the drive with the backups is gone. An archive made with `--service` doesn't count. Before there is any archive, the age counts from the first time `watch` looked. The message says when the folder isn't there or can't be read. |
 | `backup drill failed` | An app in the newest archive did not come back in its last [drill](/backups/drill). Sent within a day of the drill. |
-| `backup ok` | All of it is over. For a backup that means a new archive. |
+| `backup ok` | All of it is over. For a backup that means a new archive, and for a drill that the app came back in a later one, or that the newest archive no longer holds it. |
 
 ```text
 backup overdue
-The newest backup in /srv/backups is from Sun 28 Dec 03:04, 2d 7h ago. You asked to be told after 1d 2h. Check the job that makes the backups, or make one now: homebutler backup
+The newest backup in /srv/backups is from Sun 28 Dec 03:04, 1d 3h ago. You asked to be told after 1d 2h. Check the job that makes the backups, or make one now: homebutler backup
 ```
 
-A problem that stays is said again every 3 days, so a job that fails every night doesn't write to you every morning. A folder that is away for less than `alert_after`, such as a NAS that restarts, is no message. None of them says why a backup failed, because the error can hold a password: run `homebutler backup`, or read the output of the job.
+A problem that stays is said again every 3 days, so a job that fails every night doesn't write to you every morning. A folder that is away, such as on a NAS that restarts, is no message as long as the last backup seen there is younger than `alert_after`. A message that no channel took is tried again at the next look. None of them says why a backup failed, because the error can hold a password: run `homebutler backup`, or read the output of the job.
 
 `watch` keeps what it told you in `~/.homebutler/watch/backup-alert.json`. The `||` in the entry above goes on working, and needs no `watch`.
 
@@ -118,7 +118,7 @@ Replace the `echo` with a command that reaches you, such as `mail`, `logger`, or
 
 ## Make doctor see the drill
 
-Every drill writes the record [`homebutler doctor`](/changes/doctor) reads, one per app, `backup drill --all` included. `doctor` stays quiet about backups while every app's newest record is a pass and the newest record is newer than the newest archive:
+Every drill writes the record [`homebutler doctor`](/changes/doctor) reads, one per app, `backup drill --all` included. `doctor` has no warning about drills while every app's newest record is a pass and the newest record is newer than the newest archive:
 
 ```cron
 0 3 * * * /usr/local/bin/homebutler backup && /usr/local/bin/homebutler backup drill --all || echo "homebutler: backup or drill failed"
