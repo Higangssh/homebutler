@@ -16,7 +16,15 @@ import (
 // fallbackCounter counts the plain lines an alert was handed back for.
 type fallbackCounter struct{ n atomic.Int32 }
 
-func (f *fallbackCounter) fn() func(int64) { return func(int64) { f.n.Add(1) } }
+func (f *fallbackCounter) fn() func(int64) func(bool) {
+	return func(int64) func(bool) {
+		return func(reached bool) {
+			if !reached {
+				f.n.Add(1)
+			}
+		}
+	}
+}
 
 func incidentNamed(i int) watch.Incident {
 	inc := demoIncident()
@@ -86,7 +94,7 @@ func TestAlertWaitsOutRetryAfterOnce(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite)
 	h.tg.failSends, h.tg.sendStatus, h.tg.sendRetryAfter = 1, http.StatusTooManyRequests, 1
 	var fb fallbackCounter
-	j := &alertJob{inc: demoIncident(), status: alertRestart, covered: alice, undelivered: fb.fn()}
+	j := h.bot.newJob(demoIncident(), alertRestart, alice, fb.fn())
 	h.bot.sendAlert(t.Context(), j)
 	h.bot.finish(j)
 	if len(h.alertMessages()) != 1 || fb.n.Load() != 0 {
@@ -100,7 +108,7 @@ func TestAlertTelegramRefusedGoesOutPlain(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite)
 	h.tg.failSends, h.tg.sendStatus = 2, http.StatusInternalServerError
 	var fb fallbackCounter
-	j := &alertJob{inc: demoIncident(), status: alertRestart, covered: alice, undelivered: fb.fn()}
+	j := h.bot.newJob(demoIncident(), alertRestart, alice, fb.fn())
 	h.bot.sendAlert(t.Context(), j)
 	h.bot.finish(j)
 	if len(h.alertMessages()) != 0 || fb.n.Load() != 1 {

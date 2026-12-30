@@ -406,7 +406,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 		}
 
 		var ruleTriggered bool
-		var details string
+		var details, target string
 		// down is whether any target is down. restartable are the down
 		// targets a restart can act on, and leftAlone says why each of the
 		// others that tripped the rule is not acted on.
@@ -449,7 +449,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 			if kind == watch.KindDocker {
 				acting = deliberate.Acting(asked)
 			}
-			var downDetails, pendingDetails string
+			var downDetails, pendingDetails, downTarget, pendingTarget string
 			for _, s := range statuses {
 				key := rule.Name + "\x00" + s.Name
 				if s.Unread != "" {
@@ -504,7 +504,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 					// and its action is left to the supervisor.
 					if mem.between(key) {
 						if pendingDetails == "" {
-							pendingDetails = fmt.Sprintf("%s is %s", s.Name, s.State)
+							pendingTarget, pendingDetails = s.Name, fmt.Sprintf("%s is %s", s.Name, s.State)
 						}
 						leftAlone = append(leftAlone, fmt.Sprintf("%q is %s, left to %s", s.Name, s.State, kind))
 					}
@@ -512,7 +512,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 					delete(mem.pending, key)
 					down = true
 					if downDetails == "" {
-						downDetails = fmt.Sprintf("%s is %s", s.Name, s.State)
+						downTarget, downDetails = s.Name, fmt.Sprintf("%s is %s", s.Name, s.State)
 						if s.Note != "" {
 							downDetails += ", and " + s.Note
 						}
@@ -536,9 +536,9 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 			}
 			switch {
 			case downDetails != "":
-				ruleTriggered, details = true, downDetails
+				ruleTriggered, details, target = true, downDetails, downTarget
 			case pendingDetails != "":
-				ruleTriggered, details = true, pendingDetails
+				ruleTriggered, details, target = true, pendingDetails, pendingTarget
 			}
 		}
 
@@ -623,6 +623,7 @@ func evaluateRules(rulesCfg *AlertsConfig, cooldowns *cooldownTracker, mem *rule
 				RuleName: rule.Name,
 				Status:   "triggered",
 				Details:  details,
+				Target:   target,
 				Action:   rule.Action,
 				Result:   resultStatus,
 				Time:     now.Format("2006-01-02 15:04:05"),

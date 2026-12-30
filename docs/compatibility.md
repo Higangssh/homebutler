@@ -127,7 +127,7 @@ depending on yet. These four had writes shipped against them.
 | **The dashboard's HTML, CSS and bundle** | The routes it calls are frozen; what it renders with them is not |
 | **Unknown config keys** | They are ignored with a warning today. How that warning reads may change |
 | **The files of phone approval** | Everything under `~/.homebutler/approval`, `audit.jsonl` included, for the same reason as the chat's below. So are the sentences an agent is told beside a `status` |
-| **Alerts that wait to be sent** | The files under `~/.homebutler/notify`. They are gone once the alert is out. `doctor` says how many wait |
+| **Alerts that wait to be sent** | The files under `~/.homebutler/notify`. One is gone once its alert is out or given up on. `doctor` says how many wait |
 | **The chat's audit log** | The keys of `~/.homebutler/chat/audit.jsonl` and the words its `decision` can hold are documented for a person reading the file, not frozen. They changed when the chat gained a model and `via`, `provider` and `model`, and again when it gained alerts and a digest, and may change again. A log meant for parsing would need a schema version, and this one has none on purpose |
 | **Anything undocumented** | A field nobody wrote down is not a contract. If you depend on one, open an issue and it can become one |
 

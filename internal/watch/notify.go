@@ -33,12 +33,14 @@ type WatchNotifier struct {
 }
 
 // ChatAlerter takes an incident for the chat. Alert reports whether it was
-// taken; one that was not is sent through every channel as before. One that was
-// taken and did not reach a user is handed back through undelivered, which
-// sends the plain line that was left out for covered, and keeps it for anyone
-// else until Telegram can be reached.
+// taken; one that was not is sent through every channel as before. For one that
+// was, hold is called for each user before Alert returns, and puts the alert on
+// disk: the chat can be at it for minutes, and homebutler can be killed in
+// them. done is called once for each of them, with whether the alert reached
+// the user. When it did not, the plain line that was left out for covered is
+// sent, and anyone else gets it once Telegram can be reached.
 type ChatAlerter interface {
-	Alert(inc Incident, status string, covered int64, undelivered func(user int64)) bool
+	Alert(inc Incident, status string, covered int64, hold func(user int64) (done func(reached bool))) bool
 }
 
 func NewWatchNotifier(settings NotifySettings, providers *notify.ProviderConfig) *WatchNotifier {
@@ -108,24 +110,28 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 	}
 	line := event
 	line.Channels = []notify.Channel{notify.ChannelTelegram}
-	undelivered := func(user int64) {
-		out := wn.Log
-		if out == nil {
-			out = os.Stderr
-		}
-		if user != wn.CoveredChat {
-			if err := notify.KeepFor(user, line); err != nil {
+	out := wn.Log
+	if out == nil {
+		out = os.Stderr
+	}
+	hold := func(user int64) func(bool) {
+		done := notify.Hold(user, line)
+		return func(reached bool) {
+			if !reached && user == wn.CoveredChat {
+				for _, err := range wn.Dispatcher.SendImmediate(line) {
+					_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s, and the plain Telegram line failed too: %v\n",
+						inc.Container, err)
+				}
+				// It went out as that line, or is kept as it.
+				reached = true
+			}
+			if err := done(reached); err != nil {
 				_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s to %d, and it could not be kept: %v\n",
 					inc.Container, user, err)
 			}
-			return
-		}
-		for _, err := range wn.Dispatcher.SendImmediate(line) {
-			_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s, and the plain Telegram line failed too: %v\n",
-				inc.Container, err)
 		}
 	}
-	if wn.Chat.Alert(inc, status, wn.CoveredChat, undelivered) && wn.CoveredChat != 0 {
+	if wn.Chat.Alert(inc, status, wn.CoveredChat, hold) && wn.CoveredChat != 0 {
 		var rest []notify.Channel
 		if wn.Dispatcher.Providers != nil {
 			for _, ch := range wn.Dispatcher.Providers.EnabledChannels() {

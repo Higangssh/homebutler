@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Higangssh/homebutler/internal/config"
@@ -23,6 +24,7 @@ func checkUndelivered(r *Result, cfg *config.Config, now time.Time) {
 		chats = cfg.Chat.AllowedUsers
 	}
 	waiting := notify.Waiting(chats)
+	enabled := cfg.Notify.EnabledChannels()
 	for _, channel := range cfg.Notify.PresentChannels() {
 		w := waiting[channel]
 		if w.Count == 0 || now.Sub(w.Since) <= undeliveredAfter {
@@ -34,9 +36,14 @@ func checkUndelivered(r *Result, cfg *config.Config, now time.Time) {
 			title, from = fmt.Sprintf("1 alert could not be sent through %s", channel), "It is"
 			kept = "It is kept for 7 days and goes out"
 		}
+		action, command := "See what is wrong with the channel.", "homebutler notify test"
+		if !slices.Contains(enabled, channel) {
+			// The chat needs no chat_id, and the test does not run without one.
+			action, command = "The log of homebutler watch start says what is wrong.", ""
+		}
 		r.add(SeverityWarn, "notifications", title,
 			fmt.Sprintf("%s from %s. %s once %s takes a message and homebutler watch start runs.",
 				from, w.Since.Local().Format("Mon 2 Jan 15:04"), kept, channel),
-			"See what is wrong with the channel.", "homebutler notify test")
+			action, command)
 	}
 }

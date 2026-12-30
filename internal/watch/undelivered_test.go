@@ -131,3 +131,18 @@ func TestAnAlertTheChatCouldNotDeliverIsKeptForItsUser(t *testing.T) {
 		t.Errorf("sent through %v", sent)
 	}
 }
+
+// The chat can be at it for minutes, and homebutler can be killed in them.
+func TestAnAlertTheChatTookIsOnDisk(t *testing.T) {
+	waitingDir(t)
+	var sent [][]notify.Channel
+	chat := &fakeAlerter{take: true, held: []int64{1001, 1002}}
+	wn := chatNotifier(chat, true, &sent)
+	now := time.Now()
+	if err := wn.NotifyIncident(baseIncident("nginx", now), FlappingResult{}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if w := notify.Waiting(chat.held); w[notify.ChannelTelegram].Count != 2 {
+		t.Errorf("waiting: %v", w)
+	}
+}

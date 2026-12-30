@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/Higangssh/homebutler/internal/appendfile"
 )
 
 // An alert is written to disk, one file for each channel, before it is sent,
@@ -22,8 +19,9 @@ import (
 // process that was killed in between. Resend sends that later.
 
 const (
-	// settled is how old a file is before Resend takes it up. Until then its
-	// first send may be running, which takes ten seconds at most.
+	// settled is how old a file of another process is before Resend takes it
+	// up. Until then its first send may be running, which takes ten seconds at
+	// most. A process knows it of its own files.
 	settled = 30 * time.Second
 	// keptFor and keptMost bound what waits for one channel.
 	keptFor  = 7 * 24 * time.Hour
@@ -31,8 +29,6 @@ const (
 	// quietFor is how long Deliver leaves a channel alone after nobody
 	// answered there, so twenty alerts at once do not take twenty timeouts.
 	quietFor = 2 * time.Minute
-	// maxKept is far more than one alert takes.
-	maxKept = 1 << 20
 )
 
 // Dir is where alerts wait. A test points it elsewhere.
@@ -77,20 +73,21 @@ type kept struct {
 
 	path string
 	age  time.Duration
-	// inFlight is that its first send may still be running.
-	inFlight bool
 }
 
 func (k *kept) lane() lane { return lane{k.Channel, k.Chat} }
 
-// subject is what an alert is about, across its states.
-func (k *kept) subject() string { return k.Event.Source + "\x00" + k.Event.Name }
+// subject is what an event is about, across its states.
+func (e Event) subject() string { return e.Source + "\x00" + e.Name + "\x00" + e.Target }
 
 // box is what one process remembers beside the files. A restart forgets it, so
 // that a corrected config is tried at once.
 type box struct {
 	mu    sync.Mutex
 	lanes map[lane]*laneState
+	// own are the files this process wrote, and whether their first send is
+	// still running.
+	own map[string]bool
 	// sent are files whose alert went out and that could not be removed.
 	sent map[string]bool
 	// told are the troubles with files that were logged.
@@ -100,13 +97,16 @@ type box struct {
 type laneState struct {
 	// quietUntil holds back first sends, and nextTry late ones.
 	quietUntil, nextTry time.Time
+	// wait is how long the last late message that went out whole and got no
+	// answer put nextTry off.
+	wait time.Duration
 	// said is the failure the log had last. Not its text, which for a DNS
 	// error has a new port number in it each time.
 	said string
 }
 
 func newBox() *box {
-	return &box{lanes: map[lane]*laneState{}, sent: map[string]bool{}, told: map[string]bool{}}
+	return &box{lanes: map[lane]*laneState{}, own: map[string]bool{}, sent: map[string]bool{}, told: map[string]bool{}}
 }
 
 var here = newBox()
@@ -144,7 +144,7 @@ func (b *box) deliver(cfg *ProviderConfig, event Event) []error {
 	for _, p := range providers {
 		if p.enabled(cfg) {
 			t := &try{provider: p}
-			t.path, t.keepErr = keep(p.channel, 0, event)
+			t.path, t.keepErr = b.keep(p.channel, 0, event)
 			tries = append(tries, t)
 		}
 	}
@@ -156,9 +156,14 @@ func (b *box) deliver(cfg *ProviderConfig, event Event) []error {
 
 	var errs []error
 	for _, t := range tries {
-		if t.err != nil {
-			errs = append(errs, &ChannelError{Channel: t.channel, Err: t.err, Kept: t.keepErr == nil, KeepErr: t.keepErr})
+		if t.err == nil {
+			continue
 		}
+		err := fmt.Errorf("%w; kept, and sent once it works", t.err)
+		if t.keepErr != nil {
+			err = fmt.Errorf("%w; it is lost, because it could not be kept: %w", t.err, t.keepErr)
+		}
+		errs = append(errs, &ChannelError{Channel: t.channel, Err: err})
 	}
 	return errs
 }
@@ -166,6 +171,8 @@ func (b *box) deliver(cfg *ProviderConfig, event Event) []error {
 // first sends an alert for the first time. path is its file, or "" when it
 // could not be kept: then this is the only try it gets, quiet or not.
 func (b *box) first(cfg *ProviderConfig, p provider, event Event, path string) error {
+	// Before this returns, Resend leaves the file alone.
+	defer b.over(path)
 	l := lane{channel: p.channel}
 	var quiet bool
 	b.state(l, func(s *laneState) { quiet = now().Before(s.quietUntil) })
@@ -174,24 +181,57 @@ func (b *box) first(cfg *ProviderConfig, p provider, event Event, path string) e
 	}
 	err := p.send(cfg, event)
 	if err == nil {
-		if path != "" {
+		// The end of something whose beginning still waits stays with it. By
+		// itself "web is exited" would come after "web is running again", and
+		// have the last word.
+		if path != "" && (!isOver(event.Status) || !b.waits(l, event, path)) {
 			b.remove(path)
 		}
-		b.state(l, func(s *laneState) { s.quietUntil, s.nextTry = time.Time{}, time.Time{} })
+		b.state(l, func(s *laneState) { s.quietUntil, s.nextTry, s.wait = time.Time{}, time.Time{}, 0 })
 	} else if noAnswer(err) {
 		b.state(l, func(s *laneState) { s.quietUntil = now().Add(quietFor) })
 	}
 	return err
 }
 
-// KeepFor keeps event for one user of the Telegram chat, whom the chat could
-// not reach.
-func KeepFor(chat int64, event Event) error {
-	_, err := keep(ChannelTelegram, chat, event)
-	return err
+// waits says whether an alert about the same thing as event is still on disk
+// for l, beside event's own file at path.
+func (b *box) waits(l lane, event Event, path string) bool {
+	dir := filepath.Dir(path)
+	names, _ := list(dir)
+	return slices.ContainsFunc(names, func(name string) bool {
+		k, err := read(filepath.Join(dir, name))
+		return err == nil && k.path != path && k.lane() == l && k.Event.subject() == event.subject()
+	})
 }
 
-func keep(channel Channel, chat int64, event Event) (path string, err error) {
+// Hold keeps event for one user of the Telegram chat while the chat tries to
+// send it, which can take minutes. done says how that ended: what did not reach
+// the user is left to Resend, or is lost when the error says so.
+func Hold(chat int64, event Event) (done func(reached bool) error) {
+	path, err := here.keep(ChannelTelegram, chat, event)
+	return func(reached bool) error {
+		if reached && path != "" {
+			here.remove(path)
+		}
+		here.over(path)
+		if reached {
+			return nil
+		}
+		return err
+	}
+}
+
+// over is that the first send of a file of this process has ended.
+func (b *box) over(path string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, there := b.own[path]; there {
+		b.own[path] = false
+	}
+}
+
+func (b *box) keep(channel Channel, chat int64, event Event) (path string, err error) {
 	dir, err := Dir()
 	if err != nil {
 		return "", err
@@ -207,19 +247,29 @@ func keep(channel Channel, chat int64, event Event) (path string, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp(dir, fmt.Sprintf("%d-%s-*.json", at.UnixNano(), channel))
+	// Under its real name only once it is whole. A crash before that leaves a
+	// .tmp nobody reads.
+	f, err := os.CreateTemp(dir, fmt.Sprintf("%d-%s-*.tmp", at.UnixNano(), channel))
 	if err != nil {
 		return "", err
 	}
+	path = strings.TrimSuffix(f.Name(), ".tmp") + ".json"
+	b.mu.Lock()
+	b.own[path] = true
+	b.mu.Unlock()
 	_, err = f.Write(data)
 	// For a power cut. A file system that cannot do it still keeps the alert
 	// for as long as the machine runs.
 	_ = f.Sync()
-	if err = errors.Join(err, f.Close()); err != nil {
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
 		_ = os.Remove(f.Name())
+		b.remove(path)
 		return "", err
 	}
-	return f.Name(), nil
+	return path, nil
 }
 
 // remove takes away the file of an alert that is done with, or remembers it on
@@ -228,6 +278,7 @@ func (b *box) remove(path string) {
 	err := os.Remove(path)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	delete(b.own, path)
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		delete(b.sent, path)
 	} else {
@@ -243,41 +294,39 @@ func list(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".json") {
+		if strings.HasSuffix(e.Name(), ".json") {
 			names = append(names, e.Name())
 		}
 	}
 	return names, err
 }
 
-// errBroken is a file with no alert in it, as a power cut leaves one.
+// errBroken is a file with no alert in it, as a power cut can leave one.
 var errBroken = errors.New("it does not hold an alert")
 
 func read(path string) (*kept, error) {
-	f, err := appendfile.OpenNoFollow(path, os.O_RDONLY, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxKept))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	k := &kept{path: path}
 	if json.Unmarshal(data, k) != nil || k.Channel == "" {
-		// Another process may be writing it.
-		if info, err := f.Stat(); err != nil || inFlight(now().Sub(info.ModTime())) {
-			return nil, fs.ErrNotExist
-		}
 		return nil, errBroken
 	}
 	k.setTimes()
 	return k, nil
 }
 
-// inFlight says whether something this old may still be on its way. A negative
+// inFlight says whether the first send of k may still be running. A negative
 // age is a clock that was set back, and nothing waits for that to pass.
-func inFlight(age time.Duration) bool { return age >= 0 && age < settled }
+func (b *box) inFlight(k *kept) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if sending, own := b.own[k.path]; own {
+		return sending
+	}
+	return k.age >= 0 && k.age < settled
+}
 
 // setTimes works out how old the alert is and puts its times right when the
 // clock was set since, which is known within one run of a Linux machine.
@@ -293,11 +342,9 @@ func (k *kept) setTimes() {
 		}
 	}
 	k.KeptAt = when
-	// An alert from an earlier run of the machine is not on its way.
-	k.inFlight = boot == k.Boot && inFlight(k.age)
-	// An alert is kept seconds after what it tells of. Any other gap is the
-	// clock being set between the two.
-	if gap := when.Sub(k.Event.Time); gap < 0 || gap > 10*time.Minute {
+	// An alert is kept seconds after what it tells of, or minutes when the
+	// chat had it first. Any other gap is the clock being set between the two.
+	if gap := when.Sub(k.Event.Time); gap < 0 || gap > time.Hour {
 		k.Event.Time = when
 	}
 }

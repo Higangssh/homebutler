@@ -81,24 +81,35 @@ type alertJob struct {
 	// plain line the watcher left out because the chat took the alert.
 	// Zero when nothing was left out.
 	covered int64
-	// undelivered is called once for each user the alert did not reach.
-	undelivered func(user int64)
-	// settled are the users nothing is owed any more: the alert reached
-	// them, or Telegram will not take it for them.
-	settled map[int64]bool
+	// owed are the users the alert is still owed to, and what is called, once,
+	// with whether it reached them.
+	owed map[int64]func(reached bool)
+}
+
+// newJob holds the alert for each allowed user. hold may be nil.
+func (b *Bot) newJob(inc watch.Incident, status string, covered int64, hold func(user int64) func(reached bool)) *alertJob {
+	j := &alertJob{inc: inc, status: status, covered: covered, owed: map[int64]func(bool){}}
+	if hold != nil {
+		for _, user := range b.allowed {
+			j.owed[user] = hold(user)
+		}
+	}
+	return j
+}
+
+func (b *Bot) settleAlert(j *alertJob, user int64, reached bool) {
+	if done := j.owed[user]; done != nil {
+		delete(j.owed, user)
+		b.safely("handing an alert back", func() { done(reached) })
+	}
 }
 
 // finish hands an alert back for the users who did not get it. It runs after
 // the job whatever became of it: sent, failed, panicked, or dropped because the
 // chat stopped.
 func (b *Bot) finish(j *alertJob) {
-	if j.undelivered == nil {
-		return
-	}
 	for _, user := range b.allowed {
-		if !j.settled[user] {
-			b.safely("handing an alert back", func() { j.undelivered(user) })
-		}
+		b.settleAlert(j, user, false)
 	}
 }
 
@@ -125,25 +136,25 @@ type alertMsg struct {
 // many alerts are already waiting, it is not taken, and the watcher sends
 // the plain notification as it always has.
 //
-// Taken is not delivered. undelivered is called once for each allowed user the
-// alert does not reach: Telegram cannot be reached or refuses it, putting it
-// together panics, or the chat stops first. A user who blocked the bot is left
-// alone, except covered, the chat whose plain Telegram line the watcher left
-// out: that one is always handed back. A taken incident ends up on the phone
-// one way or the other.
-func (b *Bot) Alert(inc watch.Incident, status string, covered int64, undelivered func(user int64)) bool {
+// Taken is not delivered. hold is called for each allowed user before anything
+// is sent, and what it returns once the alert reached them or did not: Telegram
+// cannot be reached or refuses it, putting it together panics, or the chat
+// stops first. A user who blocked the bot counts as reached, except covered,
+// the chat whose plain Telegram line the watcher left out: that one is always
+// handed back. A taken incident ends up on the phone one way or the other.
+func (b *Bot) Alert(inc watch.Incident, status string, covered int64, hold func(user int64) (done func(reached bool))) bool {
 	b.alertMu.Lock()
 	defer b.alertMu.Unlock()
 	if !b.alive.Load() {
 		return false
 	}
-	select {
-	case b.alertQ <- &alertJob{inc: inc, status: status, covered: covered, undelivered: undelivered}:
-		return true
-	default:
+	// Nothing else puts alerts in the queue, so there is room when there was.
+	if len(b.alertQ) == cap(b.alertQ) {
 		b.logOnce("alert-queue", "too many alerts waiting for the chat; the rest go out as plain notifications until it catches up")
 		return false
 	}
+	b.alertQ <- b.newJob(inc, status, covered, hold)
+	return true
 }
 
 // alertLoop sends what Alert took until ctx ends, up to alertWorkers
@@ -307,10 +318,7 @@ func (b *Bot) sendAlert(ctx context.Context, j *alertJob) {
 		}
 		err := b.deliverAlert(ctx, user, inc.Container, text, offerRestart, offerLogs)
 		if err == nil || (user != j.covered && refusesUser(err)) {
-			if j.settled == nil {
-				j.settled = map[int64]bool{}
-			}
-			j.settled[user] = true
+			b.settleAlert(j, user, true)
 		}
 	}
 }

@@ -15,14 +15,18 @@ import (
 	"time"
 )
 
-// TestHelperWatchStart is not a test. TestWatchStartStopsDockerEventsOnSignal
-// runs the test binary again with this as the only test, and it becomes
-// `homebutler watch start` for as long as that test needs it.
+// TestHelperWatchStart is not a test. Others run the test binary again with this
+// as the only test, and it becomes `homebutler watch start`, or the command in
+// HOMEBUTLER_TEST_ARGS, for as long as they need it.
 func TestHelperWatchStart(t *testing.T) {
 	if os.Getenv("HOMEBUTLER_TEST_WATCH_START") != "1" {
-		t.Skip("helper process for TestWatchStartStopsDockerEventsOnSignal")
+		t.Skip("helper process for other tests")
 	}
-	rootCmd.SetArgs([]string{"watch", "start", "--interval", "5s"})
+	args := "watch start --interval 5s"
+	if other := os.Getenv("HOMEBUTLER_TEST_ARGS"); other != "" {
+		args = other
+	}
+	rootCmd.SetArgs(strings.Fields(args))
 	if err := Execute("test", "unknown"); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)

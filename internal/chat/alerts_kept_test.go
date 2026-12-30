@@ -1,8 +1,10 @@
 package chat
 
 import (
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,5 +44,33 @@ func TestAlertsNobodyGotAreKeptForEachUser(t *testing.T) {
 		if got != want || mine != want/2 {
 			t.Errorf("%d: %d alerts are kept, %d of them for alice; want %d", status, got, mine, want)
 		}
+	}
+}
+
+// Before anything is sent, the alert is held for every user, and it is let go
+// for each as soon as they have it. The covered chat gets it as the plain line
+// when Telegram refuses the chat's own, whatever the refusal.
+func TestAnAlertIsHeldUntilItsUserHasIt(t *testing.T) {
+	h := newHarness(t, capability.RiskWrite, alice, bob)
+	var log []string
+	hold := func(user int64) func(bool) {
+		log = append(log, fmt.Sprint("held ", user))
+		return func(reached bool) { log = append(log, fmt.Sprint(user, " ", reached, " ", len(h.alertMessages()))) }
+	}
+	j := h.bot.newJob(demoIncident(), alertRestart, alice, hold)
+	h.bot.sendAlert(t.Context(), j)
+	h.bot.finish(j)
+	want := []string{fmt.Sprint("held ", alice), fmt.Sprint("held ", bob), fmt.Sprint(alice, " true 1"), fmt.Sprint(bob, " true 2")}
+	if !slices.Equal(log, want) {
+		t.Errorf("%q, want %q", log, want)
+	}
+
+	log = nil
+	h.tg.failSends, h.tg.sendStatus = 2, http.StatusForbidden
+	j = h.bot.newJob(demoIncident(), alertRestart, alice, hold)
+	h.bot.sendAlert(t.Context(), j)
+	h.bot.finish(j)
+	if want := []string{fmt.Sprint(bob, " true 2"), fmt.Sprint(alice, " false 2")}; !slices.Equal(log[2:], want) {
+		t.Errorf("%q, want %q", log[2:], want)
 	}
 }

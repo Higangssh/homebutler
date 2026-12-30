@@ -250,9 +250,9 @@ The color is green when `Result` is `success`, orange when it is `skipped`, whic
 
 ## When a message cannot be sent
 
-From 1.21.0, an alert that a channel did not take is kept on disk and sent when the channel works again: the internet was down, your ntfy server was restarting, or a token was wrong. Before, it was lost, and nothing said so.
+From 1.21.0, an alert that a channel did not take is kept on disk and sent when the channel works again: the internet was down, your ntfy server was restarting, or a token was wrong. `watch` reads the config when it starts, so [restart it](/monitoring/watch#run-watch-as-a-service) after you correct a token or a URL. Before 1.21.0, such an alert was lost, and nothing said so.
 
-An alert is written to `~/.homebutler/notify/waiting/` before it is sent, one file for each channel, and the file is removed when the channel accepts the message. `homebutler watch start`, or `homebutler alerts --watch` with rules, sends what is left. One of them has to run. It tries every minute while nobody answers, and every 10 minutes after the channel answered with an error.
+An alert is written to `~/.homebutler/notify/waiting/` before it is sent, one file for each channel, and the file is removed when the channel accepts the message. `homebutler watch start`, or `homebutler alerts --watch` with rules, sends what is left. One of them has to run. It tries every minute while the channel can't be reached, and every 10 minutes after it answered with an error.
 
 What waited for a chat app, ntfy or Gotify arrives as one message, with the time each thing happened and where it stood last:
 
@@ -266,16 +266,17 @@ This did not get through when it happened, as far as homebutler can tell. It may
 2026-12-30 03:40:12
 ```
 
-homebutler doesn't check whether a problem is still there before it sends this. When everything in the message is over, it arrives with normal priority. What doesn't fit in one message is in the next, a minute later.
+homebutler doesn't check whether a problem is still there before it sends this. When everything in the message is over, it arrives with normal priority. If the end of something reached you while its beginning still waited, the end is in the late message again, so that the old alert isn't the last word. What doesn't fit in one message is in the next, a minute later.
 
 A `webhook` gets each alert by itself, as its usual payload with the original time in `timestamp` and one more field, `"late": true`. The field is not there in an alert that is on time.
 
-- **How long:** alerts are kept for 7 days, and up to 100 for each channel. Over that, the alerts between the first and the last about the same thing go first. The log of `watch` says how many were given up on.
-- **How you learn of it:** the log of `watch` has a line for each message that failed, and [doctor](/changes/doctor#report-watch-and-notifications) warns about a channel with an alert that has waited for more than 10 minutes. `homebutler notify test` shows what is wrong.
-- **An alert can arrive twice:** a receiver that takes longer than 10 seconds to answer gets the alert again, marked late. That one has 90 seconds. If the receiver took it and still said nothing, the alert counts as delivered.
-- **What is in the files:** the alert and the name of the channel. No address, token or topic. You can delete the folder at any time, and what waits there is not sent.
+- **How long:** alerts are kept for 7 days, and up to 100 for each channel and each user of the Telegram chat. Over that, the alerts between the first and the last about the same thing go first. The log of `watch` says how many were given up on.
+- **How you learn of it:** the log of `watch` has a line for each message that failed, and [doctor](/changes/doctor#report-watch-and-notifications) warns about a channel with an alert that has waited for more than 10 minutes. Doctor looks at the channels in `config.yaml` only, not at those in an older `alerts.yaml`. `homebutler notify test` shows what is wrong with a channel. For a Telegram block without `chat_id`, which is enough for the chat and not for the test, look in the log of `watch`.
+- **An alert can arrive twice:** a receiver that takes longer than 10 seconds to answer, such as a webhook that answers when its workflow is done, gets the alert again, marked late. That one has 90 seconds. Alerts in the 2 minutes after such a silence are not sent at once and arrive marked late only. If the late one gets no answer either, it is sent again after 10 minutes, then after 20, and so on, twice as long each time: homebutler can't tell a receiver that is slow from one that hangs.
+- **When it can still be lost:** an alert that can't be written to disk, because the disk is full or the folder belongs to another user after a run with `sudo`, gets its one try and no more. The log of `watch` says so.
+- **What is in the files:** the alert, the name of the channel, for a user of the Telegram chat their user ID, and on Linux the ID of the machine's current boot. No URL, token or topic. You can delete the folder at any time, and what waits there is not sent. Two processes with the same home share it, so give them the same channels: either one sends what the other kept.
 
-`notify test` keeps nothing. In the [Telegram chat](/monitoring/chat), an alert that could not be sent is kept for each user in `allowed_users`.
+`notify test` and the chat's [daily digest](/monitoring/chat#daily-digest) keep nothing. A watch incident that the [Telegram chat](/monitoring/chat) could not send is kept for each user in `allowed_users`, except one who blocked the bot or never wrote to it.
 
 ## Choose which incidents watch sends
 

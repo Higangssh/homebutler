@@ -31,14 +31,13 @@ type WebhookPayload struct {
 var httpClient = &http.Client{Timeout: 10 * time.Second, Transport: freshConnections()}
 
 // lateTimeout is how long a receiver gets for a late alert, which holds nobody
-// up. It is past the minute a reverse proxy waits for an app that is down:
-// what comes back then is the proxy's 504, and not a silence that looks like
-// a slow receiver's.
+// up. A webhook that answers when its work is done gets the alert a second time
+// and not a third, and a reverse proxy in front of an app that is down has a
+// minute to say so.
 var lateTimeout = 90 * time.Second
 
 // freshConnections makes a connection for every request. A kept one can be dead
-// after a router restarted, and a request written to it still counts as gone
-// out, which is what sendError.taken goes by.
+// after a router restarted, and takes a request without bringing it anywhere.
 func freshConnections() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DisableKeepAlives = true
@@ -63,6 +62,15 @@ func noAnswer(err error) bool {
 	return errors.As(err, &se) && se.status == 0
 }
 
+// statusOf is what the server answered, and 0 when err is something else.
+func statusOf(err error) int {
+	var se *sendError
+	if errors.As(err, &se) {
+		return se.status
+	}
+	return 0
+}
+
 // ChannelError says which channel failed, so a caller does not have to work it
 // out from the message. cmd/alerts.go used to search the text for the channel
 // name, and a Discord failure quotes a URL containing "webhook", so one failure
@@ -70,22 +78,9 @@ func noAnswer(err error) bool {
 type ChannelError struct {
 	Channel Channel
 	Err     error
-	// Kept is that the alert is on disk and is sent later. KeepErr is why it
-	// could not be put there. SendAll keeps nothing and sets neither.
-	Kept    bool
-	KeepErr error
 }
 
-func (e *ChannelError) Error() string {
-	s := string(e.Channel) + ": " + e.Err.Error()
-	switch {
-	case e.Kept:
-		s += "; kept, and sent once it works"
-	case e.KeepErr != nil:
-		s += "; it is lost, because it could not be kept: " + e.KeepErr.Error()
-	}
-	return s
-}
+func (e *ChannelError) Error() string { return string(e.Channel) + ": " + e.Err.Error() }
 func (e *ChannelError) Unwrap() error { return e.Err }
 
 // FailedChannel reports which channel err came from, if it came from one.
@@ -330,7 +325,9 @@ func postJSON(endpoint string, payload interface{}, late bool) error {
 	}
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return errors.New(requestFailed(err))
+		// Go's own words quote the part of the address it cannot read, which
+		// can be a password.
+		return errors.New("the url or token in the config cannot be used")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	return post(req, late)
@@ -346,9 +343,6 @@ func post(req *http.Request, late bool) error {
 	}
 	var wrote atomic.Bool
 	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-		// A redirect asks for a connection again, and what the first server
-		// took is not what the second one did.
-		GetConn:      func(string) { wrote.Store(false) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) { wrote.Store(info.Err == nil) },
 	})))
 	if err != nil {

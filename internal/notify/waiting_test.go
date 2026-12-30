@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,18 +147,6 @@ func silent(t *testing.T) (url string, asked func() int) {
 	return srv.URL, func() int { mu.Lock(); defer mu.Unlock(); return n }
 }
 
-// newStuckListener is the address of a server that takes connections and never
-// says a word, not even the first of TLS.
-func newStuckListener(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	return l.Addr().String()
-}
-
 // The alert that the internet is down is the one that cannot be sent.
 func TestAnAlertThatCouldNotBeSentArrivesLate(t *testing.T) {
 	for _, restarted := range []bool{false, true} {
@@ -236,9 +223,9 @@ func TestAnAlertIsOnDiskBeforeItIsSentAndLeftAloneWhileItIs(t *testing.T) {
 	}
 
 	o.after(29 * time.Second)
+	newBox().pass(context.Background(), cfg, nil, io.Discard)
+	o.after(time.Hour)
 	o.pass(cfg)
-	other := newBox()
-	other.pass(context.Background(), cfg, nil, io.Discard)
 	goOn()
 	if errs := <-done; len(errs) != 0 {
 		t.Fatal(errs)
@@ -249,25 +236,167 @@ func TestAnAlertIsOnDiskBeforeItIsSentAndLeftAloneWhileItIs(t *testing.T) {
 	o.wantFiles(0, "after it was sent")
 }
 
-// It may have the message and only be slow. Every minute for a week is worse
-// than twice.
-func TestAReceiverThatNeverAnswersGetsAnAlertTwice(t *testing.T) {
+// It may have the message and only be slow, so not every minute for a week. It
+// may also be a server that froze, whose kernel takes what no program reads,
+// and then the alert is still owed.
+func TestAReceiverThatNeverAnswersIsAskedLessAndLess(t *testing.T) {
 	o := newOutage(t)
 	url, asked := silent(t)
 	httpClient.Timeout, lateTimeout = 200*time.Millisecond, 200*time.Millisecond
 	cfg := &ProviderConfig{Webhook: &WebhookConfig{URL: url}}
 	o.box.deliver(cfg, about("web", "critical"))
 	o.wantFiles(1, "after a first try without an answer")
+	o.box.deliver(cfg, about("db", "critical"))
 	var log string
-	for range 4 {
-		o.after(time.Hour)
+	for range 24 * 60 {
+		o.after(time.Minute)
 		log += o.pass(cfg)
 	}
-	if asked() != 2 {
-		t.Errorf("asked %d times, want 2", asked())
+	// After 1, 11, 31, 71, 151, 311, 631 and 1271 minutes.
+	if n := asked(); n != 9 {
+		t.Errorf("asked %d times in a day, want 9", n)
 	}
-	if log != "  → webhook: took 1 alert and did not answer; not sent again\n" {
+	if strings.Count(log, "\n") != 1 || !strings.Contains(log, "webhook: 2 alerts are waiting: ") {
 		t.Errorf("log: %q", log)
+	}
+	o.wantFiles(2, "after a day without an answer")
+
+	// It was restarted, and took something. Nobody waits out the rest.
+	srv := newReceiver(t, 200)
+	o.box.deliver(srv.webhook(), about("new", "critical"))
+	o.pass(srv.webhook())
+	if n := len(srv.accepted()); n != 3 {
+		t.Errorf("%d arrived once it worked, want 3", n)
+	}
+}
+
+// Others wait for the end of a pass, so a webhook that takes its time gets a
+// few alerts in each, and not a hundred.
+func TestASlowWebhookDoesNotHoldUpTheOthers(t *testing.T) {
+	o, srv := newOutage(t), newReceiver(t, 503)
+	for i := range 8 {
+		o.box.deliver(srv.webhook(), about(fmt.Sprint("app", i), "critical"))
+	}
+	n := 0
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		n++
+		o.after(25 * time.Second)
+	}))
+	defer slow.Close()
+	for _, want := range []int{3, 6, 8} {
+		o.after(time.Minute)
+		o.pass(&ProviderConfig{Webhook: &WebhookConfig{URL: slow.URL}})
+		if n != want {
+			t.Fatalf("%d were sent, want %d", n, want)
+		}
+	}
+	o.wantFiles(0, "after three passes")
+}
+
+func TestAWebhookIsLeftAlone(t *testing.T) {
+	for name, tc := range map[string]struct{ status, asked int }{
+		"when it has had too many": {429, 1}, "when homebutler stops": {200, 1}, "not otherwise": {404, 3},
+	} {
+		o := newOutage(t)
+		for i := range 3 {
+			o.box.deliver(&ProviderConfig{Webhook: &WebhookConfig{URL: "http://%zz"}}, about(fmt.Sprint("app", i), "critical"))
+		}
+		o.after(time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		n := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			n++
+			if tc.status == 200 {
+				cancel()
+			}
+			w.WriteHeader(tc.status)
+		}))
+		defer srv.Close()
+		o.box.pass(ctx, &ProviderConfig{Webhook: &WebhookConfig{URL: srv.URL}}, nil, io.Discard)
+		if n != tc.asked {
+			t.Errorf("%s: asked %d times, want %d", name, n, tc.asked)
+		}
+	}
+}
+
+// Resend finds out whether somebody answers again, so that the watching does
+// not wait for it.
+func TestNobodyWaitsWhileResendAsks(t *testing.T) {
+	o := newOutage(t)
+	url, asked := silent(t)
+	httpClient.Timeout, lateTimeout = 200*time.Millisecond, 200*time.Millisecond
+	dead := &ProviderConfig{Webhook: &WebhookConfig{URL: url}}
+	o.box.deliver(dead, about("web", "critical"))
+	o.after(time.Hour)
+	o.pass(dead)
+	o.box.deliver(dead, about("db", "critical"))
+	if n := asked(); n != 2 {
+		t.Errorf("asked %d times, want 2: the last alert is left to the next pass", n)
+	}
+
+	// One that cannot be kept has only this try.
+	dir := Dir
+	Dir = func() (string, error) { return "", io.EOF }
+	if errs := o.box.deliver(dead, about("disk", "critical")); asked() != 3 || len(errs) != 1 || !strings.Contains(errs[0].Error(), "it is lost") {
+		t.Errorf("asked %d times, errors %v", asked(), errs)
+	}
+	Dir = dir
+
+	srv := newReceiver(t, 200)
+	o.after(time.Hour)
+	o.box.deliver(&ProviderConfig{Webhook: &WebhookConfig{URL: deadAddress(t)}}, about("x", "critical"))
+	o.pass(srv.webhook())
+	n := srv.requests()
+	if errs := o.box.deliver(srv.webhook(), about("new", "critical")); len(errs) != 0 || srv.requests() != n+1 {
+		t.Errorf("after a late alert got through: %v", errs)
+	}
+}
+
+// The recovery went out and the alert it ends still waits: by itself that one
+// would have the last word, and wake somebody.
+func TestARecoveryStaysWithWhatItEnds(t *testing.T) {
+	o, push, hook := newOutage(t), newReceiver(t, 503), newReceiver(t, 503)
+	cfg := push.ntfy()
+	cfg.Webhook = hook.webhook().Webhook
+	o.box.deliver(cfg, about("web", "critical"))
+	push.answer(200)
+	hook.answer(200)
+	o.after(20 * time.Minute)
+	back := about("web", "ok")
+	back.Title = "web is running again"
+	o.box.deliver(cfg, back)
+	o.box.deliver(cfg, about("db", "ok"))
+	o.wantFiles(4, "with a recovery beside what it ends, for two channels")
+	o.pass(cfg)
+	got := push.accepted()
+	if len(got) != 3 || got[2].priority != "3" || !strings.Contains(got[2].body, "🟢 Wed 30 Dec 03:32  web is running again (2 alerts since 03:12)\n") {
+		t.Errorf("ntfy got %+v", got)
+	}
+	var states []string
+	for _, h := range hook.accepted() {
+		var p WebhookPayload
+		_ = json.Unmarshal([]byte(h.body), &p)
+		states = append(states, fmt.Sprint(p.Name, " ", p.Status, " ", p.Late))
+	}
+	if want := []string{"container:web ok false", "container:db ok false", "container:web critical true", "container:web ok true"}; !slices.Equal(states, want) {
+		t.Errorf("the webhook got %v, want %v", states, want)
+	}
+	o.wantFiles(0, "after it was sent")
+}
+
+// One rule can watch several targets under its one name.
+func TestARuleIsToldForEachTarget(t *testing.T) {
+	o, srv := newOutage(t), newReceiver(t, 503)
+	for _, app := range []string{"vaultwarden", "nextcloud"} {
+		o.box.deliver(srv.ntfy(), Event{Source: "alerts", Name: "containers-down", Status: "triggered", Target: app, Details: app + " is exited", Time: now()})
+		o.after(6 * time.Minute)
+	}
+	srv.answer(200)
+	o.pass(srv.ntfy())
+	if got := srv.accepted(); len(got) != 1 || !strings.Contains(got[0].body, "03:12  containers-down triggered: vaultwarden is exited\n") ||
+		!strings.Contains(got[0].body, "03:18  containers-down triggered: nextcloud is exited\n") {
+		t.Errorf("arrived: %+v", got)
 	}
 }
 
@@ -299,13 +428,9 @@ func TestWhatNobodyTookStays(t *testing.T) {
 		}
 	}))
 	defer hangUp.Close()
-	// The first server takes the request whole, and the one it names does not.
-	redirect := httptest.NewServer(http.RedirectHandler("https://"+newStuckListener(t), http.StatusTemporaryRedirect))
-	defer redirect.Close()
 
 	for name, url := range map[string]string{
 		"it hangs up": hangUp.URL, "nobody is there": deadAddress(t),
-		"a redirect to one that is silent": redirect.URL,
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := newOutage(t)
@@ -531,6 +656,13 @@ func TestWhatIsOverWakesNobody(t *testing.T) {
 	if got := srv.accepted(); len(got) != 1 || got[0] != want {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
+	// What makes the message green where there is a color.
+	if _, m := lateMessage([]*kept{{Event: back}}); m.Status != "ok" {
+		t.Errorf("status %q", m.Status)
+	}
+	if _, m := lateMessage([]*kept{{Event: back}, {Event: Event{Name: "nextcloud", Status: "restart"}}}); m.Status != "warning" {
+		t.Errorf("status %q with one that is not over", m.Status)
+	}
 }
 
 // Every kind of event reads as something in the late message.
@@ -569,7 +701,7 @@ func TestOneRestartLoopDoesNotPushOutTheRest(t *testing.T) {
 	}
 	o.wantFiles(100, "over the limit")
 	var titles []string
-	for _, k := range o.box.load(o.dir, io.Discard)[lane{channel: ChannelNtfy}] {
+	for _, k := range o.box.load(o.dir, o.files(), io.Discard)[lane{channel: ChannelNtfy}] {
 		titles = append(titles, k.Event.Title)
 	}
 	for _, want := range []string{"disk is critical", "loop 0", "loop 98", "web is critical"} {
@@ -588,14 +720,22 @@ func TestAfterAWeekItIsGivenUpOn(t *testing.T) {
 	o.after(8 * 24 * time.Hour)
 	o.box.deliver(srv.ntfy(), about("ahead", "critical"))
 	o.after(-2 * time.Hour) // the clock was set back
+	log := o.pass(srv.ntfy())
 	srv.answer(200)
-	if log := o.pass(srv.ntfy()); log != "  → ntfy: gave up on 1 alert older than 7 days\n  → ntfy: sent 1 alert late\n" {
+	o.after(time.Hour)
+	if log += o.pass(srv.ntfy()); log != "  → ntfy: 2 alerts are waiting: returned status 503\n  → ntfy: gave up on 1 alert older than 7 days\n  → ntfy: sent 1 alert late\n" {
 		t.Errorf("log: %q", log)
 	}
 	if got := srv.accepted(); len(got) != 1 || !strings.Contains(got[0].title, "ahead") {
 		t.Errorf("arrived: %+v", got)
 	}
 	o.wantFiles(0, "after a week")
+
+	// Nobody sends what is for a channel that left the config.
+	o.box.deliver(&ProviderConfig{Slack: &SlackConfig{WebhookURL: deadAddress(t)}}, about("web", "critical"))
+	o.after(8 * 24 * time.Hour)
+	o.pass(srv.ntfy())
+	o.wantFiles(0, "a week after its channel was removed")
 }
 
 // A Raspberry Pi starts with the time it was switched off at.
@@ -607,6 +747,7 @@ func TestAClockThatWasSetIsPutRight(t *testing.T) {
 		{"hours behind", "a", "06:12", 3 * time.Hour},
 		{"weeks behind", "a", "03:12", 30 * 24 * time.Hour},
 		{"an earlier run of the machine", "b", "03:12", 3 * time.Hour},
+		{"an earlier run, weeks behind", "b", "03:12", 20 * 24 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, srv := newOutage(t), newReceiver(t, 503)
@@ -635,12 +776,24 @@ func TestAClockThatWasSetIsPutRight(t *testing.T) {
 		t.Errorf("arrived %+v, want it at 06:12", got)
 	}
 
-	// Set while the first send is running: it is not 30 seconds later yet.
+	// Not set at all: the chat had it for a while first.
+	o, srv = newOutage(t), newReceiver(t, 503)
+	ev = about("web", "critical")
+	o.after(20 * time.Minute)
+	o.box.deliver(srv.ntfy(), ev)
+	srv.answer(200)
+	o.pass(srv.ntfy())
+	if got := srv.accepted(); len(got) != 1 || !strings.Contains(got[0].body, "03:12  web") {
+		t.Errorf("arrived %+v, want it at 03:12", got)
+	}
+
+	// Set while another process sends it: it is not 30 seconds later yet.
 	o, srv = newOutage(t), newReceiver(t, 503)
 	o.boot = "a"
 	o.box.deliver(srv.ntfy(), about("web", "critical"))
 	o.after(time.Second)
 	o.wall = o.wall.Add(45 * time.Second)
+	o.restart()
 	if o.pass(srv.ntfy()); srv.requests() != 1 {
 		t.Error("a pass took up what may still be on its way")
 	}
@@ -664,7 +817,7 @@ func TestTwoProcessesSendALateAlertOnce(t *testing.T) {
 func TestAlertsForSomebodyElseStay(t *testing.T) {
 	o, srv := newOutage(t), newReceiver(t, 200)
 	o.box.deliver(&ProviderConfig{Slack: &SlackConfig{WebhookURL: deadAddress(t)}}, about("web", "critical"))
-	if err := KeepFor(1002, about("web", "critical")); err != nil {
+	if err := Hold(1002, about("web", "critical"))(false); err != nil {
 		t.Fatal(err)
 	}
 	o.after(time.Hour)
@@ -688,7 +841,7 @@ func TestAlertsForSomebodyElseStay(t *testing.T) {
 func TestAUserOfTheChatGetsTheLateAlert(t *testing.T) {
 	o := newOutage(t)
 	for _, user := range []int64{1001, 1002} {
-		if err := KeepFor(user, about("web", "critical")); err != nil {
+		if err := Hold(user, about("web", "critical"))(false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -721,9 +874,6 @@ func TestABadFileDoesNotStopTheOthers(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"channel":"nt`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chtimes(path, began, began); err != nil {
-			t.Fatal(err)
-		}
 	}
 	unreadable := runtime.GOOS != "windows" && os.Geteuid() != 0
 	if unreadable {
@@ -731,11 +881,12 @@ func TestABadFileDoesNotStopTheOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// One that is being written by another process right now.
-	log := o.pass(srv.ntfy())
-	if len(o.files()) != 3 {
-		t.Errorf("a file that is being written was removed: %v", o.files())
+	// One that is being written has no name yet that a pass looks at.
+	half := filepath.Join(o.dir, "1-ntfy-half.tmp")
+	if err := os.WriteFile(half, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	var log string
 	for range 3 {
 		o.after(time.Hour)
 		log += o.pass(srv.ntfy())
@@ -746,10 +897,42 @@ func TestABadFileDoesNotStopTheOthers(t *testing.T) {
 	if strings.Count(log, "torn.json: it does not hold an alert") != 1 {
 		t.Errorf("log: %q", log)
 	}
+	if _, err := os.Stat(half); err != nil {
+		t.Error(err)
+	}
 	if unreadable {
 		o.wantFiles(1, "with one that cannot be read")
 		if strings.Count(log, "an alert that waits cannot be read") != 1 {
 			t.Errorf("log: %q", log)
+		}
+	}
+}
+
+// A pass of another process looks at the folder at any moment, and removes what
+// holds no alert.
+func TestNobodySeesHalfAnAlert(t *testing.T) {
+	o := newOutage(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			if path, err := o.box.keep(ChannelNtfy, 0, about("web", "critical")); err != nil {
+				t.Error(path, err)
+			}
+		}
+	}()
+	for {
+		names, _ := list(o.dir)
+		for _, name := range names[max(0, len(names)-2):] {
+			if _, err := read(filepath.Join(o.dir, name)); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		select {
+		case <-done:
+			o.wantFiles(50, "after all were kept")
+			return
+		default:
 		}
 	}
 }
@@ -780,7 +963,7 @@ func TestTheSameTroubleIsLoggedOnce(t *testing.T) {
 // Every address, token and topic is marked. None may be in a file or a log.
 func TestNoSecretIsKeptOrLogged(t *testing.T) {
 	dead := strings.TrimPrefix(deadAddress(t), "http://")
-	for _, base := range []string{"http://user:SECRET@" + dead, "http://user:SECRET@host:SECRET"} {
+	for _, base := range []string{"http://user:SECRET@" + dead, "http://user:SECRET@host:SECRET", "http://user:pa/SECRET@host", "http://h/%SECRET"} {
 		o := newOutage(t)
 		cfg := &ProviderConfig{
 			Slack:   &SlackConfig{WebhookURL: base + "/SECRET"},
@@ -789,10 +972,7 @@ func TestNoSecretIsKeptOrLogged(t *testing.T) {
 			Ntfy:    &NtfyConfig{URL: base, Topic: "SECRET", Token: "SECRET"},
 			Gotify:  &GotifyConfig{URL: base, Token: "SECRET"},
 		}
-		if strings.HasSuffix(base, ":SECRET") {
-			// Go quotes a port it cannot read, as it always has here.
-			cfg.Slack, cfg.Discord, cfg.Webhook = nil, nil, nil
-		} else {
+		if !strings.HasSuffix(base, "SECRET") {
 			cfg.Telegram = &TelegramConfig{BotToken: "SECRET", ChatID: "1"}
 		}
 		direct := httpClient.Transport
@@ -849,6 +1029,85 @@ func TestAWebhookThatIsOnTimeSaysNothingAboutLate(t *testing.T) {
 	want := `{"source":"alerts","name":"container:web","status":"critical","details":"","action_taken":"","action_result":"","timestamp":"2026-12-30 03:12:00","host":"homelab"}`
 	if got := srv.accepted(); len(got) != 1 || got[0].body != want {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// Telegram says that the bot cannot write to them. The chat lets such an alert
+// go when it is on time, and it is not owed for a week when it is late.
+func TestAUserWhoBlockedTheBotIsGivenUpOn(t *testing.T) {
+	o := newOutage(t)
+	cfg := &ProviderConfig{Telegram: &TelegramConfig{BotToken: "t"}}
+	for status, left := range map[int]int{400: 0, 403: 0, 401: 1, 429: 1, 500: 1} {
+		if err := Hold(1002, about("web", "critical"))(false); err != nil {
+			t.Fatal(err)
+		}
+		httpClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+		})
+		o.after(time.Hour)
+		o.restart()
+		log := o.pass(cfg, 1002)
+		o.wantFiles(left, fmt.Sprint(status))
+		if gaveUp := log == fmt.Sprintf("  → telegram to 1002: gave up on 1 alert: returned status %d\n", status); gaveUp != (left == 0) {
+			t.Errorf("%d: log %q", status, log)
+		}
+		for _, name := range o.files() {
+			_ = os.Remove(filepath.Join(o.dir, name))
+		}
+	}
+}
+
+// The chat can be at an alert for minutes. Killed in them, homebutler has the
+// file; alive, it does not send it beside the chat.
+func TestWhatTheChatIsAtIsHeld(t *testing.T) {
+	o := newOutage(t)
+	was := here
+	here = o.box
+	t.Cleanup(func() { here = was })
+	sent := 0
+	httpClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		sent++
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	})
+	cfg := &ProviderConfig{Telegram: &TelegramConfig{BotToken: "t"}}
+	reached, failed := Hold(1001, about("web", "critical")), Hold(1001, about("db", "critical"))
+	o.wantFiles(2, "while the chat is at it")
+	o.after(12 * time.Minute)
+	o.pass(cfg, 1001)
+	if sent != 0 {
+		t.Error("sent beside the chat")
+	}
+	if err := reached(true); err != nil {
+		t.Error(err)
+	}
+	o.wantFiles(1, "after one was sent")
+	if err := failed(false); err != nil {
+		t.Error(err)
+	}
+	k, err := read(filepath.Join(o.dir, o.files()[0]))
+	if err != nil || !k.Event.Time.Equal(began) {
+		t.Errorf("handed back late, it happened at %v, %v", k, err)
+	}
+	o.pass(cfg, 1001)
+	if sent != 1 {
+		t.Errorf("sent %d times, want 1", sent)
+	}
+
+	// Killed.
+	Hold(1001, about("web", "critical"))
+	o.restart()
+	o.after(time.Minute)
+	o.pass(cfg, 1001)
+	if sent != 2 {
+		t.Error("lost with the process")
+	}
+
+	Dir = func() (string, error) { return "", io.EOF }
+	if err := Hold(1001, about("web", "critical"))(true); err != nil {
+		t.Errorf("reached, and still %v", err)
+	}
+	if err := Hold(1001, about("web", "critical"))(false); err == nil {
+		t.Error("lost without a word")
 	}
 }
 

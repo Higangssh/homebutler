@@ -12,7 +12,7 @@ import (
 
 type takesAlerts struct{}
 
-func (takesAlerts) Alert(watch.Incident, string, int64, func(int64)) bool { return true }
+func (takesAlerts) Alert(watch.Incident, string, int64, func(int64) func(bool)) bool { return true }
 
 func stateEvent(name, severity, message string) alerts.Event {
 	return alerts.Event{Time: time.Now(), Resource: "container:" + name, Severity: severity, Message: message}

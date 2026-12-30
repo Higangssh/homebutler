@@ -17,6 +17,9 @@ type Event struct {
 	// 91% (threshold 90%)", and stands in for "name status" in every
 	// channel's heading.
 	Title string `json:"title,omitempty"`
+	// Target is what a rule tripped on, for a rule that watches several
+	// targets under its one name.
+	Target string `json:"target,omitempty"`
 	// Host is the machine the event happened on. Deliver fills it in, so no
 	// caller has to, and one that forgot would not be noticed.
 	Host string `json:"host,omitempty"`
