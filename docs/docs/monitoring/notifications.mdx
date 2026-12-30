@@ -185,7 +185,7 @@ The test message is the same event in every channel. The requests below are what
 }
 ```
 
-A watch incident has `status` `restart` or `flapping`, and `recovered` for a Proxmox endpoint that came back. `details` holds the crash category and reason; the other channels show the reason alone, from 1.20.0. An alert has `status` `critical`, `warning`, `ok` or `triggered`, and `name` holds the resource, such as `disk:/mnt/data` or `container:<name>`. A message about backups has `name` `backup` with `status` `failed`, `overdue` or `ok`, or `name` `backup drill` with `status` `failed`, and `details` holds the text the other channels show, with a line for each problem.
+A watch incident has `status` `restart` or `flapping`, and `recovered` for a Proxmox endpoint that came back. `details` holds the crash category and reason; the other channels show the reason alone, from 1.20.0. An alert has `status` `critical`, `warning`, `ok` or `triggered`, and `name` holds the resource, such as `disk:/mnt/data` or `container:<name>`. A message about backups has `name` `backup` with `status` `failed`, `overdue`, `drill failed` or `ok`, and `details` holds the text the other channels show, with a line for each problem.
 
 `ntfy` received the message as the body, with the title and priority as headers. Priority is `4` for a `triggered`, `critical` or `flapping` event and `3` for others. Before 1.20.0, only `triggered` was `4`:
 

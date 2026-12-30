@@ -117,6 +117,7 @@ type backupTeller struct {
 	badSave bool   // said once
 	skipped int    // looks in a row with the clock behind the state
 	rest    int    // looks until the folder is read with nothing wrong
+	gone    bool   // the last read found no folder, or an empty one
 	read    func(folder string, now time.Time) folderLook
 	out     chan folderLook // a read that has not answered
 }
@@ -160,6 +161,17 @@ func (t *backupTeller) look(ctx context.Context, now time.Time) {
 	t.rest = backupReadEvery
 	seen := t.readFolder(ctx, now)
 	if ctx.Err() != nil {
+		return
+	}
+
+	// A NAS that restarts is back at the next look, maybe with a backup newer
+	// than the last one seen: a folder with nothing wrong is read once a day.
+	gone := seen.trouble != "" || seen.newest.IsZero() && !seen.part && !st.LastGood.IsZero()
+	again := gone && !t.gone && !didFail(last, st.LastGood)
+	t.gone = gone
+	if again {
+		t.st, t.rest = st, 0
+		t.save()
 		return
 	}
 
@@ -306,7 +318,7 @@ func judgeBackups(st backupState, now time.Time, after time.Duration, last *ledg
 	}
 	for _, rec := range seen.failed {
 		if len(open) == 0 {
-			event.Name, event.Status = "backup drill", "failed"
+			event.Status = "drill failed"
 		}
 		open = append(open, drillProblem+rec.App)
 		at, _ := backup.ParseDrillTime(rec)

@@ -763,3 +763,38 @@ func TestAge(t *testing.T) {
 		}
 	}
 }
+
+// The daily read falls on the hour the last backup it saw turns too old. A NAS
+// that restarts in just that hour has a newer one, and is no message.
+func TestAFolderThatIsAwayForOneLookIsNoMessage(t *testing.T) {
+	s := newBackupSite(t)
+	away := s.Folder + "-away"
+	for d := 1; d <= 6; d++ {
+		s.archive(at(d, 3, 4))
+		for h := 3; h < 27; h++ {
+			gone := s.st.overdue(at(d, h, 30), s.After)
+			if gone {
+				if err := os.Rename(s.Folder, away); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.look(t.Context(), at(d, h, 30))
+			if gone {
+				if err := os.Rename(away, s.Folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	s.tells()
+	if s.reads < 7 {
+		t.Errorf("the folder was never away: %d reads", s.reads)
+	}
+
+	// Away for good, it is told at the look after.
+	if err := os.Rename(s.Folder, away); err != nil {
+		t.Fatal(err)
+	}
+	s.looks(at(7, 3, 30), at(9, 3, 30))
+	s.tells("backup overdue")
+}
