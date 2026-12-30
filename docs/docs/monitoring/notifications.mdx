@@ -63,6 +63,7 @@ What arrives then:
 
 - **CPU, memory and disk over their [thresholds](/monitoring/alerts),** and every container on the machine that stops. One that is stopped already is reported once, when `watch` starts. This needs a channel and a running `watch`.
 - **Restart loops of what is on the watch list.** This also needs `watch.notify.enabled: true`. A single restart is recorded and not sent, unless you set [`notify_on: all`](#choose-which-incidents-watch-sends).
+- **A backup that failed or is overdue.** This needs [`backup.alert_after`](/backups/scheduled#set-up-the-schedule).
 
 This is for the machine `watch` runs on. For another server, [set it up there](/running/multi-server#alerts-are-per-machine).
 
@@ -169,7 +170,7 @@ The test message is the same event in every channel. The requests below are what
 }
 ```
 
-`source` is `alerts` for thresholds, container changes and rules, and `watch` for watch incidents. This payload is a watch incident, sent when `loop` crossed the flapping threshold:
+`source` is `alerts` for thresholds, container changes and rules, `watch` for watch incidents, and `backup` for [backups](/backups/scheduled#what-you-are-told). This payload is a watch incident, sent when `loop` crossed the flapping threshold:
 
 ```json
 {
@@ -184,7 +185,7 @@ The test message is the same event in every channel. The requests below are what
 }
 ```
 
-A watch incident has `status` `restart` or `flapping`, and `recovered` for a Proxmox endpoint that came back. `details` holds the crash category and reason; the other channels show the reason alone, from 1.20.0. An alert has `status` `critical`, `warning`, `ok` or `triggered`, and `name` holds the resource, such as `disk:/mnt/data` or `container:<name>`.
+A watch incident has `status` `restart` or `flapping`, and `recovered` for a Proxmox endpoint that came back. `details` holds the crash category and reason; the other channels show the reason alone, from 1.20.0. An alert has `status` `critical`, `warning`, `ok` or `triggered`, and `name` holds the resource, such as `disk:/mnt/data` or `container:<name>`. A message about backups has `name` `backup` with `status` `failed`, `overdue`, `drill failed` or `ok`, and `details` holds the text the other channels show, with a line for each problem.
 
 `ntfy` received the message as the body, with the title and priority as headers. Priority is `4` for a `triggered`, `critical` or `flapping` event and `3` for others. Before 1.20.0, only `triggered` was `4`:
 
@@ -280,7 +281,7 @@ A `webhook` gets each alert by itself, as its usual payload with the original ti
 
 ## Choose which incidents watch sends
 
-Three settings under `watch.notify` control incidents from [Watch](/monitoring/watch). They don't affect threshold alerts or alert rules, which go to your channels whenever a channel exists.
+Three settings under `watch.notify` control incidents from [Watch](/monitoring/watch). They don't affect threshold alerts, alert rules or messages about backups, which go to your channels whenever a channel exists.
 
 | Key | Default | What it does |
 | --- | --- | --- |

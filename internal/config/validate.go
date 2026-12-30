@@ -1048,6 +1048,7 @@ func (r *ValidationResult) checkWatch(cfg *Config) {
 func (r *ValidationResult) checkBackupDir(cfg *Config) {
 	r.checkBackupRetention(cfg)
 	r.checkBackupPause(cfg)
+	r.checkBackupAlert(cfg)
 
 	configured := cfg.Backup.Dir
 	if configured == "" {
@@ -1123,6 +1124,21 @@ func (r *ValidationResult) checkBackupPause(cfg *Config) {
 		r.add(SeverityError, "backup",
 			fmt.Sprintf("backup.max_pause: %q is not a duration.", limit),
 			fmt.Sprintf("Write a number and a unit, like 90s or 10m, or 0 for no limit. Until then %s is used.", backup.DefaultMaxPause))
+	}
+}
+
+// checkBackupAlert catches an age that turns the alerts off, and alerts that
+// have nowhere to go.
+func (r *ValidationResult) checkBackupAlert(cfg *Config) {
+	after, err := cfg.BackupAlertAfter()
+	switch {
+	case err != nil:
+		r.add(SeverityError, "backup", err.Error()+".",
+			"Write a number and a unit, like 26h or 8d. Until then nobody is told about backups.")
+	case after > 0 && len(cfg.Notify.EnabledChannels()) == 0:
+		r.add(SeverityWarning, "backup",
+			"backup.alert_after is set and no notification channel is configured.",
+			"Add a notify: block, or nobody is told about backups.")
 	}
 }
 

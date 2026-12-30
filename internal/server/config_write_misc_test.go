@@ -84,6 +84,37 @@ func TestSavingBackupAndDoctorSettings(t *testing.T) {
 	}
 }
 
+// A running watch that looks after the backups looks in the folder it started
+// with. Saved without a word, the move is an overdue backup a day later.
+func TestMovingABackupFolderThatIsWatchedNeedsARestart(t *testing.T) {
+	for _, tt := range []struct {
+		alert, fields string
+		want          bool
+	}{
+		{"backup:\n  alert_after: 26h\n", `"dir":"/srv/b"`, true},
+		{"backup:\n  alert_after: 26h\n", `"retention":{"max_archives":3}`, false},
+		{"", `"dir":"/srv/b"`, false},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("web:\n  token: test-token\n"+tt.alert), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := New(cfg, "127.0.0.1", 8080)
+		srv.SetToken("test-token")
+		w := miscPut(t, srv, "/api/config/backup", tt.fields)
+		if got := strings.Contains(w.Body.String(), `"restart_needed":["watch"]`); w.Code != http.StatusOK || got != tt.want {
+			t.Errorf("%q, %s: got %d: %s", tt.alert, tt.fields, w.Code, w.Body)
+		}
+		if data, _ := os.ReadFile(path); !strings.Contains(string(data), strings.TrimSpace(strings.TrimPrefix(tt.alert, "backup:\n"))) {
+			t.Errorf("the save lost the key:\n%s", data)
+		}
+	}
+}
+
 func TestSavingBackupAndDoctorRefusesWhatValidateWould(t *testing.T) {
 	srv, path := miscServer(t, "test-token")
 	for route, fields := range map[string]string{

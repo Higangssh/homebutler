@@ -533,6 +533,8 @@ Docker targets use docker events (real-time). Systemd and PM2 targets use pollin
 				fmt.Printf("  Rules: %d loaded, remediation active\n", len(alertsCfg.Rules))
 			}
 
+			watchBackups(ctx, providers)
+
 			incCh := make(chan watch.Incident, 64)
 			lines := newStateLines()
 
@@ -786,6 +788,39 @@ func sayNotifyErrors(w io.Writer, errs ...error) {
 			_, _ = fmt.Fprintf(w, "  → notify error: %v\n", err)
 		}
 	}
+}
+
+// watchBackups looks after the backups beside the monitors when the config says
+// how old the newest may get. A value that cannot be read, or no channel to
+// send through, is said and is no reason not to watch the rest.
+func watchBackups(ctx context.Context, providers *alerts.NotifyConfig) {
+	after, err := cfg.BackupAlertAfter()
+	if err == nil && after == 0 {
+		return
+	}
+	if err == nil && len(providers.EnabledChannels()) == 0 {
+		err = errors.New(providers.WhyNone(cfg.File()))
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: nobody is told about backups: %v\n", err)
+		return
+	}
+	folder := cfg.ResolveBackupDir()
+	fmt.Printf("  Backups: you are told when one fails, or when the newest in %s is older than %s\n", folder, alerts.Age(after))
+	sender := notify.NewDispatcher(providers, 0)
+	go alerts.WatchBackups(ctx, alerts.BackupWatch{Folder: folder, After: after, Log: os.Stderr, Send: func(e notify.Event) bool {
+		fmt.Printf("[%s] %s %s: %s\n", e.Time.Format("15:04:05"), e.Name, e.Status, e.Details)
+		errs := sender.SendImmediate(e)
+		sayNotifyErrors(os.Stderr, errs...)
+		// One that is kept arrives late, and is not to be told a second time.
+		lost := 0
+		for _, err := range errs {
+			if errors.Is(err, notify.ErrLost) {
+				lost++
+			}
+		}
+		return lost < len(providers.EnabledChannels())
+	}})
 }
 
 // resolveIncidentCap resolves the incident retention cap the way watch start

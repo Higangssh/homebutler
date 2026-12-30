@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Higangssh/homebutler/internal/notify"
 	"github.com/Higangssh/homebutler/internal/proxmox"
 	"gopkg.in/yaml.v3"
 )
@@ -815,6 +816,42 @@ func TestAnAppIsPausedForAMinuteUnlessTheConfigSaysOtherwise(t *testing.T) {
 	}
 	if (*Config)(nil).BackupMaxPause() != time.Minute {
 		t.Error("without a config there is no limit")
+	}
+}
+
+func TestAnAlertAgeIsADurationOrDays(t *testing.T) {
+	const day = 24 * time.Hour
+	for age, want := range map[string]time.Duration{"": 0, " 26h ": 26 * time.Hour, "8d": 8 * day, "1h": time.Hour, "65535d": 65535 * day,
+		"26": -1, "2w": -1, "59m": -1, "-1d": -1, "0": -1, "0d": -1, "1.5d": -1, "d": -1, "99999999d": -1, "a day": -1} {
+		cfg := &Config{Backup: BackupConfig{AlertAfter: age}}
+		cfg.Notify.Ntfy = &notify.NtfyConfig{URL: "https://ntfy.example", Topic: "x"}
+		got, err := cfg.BackupAlertAfter()
+		if bad := want < 0; bad != (err != nil) || got != max(want, 0) {
+			t.Errorf("alert_after %q: %v, %v", age, got, err)
+		}
+		r := &ValidationResult{}
+		r.checkBackupAlert(cfg)
+		if r.Errors() != 0 != (want < 0) || r.Warnings() != 0 {
+			t.Errorf("alert_after %q: findings %+v", age, r.Findings)
+		}
+	}
+	if after, err := (*Config)(nil).BackupAlertAfter(); after != 0 || err != nil {
+		t.Errorf("without a config: %v, %v", after, err)
+	}
+}
+
+func TestAnAlertAgeThatReachesNobodyIsAWarning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for file, want := range map[string]string{
+		"backup:\n  alert_after: 26h\n": "backup.alert_after is set and no notification channel is configured.",
+		"backup:\n  alert_after: 26\n":  `backup.alert_after: "26" is not an age.`,
+	} {
+		if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if r := Validate(path); len(r.Findings) != 1 || r.Findings[0].Message != want || r.Valid != strings.HasSuffix(file, "h\n") {
+			t.Errorf("%q: %+v", file, r.Findings)
+		}
 	}
 }
 

@@ -121,6 +121,10 @@ func (b *box) state(l lane, fn func(*laneState)) {
 	fn(b.lanes[l])
 }
 
+// ErrLost is in the error of a channel whose alert was not sent and could not
+// be kept either. Any other failure of Deliver is an alert that comes late.
+var ErrLost = errors.New("it is lost, because it could not be kept")
+
 // Deliver sends event through every configured channel, side by side, and
 // returns one error per channel that failed. What did not get through is kept,
 // and sent by Resend.
@@ -166,7 +170,7 @@ func (b *box) deliver(cfg *ProviderConfig, event Event) []error {
 		}
 		err := fmt.Errorf("%w; kept, and sent once it works", t.err)
 		if t.keepErr != nil {
-			err = fmt.Errorf("%w; it is lost, because it could not be kept: %w", t.err, t.keepErr)
+			err = fmt.Errorf("%w; %w: %w", t.err, ErrLost, t.keepErr)
 		}
 		errs = append(errs, &ChannelError{Channel: t.channel, Err: err})
 	}

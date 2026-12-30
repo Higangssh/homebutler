@@ -71,7 +71,7 @@ logged-in session, so a LaunchDaemon would poll a daemon that is not there.`,
 			}
 			if dir, err := watch.WatchDir(); err == nil {
 				if targets, err := watch.LoadTargets(dir); err == nil && len(targets) == 0 {
-					fmt.Fprintf(out, "\nNothing is on the watch list yet — it will monitor nothing until you add something:\n    homebutler watch add <name>\n")
+					fmt.Fprintf(out, "\nNothing is on the watch list yet — no container or service is watched until you add one:\n    homebutler watch add <name>\n")
 				}
 			}
 			fmt.Fprintf(out, "\nUndo with: homebutler watch uninstall\n")

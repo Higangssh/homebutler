@@ -368,6 +368,33 @@ type BackupConfig struct {
 	// MaxPause is how long the containers of an app are paused at most, as a
 	// duration. Unset is backup.DefaultMaxPause, and 0 has no limit.
 	MaxPause string `yaml:"max_pause,omitempty"`
+	// AlertAfter is how old the newest backup may get before watch start tells
+	// the notification channels, such as 26h or 8d. Unset, nobody is told
+	// about backups.
+	AlertAfter string `yaml:"alert_after,omitempty"`
+}
+
+// BackupAlertAfter is AlertAfter as a duration, or 0 when nobody is to be told.
+// It takes whole days besides what a duration does, because a weekly backup is
+// not thought of in hours.
+func (c *Config) BackupAlertAfter() (time.Duration, error) {
+	if c == nil || strings.TrimSpace(c.Backup.AlertAfter) == "" {
+		return 0, nil
+	}
+	s := strings.TrimSpace(c.Backup.AlertAfter)
+	d, err := time.ParseDuration(s)
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		var n uint64
+		n, err = strconv.ParseUint(days, 10, 16) // more would not fit a duration
+		d = time.Duration(n) * 24 * time.Hour
+	}
+	if err != nil {
+		return 0, fmt.Errorf("backup.alert_after: %q is not an age", s)
+	}
+	if d < time.Hour {
+		return 0, fmt.Errorf("backup.alert_after: %q is less than an hour, and watch looks once an hour", s)
+	}
+	return d, nil
 }
 
 // BackupMaxPause is how long a backup may pause the containers of an app, or 0

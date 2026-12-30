@@ -429,9 +429,11 @@ func TestAFailureOfAnAppNoLongerBackedUpDoesNotLinger(t *testing.T) {
 // newest archive's list of apps.
 func TestDoctorReadsTheNewestArchivesApps(t *testing.T) {
 	newest := backup.ListEntry{Name: "new.tar.gz", Path: "/b/new.tar.gz", CreatedAt: fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)}
+	cut := backup.ListEntry{Name: "cut.tar.gz", Path: "/b/cut.tar.gz", CreatedAt: fixedNow.Format(time.RFC3339), Incomplete: true}
 	older := backup.ListEntry{Name: "old.tar.gz", Path: "/b/old.tar.gz", CreatedAt: fixedNow.Add(-50 * time.Hour).Format(time.RFC3339)}
 	var asked string
-	got := newestArchiveApps([]backup.ListEntry{older, newest}, Options{ArchiveAppsFn: func(p string) ([]string, error) {
+	found, _, _ := backup.Newest([]backup.ListEntry{older, newest, cut}, time.Time{})
+	got := newestArchiveApps(found, Options{ArchiveAppsFn: func(p string) ([]string, error) {
 		asked = p
 		return []string{"vaultwarden"}, nil
 	}})

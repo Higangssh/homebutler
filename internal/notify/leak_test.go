@@ -134,3 +134,18 @@ func TestSafeAddressDropsEverythingButSchemeAndHost(t *testing.T) {
 		}
 	}
 }
+
+// Go quotes the whole address it cannot parse, and a password with a % or a /
+// in it is how one gets there.
+func TestAnAddressThatCannotBeUsedIsNotQuoted(t *testing.T) {
+	for _, address := range []string{"https://me:hunter2%x@push.example", "https://me:hunt/er2@push.example"} {
+		for name, err := range map[string]error{
+			"ntfy":   sendNtfy(&NtfyConfig{URL: address, Topic: "alerts"}, Event{}),
+			"gotify": sendGotify(&GotifyConfig{URL: address, Token: "t"}, Event{}),
+		} {
+			if err == nil || strings.Contains(err.Error(), "hunt") || !strings.Contains(err.Error(), name+" url") {
+				t.Errorf("%s with %s: %v", name, address, err)
+			}
+		}
+	}
+}

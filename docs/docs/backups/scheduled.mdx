@@ -1,6 +1,6 @@
 ---
 title: Scheduled backups
-description: Run homebutler backup, retention and a backup drill from one cron entry, and use the exit codes to find out when one of them fails.
+description: Run homebutler backup, retention and a backup drill from one cron entry, and get a message on your phone when one of them fails or stops running.
 ---
 
 # Scheduled backups
@@ -39,7 +39,49 @@ homebutler has no scheduler of its own and no systemd timer. Cron, or any other 
     0 3 * * * (/usr/local/bin/homebutler backup && /usr/local/bin/homebutler backup drill --all || echo "homebutler: backup or drill failed") >> /home/you/homebutler-cron.log 2>&1
     ```
   </Step>
+  <Step title="Be told on your phone">
+    Set up a [notification channel](/monitoring/notifications#get-one-message-on-your-phone), and add how old the newest backup may get to the `backup` block:
+
+    ```yaml
+    backup:
+      alert_after: 26h
+      retention:
+        max_archives: 7
+    ```
+
+    `26h` is for a nightly backup: a day, and two hours for a night that takes longer. Use `8d` for a weekly one.
+
+    `homebutler watch` sends the messages, so it has to keep running, as the user whose crontab this is. Install it, or add `--force` when it is installed already, so that it reads the new key:
+
+    ```bash
+    homebutler watch install
+    ```
+
+    On Linux, run `loginctl enable-linger $USER` too. Without it, `watch` stops when you log out.
+
+    <Check>`homebutler config validate` has nothing to say about `backup`, and `homebutler doctor` no longer prints `A backup that fails or stops gets no message from homebutler`.</Check>
+  </Step>
 </Steps>
+
+## What you are told
+
+`watch` looks once an hour, the first time an hour after it started:
+
+| Message | Sent when |
+| --- | --- |
+| `backup failed` | The last `homebutler backup` failed, and there is no good archive since it began. A run with `--service`, `--project` or `--to` doesn't count, whether it failed or not. |
+| `backup overdue` | The newest archive that isn't cut short is older than `alert_after`, whatever the reason: cron never ran, the disk is full, or the drive with the backups is gone. An archive made with `--service` doesn't count. Before there is any archive, the age counts from the first time `watch` looked. The message says when the folder isn't there or can't be read. |
+| `backup drill failed` | An app in the newest archive did not come back in its last [drill](/backups/drill). Sent within a day of the drill. |
+| `backup ok` | All of it is over. For a backup that means a new archive, and for a drill that the app came back in a later one, or that the newest archive no longer holds it. |
+
+```text
+backup overdue
+The newest backup in /srv/backups is from Sun 28 Dec 03:04, 1d 3h ago. You asked to be told after 1d 2h. Check the job that makes the backups, or make one now: homebutler backup
+```
+
+A problem that stays is said again every 3 days, so a job that fails every night doesn't write to you every morning. A folder that is away, such as on a NAS that restarts, is no message for the first hour, and none as long as the last backup seen there is younger than `alert_after`. A message that a channel did not take is [kept and sent late](/monitoring/notifications#when-a-message-cannot-be-sent), like every alert. None of them says why a backup failed, because the error can hold a password: run `homebutler backup`, or read the output of the job.
+
+`watch` keeps what it told you in `~/.homebutler/watch/backup-alert.json`. The `||` in the entry above goes on working, and needs no `watch`.
 
 ## How the entry reports a failure
 
@@ -76,7 +118,7 @@ Replace the `echo` with a command that reaches you, such as `mail`, `logger`, or
 
 ## Make doctor see the drill
 
-Every drill writes the record [`homebutler doctor`](/changes/doctor) reads, one per app, `backup drill --all` included. `doctor` stays quiet about backups while every app's newest record is a pass and the newest record is newer than the newest archive:
+Every drill writes the record [`homebutler doctor`](/changes/doctor) reads, one per app, `backup drill --all` included. `doctor` has no warning about drills while every app's newest record is a pass and the newest record is newer than the newest archive:
 
 ```cron
 0 3 * * * /usr/local/bin/homebutler backup && /usr/local/bin/homebutler backup drill --all || echo "homebutler: backup or drill failed"
@@ -89,4 +131,7 @@ To drill only some apps, name them instead: `backup drill vaultwarden`. The apps
 - **Archives are not encrypted.** Keep the backup folder readable by the cron user only. See [Limits of a backup](/backups/backup-and-restore#limits-of-a-backup).
 - **Apps stand still while they are copied.** `backup` pauses the containers that write to the data, and they don't answer until it is copied, for a minute at most. What would take longer is copied while they run, and the output names it. Pick an hour when nobody uses them, and see [how long it takes](/backups/backup-and-restore#apps-are-paused-while-they-are-copied).
 - **Drills need the image.** The drill starts the image the backup was taken from. A host without that image pulls it during the drill, or fails the drill when it is offline. The check of SQLite databases needs the network too, and is skipped with a warning when there is none.
-- **Archives written with `--to` aren't drilled.** `backup drill --all` reads the newest archive in the configured backup folder. Set `backup.dir` instead of using `--to` in the entry. See [Choose where backups go](/backups/backup-and-restore#choose-where-backups-go).
+- **Archives written with `--to` aren't drilled or watched.** `backup drill --all` reads the newest archive in the configured backup folder, and `alert_after` is about that folder alone. Set `backup.dir` instead of using `--to` in the entry. See [Choose where backups go](/backups/backup-and-restore#choose-where-backups-go).
+- **The backup folder has to stay mounted.** A drive that is there only while the job runs is taken for one that is gone, and you are told that the backup is overdue.
+- **Another user's job is known by its archives only.** When cron runs as root and `watch` as you, `watch` can't see that a run failed. It still tells you when the newest archive is too old, if both configs have the same `backup.dir` and you can list that folder.
+- **A backup that is whole can still hold too little,** such as an empty database dump. The age says nothing about that. A drill does.

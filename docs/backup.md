@@ -627,6 +627,11 @@ Replace the `echo` with a command that reaches you, such as `mail` or a `curl`
 to a webhook. Not `homebutler notify test`: it sends a fixed test message that
 says nothing about a backup.
 
+That line says nothing when cron itself did not run. With `backup.alert_after: 26h` in
+the config, a running `homebutler watch` tells your notification channels when the
+newest backup is older than that, and when a backup or a drill failed. See
+[Scheduled backups](docs/backups/scheduled.mdx#what-you-are-told).
+
 To back up to another disk, set `backup.dir` in the config rather than passing
 `--to`. The drill reads the newest archive in the configured folder, so one
 written with `--to` is never drilled.

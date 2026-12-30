@@ -68,7 +68,7 @@ func TestWatchStartStopsDockerEventsOnSignal(t *testing.T) {
 	writeFile(t, filepath.Join(home, ".homebutler", "watch", "targets.json"),
 		`[{"container":"web","kind":"docker","added_at":"2026-01-01T00:00:00Z"}]`)
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, configPath, "")
+	writeFile(t, configPath, "notify:\n  webhook:\n    url: http://127.0.0.1:1/\nbackup:\n  alert_after: 26h\n")
 
 	helper := exec.Command(os.Args[0], "-test.run=^TestHelperWatchStart$")
 	helper.Env = append(os.Environ(),
@@ -131,6 +131,11 @@ func TestWatchStartStopsDockerEventsOnSignal(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatalf("watch start did not exit within 30s of SIGTERM\n%s", out.String())
+	}
+
+	// The first look is an hour from now, so this is all there is to see of it.
+	if !strings.Contains(out.String(), "  Backups: you are told when one fails, or when the newest in ") || !strings.Contains(out.String(), " is older than 1d 2h\n") {
+		t.Errorf("watch start does not look after the backups:\n%s", out.String())
 	}
 
 	// Checked once, the moment watch start has exited: being gone then is the
