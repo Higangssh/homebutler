@@ -367,6 +367,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkApproval(r, cfg)
 	checkDashboard(r, cfg, fns.ServeServiceFn)
 	checkNotifications(r, cfg)
+	checkUndelivered(r, cfg, opts.Now)
 	checkReportBaseline(r, fns.SnapshotDir)
 	unreachable := checkProxmox(r, cfg, fns.ProxmoxOpenFn)
 	checkCertificates(r, probeCertificates(certTargets(cfg), fns.CertProbeFn), opts.Now, unreachable)

@@ -5,9 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Higangssh/homebutler/internal/notify"
 )
 
 func testEvent() NotifyEvent {
@@ -169,5 +173,44 @@ func TestToEventKeepsTheTimeInEitherFormat(t *testing.T) {
 		if !got.Equal(when) {
 			t.Errorf("%q became %v, want %v", s, got, when)
 		}
+	}
+}
+
+func TestAnAlertNobodyTookIsKept(t *testing.T) {
+	dir, old := filepath.Join(t.TempDir(), "waiting"), notify.Dir
+	t.Cleanup(func() { notify.Dir = old })
+	notify.Dir = func() (string, error) { return dir, nil }
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	if errs := NotifyAll(&NotifyConfig{Slack: &SlackConfig{WebhookURL: srv.URL}}, testEvent()); len(errs) != 1 {
+		t.Errorf("errors: %v", errs)
+	}
+	if w := notify.Waiting(nil); w[notify.ChannelSlack].Count != 1 {
+		t.Errorf("waiting: %v", w)
+	}
+}
+
+// Two targets under one rule are two things to tell of, when it is told late.
+func TestARuleSaysWhichTargetTripped(t *testing.T) {
+	useRunner(t, &fakeRunner{})
+	saved := lastRun
+	lastRun = func(string) (time.Time, time.Time, bool) { return time.Now().Add(-time.Hour), time.Now(), true }
+	t.Cleanup(func() { lastRun = saved })
+	dir, old := filepath.Join(t.TempDir(), "waiting"), notify.Dir
+	t.Cleanup(func() { notify.Dir = old })
+	notify.Dir = func() (string, error) { return dir, nil }
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	dockerWith(t, map[string]string{"app": "running", "web": "exited"})
+	c := newChecks(Rule{Name: "heal", Metric: "container", Watch: []string{"app", "web"}, Action: "notify"})
+	c.cfg.Notify.Slack = &SlackConfig{WebhookURL: srv.URL}
+	c.once()
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("kept: %v", files)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil || !strings.Contains(string(data), `"target":"web"`) {
+		t.Errorf("%s, %v", data, err)
 	}
 }

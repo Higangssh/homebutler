@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,11 +33,14 @@ type WatchNotifier struct {
 }
 
 // ChatAlerter takes an incident for the chat. Alert reports whether it was
-// taken; one that was not is sent through every channel as before. One that
-// was taken but did not reach covered, the chat whose plain line was left
-// out, is handed back through undelivered, which sends that line.
+// taken; one that was not is sent through every channel as before. For one that
+// was, hold is called for each user before Alert returns, and puts the alert on
+// disk: the chat can be at it for minutes, and homebutler can be killed in
+// them. done is called once for each of them, with whether the alert reached
+// the user. When it did not, the plain line that was left out for covered is
+// sent, and anyone else gets it once Telegram can be reached.
 type ChatAlerter interface {
-	Alert(inc Incident, status string, covered int64, undelivered func()) bool
+	Alert(inc Incident, status string, covered int64, hold func(user int64) (done func(reached bool))) bool
 }
 
 func NewWatchNotifier(settings NotifySettings, providers *notify.ProviderConfig) *WatchNotifier {
@@ -96,11 +100,7 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 	}
 
 	if wn.Chat == nil {
-		errs := wn.Dispatcher.Send(event.Fingerprint, event, now)
-		if len(errs) > 0 {
-			return errs[0]
-		}
-		return nil
+		return errors.Join(wn.Dispatcher.Send(event.Fingerprint, event, now)...)
 	}
 
 	// One cooldown for both routes: the chat message and the plain line
@@ -108,22 +108,33 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 	if !wn.Dispatcher.Due(event.Fingerprint, now) {
 		return nil
 	}
-	var undelivered func()
-	if wn.CoveredChat != 0 {
-		plain := event
-		plain.Channels = []notify.Channel{notify.ChannelTelegram}
-		undelivered = func() {
-			for _, err := range wn.Dispatcher.SendImmediate(plain) {
-				out := wn.Log
-				if out == nil {
-					out = os.Stderr
+	line := event
+	line.Channels = []notify.Channel{notify.ChannelTelegram}
+	out := wn.Log
+	if out == nil {
+		out = os.Stderr
+	}
+	hold := func(user int64) func(bool) {
+		covered := user == wn.CoveredChat
+		if covered {
+			user = 0 // the same chat, by the channel's own name
+		}
+		done, line := notify.Hold(user, line)
+		return func(reached bool) {
+			if !reached && covered {
+				for _, err := range wn.Dispatcher.SendImmediate(line) {
+					_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s, and the plain Telegram line failed too: %v\n",
+						inc.Container, err)
 				}
-				_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s, and the plain Telegram line failed too: %v\n",
-					inc.Container, err)
+				return
+			}
+			if err := done(reached); err != nil {
+				_, _ = fmt.Fprintf(out, "warning: the chat could not deliver the alert for %s to %d, and it could not be kept: %v\n",
+					inc.Container, user, err)
 			}
 		}
 	}
-	if wn.Chat.Alert(inc, status, wn.CoveredChat, undelivered) && wn.CoveredChat != 0 {
+	if wn.Chat.Alert(inc, status, wn.CoveredChat, hold) && wn.CoveredChat != 0 {
 		var rest []notify.Channel
 		if wn.Dispatcher.Providers != nil {
 			for _, ch := range wn.Dispatcher.Providers.EnabledChannels() {
@@ -138,9 +149,5 @@ func (wn *WatchNotifier) NotifyIncident(inc Incident, flap FlappingResult, crash
 		}
 		event.Channels = rest
 	}
-	errs := wn.Dispatcher.SendImmediate(event)
-	if len(errs) > 0 {
-		return errs[0]
-	}
-	return nil
+	return errors.Join(wn.Dispatcher.SendImmediate(event)...)
 }

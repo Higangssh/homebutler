@@ -388,10 +388,13 @@ func runSelfHealingWatch(interval time.Duration, rulesCfg *alerts.AlertsConfig) 
 		flap = watch.IncidentHistory{Dir: dir, Flapping: resolveFlappingConfig(dir)}
 	}
 
+	resent := resendAlerts(ctx, alerts.ResolveNotifyConfig(rulesCfg), nil)
 	events := alerts.WatchRules(ctx, interval, rulesCfg, flap)
 	for e := range events {
 		fmt.Println(e)
 	}
+	cancel()
+	waitForResend(resent, sigCh)
 	fmt.Fprintln(os.Stderr, "\n👋 Stopped watching.")
 	return nil
 }

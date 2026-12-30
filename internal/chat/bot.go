@@ -235,9 +235,16 @@ func New(opts Options) (*Bot, error) {
 	if opts.AlertWordWithin <= 0 {
 		opts.AlertWordWithin = alertWordWithin
 	}
+	// Once each: everybody listed gets every alert.
+	allowed := make([]int64, 0, len(opts.AllowedUsers))
+	for _, id := range opts.AllowedUsers {
+		if !slices.Contains(allowed, id) {
+			allowed = append(allowed, id)
+		}
+	}
 	b := &Bot{
 		api:       newClient(opts.APIURL, opts.Token, opts.PollTimeout),
-		allowed:   slices.Clone(opts.AllowedUsers),
+		allowed:   allowed,
 		maxRisk:   opts.MaxRisk,
 		tools:     opts.Tools,
 		log:       opts.Log,

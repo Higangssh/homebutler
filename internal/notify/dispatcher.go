@@ -24,7 +24,7 @@ func NewDispatcher(providers *ProviderConfig, cooldown time.Duration) *Dispatche
 		Providers: providers,
 		Cooldown:  cooldown,
 		cooldowns: make(map[string]time.Time),
-		sendFunc:  SendAll,
+		sendFunc:  Deliver,
 	}
 }
 

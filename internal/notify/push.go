@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -81,14 +80,17 @@ func gotifyPriority(p Priority) int {
 // sendNtfy publishes to a topic. The message is the body and everything else
 // is a header, which is ntfy's own shape rather than a translation of ours.
 func sendNtfy(cfg *NtfyConfig, event Event) error {
+	// Go's own words for an address it cannot use quote all of it, with the
+	// topic and any password in it.
+	unusable := errors.New("the ntfy url or topic in the config cannot be used")
 	endpoint, err := url.JoinPath(cfg.URL, cfg.Topic)
 	if err != nil {
-		return fmt.Errorf("invalid ntfy url or topic: %w", err)
+		return unusable
 	}
 
 	req, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(pushBody(event)))
 	if err != nil {
-		return fmt.Errorf("invalid ntfy request: %w", err)
+		return unusable
 	}
 	req.Header.Set("Title", pushTitle(event))
 	req.Header.Set("Priority", ntfyPriority(priorityFor(event)))
@@ -98,15 +100,16 @@ func sendNtfy(cfg *NtfyConfig, event Event) error {
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	}
 
-	return doPush(req, "ntfy")
+	return post(req, event.Late)
 }
 
 // sendGotify posts a message to an application. The token identifies which
 // application it belongs to, so Gotify has no unauthenticated publish.
 func sendGotify(cfg *GotifyConfig, event Event) error {
+	unusable := errors.New("the gotify url in the config cannot be used")
 	endpoint, err := url.JoinPath(cfg.URL, "message")
 	if err != nil {
-		return fmt.Errorf("invalid gotify url: %w", err)
+		return unusable
 	}
 
 	payload := map[string]any{
@@ -121,33 +124,10 @@ func sendGotify(cfg *GotifyConfig, event Event) error {
 
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("invalid gotify request: %w", err)
+		return unusable
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Gotify-Key", cfg.Token)
 
-	return doPush(req, "gotify")
-}
-
-// doPush sends a prepared request and reports the outcome without the address,
-// on the same terms as postJSON: the scheme and host survive and the path,
-// query and any credential do not.
-func doPush(req *http.Request, what string) error {
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			return fmt.Errorf("request to %s failed: %w", safeAddress(urlErr.URL), urlErr.Err)
-		}
-		return fmt.Errorf("request failed: %w", err)
-	}
-	defer func() {
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-	}()
-
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("returned status %d", resp.StatusCode)
-	}
-	return nil
+	return post(req, event.Late)
 }

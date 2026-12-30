@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,9 +24,52 @@ type WebhookPayload struct {
 	ActionResult string `json:"action_result"`
 	Timestamp    string `json:"timestamp"`
 	Host         string `json:"host,omitempty"`
+	// Late is that this alert could not be sent when it happened.
+	Late bool `json:"late,omitempty"`
 }
 
-var httpClient = &http.Client{Timeout: 10 * time.Second}
+var httpClient = &http.Client{Timeout: 10 * time.Second, Transport: freshConnections()}
+
+// lateTimeout is how long a receiver gets for a late alert, which holds nobody
+// up. A webhook that answers when its work is done gets the alert a second time
+// and not a third, and a reverse proxy in front of an app that is down has a
+// minute to say so.
+var lateTimeout = 90 * time.Second
+
+// freshConnections makes a connection for every request. A kept one can be dead
+// after a router restarted, and takes a request without bringing it anywhere.
+func freshConnections() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableKeepAlives = true
+	// lateTimeout is for a slow answer, not for an address nobody is at.
+	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	return t
+}
+
+// sendError is a request that was made and did not succeed.
+type sendError struct {
+	status int  // what the server answered, 0 when it did not
+	taken  bool // it went out whole, and no answer came in time
+	text   string
+}
+
+func (e *sendError) Error() string { return e.text }
+
+// noAnswer says whether err is that nobody answered, rather than a refusal or
+// a config that cannot be used.
+func noAnswer(err error) bool {
+	var se *sendError
+	return errors.As(err, &se) && se.status == 0
+}
+
+// statusOf is what the server answered, and 0 when err is something else.
+func statusOf(err error) int {
+	var se *sendError
+	if errors.As(err, &se) {
+		return se.status
+	}
+	return 0
+}
 
 // ChannelError says which channel failed, so a caller does not have to work it
 // out from the message. cmd/alerts.go used to search the text for the channel
@@ -48,7 +94,7 @@ func FailedChannel(err error) (Channel, bool) {
 
 // SendAll delivers event through every configured channel and returns one
 // error per channel that failed. A channel that is not configured is not a
-// failure and says nothing.
+// failure and says nothing. It keeps nothing: an alert goes through Deliver.
 func SendAll(cfg *ProviderConfig, event Event) []error {
 	if cfg == nil {
 		return nil
@@ -108,22 +154,31 @@ var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 // statusIcon marks how an event stands: red for one that fired, green for
 // one that is over, amber for the rest.
 func statusIcon(status string) string {
+	if isOver(status) {
+		return "🟢"
+	}
 	switch status {
 	case "triggered", "critical":
 		return "🔴"
-	case "ok", "recovered", "resolved":
-		return "🟢"
 	}
 	return "⚠️"
 }
 
+// isOver says whether a status is that of an event that is over.
+func isOver(status string) bool {
+	return status == "ok" || status == "recovered" || status == "resolved"
+}
+
 // heading is the event's one-line title: the machine, then Title when it has
 // one, otherwise its name and status.
-func heading(event Event) string {
+func heading(event Event) string { return onHost(event) + what(event) }
+
+// what is what happened, without the machine.
+func what(event Event) string {
 	if event.Title != "" {
-		return onHost(event) + event.Title
+		return event.Title
 	}
-	return onHost(event) + event.Name + " " + event.Status
+	return event.Name + " " + event.Status
 }
 
 func buildTelegramText(event Event) string {
@@ -175,7 +230,7 @@ func sendTelegram(cfg *TelegramConfig, event Event) error {
 
 	return postJSON(
 		fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", cfg.BotToken),
-		body,
+		body, event.Late,
 	)
 }
 
@@ -205,7 +260,7 @@ func sendSlack(cfg *SlackConfig, event Event) error {
 		},
 	}
 
-	return postJSON(cfg.WebhookURL, payload)
+	return postJSON(cfg.WebhookURL, payload, event.Late)
 }
 
 func sendDiscord(cfg *DiscordConfig, event Event) error {
@@ -231,7 +286,7 @@ func sendDiscord(cfg *DiscordConfig, event Event) error {
 		},
 	}
 
-	return postJSON(cfg.WebhookURL, payload)
+	return postJSON(cfg.WebhookURL, payload, event.Late)
 }
 
 func sendWebhook(cfg *WebhookConfig, event Event) error {
@@ -244,9 +299,10 @@ func sendWebhook(cfg *WebhookConfig, event Event) error {
 		ActionResult: event.Result,
 		Timestamp:    event.Time.Format("2006-01-02 15:04:05"),
 		Host:         event.Host,
+		Late:         event.Late,
 	}
 
-	return postJSON(cfg.URL, payload)
+	return postJSON(cfg.URL, payload, event.Late)
 }
 
 // safeAddress is the part of an address that is not a credential. The host has
@@ -262,24 +318,37 @@ func safeAddress(raw string) string {
 	return parsed.Scheme + "://" + parsed.Host
 }
 
-func postJSON(endpoint string, payload interface{}) error {
+func postJSON(endpoint string, payload interface{}, late bool) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal payload: %w", err)
 	}
-
-	resp, err := httpClient.Post(endpoint, "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		// *url.Error puts the whole request URL in its message, and the secret
-		// is always in the path or the query: Telegram's bot token, a Slack or
-		// Discord webhook path, a generic webhook's token parameter. This error
-		// is printed as "→ notify error: ..." by the watcher, which under an
-		// installed service means journald or the launchd log.
+		// Go's own words quote the part of the address it cannot read, which
+		// can be a password.
+		return errors.New("the url or token in the config cannot be used")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return post(req, late)
+}
+
+// post sends a prepared request and reports the outcome without the address:
+// the scheme and host survive, and the path, the query and any credential do
+// not.
+func post(req *http.Request, late bool) error {
+	client := *httpClient
+	if late {
+		client.Timeout = lateTimeout
+	}
+	var wrote atomic.Bool
+	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) { wrote.Store(info.Err == nil) },
+	})))
+	if err != nil {
 		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			return fmt.Errorf("request to %s failed: %w", safeAddress(urlErr.URL), urlErr.Err)
-		}
-		return fmt.Errorf("request failed: %w", err)
+		timeout := errors.As(err, &urlErr) && urlErr.Timeout()
+		return &sendError{taken: timeout && wrote.Load(), text: requestFailed(err)}
 	}
 	defer func() {
 		io.Copy(io.Discard, resp.Body)
@@ -287,10 +356,22 @@ func postJSON(endpoint string, payload interface{}) error {
 	}()
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("returned status %d", resp.StatusCode)
+		return &sendError{status: resp.StatusCode, text: fmt.Sprintf("returned status %d", resp.StatusCode)}
 	}
-
 	return nil
+}
+
+// requestFailed is err for the log. *url.Error puts the whole request URL in
+// its message, and the secret is always in the path or the query: Telegram's
+// bot token, a Slack or Discord webhook path, a generic webhook's token
+// parameter. This is printed as "→ notify error: ..." by the watcher, which
+// under an installed service means journald or the launchd log.
+func requestFailed(err error) string {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Sprintf("request to %s failed: %v", safeAddress(urlErr.URL), urlErr.Err)
+	}
+	return "request failed: " + err.Error()
 }
 
 // TestResult is what one channel did when a test message was sent through it.
@@ -369,15 +450,16 @@ func discordFields(event Event) []map[string]interface{} {
 	return fields
 }
 
-// chatDetails is the detail a chat app shows under the heading: none when
-// the event has a title, which says the same thing without the terminal's
-// padding. The webhook payload keeps Details as it always was.
+// chatDetails is the detail a chat app shows under the heading: what is
+// written for a person when there is any. Otherwise none when the event has a
+// title, which says the same thing without the terminal's padding. The webhook
+// payload keeps Details as it always was.
 func chatDetails(event Event) string {
-	if event.Title != "" {
-		return ""
-	}
 	if event.Plain != "" {
 		return event.Plain
+	}
+	if event.Title != "" {
+		return ""
 	}
 	return event.Details
 }

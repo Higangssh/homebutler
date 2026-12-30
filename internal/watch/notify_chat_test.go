@@ -15,12 +15,19 @@ type fakeAlerter struct {
 	take        bool
 	alerts      []string
 	covered     int64
-	undelivered func()
+	held        []int64
+	undelivered func(int64)
 }
 
-func (f *fakeAlerter) Alert(inc Incident, status string, covered int64, undelivered func()) bool {
+func (f *fakeAlerter) Alert(inc Incident, status string, covered int64, hold func(int64) func(bool)) bool {
 	f.alerts = append(f.alerts, inc.Container+":"+status)
-	f.covered, f.undelivered = covered, undelivered
+	f.covered = covered
+	f.undelivered = func(user int64) { hold(user)(false) }
+	if f.take {
+		for _, user := range f.held {
+			hold(user)
+		}
+	}
 	return f.take
 }
 
@@ -148,6 +155,7 @@ func TestNotifyIncidentSettingsDecideForTheChatToo(t *testing.T) {
 // An alert the chat took and could not deliver is handed back: the plain
 // Telegram line goes out then, and only it.
 func TestNotifyIncidentTheChatCouldNotDeliverGoesOutPlain(t *testing.T) {
+	waitingDir(t)
 	var sent [][]notify.Channel
 	chat := &fakeAlerter{take: true}
 	wn := chatNotifier(chat, true, &sent)
@@ -158,7 +166,11 @@ func TestNotifyIncidentTheChatCouldNotDeliverGoesOutPlain(t *testing.T) {
 	if chat.covered != 1001 || chat.undelivered == nil {
 		t.Fatalf("the chat was told covered %d, fallback %v", chat.covered, chat.undelivered != nil)
 	}
-	chat.undelivered()
+	chat.undelivered(1001)
+	// The one file the plain line goes on with.
+	if w := notify.Waiting(nil); w[notify.ChannelTelegram].Count != 1 {
+		t.Errorf("waiting: %v", w)
+	}
 	if len(sent) != 2 || !slices.Equal(sent[1], []notify.Channel{notify.ChannelTelegram}) {
 		t.Fatalf("sent through %v; want ntfy, then Telegram alone", sent)
 	}
@@ -178,7 +190,7 @@ func TestNotifyIncidentHandedBackThatFailsIsLogged(t *testing.T) {
 	wn.Dispatcher.SetSendFunc(func(*notify.ProviderConfig, notify.Event) []error {
 		return []error{errors.New("telegram: 502 Bad Gateway")}
 	})
-	chat.undelivered()
+	chat.undelivered(1001)
 	if !strings.Contains(log.String(), "the plain Telegram line failed too: telegram: 502 Bad Gateway") {
 		t.Errorf("log: %q", log.String())
 	}

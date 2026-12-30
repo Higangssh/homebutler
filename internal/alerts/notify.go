@@ -22,15 +22,18 @@ type NotifyEvent struct {
 	Time     string `json:"time"`
 	// Title is the event in one readable line, for the channels' heading.
 	Title string `json:"title,omitempty"`
+	// Target is the target a rule about several of them tripped on.
+	Target string `json:"target,omitempty"`
 }
 
 // NotifyAll sends the event to all configured providers.
-// It continues sending even if some providers fail, and returns all errors.
+// It continues sending even if some providers fail, and returns all errors. What
+// did not get through is kept and sent later; see notify.Deliver.
 func NotifyAll(cfg *NotifyConfig, event NotifyEvent) []error {
 	if cfg == nil {
 		return nil
 	}
-	return notify.SendAll(cfg, toEvent(event))
+	return notify.Deliver(cfg, toEvent(event))
 }
 
 // TestNotify sends one event through every configured channel and reports each,
@@ -75,5 +78,6 @@ func toEvent(event NotifyEvent) notify.Event {
 		Result:  event.Result,
 		Time:    t,
 		Title:   event.Title,
+		Target:  event.Target,
 	}
 }

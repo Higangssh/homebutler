@@ -17,11 +17,18 @@ type Event struct {
 	// 91% (threshold 90%)", and stands in for "name status" in every
 	// channel's heading.
 	Title string `json:"title,omitempty"`
-	// Host is the machine the event happened on. SendAll fills it in, so no
+	// Target is what a rule tripped on, for a rule that watches several
+	// targets under its one name.
+	Target string `json:"target,omitempty"`
+	// Host is the machine the event happened on. Deliver fills it in, so no
 	// caller has to, and one that forgot would not be noticed.
 	Host string `json:"host,omitempty"`
 	// Plain is Details for a person, where Details is written for a program:
 	// "SIGKILL, not reported as OOM-killed" for "category=unknown reason=...".
 	// Everything but the webhook shows it.
-	Plain string `json:"-"`
+	Plain string `json:"plain,omitempty"`
+	// Late is set while an alert that could not be sent is sent again.
+	Late bool `json:"-"`
+	// held is the file Hold keeps the event in, for Deliver to go on with.
+	held string
 }

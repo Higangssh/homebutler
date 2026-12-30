@@ -72,14 +72,14 @@ func TestAFallbackThatPanicsIsContained(t *testing.T) {
 	h := newHarness(t, capability.RiskWrite)
 	h.tg.failSends, h.tg.sendStatus = 100, http.StatusInternalServerError
 	stop := h.running()
-	if !h.bot.Alert(demoIncident(), alertRestart, alice, func() { panic("the plain line fell over") }) {
+	if !h.bot.Alert(demoIncident(), alertRestart, alice, func(int64) func(bool) { return func(bool) { panic("the plain line fell over") } }) {
 		t.Fatal("not taken")
 	}
 	waitFor(t, func() bool { return strings.Contains(h.log.String(), "panic while handing an alert back") })
 	stop()
 
 	// And on the way out, for one that was still waiting.
-	h.bot.finishAll([]*alertJob{{covered: alice, undelivered: func() { panic("again") }}})
+	h.bot.finishAll([]*alertJob{{covered: alice, owed: map[int64]func(bool){alice: func(bool) { panic("again") }}}})
 }
 
 // Calls given up on are counted while they run; past maxAbandoned no new
