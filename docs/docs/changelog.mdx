@@ -7,9 +7,20 @@ description: What changed in each homebutler release from 1.0.0 on, in summary, 
 
 What changed in each release, newest first. The [full changelog](https://github.com/Higangssh/homebutler/blob/main/CHANGELOG.md) in the repository covers every release since 0.1 in detail. To update, see [Upgrading](/running/upgrading).
 
+## 1.21.0
+
+December 30, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+
+This release is about hearing of it when something goes wrong while nobody looks:
+
+- **[An alert that could not be sent](/monitoring/notifications#when-a-message-cannot-be-sent) arrives late instead of never.** It is kept for 7 days and sent once the channel works again, with `Late:` in its title and the time it really happened. A webhook gets one more field, `"late": true`. Restart a `watch` service after the upgrade.
+- **[`backup.alert_after`](/backups/scheduled#what-you-are-told) tells your phone when a backup failed or is overdue**, also when the job no longer runs at all, and when an app did not come back in its last drill. It is off until you set it.
+- **[`doctor`](/changes/doctor) warns about a channel with alerts that wait**, so `doctor --strict` can exit `1` while a channel is broken.
+- **A receiver that takes longer than 10 seconds to answer gets an alert twice**, the second time marked late.
+
 ## 1.20.0
 
-December 24, 2026 · <Badge tone="brand">Latest</Badge> · <Badge tone="warning">Check when upgrading</Badge>
+December 24, 2026 · <Badge tone="warning">Check when upgrading</Badge>
 
 This release removes what stopped people who tried homebutler for the first time:
 
