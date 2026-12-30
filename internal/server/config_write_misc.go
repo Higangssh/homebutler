@@ -142,8 +142,13 @@ func (s *Server) handleSaveBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// backup reads the config each time it runs, from cron or by hand, so
-	// nothing waits for a restart.
-	s.applySave(w, req.Revision, patch, nil, notices...)
+	// nothing waits for a restart. Only a watch that looks after the backups
+	// goes on looking in the old folder.
+	var restart []string
+	if after, _ := s.config().BackupAlertAfter(); after > 0 && req.Dir != nil {
+		restart = []string{"watch"}
+	}
+	s.applySave(w, req.Revision, patch, restart, notices...)
 }
 
 func (s *Server) handleSaveDoctor(w http.ResponseWriter, r *http.Request) {

@@ -335,6 +335,12 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	if fns.UpdatesFn == nil {
 		fns.UpdatesFn = readUpdates
 	}
+	if fns.WatchServiceFn == nil {
+		fns.WatchServiceFn = func() (bool, string) { return service.InstalledUnit(service.Watch) }
+	}
+	if fns.WatchRunningFn == nil {
+		fns.WatchRunningFn = func() (bool, bool) { return service.RunningHere(service.Watch) }
+	}
 
 	inv, err := inventory.Collect(cfg, fns.InventoryFns)
 	if err != nil {
@@ -361,6 +367,7 @@ func Run(cfg *config.Config, fns CollectFuncs, opts Options) (*Result, error) {
 	checkCutOffUpdates(r, inv)
 	checkProxmoxTrust(r, cfg)
 	checkIncidentRetention(r, cfg, fns.WatchDir)
+	checkBackupAlerts(r, cfg, fns.WatchDir, fns.WatchServiceFn, fns.WatchRunningFn)
 	checkWatching(r, inv, fns.WatchDir, fns.WatchServiceFn, fns.WatchRunningFn)
 	checkWatchNotifications(r, cfg, fns.WatchDir)
 	checkConfigPermissions(r, cfg)
@@ -551,30 +558,30 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		return
 	}
 
-	// An archive that was cut short is not a backup, and the newest file in
-	// the folder is the likeliest to be one: counted, it would hide that the
-	// last backup that can be restored is weeks old.
-	var cut []string
-	whole := entries[:0:0]
-	for _, e := range entries {
-		if e.Incomplete {
-			cut = append(cut, e.Name)
-			continue
+	// Not a warning: backups are made here, and a message is something to ask
+	// for.
+	if after, err := cfg.BackupAlertAfter(); after == 0 && cfg != nil && len(cfg.Notify.EnabledChannels()) > 0 {
+		detail := fmt.Sprintf("There are backups in %s and a notification channel, and nothing connects the two.", backupDir)
+		action := fmt.Sprintf("Add alert_after: 26h under backup: in %s for a nightly backup, then restart watch.", cfg.File())
+		if err != nil {
+			detail = err.Error() + "."
+			action = fmt.Sprintf("Change it to a number and a unit, like 26h or 8d, in %s, then restart watch.", cfg.File())
 		}
-		whole = append(whole, e)
+		r.add(SeverityInfo, "backup", "Nobody is told when a backup fails or stops", detail, action, "")
 	}
+
+	newest, latest, cut := backup.Newest(entries, time.Time{})
 	if len(cut) > 0 {
 		r.add(SeverityWarn, "backup", "Some backups were cut short",
 			fmt.Sprintf("%d archive(s) in %s are incomplete and cannot be restored: %s.", len(cut), backupDir, strings.Join(cut, ", ")),
 			"Delete them. A backup that is interrupted no longer leaves one.", "homebutler backup list")
 	}
-	if len(whole) == 0 {
+	if len(cut) == len(entries) {
 		r.add(SeverityWarn, "backup", "No backup can be restored", fmt.Sprintf("Every archive in %s was cut short.", backupDir), "Run a fresh backup, then drill it.", "homebutler backup")
 		return
 	}
 
-	latest, ok := latestBackup(whole)
-	if !ok {
+	if latest.IsZero() {
 		r.add(SeverityWarn, "backup", "Could not read backup timestamps", "Backups exist, but none had a valid created_at timestamp.", "Run backup list to inspect the files, then create a fresh backup if needed.", "homebutler backup list")
 		return
 	}
@@ -583,8 +590,32 @@ func checkBackups(r *Result, cfg *config.Config, listFn func(string) ([]backup.L
 		r.add(SeverityWarn, "backup", "Latest backup is older than expected", fmt.Sprintf("Latest backup is %s old; expected within %s.", roundDuration(age), roundDuration(opts.BackupMaxAge)), "Run a fresh backup. If this app matters, follow up with a backup drill.", "homebutler backup")
 	}
 
-	checkDrills(r, backupDir, latest, newestArchiveApps(whole, opts), opts)
+	checkDrills(r, backupDir, latest, newestArchiveApps(newest, opts), opts)
 	checkBackupSize(r, cfg, backupDir, len(entries), opts)
+}
+
+// checkBackupAlerts reports backup.alert_after on a machine where nothing reads
+// it. With targets on the watch list checkWatching says that no watch runs.
+func checkBackupAlerts(r *Result, cfg *config.Config, dir string, installedFn func() (bool, string), runningFn func() (running, known bool)) {
+	if after, _ := cfg.BackupAlertAfter(); after == 0 {
+		return
+	}
+	if dir == "" {
+		dir, _ = watch.WatchDir()
+	}
+	if targets, _ := watch.LoadTargets(dir); len(targets) > 0 {
+		return
+	}
+	command := "homebutler watch install"
+	if installed, _ := installedFn(); installed {
+		if running, known := runningFn(); running || !known {
+			return
+		}
+		command = "homebutler watch install --force" // refused without it
+	}
+	r.add(SeverityWarn, "backup", "Backup alerts are on, and no watch service runs to send them",
+		"A watch run any other way, such as by hand or in a container, is not seen here.",
+		"Install the watch service, which also starts it.", command)
 }
 
 // checkCutOffRestores says which containers a restore that was killed left
@@ -1188,12 +1219,6 @@ func checkIncidentRetention(r *Result, cfg *config.Config, dir string) {
 // answer about the file alone, and passed a service that had never started as
 // one that watches. Asking is one read, as watch list does.
 func checkWatching(r *Result, inv *inventory.Inventory, dir string, installedFn func() (bool, string), runningFn func() (running, known bool)) {
-	if installedFn == nil {
-		installedFn = func() (bool, string) { return service.InstalledUnit(service.Watch) }
-	}
-	if runningFn == nil {
-		runningFn = func() (bool, bool) { return service.RunningHere(service.Watch) }
-	}
 	if dir == "" {
 		d, err := watch.WatchDir()
 		if err != nil {
@@ -1613,18 +1638,7 @@ func overallStatus(s Summary) string {
 // newestArchiveApps is the set of apps the newest archive holds, or nil when
 // it cannot be read cheaply, in which case every app's records count as they
 // did before this was asked.
-func newestArchiveApps(entries []backup.ListEntry, opts Options) map[string]bool {
-	var newest backup.ListEntry
-	var at time.Time
-	for _, e := range entries {
-		t, err := time.Parse(time.RFC3339, e.CreatedAt)
-		if err == nil && (at.IsZero() || t.After(at)) {
-			newest, at = e, t
-		}
-	}
-	if newest.Path == "" {
-		return nil
-	}
+func newestArchiveApps(newest backup.ListEntry, opts Options) map[string]bool {
 	apps, err := opts.archiveApps(newest.Path)
 	if err != nil {
 		return nil
@@ -1634,20 +1648,6 @@ func newestArchiveApps(entries []backup.ListEntry, opts Options) map[string]bool
 		set[a] = true
 	}
 	return set
-}
-
-func latestBackup(entries []backup.ListEntry) (time.Time, bool) {
-	var latest time.Time
-	for _, e := range entries {
-		t, err := time.Parse(time.RFC3339, e.CreatedAt)
-		if err != nil {
-			continue
-		}
-		if latest.IsZero() || t.After(latest) {
-			latest = t
-		}
-	}
-	return latest, !latest.IsZero()
 }
 
 func roundDuration(d time.Duration) string {

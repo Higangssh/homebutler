@@ -319,6 +319,17 @@ of pausing them for the copy. `backup.max_pause` is how long an app is paused at
 one minute (`1m`) by default: what would take longer to copy is copied while the app
 runs. `0` means no limit. See [docs/backup.md](backup.md#apps-stand-still-while-they-are-copied).
 
+`backup.alert_after` is how old the newest backup may get before a running
+`homebutler watch start` tells the `notify` channels: `26h` for a nightly backup, `8d`
+for a weekly one. A backup or a drill that failed is told too. Without the key nobody is
+told about backups.
+
+```yaml
+backup:
+  dir: /srv/backups
+  alert_after: 26h
+```
+
 ## Certificates
 
 ```yaml
