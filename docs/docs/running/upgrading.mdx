@@ -117,6 +117,8 @@ The binary on each remote server is separate from the one on the hub. After you 
 
 The newest release comes first. Skip what is older than the version you run now.
 
+- **Alerts that arrive late:** from 1.21.0, an alert that a channel did not take is [kept and sent later](/monitoring/notifications#when-a-message-cannot-be-sent), with `Late:` in its title, or `"late": true` for a webhook. `doctor` warns while a channel has alerts waiting for more than 10 minutes, so `doctor --strict` can exit `1` for a channel that has been broken for long.
+- **A slow webhook:** from 1.21.0, a receiver that takes longer than 10 seconds to answer gets the alert again, marked late. Let it answer first and work afterwards.
 - **From 1.19.0 or older, with homebutler running on your servers:** run `homebutler upgrade` twice. The old version does the first run and fails with [`Text file busy`](/troubleshooting#text-file-busy) on those servers. By then this machine has the new version, and the second run gets through. After `brew upgrade homebutler`, one run is enough.
 - **`doctor --strict` and a stopped watch service:** from 1.20.0 it exits `1` when `watch install` was run and the service isn't running. Before, an installed service passed whether it ran or not.
 - **Filters on notification titles:** from 1.20.0 every message starts with the machine's name, as in `homebutler on homelab:` on ntfy and Gotify. Critical thresholds, stopped containers and restart loops arrive there at high priority.

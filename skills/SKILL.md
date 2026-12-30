@@ -341,6 +341,11 @@ homebutler notify test
 `notify_test` reports each channel separately, so a failure names the channel
 that failed rather than all of them.
 
+Since **1.21.0** an alert that could not be sent is kept, and a running `watch`
+sends it later with `Late:` in its title. It tells when something happened, not
+that it is still so: look at the present state before acting on one. `doctor`
+warns about a channel with alerts that wait.
+
 ## Proxmox
 
 Configured under `proxmox:` with an API token. The read credential and the one
@@ -370,6 +375,11 @@ A backup says what it does not hold: read `left_out` in `backup --json`, where
 each entry has a reason, before telling somebody everything is backed up. An
 entry with `"incomplete": true` in `backup list --json` cannot be restored. Repeat what `warnings` says: the archive may hold half replaced
 data that a killed restore left.
+
+Nobody is told when a scheduled backup fails or no longer runs, unless
+`backup.alert_after` is in the config (since **1.21.0**, such as `26h` for a
+nightly one) and `watch` runs. Suggest the key when `doctor` says so; it is the
+operator's to set.
 
 ## Installing apps
 
@@ -424,19 +434,19 @@ agent that installs an unpinned executable cannot say what it ran.
 
 ```bash
 brew install Higangssh/homebutler/homebutler       # pinned formula, our own tap
-go install github.com/Higangssh/homebutler@v1.20.0
+go install github.com/Higangssh/homebutler@v1.21.0
 ```
 
 Taking a release archive instead means checking it against the checksums the
 release publishes:
 
 ```bash
-V=1.20.0
+V=1.21.0
 BASE=https://github.com/Higangssh/homebutler/releases/download/v$V
 curl -fsSLO $BASE/homebutler_${V}_linux_amd64.tar.gz
 curl -fsSLO $BASE/checksums.txt
 sha256sum --check --ignore-missing checksums.txt   # macOS: shasum -a 256 --check …
-# must print: homebutler_1.20.0_linux_amd64.tar.gz: OK
+# must print: homebutler_1.21.0_linux_amd64.tar.gz: OK
 tar xzf homebutler_${V}_linux_amd64.tar.gz
 ```
 
@@ -444,5 +454,5 @@ On Windows the archive is `homebutler_${V}_windows_amd64.zip` (or
 `_windows_arm64.zip`), with `homebutler.exe` inside, checked against the same
 `checksums.txt`.
 
-There is a container image, `ghcr.io/higangssh/homebutler:1.20.0`, pinned the
+There is a container image, `ghcr.io/higangssh/homebutler:1.21.0`, pinned the
 same way.
